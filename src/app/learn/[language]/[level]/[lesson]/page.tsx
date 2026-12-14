@@ -1,0 +1,67 @@
+import { evaluate } from "@mdx-js/mdx";
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
+import type { ComponentProps, ReactElement } from "react";
+import * as runtime from "react/jsx-runtime";
+import remarkGfm from "remark-gfm";
+import { CodeView } from "@/components/CodeView";
+import type { LessonView } from "@/components/lesson/context";
+import { Exercise } from "@/components/lesson/Exercise";
+import { LessonPlayer } from "@/components/lesson/LessonPlayer";
+import { LoopLab, LoopMap, Parts } from "@/components/lesson/loops";
+import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
+import { Ask, Check, OwnWords } from "@/components/lesson/Question";
+import { requireUser } from "@/lib/auth";
+import { getCourse, getLesson, lessonKey, writtenLessons } from "@/lib/content/load";
+import { publicExercise, publicQuestion } from "@/lib/content/public";
+import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
+
+type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
+
+const components = {
+  Ask, Check, Code, Compare, Deeper, Exercise, Finish, Interview, LoopLab, LoopMap, Note, OwnWords, Parts, Read, Say, Trace, Trap, Try,
+  table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
+  pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
+    <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,
+};
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const p = await params;
+  return { title: getLesson(p.language, p.level, p.lesson)?.title };
+}
+
+export default async function LessonPage({ params }: Props) {
+  const p = await params;
+  const lesson = getLesson(p.language, p.level, p.lesson);
+  const course = getCourse(p.language, p.level);
+  if (!lesson || !course) notFound();
+  const user = await requireUser();
+  const mapHref = `/learn/${p.language}/${p.level}`;
+  if (courseStates(user.id, p.language, p.level, course)[lesson.id] === "locked") redirect(mapHref);
+
+  const order = course.modules.flatMap((m) => m.lessons);
+  const after = order[order.findIndex((l) => l.id === lesson.id) + 1];
+  const key = lessonKey(lesson);
+  const progress = getProgress(user.id, key);
+  // Only public parts are passed to the browser. Answers and hidden tests stay here.
+  const view: LessonView = {
+    ref: { language: lesson.language, level: lesson.level, lesson: lesson.id },
+    title: lesson.title, mapHref,
+    example: { code: lesson.exampleCode, stdin: lesson.example.stdin, lines: lesson.example.lines },
+    demos: Object.fromEntries(Object.entries(lesson.demos).map(([n, d]) => [n, { code: lesson.demoCode[n], stdin: d.stdin }])),
+    asks: lesson.asks.map(publicQuestion), check: lesson.check.map(publicQuestion),
+    exercises: lesson.exercises.map((e) => publicExercise(e, lesson.starters[e.id])),
+    ownWordsPrompt: lesson.ownWords.prompt,
+    requiredTitles: Object.fromEntries(lesson.exercises.filter((e) => e.required).map((e) => [e.id, e.title])),
+    next: after ? { title: after.title, href: writtenLessons(p.language, p.level).has(after.id) ? `${mapHref}/${after.id}` : null } : null,
+  };
+  const steps = await Promise.all(lesson.steps.map(async (s) => {
+    const { default: Body } = await evaluate(s.mdx, { ...runtime, remarkPlugins: [remarkGfm] });
+    return { id: s.id, title: s.title, body: <>
+      {s.id === "open" && <div className="note"><p><b>After this lesson you can:</b></p><ul>{lesson.goals.map((g) => <li key={g}>{g}</li>)}</ul><p className="small muted">About {lesson.minutes} minutes. You can stop at any time and continue later.</p></div>}
+      <Body components={components} />
+      {s.id === "judge" && <p className="small muted">Read more: {lesson.references.map((r, i) => <span key={r.url}>{i > 0 && " · "}<a href={r.url} target="_blank" rel="noreferrer">{r.title}</a></span>)}</p>}
+    </> };
+  }));
+  return <LessonPlayer view={view} steps={steps} initial={{ furthest: progress?.furthestStep ?? 0, solved: [...solvedItems(user.id, key)], checkScore: progress?.checkScore ?? null, complete: !!progress?.completedAt }} />;
+}

@@ -1,0 +1,20 @@
+"use client";
+import { useState } from "react";
+import type { Language } from "@/lib/runner/types";
+import { Workbench } from "./Workbench";
+
+const START: Record<Language, { name: string; code: string }> = {
+  c: { name: "C", code: '#include <stdio.h>\n\nint main(void) {\n    printf("Hello, Grayrock Light!\\n");\n    return 0;\n}\n' },
+  cpp: { name: "C++", code: '#include <iostream>\n\nint main() {\n    std::cout << "Hello, Grayrock Light!\\n";\n    return 0;\n}\n' },
+  python: { name: "Python", code: 'print("Hello, Grayrock Light!")\n' },
+};
+
+export function Playground() {
+  const [language, setLanguage] = useState<Language>("c");
+  return (
+    <>
+      <div className="row" style={{ marginBottom: "1rem" }}><label>Language <select value={language} onChange={(e) => setLanguage(e.target.value as Language)}>{Object.entries(START).map(([id, l]) => <option key={id} value={id}>{l.name}</option>)}</select></label><span className="small muted">Ctrl + Enter runs your code</span></div>
+      <Workbench key={language} title={`${START[language].name} program`} language={language} start={START[language].code} draftKey={`draft/playground/${language}`} showInput />
+    </>
+  );
+}

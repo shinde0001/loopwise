@@ -1,0 +1,111 @@
+/**
+ * Proves that the content is true: every example compiles and prints what the
+ * lesson says, every answer is right, and every exercise can be solved.
+ */
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
+import { readLesson, type Lesson } from "../src/lib/content/load";
+import { courseSchema, STEPS, type Question } from "../src/lib/content/schema";
+import { judge } from "../src/lib/runner/judge";
+import { runner } from "../src/lib/runner";
+import { parse } from "yaml";
+import { readFileSync } from "node:fs";
+
+const problems: string[] = [];
+let checks = 0;
+const ok = (good: boolean, say: string) => { checks++; if (!good) problems.push(say); };
+
+async function prints(l: Lesson, where: string, code: string, stdin: string, output?: string, allowWarnings = false) {
+  const r = await runner.run({ language: l.language, code, stdin });
+  ok(r.status === "ok", `${where}: ${r.status} ${r.diagnostics.map((d) => `${d.line}: ${d.message}`).join("; ")} ${r.stderr}`);
+  if (!allowWarnings) ok(r.diagnostics.length === 0, `${where}: compiler warning: ${r.diagnostics.map((d) => d.message).join("; ")}`);
+  if (output !== undefined) ok(normalizeOutput(r.stdout) === normalizeOutput(output), `${where}: prints ${JSON.stringify(r.stdout)}, lesson says ${JSON.stringify(output)}`);
+  return r.stdout;
+}
+
+async function question(l: Lesson, where: string, q: Question) {
+  if (q.type === "choice") {
+    ok(q.options.filter((o) => o.correct).length === 1, `${where}: needs exactly one correct option`);
+    ok(q.options.every((o) => o.correct || o.why), `${where}: every wrong option needs a "why"`);
+  }
+  const answer = q.type === "choice" ? String(q.options.findIndex((o) => o.correct)) : q.type === "bug" ? String(q.line) : reveal(q);
+  ok(grade(q, answer).correct, `${where}: its own answer is marked wrong`);
+  if (q.type === "output") await prints(l, where, q.code, q.stdin, q.answer);
+  if (q.type === "bug") ok(q.line >= 1 && q.line <= q.code.trimEnd().split("\n").length, `${where}: bug line is outside the code`);
+  if (q.type === "blank" && q.code) {
+    ok(q.code.includes("____"), `${where}: code has no ____ gap`);
+    const outputs = new Set<string>();
+    for (const a of q.accept) outputs.add(await prints(l, `${where} (${a})`, q.code.replace("____", a), q.stdin));
+    ok(outputs.size === 1, `${where}: accepted answers behave differently: ${JSON.stringify([...outputs])}`);
+  }
+  if (q.type === "order" && l.language !== "python" && q.lines.some((x) => x.trim().endsWith(";"))) {
+    await prints(l, where, `#include <stdio.h>\nint main(void) {\n${q.lines.join("\n")}\nreturn 0;\n}`, q.stdin);
+  }
+}
+
+async function lesson(l: Lesson) {
+  const at = `${l.language}/${l.level}/${l.id}`;
+  ok(JSON.stringify(l.steps.map((s) => s.id)) === JSON.stringify(STEPS), `${at}: steps must be ${STEPS.join(", ")}`);
+  const mdx = l.steps.map((s) => s.mdx).join("\n");
+  const used = (tag: string, attr: string) => [...mdx.matchAll(new RegExp(`<${tag}\\s+${attr}="([^"]+)"`, "g"))].map((m) => m[1]);
+  const same = (a: string[], b: string[], what: string) => {
+    for (const x of b.filter((y) => !a.includes(y))) ok(false, `${at}: ${what} "${x}" is written but never shown`);
+    for (const x of a.filter((y) => !b.includes(y))) ok(false, `${at}: ${what} "${x}" is shown but does not exist`);
+    ok(new Set(a).size === a.length, `${at}: a ${what} is shown twice`);
+  };
+  same(used("Ask", "id"), l.asks.map((q) => q.id), "question");
+  same(used("Exercise", "id"), l.exercises.map((e) => e.id), "exercise");
+  for (const n of [...used("Code", "name"), ...used("Trace", "name")]) ok(n === "example" || n in l.demos, `${at}: program "${n}" does not exist`);
+  for (const tag of ["Read", "OwnWords", "Check", "Finish"]) ok(mdx.includes(`<${tag} />`), `${at}: <${tag} /> is missing`);
+  const ids = [...l.asks, ...l.check, ...l.exercises].map((x) => x.id);
+  ok(new Set(ids).size === ids.length, `${at}: two items share an id`);
+
+  const count = l.exampleCode.split("\n").length;
+  for (const n of Object.keys(l.example.lines)) ok(Number(n) <= count && !!l.exampleCode.split("\n")[Number(n) - 1].trim(), `${at}: explanation for empty line ${n}`);
+  await prints(l, `${at} example`, l.exampleCode, l.example.stdin, l.example.output);
+  for (const [n, d] of Object.entries(l.demos)) await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, n === "semicolon");
+  for (const q of [...l.asks, ...l.check]) await question(l, `${at} question ${q.id}`, q);
+
+  for (const e of l.exercises) {
+    const where = `${at} exercise ${e.id}`;
+    const v = await judge(l.language, l.solutions[e.id], e);
+    ok(v.status === "passed", `${where}: the solution fails: ${JSON.stringify(v)}`);
+    ok(v.explanations.length === 0, `${where}: the solution has warnings`);
+    const s = await judge(l.language, l.starters[e.id], e);
+    ok(s.status === "failed", `${where}: the starter code must compile and not pass (got ${s.status})`);
+    ok(e.tests.some((t) => t.hidden) && e.tests.some((t) => !t.hidden), `${where}: needs sample and hidden tests`);
+  }
+}
+
+const root = path.join(process.cwd(), "content");
+const order = new Map<string, number>();
+for (const f of readdirSync(path.join(root, "maps"))) {
+  const c = courseSchema.parse(parse(readFileSync(path.join(root, "maps", f), "utf8")));
+  c.modules.flatMap((m) => m.lessons).forEach((l, i) => {
+    ok(!order.has(`${c.language}/${c.level}/${l.id}`), `${f}: lesson ${l.id} is listed twice`);
+    order.set(`${c.language}/${c.level}/${l.id}`, i);
+  });
+}
+let lessons = 0;
+for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
+  const dir = path.join(root, language, level);
+  if (!existsSync(dir)) continue;
+  for (const id of readdirSync(dir)) {
+    const key = `${language}/${level}/${id}`;
+    try {
+      const l = readLesson(language, level, id);
+      if (!l) continue;
+      lessons++;
+      ok(l.id === id, `${key}: id does not match its folder`);
+      ok(order.has(key), `${key}: not in the course map`);
+      for (const r of l.requires) ok((order.get(`${language}/${level}/${r}`) ?? Infinity) < order.get(key)!, `${key}: needs "${r}", which is not taught before it`);
+      await lesson(l);
+    } catch (e) {
+      ok(false, `${key}: ${(e as Error).message}`);
+    }
+  }
+}
+for (const p of problems) console.error("✗ " + p);
+console.log(`${lessons} lesson(s), ${checks} checks, ${problems.length} problem(s)`);
+process.exit(problems.length ? 1 : 0);

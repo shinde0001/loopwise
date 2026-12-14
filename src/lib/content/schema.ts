@@ -1,0 +1,79 @@
+import { z } from "zod";
+
+/** Every lesson must contain these steps, in this order. */
+export const STEPS = ["open", "understand", "inside", "read", "predict", "write", "solve", "judge", "prove", "next"] as const;
+export type StepId = (typeof STEPS)[number];
+export const STEP_NAMES: Record<StepId, string> = {
+  open: "The problem", understand: "The idea", inside: "Look inside", read: "Read it", predict: "Predict it",
+  write: "Write it", solve: "Solve it", judge: "Use it well", prove: "Prove it", next: "What comes next",
+};
+
+const base = {
+  id: z.string(),
+  prompt: z.string(),
+  /** Program shown with the question. */
+  code: z.string().optional(),
+  stdin: z.string().default(""),
+  /** Shown once the answer is right. */
+  explain: z.string(),
+  concept: z.string(),
+};
+export const questionSchema = z.discriminatedUnion("type", [
+  z.object({
+    ...base, type: z.literal("choice"),
+    options: z.array(z.object({
+      text: z.string(), correct: z.boolean().optional(),
+      /** Why this option is wrong, without revealing the right one. */
+      why: z.string().optional(), mistake: z.string().optional(),
+    })).min(2),
+  }),
+  z.object({ ...base, code: z.string(), type: z.literal("output"), answer: z.string(), hint: z.string() }),
+  z.object({ ...base, type: z.literal("blank"), accept: z.array(z.string()).min(1), hint: z.string() }),
+  z.object({
+    ...base, type: z.literal("order"), lines: z.array(z.string()).min(3),
+    /** Lines that look right but do not belong. */
+    extra: z.array(z.string()).default([]), hint: z.string(),
+  }),
+  z.object({ ...base, code: z.string(), type: z.literal("bug"), line: z.number().int(), hint: z.string() }),
+]);
+export type Question = z.infer<typeof questionSchema>;
+
+export const testSchema = z.object({
+  stdin: z.string().default(""), expect: z.string(), hidden: z.boolean().default(false),
+  /** What this test is about. Safe to show for hidden tests. */
+  about: z.string(),
+});
+export const exerciseSchema = z.object({
+  id: z.string(), title: z.string(), level: z.enum(["warm-up", "core", "stretch"]), required: z.boolean().default(true),
+  concept: z.string(), story: z.string(), task: z.string(),
+  hints: z.array(z.string()).min(3),
+  /** Patterns the code must contain, so a lesson on loops is solved with a loop. */
+  mustUse: z.array(z.object({ pattern: z.string(), say: z.string() })).default([]),
+  tests: z.array(testSchema).min(3),
+  solutionNotes: z.string(),
+});
+export type Exercise = z.infer<typeof exerciseSchema>;
+
+export const lessonSchema = z.object({
+  id: z.string(), title: z.string(), tagline: z.string(), minutes: z.number(),
+  concepts: z.array(z.string()).min(1), requires: z.array(z.string()),
+  goals: z.array(z.string()).min(3),
+  example: z.object({ stdin: z.string().default(""), output: z.string(), lines: z.record(z.string(), z.string()) }),
+  demos: z.record(z.string(), z.object({ stdin: z.string().default(""), output: z.string().optional() })).default({}),
+  asks: z.array(questionSchema),
+  exercises: z.array(exerciseSchema).min(2),
+  ownWords: z.object({ prompt: z.string(), model: z.string() }),
+  check: z.array(questionSchema).min(6),
+  references: z.array(z.object({ title: z.string(), url: z.string().url() })).min(1),
+});
+export type LessonData = z.infer<typeof lessonSchema>;
+
+export const courseSchema = z.object({
+  language: z.enum(["c", "cpp", "python"]), level: z.string(), title: z.string(), intro: z.string(),
+  modules: z.array(z.object({
+    title: z.string(), system: z.string(),
+    lessons: z.array(z.object({ id: z.string(), title: z.string() })),
+    project: z.string().optional(),
+  })),
+});
+export type Course = z.infer<typeof courseSchema>;

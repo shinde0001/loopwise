@@ -1,0 +1,182 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { parse } from "yaml";
+import type { LessonData, Question } from "../../src/lib/content/schema";
+
+const dir = "content/c/beginner/for-loops";
+const data = parse(readFileSync(`${dir}/lesson.yaml`, "utf8")) as LessonData;
+const URL = "/learn/c/beginner/for-loops";
+const solution = (id: string) => readFileSync(`${dir}/exercises/${id}.solution.c`, "utf8");
+const plain = (s: string) => s.replaceAll("`", "");
+
+async function signUp(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Your name").fill("Asha");
+  await page.getByLabel("Email").fill(`asha${Date.now()}${Math.random()}@example.com`);
+  await page.getByLabel("Password").fill("correct horse battery");
+  // The server allows only a few sign-ups every ten seconds, so this may need a second try.
+  await expect(async () => {
+    if (page.url().endsWith("/login")) await page.getByRole("button", { name: "Create account" }).click();
+    await page.waitForURL("**/learn/c/beginner", { timeout: 4_000 });
+  }).toPass({ timeout: 40_000 });
+}
+async function answer(box: Locator, q: Question) {
+  if (q.type === "choice") await box.getByRole("radio", { name: plain(q.options.find((o) => o.correct)!.text), exact: true }).click();
+  if (q.type === "output") await box.getByRole("textbox").fill(q.answer);
+  if (q.type === "blank") await box.getByRole("textbox").fill(q.accept[0]);
+  if (q.type === "bug") await box.getByRole("button", { name: new RegExp(`^Line ${q.line}:`) }).click();
+  if (q.type === "order") for (const l of q.lines) await box.getByRole("group", { name: "Lines to choose from" }).getByRole("button", { name: l.trim(), exact: true }).click();
+}
+const box = (page: Page, prompt: string) => page.locator("section.box", { has: page.getByText(plain(prompt), { exact: true }) }).last();
+async function type(scope: Locator, code: string) {
+  await scope.locator(".cm-content").fill(code);
+}
+
+test("a student can complete the whole lesson", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await signUp(page);
+  await page.getByRole("link", { name: "for loops" }).click();
+  const next = page.getByRole("button", { name: "Continue", exact: true });
+  const mdx = readFileSync(`${dir}/lesson.mdx`, "utf8").split(/^=== /m).slice(1);
+
+  for (const [i, step] of mdx.entries()) {
+    if (step.startsWith("prove")) break;
+    for (const [, id] of step.matchAll(/<Ask id="([^"]+)"/g)) {
+      const q = data.asks.find((a) => a.id === id)!;
+      const b = box(page, q.prompt);
+      await answer(b, q);
+      await b.getByRole("button", { name: "Check", exact: true }).click();
+      await expect(b.getByText("Right."), id).toBeVisible();
+    }
+    for (const [, id] of step.matchAll(/<Exercise id="([^"]+)"/g)) {
+      const e = data.exercises.find((x) => x.id === id)!;
+      const b = page.getByRole("region", { name: `Exercise: ${e.title}` });
+      await type(b, solution(id));
+      await b.getByRole("button", { name: "Submit" }).click();
+      await expect(b.getByText(/^Solved\. All/), id).toBeVisible({ timeout: 30_000 });
+    }
+    if (i < mdx.length - 1) await next.click();
+  }
+
+  // First a failed check, then a passed one.
+  const check = page.getByRole("region", { name: "Lesson check" });
+  for (const q of data.check) {
+    const part = check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) });
+    if (q.type === "choice") await part.getByRole("radio", { name: plain(q.options.find((o) => !o.correct)!.text), exact: true }).click();
+    else await answer(part, q);
+  }
+  await check.getByRole("button", { name: "Check my answers" }).click();
+  await expect(check.getByText(/You need 80%/)).toBeVisible();
+  for (const q of data.check.filter((x) => x.type === "choice")) await answer(check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) }), q);
+  await check.getByRole("button", { name: "Check my answers" }).click();
+  await expect(check.getByText("You scored 100%.")).toBeVisible();
+  await next.click();
+  await expect(page.getByText("Lesson complete", { exact: true })).toBeVisible();
+  await page.getByRole("region", { name: "Your result" }).getByRole("link", { name: "Course map" }).click();
+  await expect(page.locator("li.done", { hasText: "for loops" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("mistakes get useful help", async ({ page }) => {
+  await signUp(page);
+  await page.goto(URL);
+  await page.getByRole("button", { name: "Solve it" }).click();
+  const b = page.getByRole("region", { name: "Exercise: Roll call" });
+  const submit = b.getByRole("button", { name: "Submit" });
+
+  await type(b, solution("lamps").replace('i);\n', 'i)\n'));
+  await submit.click();
+  await expect(b.getByText(/A semicolon is missing/)).toBeVisible({ timeout: 20_000 });
+  await expect(b.locator(".cm-problem")).toContainText("printf");
+
+  await type(b, solution("lamps").replace("i <= n", "i < n"));
+  await submit.click();
+  await expect(b.getByText(/One line is missing/)).toBeVisible({ timeout: 20_000 });
+
+  await type(b, solution("lamps").replace("i++", "i--").replace('printf("Lamp %d ready\\n", i);', ""));
+  await b.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(b.locator(".tip").first()).toBeVisible({ timeout: 20_000 });
+
+  // Wrong only for the hidden case n = 0: says what it is about, not what it is.
+  await type(b, solution("lamps").replace("for (int i = 1;", 'if (n == 0) printf("none");\n    for (int i = 1;'));
+  await submit.click();
+  await expect(b.getByText("no lamps at all")).toBeVisible({ timeout: 20_000 });
+  await expect(b.getByText(/Its input is hidden/)).toBeVisible();
+});
+
+test("the visualizer steps through a program", async ({ page }) => {
+  await signUp(page);
+  await page.goto(URL);
+  await page.getByRole("button", { name: "Look inside" }).click();
+  await page.getByRole("button", { name: "Start the program" }).click();
+  const t = page.getByRole("region", { name: "Step through the program" });
+  const next = t.getByRole("button", { name: "Next" });
+  await next.click();
+  await expect(t.getByText(/i is now 1\. Next: line 5/)).toBeVisible();
+  await next.click();
+  await expect(t.getByText(/Printed "Flash 1\\n"/)).toBeVisible();
+  await next.click();
+  await expect(t.getByText(/i changed from 1 to 2/)).toBeVisible();
+  while (await next.isEnabled()) await next.click();
+  await expect(t.getByText(/The program has finished/)).toBeVisible();
+});
+
+test("line numbers stay next to their lines in every editor", async ({ page }) => {
+  await signUp(page);
+  await page.goto(URL);
+  for (const step of ["Write it", "Solve it", "Use it well"]) {
+    await page.getByRole("button", { name: step }).click();
+    for (const editor of await page.locator(".cm-editor:visible").all()) {
+      await editor.scrollIntoViewIfNeeded();
+      await expect(async () => {
+        const line = (await editor.locator(".cm-line").nth(8).boundingBox())!;
+        const number = (await editor.locator(".cm-lineNumbers .cm-gutterElement", { hasText: /^9$/ }).boundingBox())!;
+        expect(Math.abs(line.y - number.y)).toBeLessThan(3);
+      }).toPass({ timeout: 2_000 });
+    }
+  }
+});
+
+test("answers stay on the server and strangers stay out", async ({ page, request }) => {
+  expect((await request.post("/api/run", { data: { language: "c", code: "" } })).status()).toBe(403);
+  expect((await request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "http://127.0.0.1:3100" } })).status()).toBe(401);
+  await signUp(page);
+  const evil = await page.request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
+  expect(evil.status()).toBe(403);
+  const html = await (await page.request.get(URL)).text();
+  expect(html).toContain("Roll call");
+  for (const e of data.exercises) {
+    expect(html).not.toContain(e.solutionNotes.slice(0, 40));
+    for (const t of e.tests.filter((x) => x.hidden)) expect(html).not.toContain(t.about);
+  }
+  for (const q of [...data.asks, ...data.check]) expect(html, q.id).not.toContain(q.explain.slice(0, 35));
+  expect(html).not.toContain(data.ownWords.model.slice(0, 40));
+});
+
+test("pages fit a phone and look right in both themes", async ({ page }) => {
+  await signUp(page);
+  for (const [name, width, theme] of [["desktop-light", 1280, "light"], ["desktop-dark", 1280, "dark"], ["phone-light", 390, "light"]] as const) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.evaluate((t) => localStorage.setItem("theme", t), theme);
+    const shot = async (what: string) => {
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(wide, `${name} ${what} is too wide`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/shots/${name}-${what}.png`, fullPage: true });
+    };
+    await page.goto("/"); await shot("home");
+    await page.goto("/learn/c/beginner"); await shot("map");
+    await page.goto("/playground"); await shot("playground");
+    await page.goto(URL);
+    for (const [label, what] of [["The problem", "open"], ["The idea", "idea"], ["Look inside", "inside"], ["Solve it", "solve"], ["Use it well", "judge"]]) {
+      await page.getByRole("button", { name: label }).click();
+      if (what === "inside") {
+        await page.getByRole("button", { name: "Start the program" }).click().catch(() => {});
+        await page.getByRole("region", { name: "Step through the program" }).getByRole("slider").fill("3");
+      }
+      await page.waitForTimeout(150); // let the editors settle
+      await shot(what);
+    }
+  }
+});

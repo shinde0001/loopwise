@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { simulate } from "@/components/lesson/loops";
+import { codeOnly, grade } from "@/lib/content/grade";
+import { readLesson } from "@/lib/content/load";
+import { publicQuestion } from "@/lib/content/public";
+import { explainRun } from "@/lib/diagnostics/explain";
+import { runner, type Language } from "@/lib/runner";
+import { compareNote } from "@/lib/runner/judge";
+
+const main = (body: string) => `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`;
+const first = async (code: string, language: Language = "c", stdin = "") => explainRun(await runner.run({ language, code, stdin }))[0];
+
+describe("beginner mistakes get the right explanation, on the right line", () => {
+  const cases: [string, string, string, number?][] = [
+    ["missing semicolon", main("int x = 5\nx++;"), "missing-semicolon", 3],
+    ["unknown name", main("printf(\"%d\", speed);"), "undeclared-name", 3],
+    ["loop variable after the loop", main("for (int i = 0; i < 3; i++);\n{ printf(\"%d\", i); }"), "undeclared-name", 4],
+    ["misspelled printf", main("print(\"hi\");"), "unknown-function", 3],
+    ["missing brace", "#include <stdio.h>\nint main(void) {\nfor (int i = 0; i < 3; i++) {\nreturn 0;\n}", "unbalanced-braces"],
+    ["scanf without &", main("int x = 0;\nscanf(\"%d\", x);"), "scanf-missing-ampersand", 4],
+    ["wrong printf code", main("printf(\"%d\\n\", 2.5);"), "wrong-format", 3],
+    ["= in a condition", main("int x = 1;\nif (x = 2) printf(\"a\");"), "assign-in-condition", 4],
+    ["no starting value", main("int x;\nprintf(\"%d\", x);"), "uninitialized", 4],
+    ["no main", "#include <stdio.h>\nint mian(void) { return 0; }", "no-main"],
+    ["endless loop", main("int i = 1;\nwhile (i <= 5) { }"), "endless-loop"],
+    ["endless printing", main("for (int i = 1; i <= 5; ) { printf(\"Flash\\n\"); }"), "endless-loop"],
+    ["division by zero", main("int a = 1, b = 0;\nprintf(\"%d\", a / b);"), "divide-by-zero", 4],
+    ["array overrun", main("int a[3] = {1, 2, 3};\nfor (int i = 0; i <= 3; i++) printf(\"%d\", a[i]);"), "out-of-bounds", 4],
+    ["int overflow", main("int a = 2147483647;\na = a + 1;\nprintf(\"%d\", a);"), "overflow", 4],
+  ];
+  for (const [name, code, mistake, line] of cases) it(name, async () => {
+    const e = await first(code);
+    expect(e?.mistake).toBe(mistake);
+    if (line) expect(e.line).toBe(line);
+  });
+  it("Python errors", async () => {
+    expect(await first("x = [1]\nprint(x[1])", "python")).toMatchObject({ mistake: "out-of-bounds", line: 2 });
+    expect(await first("if True:\nprint(1)", "python")).toMatchObject({ mistake: "indentation", line: 2 });
+  });
+  it("clean code gets no remarks", async () => expect(await first(main('printf("ok");'))).toBeUndefined());
+});
+
+describe("questions", () => {
+  const lesson = readLesson("c", "beginner", "for-loops")!;
+  const ask = (id: string) => [...lesson.asks, ...lesson.check].find((q) => q.id === id)!;
+  it("does not let the order of options give the answer away", () => {
+    for (const q of [...lesson.asks, ...lesson.check]) {
+      const p = publicQuestion(q);
+      expect(Object.keys(p).sort().filter((k) => !["choices", "code", "id", "prompt", "type"].includes(k))).toEqual([]);
+      if (q.type === "order") expect(p.choices!.map((c) => c.text)).not.toEqual([...q.lines, ...q.extra]);
+    }
+  });
+  it("accepts equal answers and rejects wrong ones", () => {
+    expect(grade(ask("fill-change"), " i  =  i+1 ").correct).toBe(true);
+    expect(grade(ask("fill-change"), "i--").correct).toBe(false);
+    expect(grade(ask("predict-basic"), "0 1 2 3 \n").correct).toBe(true);
+    expect(grade(ask("predict-basic"), "0 1 2 3 4").correct).toBe(false);
+    expect(grade(ask("open-guess"), "0")).toMatchObject({ correct: false, mistake: "while-runs-once" });
+    expect(grade(ask("open-guess"), "banana").correct).toBe(false);
+  });
+  it("ignores loops that exist only in comments or text", () => {
+    expect(codeOnly('// for (\n/* for ( */ printf("for (");')).not.toContain("for");
+  });
+});
+
+it("names the kind of difference in the output", () => {
+  expect(compareNote("1\n2\n3", "1\n2")).toContain("One line is missing");
+  expect(compareNote("1\n2", "0\n1\n2")).toContain("one line too many");
+  expect(compareNote("Horn!", "horn!")).toContain("capital letters");
+  expect(compareNote("a", "")).toContain("printed nothing");
+});
+
+it("the loop lab behaves like C", () => {
+  expect(simulate(1, "<=", 5, 1)).toEqual({ values: [1, 2, 3, 4, 5], endless: false, last: 6 });
+  expect(simulate(9, ">", 0, -4).values).toEqual([9, 5, 1]);
+  expect(simulate(5, "<", 5, 1).values).toEqual([]);
+  expect(simulate(1, ">", 0, 1).endless).toBe(true);
+});

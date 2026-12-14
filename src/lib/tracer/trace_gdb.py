@@ -1,0 +1,292 @@
+"""Runs inside gdb, inside the sandbox. Steps through a student's C/C++ program
+and prints one JSON record per step, so partial traces survive a timeout."""
+import json
+import os
+import re
+
+import gdb
+
+SOURCE = os.environ["SOURCE"]
+MAX_STEPS = 500
+MAX_ITEMS = 40
+OUT = "/work/.stdout"
+lines = open(SOURCE, errors="replace").read().split("\n")
+
+
+def emit(rec):
+    gdb.write("@LW " + json.dumps(rec) + "\n")
+    gdb.flush()
+
+
+out_pos = 0
+
+
+def new_output():
+    global out_pos
+    try:
+        with open(OUT, "rb") as f:
+            f.seek(out_pos)
+            data = f.read(65536)
+            out_pos += len(data)
+            return data.decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def char_text(n):
+    n &= 0xFF
+    special = {0: "\\0", 10: "\\n", 9: "\\t", 13: "\\r", 39: "\\'", 92: "\\\\"}
+    if n in special:
+        return "'%s'" % special[n]
+    return "'%s'" % chr(n) if 32 <= n < 127 else "'\\x%02x'" % n
+
+
+def addr_of(v):
+    try:
+        return hex(int(v.address.cast(gdb.lookup_type("unsigned long")))) if v.address is not None else None
+    except gdb.error:
+        return None
+
+
+def ser(v, depth=0):
+    t = v.type.strip_typedefs()
+    res = {"type": str(v.type), "text": "?"}
+    a = addr_of(v)
+    if a:
+        res["addr"] = a
+    try:
+        if t.code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):
+            target = v.referenced_value()
+            res["target"] = addr_of(target)
+            res["text"] = ser(target, depth + 1)["text"]
+        elif t.code == gdb.TYPE_CODE_PTR:
+            n = int(v.cast(gdb.lookup_type("unsigned long")))
+            res["text"] = "NULL" if n == 0 else hex(n)
+            if n:
+                res["target"] = hex(n)
+                base = t.target().strip_typedefs()
+                if base.code == gdb.TYPE_CODE_INT and base.sizeof == 1:
+                    try:
+                        res["text"] = json.dumps(v.string(errors="replace", length=-1)[:60])
+                    except (gdb.error, UnicodeError):
+                        pass
+        elif t.code == gdb.TYPE_CODE_ARRAY:
+            lo, hi = t.range()
+            el = t.target().strip_typedefs()
+            if el.sizeof == 1 and el.code in (gdb.TYPE_CODE_INT, gdb.TYPE_CODE_CHAR):
+                raw = bytes(int(v[i]) & 0xFF for i in range(lo, min(hi, lo + 80) + 1))
+                res["text"] = json.dumps(raw.split(b"\0")[0].decode("utf-8", "replace"))
+            else:
+                res["text"] = "[%d items]" % (hi - lo + 1)
+            if depth < 3:
+                res["children"] = [{"name": str(i), "value": ser(v[i], depth + 1)}
+                                   for i in range(lo, min(hi, lo + MAX_ITEMS - 1) + 1)]
+        elif t.code in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
+            vis = gdb.default_visualizer(v)
+            name = str(v.type)
+            if vis is not None or name.startswith("std::"):
+                res["text"] = v.format_string(max_elements=20, pretty_structs=False)[:200]
+            else:
+                res["text"] = "{...}"
+                if depth < 3:
+                    res["children"] = [{"name": f.name, "value": ser(v[f], depth + 1)}
+                                       for f in t.fields() if f.name and hasattr(f, "bitpos")][:MAX_ITEMS]
+        elif t.code == gdb.TYPE_CODE_INT and t.sizeof == 1:
+            res["text"] = "%s (%d)" % (char_text(int(v)), int(v))
+        elif t.code == gdb.TYPE_CODE_FLT:
+            res["text"] = "%.6g" % float(v) if t.sizeof == 4 else "%.10g" % float(v)
+        else:
+            res["text"] = str(v)
+    except (gdb.error, gdb.MemoryError, OverflowError, RuntimeError, ValueError):
+        res["text"] = "?"
+    return res
+
+
+# Which variables really hold a value yet? The memory of a new variable contains
+# leftovers, and showing those as if the program stored them would mislead.
+state = {}  # frame key -> {(name, decl line): {"set": bool, "first": text}}
+prev = None  # (frame key, line) of the previous step
+
+
+def stores_to(line_no, name):
+    if not 1 <= line_no <= len(lines):
+        return False
+    n = re.escape(name)
+    return bool(re.search(r"(&\s*%s\b)|(\b%s\s*(\[[^\]]*\]\s*)*([-+*/%%&|^]|<<|>>)?=(?!=))|(\b%s\s*(\+\+|--))|((\+\+|--)\s*%s\b)|(>>\s*%s\b)|(\(\s*|,\s*)%s\s*[,)]" % (n, n, n, n, n, n), lines[line_no - 1]))
+
+
+def frame_vars(frame, key, line):
+    known = state.setdefault(key, {})
+    found, names, live = [], set(), set()
+    try:
+        block = frame.block()
+    except RuntimeError:
+        return found
+    while block is not None:
+        for s in block:
+            if not (s.is_variable or s.is_argument) or s.name in names or s.name is None:
+                continue
+            if s.symtab.filename != SOURCE:
+                continue
+            names.add(s.name)
+            try:
+                v = s.value(frame)
+            except (gdb.error, RuntimeError):
+                continue
+            value = ser(v)
+            k = (s.name, s.line)
+            live.add(k)
+            is_static = s.addr_class == gdb.SYMBOL_LOC_STATIC
+            sig = json.dumps(value)
+            info = known.setdefault(k, {"set": s.is_argument or is_static, "first": sig})
+            if not info["set"]:
+                if sig != info["first"]:
+                    info["set"] = True
+                elif prev and prev[0] == key and (
+                    (prev[1] == s.line and stores_to(s.line, s.name)) or (prev[1] != s.line and stores_to(prev[1], s.name))
+                ):
+                    info["set"] = True
+            item = {"name": s.name, "value": value, "order": (0 if s.is_argument else 1, s.line)}
+            if not info["set"]:
+                item["unset"] = True
+                # Children of an unset array would only show garbage.
+                value.pop("target", None)
+            # A variable whose line has not been reached does not exist for the student yet.
+            if info["set"] or s.line <= line:
+                found.append(item)
+        if block.function:
+            break
+        block = block.superblock
+    for k in list(known):
+        if k not in live:
+            del known[k]
+    found.sort(key=lambda i: i.pop("order"))
+    return found
+
+
+def in_source(frame):
+    sal = frame.find_sal()
+    return sal.symtab is not None and sal.symtab.filename == SOURCE and sal.line > 0
+
+
+def global_vars(symtab):
+    res = []
+    for block in (symtab.global_block(), symtab.static_block()):
+        for s in block:
+            if s.is_variable and s.symtab.filename == SOURCE:
+                try:
+                    res.append({"name": s.name, "value": ser(s.value())})
+                except (gdb.error, RuntimeError, TypeError):
+                    pass
+    return res[:MAX_ITEMS]
+
+
+def snapshot():
+    global prev
+    frames, f = [], gdb.newest_frame()
+    top, keys = None, []
+    while f is not None and len(frames) < 30:
+        if in_source(f):
+            line = f.find_sal().line
+            # The stack address just above a call is unique to that call.
+            key = "%s@%s" % (f.name(), f.read_register("rbp"))
+            keys.append(key)
+            top = top or (key, line)
+            frames.append({"name": f.name(), "line": line, "vars": frame_vars(f, key, line)})
+        if f.name() == "main":
+            break
+        f = f.older()
+    for k in list(state):
+        if k not in keys:
+            del state[k]
+    prev = top
+    g = global_vars(gdb.newest_frame().find_sal().symtab)
+    frames.reverse()
+    return {"line": top[1], "frames": frames, "globals": g}
+
+
+ended = None
+
+
+def on_exit(ev):
+    global ended
+    ended = {"kind": "exit", "message": str(getattr(ev, "exit_code", 0))}
+
+
+def on_stop(ev):
+    global ended
+    if isinstance(ev, gdb.SignalEvent):
+        why = {
+            "SIGSEGV": "The program touched memory it does not own (segmentation fault).",
+            "SIGFPE": "The program did an impossible calculation, such as dividing an integer by zero.",
+            "SIGABRT": "The program stopped itself because something went badly wrong.",
+        }.get(ev.stop_signal, "The program was stopped by " + ev.stop_signal + ".")
+        ended = {"kind": "crash", "message": why}
+
+
+gdb.events.exited.connect(on_exit)
+gdb.events.stop.connect(on_stop)
+
+
+def quiet(cmd):
+    gdb.execute(cmd, to_string=True)
+
+
+for c in ("set pagination off", "set confirm off", "set width 0", "set print frame-arguments none",
+          "set startup-with-shell on", "set step-mode off", "set max-value-size 65536"):
+    quiet(c)
+
+
+def break_everywhere():
+    """One breakpoint per statement. gdb's own `step` never returns when a loop
+    jumps back to the line it is already on, and it can wander into libraries."""
+    entries = [e for e in gdb.newest_frame().find_sal().symtab.linetable() if e.line > 0]
+    by_function = {}
+    for e in entries:
+        block = gdb.block_for_pc(e.pc)
+        while block is not None and block.function is None:
+            block = block.superblock
+        if block is not None:
+            by_function.setdefault(block.start, (block.function, []))[1].append(e)
+    for start, (function, es) in by_function.items():
+        has_body_lines = any(e.line != function.line for e in es)
+        for pc in {e.pc for e in es if e.pc != start and not (has_body_lines and e.line == function.line)}:
+            gdb.Breakpoint("*%#x" % pc, internal=True).silent = True
+
+
+try:
+    quiet("tbreak main")
+    quiet("run < /app/stdin > %s 2>&1" % OUT)
+    if ended is None:
+        break_everywhere()
+    count = 0
+    last = None  # (frame, line, pc)
+    while ended is None:
+        f = gdb.newest_frame()
+        now = (f.read_register("rbp"), f.find_sal().line, f.pc())
+        # A `for` line is several statements (start, change, test). Moving forward
+        # inside one line is the same step; jumping back is a new one.
+        same = last is not None and now[0] == last[0] and now[1] == last[1] and now[2] > last[2]
+        last = now
+        if in_source(f) and not same:
+            if count >= MAX_STEPS:
+                emit({"end": {"kind": "step_limit"}, "out": new_output()})
+                break
+            emit({"out": new_output()})
+            emit({"step": snapshot()})
+            count += 1
+        quiet("continue")
+    if ended is not None:
+        emit({"out": new_output()})
+        if ended["kind"] == "crash":
+            try:
+                f = gdb.newest_frame()
+                while f is not None and not in_source(f):
+                    f = f.older()
+                if f is not None:
+                    ended["message"] = "Line %d: %s" % (f.find_sal().line, ended["message"])
+            except gdb.error:
+                pass
+        emit({"end": ended})
+except gdb.error as e:
+    emit({"out": new_output(), "end": ended or {"kind": "crash", "message": str(e)}})

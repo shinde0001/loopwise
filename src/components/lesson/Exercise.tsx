@@ -1,0 +1,90 @@
+"use client";
+import { useState } from "react";
+import type { Verdict } from "@/lib/runner/judge";
+import { call } from "../call";
+import { CodeView } from "../CodeView";
+import { Inline } from "../Inline";
+import { Tips, Workbench } from "../Workbench";
+import { useLesson } from "./context";
+
+type Reply = Verdict & { complete: boolean; solution: { code: string; notes: string } | null };
+const LEVEL = { "warm-up": "Warm-up", core: "Core", stretch: "Bonus" };
+
+export function Exercise({ id }: { id: string }) {
+  const { view, solved, markSolved, setComplete } = useLesson();
+  const e = view.exercises.find((x) => x.id === id)!;
+  const [hints, setHints] = useState(0);
+  const [reply, setReply] = useState<Reply | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (code: string, setProblems: (l: number[]) => void) => {
+    setBusy(true); setError("");
+    try {
+      const r = await call<Reply>("/api/submit", { ref: view.ref, id, code });
+      setReply(r); setProblems(r.explanations.flatMap((x) => (x.line ? [x.line] : [])));
+      if (r.status === "passed") { markSolved(id); setComplete(r.complete); }
+    } catch (err) { setError((err as Error).message); }
+    setBusy(false);
+  };
+
+  const f = reply?.failed;
+  return (
+    <section className="box ex wide" aria-label={`Exercise: ${e.title}`}>
+      <div className="head"><span>{e.title}</span><small>{solved.has(id) ? "Solved" : LEVEL[e.level]}</small></div>
+      <div className="pad">
+        <p className="story">{e.story}</p>
+        <p className="task"><Inline>{e.task}</Inline></p>
+        {e.samples.slice(0, 2).map((s, i) => (
+          <div key={i} className="samples" style={{ marginTop: "0.6rem" }}>
+            <figure><figcaption>Input</figcaption><pre>{s.stdin || "(none)"}</pre></figure>
+            <figure><figcaption>Output</figcaption><pre>{s.expect || "(nothing)"}</pre></figure>
+          </div>
+        ))}
+        {e.hints.slice(0, hints).map((h, i) => <p key={i} className="hint"><b>Hint {i + 1}.</b> <Inline>{h}</Inline></p>)}
+        {hints < e.hints.length && <button type="button" className="btn quiet" onClick={() => setHints(hints + 1)}>{hints ? "Show the next hint" : "Show a hint"}</button>}
+      </div>
+      <div style={{ borderTop: "1px solid var(--line)" }}>
+        <Workbench title="Your solution" language={view.ref.language} start={e.starter} showInput stdin={e.samples[0]?.stdin}
+          draftKey={`draft/${view.ref.language}/${view.ref.level}/${view.ref.lesson}/${id}`}
+          actions={(code, setProblems) => <button type="button" className="btn main" disabled={busy} onClick={() => submit(code, setProblems)}>{busy ? "Testing…" : "Submit"}</button>} />
+      </div>
+      <div className="pad" aria-live="polite" hidden={!reply && !error}>
+        {error && <div className="tip error"><b>{error}</b></div>}
+        {reply && (
+          <>
+            <div className={`result${reply.status === "passed" ? " good" : ""}`} style={{ marginTop: 0 }}>
+              <b>{{
+                passed: `Solved. All ${reply.total} tests passed.`,
+                failed: `${reply.passedCount} of ${reply.total} tests passed.`,
+                compile_error: "The code does not compile yet, so no test could run.",
+                rule: "Nearly there.",
+                busy: "Too many programs are running. Please submit again.",
+              }[reply.status]}</b>
+              {reply.rule && <p>{reply.rule}</p>}
+              {f && <p>The first test that failed is about <b>{f.about}</b>.{f.hidden && " Its input is hidden. Think of an example like that and try it yourself with Run."}</p>}
+              {f?.note && <p>{f.note}</p>}
+            </div>
+            {f && !f.hidden && (
+              <>
+                <div className="samples" style={{ marginTop: "0.8rem" }}>
+                  <figure><figcaption>Expected</figcaption><pre>{f.expected || "(nothing)"}</pre></figure>
+                  <figure><figcaption>Your output</figcaption><pre>{f.got || "(nothing)"}</pre></figure>
+                </div>
+                <p className="small muted">Input for this test: <code>{f.stdin?.replace(/\n/g, " ") || "(none)"}</code>. Put it in the input box and press Step through to find the moment where things go wrong.</p>
+              </>
+            )}
+            {reply.explanations.length > 0 && <div style={{ marginTop: "0.8rem" }}><Tips items={reply.explanations} /></div>}
+            {reply.solution && (
+              <details className="fold" style={{ marginTop: "1rem" }}>
+                <summary>Compare with our solution</summary>
+                <CodeView code={reply.solution.code} language={view.ref.language} />
+                <p><Inline>{reply.solution.notes}</Inline></p>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

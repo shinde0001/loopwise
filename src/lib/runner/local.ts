@@ -1,0 +1,222 @@
+import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runInSandbox, type SandboxResult } from "./sandbox";
+import type { Diagnostic, Language, Runner, RunRequest, RunResult, TraceResult, TraceStep } from "./types";
+
+const SRC = path.join(process.cwd(), "src", "lib");
+const PRELUDE = path.join(SRC, "runner", "prelude.c");
+const MAX_OUTPUT = 64 * 1024;
+const MAX_PARALLEL = 3;
+const MAX_WAITING = 20;
+
+class BusyError extends Error {}
+let active = 0;
+const waiting: (() => void)[] = [];
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (active >= MAX_PARALLEL) {
+    if (waiting.length >= MAX_WAITING) throw new BusyError();
+    await new Promise<void>((r) => waiting.push(r)); // the finishing run hands its slot over
+  } else active++;
+  try {
+    return await fn();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  }
+}
+
+async function withWorkspace<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(path.join(/*turbopackIgnore: true*/ tmpdir(), "loopwise-"));
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main.py" })[l];
+
+interface Compiled { ok: boolean; diagnostics: Diagnostic[]; problem?: SandboxResult["killedBy"] }
+
+async function compile(dir: string, language: "c" | "cpp", code: string, mode: "run" | "trace"): Promise<Compiled> {
+  await mkdir(path.join(/*turbopackIgnore: true*/ dir, "out"), { recursive: true });
+  const file = fileName(language);
+  const r = await runInSandbox({
+    argv: [
+      language === "c" ? "gcc" : "g++", language === "c" ? "-std=c17" : "-std=c++20",
+      "-O0", "-g", "-Wall", "-Wextra", "-fdiagnostics-format=json",
+      ...(mode === "run" ? ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] : ["-no-pie"]),
+      `/work/${file}`, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", ...(language === "c" ? [] : ["-pthread"]),
+    ],
+    readOnly: { [path.join(/*turbopackIgnore: true*/ dir, file)]: `/work/${file}`, [PRELUDE]: "/lib-loopwise/prelude.c" },
+    writable: { [path.join(/*turbopackIgnore: true*/ dir, "out")]: "/out" },
+    wallMs: 15_000, cpuSeconds: 12, memoryMb: 900, maxTasks: 32, maxOutputBytes: 512 * 1024,
+  });
+  const diagnostics = pointAtUnfinishedLine(parseGcc(r.stderr), code);
+  if (r.killedBy || r.signal) {
+    diagnostics.push({ severity: "error", message: "The compiler needed too much time or memory for this code." });
+  }
+  return { ok: r.exitCode === 0, diagnostics, problem: r.killedBy };
+}
+
+interface GccItem {
+  kind: string; message: string; option?: string;
+  locations?: { caret?: { file: string; line: number; column: number } }[];
+}
+
+export function parseGcc(text: string): Diagnostic[] {
+  const found: Diagnostic[] = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith("[")) {
+      try {
+        for (const d of JSON.parse(line) as GccItem[]) {
+          const at = d.locations?.[0]?.caret;
+          found.push({
+            severity: d.kind.includes("error") ? "error" : d.kind === "warning" ? "warning" : "note",
+            message: d.message, line: at?.line, column: at?.column, option: d.option,
+          });
+        }
+        continue;
+      } catch { /* not JSON after all: fall through to linker text */ }
+    }
+    const missing = line.match(/undefined reference to [`']([^']+)'/);
+    const twice = line.match(/multiple definition of [`']([^']+)'/);
+    const m = missing ? `undefined reference to '${missing[1]}'` : twice ? `multiple definition of '${twice[1]}'` : null;
+    if (m && !found.some((d) => d.message === m)) found.push({ severity: "error", message: m });
+  }
+  return found;
+}
+
+/**
+ * For a missing ';' gcc points at the start of the next statement. Students need
+ * the line they forgot to finish, so move the report back there.
+ */
+export function pointAtUnfinishedLine(diagnostics: Diagnostic[], code: string): Diagnostic[] {
+  const lines = code.split("\n");
+  return diagnostics.map((d) => {
+    if (!d.line || !d.column || !/^expected .*;.* before /.test(d.message)) return d;
+    if (lines[d.line - 1]?.slice(0, d.column - 1).trim()) return d;
+    let i = d.line - 2;
+    while (i >= 0 && /^\s*(\/\/.*)?$/.test(lines[i])) i--;
+    return i < 0 ? d : { ...d, line: i + 1, column: lines[i].length + 1 };
+  });
+}
+
+/** Sanitizer reports are long and frightening. Keep the useful lines only. */
+export function tidyStderr(text: string): string {
+  const asan = text.match(/ERROR: AddressSanitizer: ([^\n]*)/);
+  if (!asan) return text.replaceAll("/work/", "").replaceAll("/app/", "");
+  const where = text.match(/\/work\/main\.c(?:pp)?:(\d+)/);
+  const variable = text.match(/'([^']+)' \(line (\d+)\)[^\n]*<==/);
+  const before = text.slice(0, text.indexOf("=====")).replaceAll("/work/", "");
+  const lines = [`Memory error: ${asan[1].split(" on ")[0].split(" (")[0]}`];
+  if (where) lines.push(`at line ${where[1]}`);
+  if (variable) lines.push(`near variable '${variable[1]}' (declared on line ${variable[2]})`);
+  return before + lines.join("\n");
+}
+
+function toResult(r: SandboxResult, diagnostics: Diagnostic[]): RunResult {
+  let status: RunResult["status"] = "ok";
+  if (r.killedBy === "output") status = "output_limit";
+  else if (r.killedBy === "timeout" || r.signal === "SIGXCPU") status = "timeout";
+  else if (r.signal === "SIGKILL" || /MemoryError|AddressSanitizer: (out of memory|.*failed to allocate)/i.test(r.stderr)) status = "memory_limit";
+  else if (r.signal || /AddressSanitizer|Traceback \(most recent call last\)|^(Syntax|Indentation|Tab)Error:|runtime error:/m.test(r.stderr)) status = "runtime_error";
+  return {
+    status, stdout: r.stdout, stderr: tidyStderr(r.stderr), exitCode: r.exitCode, signal: r.signal,
+    durationMs: r.durationMs, diagnostics,
+  };
+}
+
+const failed = (status: RunResult["status"], diagnostics: Diagnostic[] = []): RunResult => ({
+  status, stdout: "", stderr: "", exitCode: null, signal: null, durationMs: 0, diagnostics,
+});
+
+export class LocalRunner implements Runner {
+  async run(req: RunRequest): Promise<RunResult> {
+    return (await this.runMany(req.language, req.code, [req.stdin]))[0];
+  }
+
+  async runMany(language: Language, code: string, stdins: string[]): Promise<RunResult[]> {
+    try {
+      return await withSlot(() => withWorkspace(async (dir) => {
+        await writeFile(path.join(/*turbopackIgnore: true*/ dir, fileName(language)), code);
+        let diagnostics: Diagnostic[] = [];
+        let argv: string[];
+        let readOnly: Record<string, string>;
+        if (language === "python") {
+          argv = ["python3", "-B", "-s", "-u", "/app/main.py"];
+          readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "main.py")]: "/app/main.py" };
+        } else {
+          const c = await compile(dir, language, code, "run");
+          diagnostics = c.diagnostics;
+          if (!c.ok) return stdins.map(() => failed("compile_error", diagnostics));
+          argv = ["/app/main"];
+          readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "out", "main")]: "/app/main" };
+        }
+        const results: RunResult[] = [];
+        for (const stdin of stdins) {
+          results.push(toResult(await runInSandbox({
+            argv, stdin, readOnly,
+            wallMs: 5_000, cpuSeconds: 3, memoryMb: 256, maxTasks: 24, maxOutputBytes: MAX_OUTPUT,
+            env: { ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never" },
+          }), diagnostics));
+        }
+        return results;
+      }));
+    } catch (e) {
+      if (e instanceof BusyError) return stdins.map(() => failed("busy"));
+      throw e;
+    }
+  }
+
+  async trace(req: RunRequest): Promise<TraceResult> {
+    const empty = (status: TraceResult["status"], diagnostics: Diagnostic[] = []): TraceResult =>
+      ({ status, steps: [], stdout: "", end: { kind: "exit" }, diagnostics });
+    try {
+      return await withSlot(() => withWorkspace(async (dir) => {
+        const file = fileName(req.language);
+        await writeFile(path.join(/*turbopackIgnore: true*/ dir, file), req.code);
+        await writeFile(path.join(/*turbopackIgnore: true*/ dir, "stdin"), req.stdin);
+        const readOnly: Record<string, string> = {
+          [path.join(/*turbopackIgnore: true*/ dir, file)]: `/work/${file}`, [path.join(/*turbopackIgnore: true*/ dir, "stdin")]: "/app/stdin",
+        };
+        let argv: string[];
+        let diagnostics: Diagnostic[] = [];
+        if (req.language === "python") {
+          readOnly[path.join(SRC, "tracer", "trace_python.py")] = "/app/trace.py";
+          argv = ["python3", "-B", "-s", "/app/trace.py"];
+        } else {
+          const c = await compile(dir, req.language, req.code, "trace");
+          diagnostics = c.diagnostics;
+          if (!c.ok) return empty("compile_error", diagnostics);
+          readOnly[path.join(/*turbopackIgnore: true*/ dir, "out", "main")] = "/app/main";
+          readOnly[path.join(SRC, "tracer", "trace_gdb.py")] = "/app/trace.py";
+          argv = ["gdb", "-nx", "-q", "-batch", "-iex", "set debug-file-directory /none",
+            "-iex", "set auto-load off", "-x", "/app/trace.py", "/app/main"];
+        }
+        const r = await runInSandbox({
+          argv, readOnly, wallMs: 15_000, cpuSeconds: 12, memoryMb: 512, maxTasks: 64,
+          maxOutputBytes: 6 * 1024 * 1024, env: { SOURCE: `/work/${file}` },
+        });
+        const steps: TraceStep[] = [];
+        let stdout = "";
+        let end: TraceResult["end"] = { kind: "timeout" };
+        for (const line of r.stdout.split("\n")) {
+          if (!line.startsWith("@LW ")) continue;
+          try {
+            const rec = JSON.parse(line.slice(4));
+            if (typeof rec.out === "string") stdout += rec.out;
+            if (rec.step) steps.push({ ...rec.step, outLen: stdout.length });
+            if (rec.end) end = rec.end;
+          } catch { /* last line can be cut off when a limit is hit */ }
+        }
+        return { status: "ok" as const, steps, stdout, end, diagnostics };
+      }));
+    } catch (e) {
+      if (e instanceof BusyError) return empty("busy");
+      throw e;
+    }
+  }
+}

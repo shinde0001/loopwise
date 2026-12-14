@@ -1,0 +1,185 @@
+import type { Diagnostic, RunResult } from "@/lib/runner/types";
+
+export interface Explanation {
+  title: string;
+  why: string;
+  fix: string;
+  line?: number;
+  /** Stable id, used later to notice mistakes that keep coming back. */
+  mistake: string;
+  severity: "error" | "warning";
+  original?: string;
+}
+
+type Rule = [RegExp, (m: RegExpMatchArray) => Omit<Explanation, "line" | "severity" | "original">];
+const q = "[‘’'`\"]";
+
+const compileRules: Rule[] = [
+  [/^expected .*;.* (before|at end)/, () => ({
+    mistake: "missing-semicolon", title: "A semicolon is missing",
+    why: "In C and C++, a semicolon ends a statement, like a full stop ends a sentence. Without it, the compiler thinks the statement continues on the next line.",
+    fix: "Add ; at the end of this line.",
+  })],
+  [/^expected declaration or statement at end of input/, () => ({
+    mistake: "unbalanced-braces", title: "A closing brace } is missing",
+    why: "Every { needs a matching }. The file ended while a block was still open.",
+    fix: "Count your { and }. Good indentation makes the missing one easy to spot.",
+  })],
+  [new RegExp(`^expected ${q}\\)`), () => ({
+    mistake: "unbalanced-parentheses", title: "A closing parenthesis ) is missing",
+    why: "Every ( needs a matching ).", fix: "Check the parentheses on this line, from the inside out.",
+  })],
+  [new RegExp(`${q}(\\w+)${q} undeclared|${q}(\\w+)${q} was not declared`), (m) => ({
+    mistake: "undeclared-name", title: `The compiler does not know "${m[1] ?? m[2]}"`,
+    why: "A name must be declared before it is used, and it only exists inside the { } block where it was declared. Upper and lower case are different names.",
+    fix: `Check the spelling of "${m[1] ?? m[2]}", and check that it is declared above this line and not inside a block that has already ended.`,
+  })],
+  [new RegExp(`implicit declaration of function ${q}(\\w+)${q}`), (m) => ({
+    mistake: "unknown-function", title: `The compiler has not met the function "${m[1]}" yet`,
+    why: "Functions must be announced before they are called. Library functions are announced by #include lines, such as <stdio.h> for printf and scanf.",
+    fix: `Check the spelling of "${m[1]}" and add the #include it needs.`,
+  })],
+  [new RegExp(`undefined reference to ${q}main`), () => ({
+    mistake: "no-main", title: "There is no main function",
+    why: "Every program starts at main. The linker looked for it and did not find it.",
+    fix: "Add int main(void) { ... } and check that main is spelled correctly.",
+  })],
+  [new RegExp(`undefined reference to ${q}([^'’]+)`), (m) => ({
+    mistake: "missing-definition", title: `"${m[1]}" is used but never written`,
+    why: "The compiler saw a call to this function, but the linker could not find its body.",
+    fix: "Write the function, or fix its spelling so both places match.",
+  })],
+  [/format .*expects argument of type .*(int \*|float \*|double \*|char \*).*but argument \d+ has type .*(int|double|float|char)’?$/, () => ({
+    mistake: "scanf-missing-ampersand", title: "The value and the format code do not match",
+    why: "scanf needs to know where to store the value, so it needs the variable's address, written with &.",
+    fix: "For scanf, write &name instead of name. For printf, check that the % code matches the variable's type.",
+  })],
+  [/^format .*expects/, () => ({
+    mistake: "wrong-format", title: "The % code does not match the value",
+    why: "printf trusts the % code completely. If the code says integer and you pass a decimal number, the output is meaningless.",
+    fix: "Use %d for int, %f for double, %c for char and %s for text. In scanf, use %lf for double.",
+  })],
+  [/suggest parentheses around assignment used as truth value/, () => ({
+    mistake: "assign-in-condition", title: "You used = where you probably meant ==",
+    why: "One = stores a value. Two == compare values. Inside a condition, = changes the variable and the result is often always true.",
+    fix: "Change = to == in the condition.",
+  })],
+  [/^this .(if|for|while). clause does not guard|suggest braces around empty body|empty body/i, () => ({
+    mistake: "stray-semicolon-or-braces", title: "This line controls less code than it seems to",
+    why: "Without { }, only the next single statement belongs to the if or loop. A ; straight after the ) counts as an empty statement.",
+    fix: "Remove any ; after the ) and put { } around the code that belongs together.",
+  })],
+  [new RegExp(`${q}(\\w+)${q} (is|may be) used uninitialized`), (m) => ({
+    mistake: "uninitialized", title: `"${m[1]}" is used before it has a value`,
+    why: "A new variable contains whatever was left in that memory. Using it gives unpredictable results.",
+    fix: `Give "${m[1]}" a starting value when you declare it.`,
+  })],
+  [new RegExp(`unused variable ${q}(\\w+)`), (m) => ({
+    mistake: "unused-variable", title: `"${m[1]}" is never used`,
+    why: "This is allowed, but it often means a spelling mistake or an unfinished idea.",
+    fix: "Use it or remove it.",
+  })],
+  [/statement has no effect|value computed is not used/, () => ({
+    mistake: "no-effect", title: "This statement does nothing",
+    why: "It calculates something and then throws the result away.",
+    fix: "Did you mean to store the result with = ? For example, i + 1 changes nothing, but i = i + 1 does.",
+  })],
+  [/^stray/, () => ({
+    mistake: "stray-character", title: "There is a character the compiler cannot read",
+    why: "This often happens when code is copied from a document, which turns \" into curly quotes.",
+    fix: "Delete the quotes or symbols on this line and type them again.",
+  })],
+  [/^missing terminating/, () => ({
+    mistake: "unclosed-quote", title: "A quote is never closed",
+    why: "Text must start and end with a double quote on the same line.", fix: "Add the missing quote.",
+  })],
+  [/comparison of integer expressions of different signedness/, () => ({
+    mistake: "signed-unsigned", title: "You are comparing a signed number with an unsigned one",
+    why: "The signed value is converted to unsigned first, so a negative number can suddenly become huge.",
+    fix: "Use the same type on both sides.",
+  })],
+  [/integer overflow/, () => ({
+    mistake: "overflow", title: "The result is too big for an int",
+    why: "An int has a largest value (usually 2147483647). Going past it is an error in C.",
+    fix: "Use a larger type, such as long long.",
+  })],
+  [/division by zero/, () => ({
+    mistake: "divide-by-zero", title: "This divides by zero",
+    why: "Dividing an integer by zero has no answer, and the program will crash.",
+    fix: "Check that the number is not 0 before dividing.",
+  })],
+  [/control reaches end of non-void function/, () => ({
+    mistake: "missing-return", title: "The function can end without returning a value",
+    why: "It promised to return a value, but one path through it has no return.",
+    fix: "Make sure every path reaches a return.",
+  })],
+];
+
+export function explainDiagnostic(d: Diagnostic): Explanation | null {
+  if (d.severity === "note") return null;
+  for (const [pattern, make] of compileRules) {
+    const m = d.message.match(pattern);
+    if (m) return { ...make(m), line: d.line, severity: d.severity, original: d.message };
+  }
+  return {
+    mistake: "other", line: d.line, severity: d.severity, original: d.message,
+    title: d.severity === "error" ? "The compiler could not understand this line" : "The compiler noticed something unusual",
+    why: `It says: ${d.message}`,
+    fix: "Compare this line with a working example, and check the line above it too.",
+  };
+}
+
+const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">][] = [
+  [/ZeroDivisionError/, { mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing by zero has no answer.", fix: "Check that the number is not 0 before dividing." }],
+  [/NameError/, { mistake: "undeclared-name", title: "Python does not know this name", why: "A name exists only after a value has been given to it. Upper and lower case are different.", fix: "Check the spelling, and check that the value is set before this line." }],
+  [/IndentationError|TabError/, { mistake: "indentation", title: "The spaces at the start of a line are wrong", why: "Python uses indentation to know which lines belong together.", fix: "Use 4 spaces for each level, and line up code in the same block." }],
+  [/SyntaxError/, { mistake: "syntax", title: "Python could not read this line", why: "Something is missing or out of place, often a colon, quote or parenthesis.", fix: "Check this line and the line above it." }],
+  [/IndexError/, { mistake: "out-of-bounds", title: "You asked for a position that does not exist", why: "A list with 3 items has positions 0, 1 and 2.", fix: "Keep the position below len(the_list)." }],
+  [/KeyError/, { mistake: "missing-key", title: "The dictionary has no such key", why: "Square brackets only work for keys that exist.", fix: "Check with `in`, or use .get(key)." }],
+  [/TypeError/, { mistake: "wrong-type", title: "Two kinds of values do not fit together", why: "For example, text and numbers cannot be added.", fix: "Convert one of them with int(...) or str(...)." }],
+  [/ValueError/, { mistake: "bad-value", title: "The value has the right type but makes no sense here", why: "For example, int(\"abc\") cannot become a number.", fix: "Look at the input the program really received." }],
+  [/EOFError/, { mistake: "no-input", title: "The program asked for input, but there was none left", why: "input() needs a line to read.", fix: "Type the input in the Input box before you run." }],
+];
+
+/** Everything worth telling the student about one run, most important first. */
+export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr" | "signal">): Explanation[] {
+  const all = r.diagnostics.map(explainDiagnostic).filter((e): e is Explanation => e !== null);
+  // A misspelled function gives a warning with a line number and a linker error
+  // without one. Keep the useful one, and treat it as the error it is.
+  const unknown = all.filter((e) => e.mistake === "unknown-function");
+  const isEcho = (e: Explanation) => e.mistake === "missing-definition" && unknown.some((u) => e.title.startsWith(u.title.match(/"\w+"/)![0]));
+  const errors = all.filter((e) => !isEcho(e) && (e.severity === "error" || (r.status === "compile_error" && e.mistake === "unknown-function")))
+    .map((e) => ({ ...e, severity: "error" as const }));
+  if (r.status === "compile_error") return errors.length ? errors : all;
+  const now: Explanation[] = [];
+  const add = (e: Omit<Explanation, "severity">) => now.push({ ...e, severity: "error" });
+  const line = Number(r.stderr.match(/at line (\d+)/)?.[1] ?? [...r.stderr.matchAll(/main\.py", line (\d+)/g)].at(-1)?.[1] ?? r.stderr.match(/(?:at line |main\.(?:c|cpp):|line )(\d+)/g)?.at(-1)?.match(/\d+/)?.[0]) || undefined;
+  if (r.status === "timeout") add({
+    mistake: "endless-loop", title: "The program did not stop in time",
+    why: "Usually a loop's condition never becomes false, so it repeats forever.",
+    fix: "Find the variable in the loop's condition. Does something inside the loop change it towards the end? Step through the code to see.",
+  });
+  else if (r.status === "output_limit") add({
+    mistake: "endless-loop", title: "The program printed far too much",
+    why: "A loop with a print inside is probably repeating forever.",
+    fix: "Check what should make the loop stop, and whether that ever happens.",
+  });
+  else if (r.status === "memory_limit") add({
+    mistake: "memory-limit", title: "The program used too much memory",
+    why: "Something keeps asking for more memory, often inside a loop that does not end.",
+    fix: "Check how many times the loop runs and how big each piece is.",
+  });
+  else if (r.status === "busy") add({
+    mistake: "busy", title: "Too many programs are running right now", why: "Your code was not run.", fix: "Wait a few seconds and press Run again.",
+  });
+  else if (r.status === "runtime_error") {
+    const python = pythonRules.find(([p]) => p.test(r.stderr));
+    const original = r.stderr.trim().split("\n").at(-1);
+    if (python) add({ ...python[1], line, original });
+    else if (/division by zero/.test(r.stderr) || r.signal === "SIGFPE") add({ mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing an integer by zero has no answer, so the program crashes.", fix: "Check that the number is not 0 before dividing.", line, original });
+    else if (/overflow: .*cannot be represented/.test(r.stderr)) add({ mistake: "overflow", title: "A number became too big for its type", why: "An int has a largest value (usually 2147483647). Going past it is an error in C, so the result cannot be trusted.", fix: "Use a larger type such as long long, or check the size first.", line, original });
+    else if (/buffer-overflow|out of bounds/.test(r.stderr)) add({ mistake: "out-of-bounds", title: "The program went past the end of an array", why: "An array of 5 items has positions 0 to 4. Position 5 belongs to someone else.", fix: "Check the loop condition. It is often < that is needed, not <=.", line, original });
+    else add({ mistake: "bad-memory", title: "The program used memory that is not its own", why: "This often comes from a forgotten & in scanf, or a pointer that points nowhere.", fix: "Check the line shown, and any scanf above it.", line, original });
+  }
+  return [...now, ...all];
+}

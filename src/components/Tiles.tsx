@@ -34,7 +34,7 @@ export function Sign({ title, lines, big = false }: { title: string; lines: stri
     <>
       <h1 className="sr">{title}</h1>
       <div className={`tiles sign${big ? " big" : ""}`} style={{ "--n": longest } as CSSProperties} aria-hidden>
-        {lines.map((l, i) => <TileRow key={l} text={l.toUpperCase()} row={i} cols={big ? 25 : 24} from={big ? 9 : 5} />)}
+        {lines.map((l, i) => <TileRow key={l} text={l.toUpperCase()} row={i} cols={big ? 25 : 30} from={big ? 8 : 6} />)}
       </div>
     </>
   );

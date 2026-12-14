@@ -18,13 +18,13 @@ export interface Resume {
 
 /** The same sentence, broken for a wide wall and for a phone. */
 const WORDS = {
-  first: { say: "What do you want to learn today?", wide: ["WHAT DO YOU", "WANT TO LEARN", "TODAY?"], narrow: ["WHAT DO", "YOU WANT", "TO LEARN", "TODAY?"] },
-  lesson: { say: "Welcome back. Shall we continue?", wide: ["WELCOME BACK.", "SHALL WE", "CONTINUE?"], narrow: ["WELCOME", "BACK.", "SHALL WE", "CONTINUE?"] },
-  next: { say: "Well done. Ready for the next one?", wide: ["WELL DONE.", "READY FOR", "THE NEXT ONE?"], narrow: ["WELL DONE", "READY FOR", "THE NEXT", "ONE?"] },
-  done: { say: "Well done. This lesson is complete.", wide: ["WELL DONE.", "THIS LESSON", "IS COMPLETE."], narrow: ["WELL DONE", "LESSON", "COMPLETE"] },
+  first: { say: "What do you want to learn today?", wide: ["WHAT DO YOU WANT", "TO LEARN TODAY?"], narrow: ["WHAT DO", "YOU WANT", "TO LEARN", "TODAY?"] },
+  lesson: { say: "Welcome back. Shall we continue?", wide: ["WELCOME BACK.", "SHALL WE CONTINUE?"], narrow: ["WELCOME", "BACK.", "SHALL WE", "CONTINUE?"] },
+  next: { say: "Well done. Ready for the next one?", wide: ["WELL DONE. READY", "FOR THE NEXT ONE?"], narrow: ["WELL DONE", "READY FOR", "THE NEXT", "ONE?"] },
+  done: { say: "Well done. This lesson is complete.", wide: ["WELL DONE. THIS", "LESSON IS COMPLETE"], narrow: ["WELL DONE", "LESSON", "COMPLETE"] },
 };
 // More columns than fit, so the wall runs off both edges of any screen.
-const SIZE = { wide: { cols: 24, from: 5, room: 13 }, narrow: { cols: 23, from: 7, room: 9 } };
+const SIZE = { wide: { cols: 30, from: 6, room: 17 }, narrow: { cols: 23, from: 7, room: 9 } };
 
 /** On a first visit the wall writes a few examples by itself, and then waits. */
 const EXAMPLES = ["LOOPS", "PYTHON", "ARRAYS"];

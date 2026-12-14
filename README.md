@@ -9,7 +9,9 @@ npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:3000 and create an account. Everything stays on this computer, in `data/`.
+Open http://127.0.0.1:3000 and start learning. There is no sign-in: your progress is saved on this computer, in `data/`.
+
+To let several people use it with their own accounts, start it with `LOOPWISE_ACCOUNTS=1 npm run dev`.
 
 You need Linux with Node 20.9 or newer, `gcc`, `g++`, `gdb`, `python3`, `bwrap` (bubblewrap) and a systemd user session.
 

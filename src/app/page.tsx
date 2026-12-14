@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { currentUser } from "@/lib/auth";
+import { accountsOn, currentUser } from "@/lib/auth";
 import { getCourse, readLesson } from "@/lib/content/load";
 import { latestLesson } from "@/lib/mastery/progress";
 
@@ -25,7 +25,7 @@ export default async function Home() {
       <section className="hero">
         <div className="wrap">
           <div className="copy">
-            <h1>{user ? `${lesson ? "Welcome back" : "Welcome"}, ${user.name}` : "Don't just write code. Understand it."}</h1>
+            <h1>{user && (accountsOn() || lesson) ? `${lesson ? "Welcome back" : "Welcome"}${accountsOn() ? `, ${user.name}` : ""}` : "Don't just write code. Understand it."}</h1>
             <p>{lesson ? `${last!.completedAt ? "You finished" : "You were in the middle of"} "${lesson.title}".` : "Start from zero. Learn what each idea is, why it exists and what the computer does with it, then use it to solve real problems."}</p>
             <div className="row">
               {lesson && !last!.completedAt ? <Link className="btn main" href={`/learn/${last!.lessonId}`}>Continue the lesson</Link>

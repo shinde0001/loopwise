@@ -180,3 +180,22 @@ test("pages fit a phone and look right in both themes", async ({ page }) => {
     }
   }
 });
+
+test("without accounts the platform opens directly and remembers progress", async ({ page, context, request }) => {
+  const home = "http://127.0.0.1:3101";
+  await page.goto(`${home}/login`);
+  await expect(page).toHaveURL(`${home}/`);
+  await expect(page.getByText(/Sign (in|out)/)).toHaveCount(0);
+  await page.getByRole("link", { name: "Open the course" }).click();
+  await page.getByRole("link", { name: "for loops" }).click();
+  const saved = page.waitForResponse("**/api/progress");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await saved;
+  await context.clearCookies();
+  await page.goto(home);
+  await page.getByRole("link", { name: "Continue the lesson" }).click();
+  await expect(page.getByRole("heading", { name: "Three parts, one line" })).toBeVisible();
+  // Open to the person at this computer, still closed to other websites.
+  const evil = await request.post(`${home}/api/run`, { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
+  expect(evil.status()).toBe(403);
+});

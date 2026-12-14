@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { z } from "zod";
-import { auth, origins } from "./auth";
+import { origins, userFrom } from "./auth";
 
 type User = { id: string; name: string };
 
@@ -13,8 +13,8 @@ export function route<T>(schema: z.ZodType<T>, handler: (body: T, user: User) =>
   return async (req: Request) => {
     const origin = req.headers.get("origin");
     if (!origin || !origins.includes(origin)) return NextResponse.json({ error: "Not allowed from this address." }, { status: 403 });
-    const session = await auth().api.getSession({ headers: req.headers });
-    if (!session) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    const user = await userFrom(req.headers);
+    if (!user) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
     const text = await req.text();
     if (text.length > 200_000) return NextResponse.json({ error: "That is too large." }, { status: 413 });
     let json: unknown;
@@ -22,7 +22,7 @@ export function route<T>(schema: z.ZodType<T>, handler: (body: T, user: User) =>
     const body = schema.safeParse(json);
     if (!body.success) return NextResponse.json({ error: "The request was not understood." }, { status: 400 });
     try {
-      return NextResponse.json(await handler(body.data, session.user));
+      return NextResponse.json(await handler(body.data, user));
     } catch (e) {
       console.error(e);
       return NextResponse.json({ error: "Something went wrong on the server. Please try again." }, { status: 500 });

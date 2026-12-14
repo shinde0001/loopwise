@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { currentUser } from "@/lib/auth";
+import { accountsOn, currentUser } from "@/lib/auth";
 import { site } from "@/lib/site";
 import { NavLink, SignOut } from "./NavLink";
 
@@ -16,7 +16,7 @@ export async function Header() {
           <NavLink href="/learn/c/beginner">Course</NavLink>
           {user && <NavLink href="/playground">Playground</NavLink>}
           <NavLink href="/settings">Settings</NavLink>
-          {user ? <SignOut /> : <NavLink href="/login">Sign in</NavLink>}
+          {accountsOn() && (user ? <SignOut /> : <NavLink href="/login">Sign in</NavLink>)}
         </nav>
       </div>
     </header>

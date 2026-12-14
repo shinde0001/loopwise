@@ -40,8 +40,28 @@ const create = () => {
 let instance: ReturnType<typeof create> | undefined;
 export const auth = () => (instance ??= create());
 
+/**
+ * Accounts are only needed when several people use the platform. On your own
+ * computer it opens directly. Going public (PUBLIC_URL) always switches them on.
+ */
+export const accountsOn = () => !!process.env.PUBLIC_URL || process.env.LOOPWISE_ACCOUNTS === "1";
+
+/** The one learner of a local install. An account made earlier keeps its progress. */
+function localUser() {
+  const first = () => db().select().from(schema.user).orderBy(schema.user.createdAt).limit(1).get();
+  const found = first();
+  if (found) return found;
+  db().insert(schema.user).values({ id: "local", name: "Learner", email: "learner@localhost" }).onConflictDoNothing().run();
+  return first()!;
+}
+
+export async function userFrom(h: Headers) {
+  if (!accountsOn()) return localUser();
+  return (await auth().api.getSession({ headers: h }))?.user ?? null;
+}
 export async function currentUser() {
-  return (await auth().api.getSession({ headers: await headers() }))?.user ?? null;
+  // Reading the headers first also tells Next.js that the page differs per visit.
+  return userFrom(await headers());
 }
 export async function requireUser() {
   return (await currentUser()) ?? redirect("/login");

@@ -78,7 +78,7 @@ export const lessonSchema = z.object({
   demos: z.record(z.string(), z.object({ stdin: z.string().default(""), output: z.string().optional(),
     /** The compiler warns on purpose. */
     warns: z.boolean().default(false),
-    /** It does not compile on purpose, and this is the mistake we must name. */
+    /** It does not compile, or it stops while running, on purpose. This is the mistake we must name. */
     fails: z.string().optional() })).default({}),
   asks: z.array(questionSchema),
   exercises: z.array(exerciseSchema).min(2),

@@ -4,10 +4,10 @@ import { Flap } from "../Flap";
 
 /* Interactive parts for the first five C lessons. The rules are exported, so they can be tested. */
 
-function Goals({ items, won }: { items: readonly (readonly [string, string])[]; won: Set<string> }) {
+export function Goals({ items, won }: { items: readonly (readonly [string, string])[]; won: Set<string> }) {
   return <ul className="goals-list">{items.map(([id, say]) => <li key={id} className={won.has(id) ? "won" : ""}>{say}{won.has(id) && <span className="sr"> Reached.</span>}</li>)}</ul>;
 }
-const count = (won: Set<string>, all: readonly unknown[]) => <small className="muted">{won.size} of {all.length} goals reached</small>;
+export const count = (won: Set<string>, all: readonly unknown[]) => <small className="muted">{won.size} of {all.length} goals reached</small>;
 
 /* ---------- What a program is: the student writes the order, the machine obeys ---------- */
 const ORDERS = { card: "Read the card", ask: "Ask for the PIN", check: "Check the PIN", pay: "Pay out the money" } as const;

@@ -72,7 +72,7 @@ async function lesson(l: Lesson) {
     if (!d.fails) { await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, d.warns); continue; }
     const r = await runner.run({ language: l.language, code: l.demoCode[n], stdin: "" });
     const e = explainRun(r)[0];
-    ok(r.status === "compile_error" && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
+    ok(["compile_error", "runtime_error"].includes(r.status) && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
   }
   for (const q of [...l.asks, ...l.check]) await question(l, `${at} question ${q.id}`, q);
 
@@ -98,11 +98,13 @@ for (const f of readdirSync(path.join(root, "maps")).filter((x) => x !== "langua
     order.set(`${c.language}/${c.level}/${l.id}`, i);
   });
 }
+/** Lesson ids given on the command line. Without any, every lesson is checked. */
+const only = process.argv.slice(2);
 let lessons = 0;
 for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
   const dir = path.join(root, language, level);
   if (!existsSync(dir)) continue;
-  for (const id of readdirSync(dir)) {
+  for (const id of readdirSync(dir).filter((x) => !only.length || only.includes(x))) {
     const key = `${language}/${level}/${id}`;
     try {
       const l = readLesson(language, level, id);

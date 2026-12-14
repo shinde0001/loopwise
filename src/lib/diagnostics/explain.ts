@@ -20,6 +20,55 @@ const compileRules: Rule[] = [
     why: "An #include line asks for a file by its exact name. One wrong letter is enough to miss it.",
     fix: m[1].includes("std") || m[1].includes("sti") ? "Check the spelling. The file for printf is called stdio.h, short for standard input and output." : "Check the spelling of the file name.",
   })],
+  [/^expected .=., .,., .;., .asm/, () => ({
+    mistake: "declaration-form", title: "Something is wrong right after the name",
+    why: "After a type, C wants exactly one name, and then = or ; to go on. A space or a minus inside the name breaks it, and so does a missing ; after the name.",
+    fix: "Write the name as one word, such as card_number, and check that the line ends with ;.",
+  })],
+  [/^invalid suffix .* on (integer|floating) constant/, () => ({
+    mistake: "bad-name", title: "A name must not begin with a digit",
+    why: "C saw a digit first, so it started to read a number. Then letters came.",
+    fix: "Begin the name with a letter: cards2 instead of 2cards.",
+  })],
+  [new RegExp(`^expected identifier or ${q}\\(${q} before ${q}\\w+${q}`), (m) => ({
+    mistake: "bad-name", title: "This word cannot be used as a name",
+    why: `${m[0].match(/(\w+).$/)![1]} already has a fixed meaning in C, so it cannot be the name of something else.`,
+    fix: "Choose another name, or make it longer.",
+  })],
+  [/^expected identifier or .* before numeric constant/, () => ({
+    mistake: "number-form", title: "C cannot read this number or name",
+    why: "Inside a number, C allows no commas and no spaces: 1000 and not 1,000. For decimals it wants a point: 19.99.",
+    fix: "Write the number with digits and at most one point. A name must begin with a letter.",
+  })],
+  [/^lvalue required as left operand of assignment/, () => ({
+    mistake: "assign-direction", title: "The left side of = must be a place in memory",
+    why: "= takes the value on the right and stores it on the left. A number is not a place, so nothing can be stored in it.",
+    fix: "Put the variable on the left and the value on the right: balance = 240;",
+  })],
+  [new RegExp(`^(?:redefinition|redeclaration) of ${q}(\\w+)${q}`), (m) => ({
+    mistake: "declared-twice", title: `"${m[1]}" was already created`,
+    why: "A type in front of a name creates a new variable. Two variables with one name in the same block are not allowed.",
+    fix: `To change the value, leave out the type: ${m[1]} = ...;`,
+  })],
+  [new RegExp(`^assignment of read-only variable ${q}(\\w+)${q}|^(?:increment|decrement) of read-only variable ${q}(\\w+)${q}`), (m) => ({
+    mistake: "const-changed", title: `"${m[1] ?? m[2]}" is const and must not change`,
+    why: "const is a promise: this value stays the same for the whole program. The compiler stops everyone who breaks the promise.",
+    fix: "Change the value where it is declared. If it really has to change while the program runs, remove const.",
+  })],
+  [/^initialization of .char. from .char \*|^assignment to .char. from .char \*/, () => ({
+    mistake: "char-quotes", title: "One character needs single quotes",
+    why: "\"A\" in double quotes is a text. 'A' in single quotes is one character, and only that fits into a char.",
+    fix: "Change the double quotes to single quotes: 'A'.",
+  })],
+  [/^multi-character character constant/, () => ({
+    mistake: "char-quotes", title: "There is more than one character in single quotes",
+    why: "A char holds exactly one character.", fix: "Keep one character, or use double quotes if you want to print a text.",
+  })],
+  [/^(?:unsigned conversion|overflow in conversion|conversion) from .* changes value from/, () => ({
+    mistake: "overflow", title: "The value does not fit into this type",
+    why: "Every type has a largest and a smallest value. What does not fit is changed without asking.",
+    fix: "Use a larger type.",
+  })],
   [/^expected .*;.* (before|at end)/, () => ({
     mistake: "missing-semicolon", title: "A semicolon is missing",
     why: "In C and C++, a semicolon ends a statement, like a full stop ends a sentence. Without it, the compiler thinks the statement continues on the next line.",

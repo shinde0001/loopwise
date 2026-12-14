@@ -1,0 +1,56 @@
+# How to write a lesson
+
+Every lesson must be **correct, easy, deep and full of questions**. Readers are graduates and adults who have never coded. Never childish, never condescending.
+
+## Files
+
+`content/<language>/<level>/<lesson-id>/` with `lesson.yaml`, `lesson.mdx`, `example.c`, `demos/<name>.c`, `exercises/<id>.starter.c` and `exercises/<id>.solution.c`. The schema is `src/lib/content/schema.ts`. Read these lessons first and copy their structure, depth and tone: `variables-and-memory`, `sizes-and-limits`, `reading-errors`, `for-loops`.
+
+## Language
+
+- Simple, international English. Short sentences. Explain each new word when it first appears. No idioms that a learner must guess.
+- Text that a student reads uses "order" or "statement", "place in memory", "seat" (for %d). Keep the words that earlier lessons introduced.
+- No em dashes. No emojis. Use they/them for Mira, Tomas, customers and everybody else. Never "he" or "she".
+- Story: the student is on the small team behind a bank's cash machines. Mira is the senior engineer (calm, precise, dry humour), Tomas is customer support (asks what the student would ask). No currency names: use plain numbers and "cents".
+
+## The ten steps in lesson.mdx
+
+`=== open | Title`, then `understand`, `inside`, `read`, `predict`, `write`, `solve`, `judge`, `prove`, `next`, each with its own title.
+
+1. **open**: a real problem at work that the student cannot solve yet. One `<Ask>` for a guess.
+2. **understand**: what it is, why it exists, an everyday comparison, a table or small code blocks, and questions in between.
+3. **inside**: what the computer really does. A `<Trace name="..."/>` where watching helps. A `<Deeper title="For the curious: ...">`.
+4. **read**: `<Read />` (line explanations from yaml) and a task with the example.
+5. **predict**: 3 to 5 `<Ask>` (mostly `output`, also `choice` and `bug`).
+6. **write**: `<Code name="write-it" title="..." edit />` with a `<Try>` list of experiments.
+7. **solve**: three `<Exercise id="..."/>`: warm-up, core, stretch (`required: false`).
+8. **judge**: when to use it and when not, 3 or 4 `<Trap title="...">` (with a runnable demo where useful), "Where you meet it outside this lesson", three `<Interview q="...">`, "What this connects to".
+9. **prove**: `<OwnWords />` and `<Check />`.
+10. **next**: the problem is solved, a new one appears that the next lesson solves ("**Next time:** ..."), `<Finish />`.
+
+Tags: `Say who role`, `Note`, `Try`, `Trap title`, `Compare` (two `<Code>` side by side), `Deeper title`, `Interview q`, `Code name title edit`, `Trace name`, `Read`, `Ask id`, `Exercise id`, `OwnWords`, `Check`, `Finish`. Leave an empty line between a tag and the markdown inside it. In MDX, `{`, `}` and `<` in normal text must stand inside backticks.
+
+## Numbers
+
+11 to 15 asks, 7 check questions (from different types and concepts), 3 exercises with 3 hints each (question, direction, nearly the answer), 4 goals, 5 to 10 line explanations, 20 to 35 minutes.
+
+## Rules the checker cannot see
+
+- **Use only concepts from earlier lessons in the course map, plus the one being taught.** If something later is unavoidable, do not use it: find another example.
+- Every fact must be true. Run real code for every claim about behaviour. Never say "always" about something the C standard leaves open. Distinguish undefined behaviour, unspecified and implementation-defined. Historical facts only if you are certain; check with a web search if you have one.
+- A wrong option needs a `why` that makes the student think and does not give the answer away. `mistake` is a short slug of the misconception; reuse slugs for the same misconception.
+- The correct option must not stand out: vary its place, and keep the options about equally long.
+- Question prompts in one list must differ. Answers must be unambiguous: if two answers are defensible, change the question.
+- `blank.accept` lists every right answer. All of them must behave the same.
+- Exercises with input need at least 3 tests, one of them `hidden: true`, including edge cases. `about` must not reveal the hidden input. `mustUse.pattern` runs on the code with comments and text in quotes removed; accept all sensible solutions and test the patterns against two or three different correct ones.
+- A starter compiles but does not pass, or has `broken: true` when repairing it is the exercise. Solutions and demos compile with no warnings, unless the demo has `warns: true` or `fails: <mistake id>` (ids are in `src/lib/diagnostics/explain.ts`).
+- Programs run with gcc, C17, `-Wall -Wextra`, AddressSanitizer and UBSan.
+- YAML: quote any text with `: `, `#`, a leading `*`, `&`, `%`, backtick or `[`. In double quotes write `\\n` for a visible `\n`.
+
+## Interactive parts
+
+Each module should have about one new interactive part per lesson where playing explains more than reading. Put them in `src/components/lesson/<module>.tsx` ("use client"), reuse `Goals` and `count` from `start.tsx` and the classes in `globals.css` (`box turn lab`, `head`, `pad`, `row`, `btn`, `lab-says`, `kept`, `two-places`, `bits`, `out`, `line newline`, `goals-list`). Look at `storing.tsx` for the style. Export the pure logic and test it in `tests/unit/<module>.test.ts`. Use buttons, labels and `aria-live`, so that it works by keyboard, on a phone of 360px and in the dark. Register the part in `src/app/learn/[language]/[level]/[lesson]/page.tsx`.
+
+## Check
+
+`npm run -s check:content -- <lesson-id> <lesson-id>` checks only these lessons. It compiles every program, runs every answer and solves every exercise.

@@ -10,6 +10,7 @@ import { Exercise } from "@/components/lesson/Exercise";
 import { LessonPlayer } from "@/components/lesson/LessonPlayer";
 import { LoopLab, LoopMap, Parts, Runaway } from "@/components/lesson/loops";
 import { LetterBits, MessageParts, NewlineLab, Orders, Pipeline, TinyComputer } from "@/components/lesson/start";
+import { ByteCounter, FeeChange, MemoryLab, NameCheck, StoreLab } from "@/components/lesson/storing";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
 import { requireUser } from "@/lib/auth";
@@ -20,7 +21,7 @@ import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
 type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
 
 const components = {
-  Ask, Check, Code, Compare, Deeper, Exercise, Finish, Interview, LetterBits, LoopLab, LoopMap, MessageParts, NewlineLab, Note, Orders, OwnWords, Parts, Pipeline, Read, Runaway, Say, TinyComputer, Trace, Trap, Try,
+  Ask, ByteCounter, Check, Code, Compare, Deeper, Exercise, FeeChange, Finish, Interview, LetterBits, LoopLab, LoopMap, MemoryLab, MessageParts, NameCheck, NewlineLab, Note, Orders, OwnWords, Parts, Pipeline, Read, Runaway, Say, StoreLab, TinyComputer, Trace, Trap, Try,
   table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

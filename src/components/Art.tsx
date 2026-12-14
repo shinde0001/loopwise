@@ -19,3 +19,10 @@ export function LevelArt({ height }: { height: 1 | 2 | 3 }) {
     </svg>
   );
 }
+
+export function SignpostArt() {
+  return <svg viewBox="0 0 100 100" aria-hidden><g {...ink}><path d="M50 12v78M36 90h28" fill="none" /><path d="M26 20h44l12 11-12 11H26z" fill="#f2a71b" /><path d="M74 48H34L22 59l12 11h40z" fill="#fff" /></g></svg>;
+}
+export function PlayArt() {
+  return <svg viewBox="0 0 100 100" aria-hidden><g {...ink}><rect x="10" y="18" width="80" height="64" rx="7" fill="#fff" /><path d="M10 34h80" /><path d="M22 48l10 9-10 9M40 67h14" fill="none" /><path d="M64 46v22l17-11z" fill="#f2a71b" /></g></svg>;
+}

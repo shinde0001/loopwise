@@ -22,7 +22,7 @@ export default async function LanguagePage({ params }: Props) {
   const user = await currentUser();
   return (
     <main id="main" className="wrap catalog">
-      <Link className="back" href="/#courses">← All languages</Link>
+      <Link className="back" href="/">← Home</Link>
       <header className="intro">
         <div className={`tile tint-${l.id}`}><LanguageArt id={l.id} /></div>
         <div><h1>Work with {l.name}</h1><p>{l.say}</p>

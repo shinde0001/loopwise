@@ -1,0 +1,22 @@
+import { getCourse, getLanguages, writtenLessons } from "./load";
+import { LEVELS } from "./schema";
+import type { SearchItem } from "./search-match";
+
+/** Everything a student can look for: languages, levels, lessons and planned topics. */
+export function searchItems(): SearchItem[] {
+  return getLanguages().flatMap((l) => [
+    { title: `Work with ${l.name}`, where: "Language", href: `/learn/${l.id}`, ready: true },
+    ...LEVELS.flatMap((lv) => {
+      const level = `${l.name} ${lv[0].toUpperCase()}${lv.slice(1)}`;
+      const href = `/learn/${l.id}/${lv}`;
+      const course = getCourse(l.id, lv);
+      const written = writtenLessons(l.id, lv);
+      return [
+        { title: level, where: "Level", href, ready: true },
+        ...(course
+          ? course.modules.flatMap((m) => m.lessons).map((x) => ({ title: x.title, where: level, href: written.has(x.id) ? `${href}/${x.id}` : href, ready: written.has(x.id) }))
+          : l.levels[lv].topics.map((t) => ({ title: t, where: level, href, ready: false }))),
+      ];
+    }),
+  ]);
+}

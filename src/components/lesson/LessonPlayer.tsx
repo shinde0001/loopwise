@@ -30,6 +30,8 @@ export function LessonPlayer({ view, steps, initial }: Props) {
       call("/api/progress", { ref: view.ref, step: i }).catch(() => {});
     }
   };
+  // Opening a lesson counts as starting it, so Home can offer to continue here.
+  useEffect(() => { call("/api/progress", { ref: view.ref, step: 0 }).catch(() => {}); }, [view.ref]);
   useEffect(() => {
     if (!moved.current) return;
     window.scrollTo({ top: 0 });

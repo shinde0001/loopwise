@@ -3,6 +3,8 @@ import { simulate } from "@/components/lesson/loops";
 import { codeOnly, grade } from "@/lib/content/grade";
 import { readLesson } from "@/lib/content/load";
 import { publicQuestion } from "@/lib/content/public";
+import { searchItems } from "@/lib/content/search";
+import { search } from "@/lib/content/search-match";
 import { explainRun } from "@/lib/diagnostics/explain";
 import { runner, type Language } from "@/lib/runner";
 import { compareNote } from "@/lib/runner/judge";
@@ -68,6 +70,17 @@ it("names the kind of difference in the output", () => {
   expect(compareNote("1\n2", "0\n1\n2")).toContain("one line too many");
   expect(compareNote("Horn!", "horn!")).toContain("capital letters");
   expect(compareNote("a", "")).toContain("printed nothing");
+});
+
+it("search finds what a student means", () => {
+  const items = searchItems();
+  const top = (t: string) => search(items, t)[0]?.title;
+  expect(top("for loop")).toBe("for loops");
+  expect(top("I want to learn Python")).toBe("Work with Python");
+  expect(top("c")).toBe("Work with C");
+  expect(top("c++")).toBe("Work with C++");
+  expect(search(items, "pointers").every((i) => /pointer/i.test(i.title))).toBe(true);
+  expect(search(items, "the")).toEqual([]);
 });
 
 it("the loop lab behaves like C", () => {

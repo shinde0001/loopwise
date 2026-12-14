@@ -76,6 +76,8 @@ test("a student can complete the whole lesson", async ({ page }) => {
   await expect(page.getByText("Lesson complete", { exact: true })).toBeVisible();
   await page.getByRole("region", { name: "Your result" }).getByRole("link", { name: "Course map" }).click();
   await expect(page.locator("li.done", { hasText: "for loops" })).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Well done, Asha" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -166,6 +168,10 @@ test("pages fit a phone and look right in both themes", async ({ page }) => {
       await page.screenshot({ path: `test-results/shots/${name}-${what}.png`, fullPage: true });
     };
     await page.goto("/"); await shot("home");
+    await page.goto("/start");
+    await page.getByRole("radio", { name: /^Never/ }).click();
+    await page.getByRole("radio", { name: /do not know/ }).click();
+    await expect(page.getByText("Start with C Beginner")).toBeVisible(); await shot("start");
     await page.goto("/learn/c/beginner"); await shot("map");
     await page.goto("/learn/c"); await shot("language");
     await page.goto("/learn/python/advanced"); await shot("planned");
@@ -180,6 +186,7 @@ test("pages fit a phone and look right in both themes", async ({ page }) => {
       await page.waitForTimeout(150); // let the editors settle
       await shot(what);
     }
+    await page.goto("/"); await shot("home-again");
   }
 });
 
@@ -188,18 +195,33 @@ test("without accounts the platform opens directly and remembers progress", asyn
   await page.goto(`${home}/login`);
   await expect(page).toHaveURL(`${home}/`);
   await expect(page.getByText(/Sign (in|out)/)).toHaveCount(0);
-  await page.getByRole("link", { name: "Choose a language" }).click();
+  // First visit: we ask. The search only promises what exists.
+  await expect(page.getByRole("heading", { name: "What do you want to learn today?" })).toBeVisible();
+  const ask = page.getByRole("textbox", { name: "What do you want to learn?" });
+  await ask.fill("zebra");
+  await expect(page.getByText(/Nothing found/)).toBeVisible();
+  await ask.fill("loops");
+  await expect(page.locator(".found a").first()).toContainText("for loops");
+  await ask.press("Enter");
+  await expect(page).toHaveURL(`${home}/learn/c/beginner/for-loops`);
+  await expect(async () => {
+    await page.goto(home);
+    await expect(page.getByText("You stopped at step 1 of 10: The problem.")).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await page.getByRole("link", { name: "Work with C", exact: true }).click();
   for (const level of ["Beginner", "Intermediate", "Advanced"]) await expect(page.getByRole("link", { name: level, exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Beginner", exact: true }).click();
   await page.getByRole("link", { name: "for loops", exact: true }).click();
-  const saved = page.waitForResponse("**/api/progress");
+  const saved = page.waitForResponse((x) => x.url().endsWith("/api/progress") && x.request().postDataJSON().step === 1);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await saved;
   await context.clearCookies();
   // From inside a lesson, Home is one click away.
   await page.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page).toHaveURL(`${home}/`);
+  // Coming back: we offer to go on.
+  await expect(page.getByRole("heading", { name: "Welcome back. Shall we continue?" })).toBeVisible();
+  await expect(page.getByText("You stopped at step 2 of 10: The idea.")).toBeVisible();
   await page.getByRole("link", { name: "Continue the lesson" }).click();
   await expect(page.getByRole("heading", { name: "Three parts, one line" })).toBeVisible();
   // Open to the person at this computer, still closed to other websites.

@@ -192,7 +192,9 @@ test("without accounts the platform opens directly and remembers progress", asyn
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await saved;
   await context.clearCookies();
-  await page.goto(home);
+  // From inside a lesson, Home is one click away.
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page).toHaveURL(`${home}/`);
   await page.getByRole("link", { name: "Continue the lesson" }).click();
   await expect(page.getByRole("heading", { name: "Three parts, one line" })).toBeVisible();
   // Open to the person at this computer, still closed to other websites.

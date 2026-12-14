@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { authClient } from "./auth-client";
 
 export function NavLink({ href, children }: { href: string; children: ReactNode }) {
-  const here = usePathname().startsWith(href);
+  const path = usePathname();
+  const here = href === "/" ? path === "/" : path.startsWith(href);
   return <Link href={href} aria-current={here ? "page" : undefined}>{children}</Link>;
 }
 export function SignOut() {

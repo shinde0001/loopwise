@@ -54,3 +54,14 @@ Each module should have about one new interactive part per lesson where playing 
 ## Check
 
 `npm run -s check:content -- <lesson-id> <lesson-id>` checks only these lessons. It compiles every program, runs every answer and solves every exercise.
+
+## Learned while writing
+
+- A program that reads input needs `<Talk name title />` (from `talking.tsx`) and not `<Code>`, because only `<Talk>` shows an input box.
+- Questions do not show their `stdin`, so say in the prompt what the customer types.
+- Blank answers ignore spaces. If a space matters, use a choice question.
+- `mustUse` cannot see text in quotes. `fails` also accepts `endless-loop`.
+- Every line of `example.c` needs an explanation, except the usual ones (include of stdio.h, `int main(void) {`, `return 0;`, `}` and empty lines).
+- `**bold**` works in questions. Close every backtick and every `**`.
+- Do not use these stories again: Patriot 1991, Ariane 5, Gangnam Style, 2038, Mars Climate Orbiter, USS Yorktown, Vancouver index, Linux 2003, goto fail, AT&T 1990. Look at the other lessons for more.
+- gnu.org is often slow. Prefer cppreference, Wikipedia and Microsoft Learn for references.

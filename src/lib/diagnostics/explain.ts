@@ -45,6 +45,21 @@ const compileRules: Rule[] = [
     why: "= takes the value on the right and stores it on the left. A number is not a place, so nothing can be stored in it.",
     fix: "Put the variable on the left and the value on the right: balance = 240;",
   })],
+  [/^lvalue required as (increment|decrement) operand/, (m) => ({
+    mistake: "increment-needs-place", title: `${m[1] === "increment" ? "++" : "--"} needs a variable`,
+    why: "It reads a place in memory, changes the value by 1 and stores it there again. A number or a result is not a place.",
+    fix: "Use it with the name of a variable, such as count++. For everything else, write + 1 or - 1.",
+  })],
+  [/^invalid operands to binary % \(have .*(?:double|float)/, () => ({
+    mistake: "modulo-needs-int", title: "% works only with whole numbers",
+    why: "% gives what is left after a whole-number division. At least one of the two values here has a decimal point.",
+    fix: "Use whole-number types on both sides, for example cents in an int.",
+  })],
+  [new RegExp(`^operation on ${q}(\\w+)${q} may be undefined`), (m) => ({
+    mistake: "changed-twice", title: `"${m[1]}" is changed and used in one statement, without a fixed order`,
+    why: "C does not say which of the two happens first. This is undefined behaviour, so the result cannot be trusted.",
+    fix: `Write two statements: one that changes "${m[1]}", and one that uses it.`,
+  })],
   [new RegExp(`^(?:redefinition|redeclaration) of ${q}(\\w+)${q}`), (m) => ({
     mistake: "declared-twice", title: `"${m[1]}" was already created`,
     why: "A type in front of a name creates a new variable. Two variables with one name in the same block are not allowed.",
@@ -68,6 +83,11 @@ const compileRules: Rule[] = [
     mistake: "overflow", title: "The value does not fit into this type",
     why: "Every type has a largest and a smallest value. What does not fit is changed without asking.",
     fix: "Use a larger type.",
+  })],
+  [/^expected .;. before .\{. token/, () => ({
+    mistake: "else-condition", title: "C did not expect a { here",
+    why: "After if (...) and after else, a block { } may follow. But else itself never has a test in parentheses, because it stands for everything that is left.",
+    fix: "To ask another question, write else if (...). To catch the rest, write only else.",
   })],
   [/^expected .*;.* (before|at end)/, () => ({
     mistake: "missing-semicolon", title: "A semicolon is missing",
@@ -108,6 +128,21 @@ const compileRules: Rule[] = [
     why: "scanf needs to know where to store the value, so it needs the variable's address, written with &.",
     fix: "For scanf, write &name instead of name. For printf, check that the % code matches the variable's type.",
   })],
+  [/^format .*expects a matching/, () => ({
+    mistake: "missing-value", title: "There are more seats in the text than values after it",
+    why: "Every % code in the text takes one value from the list after the text. For this one, there is no value left.",
+    fix: "Count the % codes and the values. If you only want to show a percent sign, write %%.",
+  })],
+  [/^too many arguments for format/, () => ({
+    mistake: "extra-value", title: "There are more values than seats in the text",
+    why: "A value appears only where a % code keeps a seat free for it. One of your values has no seat and is never used.",
+    fix: "Add the missing % code to the text, or remove the value.",
+  })],
+  [/^(unknown conversion type character|spurious trailing .*%)/, () => ({
+    mistake: "single-percent", title: "This % does not begin a seat that C knows",
+    why: "In the text of printf and scanf, % always begins a code such as %d. Here, something else follows it.",
+    fix: "To show a percent sign, write it twice: %%. If you meant a seat, check the letter after the %.",
+  })],
   [/^format .*expects/, () => ({
     mistake: "wrong-format", title: "The % code does not match the value",
     why: "printf trusts the % code completely. If the code says integer and you pass a decimal number, the output is meaningless.",
@@ -117,6 +152,11 @@ const compileRules: Rule[] = [
     mistake: "assign-in-condition", title: "You used = where you probably meant ==",
     why: "One = stores a value. Two == compare values. Inside a condition, = changes the variable and the result is often always true.",
     fix: "Change = to == in the condition.",
+  })],
+  [/^(break|continue) statement not within/, (m) => ({
+    mistake: "break-outside-loop", title: `There is no loop around this ${m[1]}`,
+    why: `${m[1] === "break" ? "break leaves a loop or a switch" : "continue goes on with the next round of a loop"}. An if alone is not enough. Often a loop was closed too early, by a } or by a ; after its parentheses.`,
+    fix: "Check which { } this line stands in. If you did not want a loop here, use else for the other case.",
   })],
   [/^this .(if|for|while). clause does not guard|suggest braces around empty body|empty body/i, () => ({
     mistake: "stray-semicolon-or-braces", title: "This line controls less code than it seems to",
@@ -166,6 +206,87 @@ const compileRules: Rule[] = [
     mistake: "missing-return", title: "The function can end without returning a value",
     why: "It promised to return a value, but one path through it has no return.",
     fix: "Make sure every path reaches a return.",
+  })],
+  /* Decisions */
+  [/^comparisons like .* do not have their mathematical meaning/, () => ({
+    mistake: "chained-comparison", title: "Two comparisons in a row do not work as in mathematics",
+    why: "C answers the first comparison with 0 or 1, and then compares this 0 or 1 with the last number.",
+    fix: "Ask two separate questions and join them with &&: a < b && b < c.",
+  })],
+  [/^comparison of constant .* with boolean expression is always/, () => ({
+    mistake: "constant-comparison", title: "This comparison gives the same answer every time",
+    why: "One side is already the answer of another question, so it can only be 0 or 1.",
+    fix: "Compare the value itself, not the answer of another question. Parentheses may be missing.",
+  })],
+  [/^expected expression before .[<>]=?. token/, () => ({
+    mistake: "comparison-form", title: "C cannot read this comparison",
+    why: "Before < and > there must be a value. The signs => and =< do not exist, and after && or || the value must be written again.",
+    fix: "Write >= or <=, with the = at the end. Write a > 1 && a < 10, not a > 1 && < 10.",
+  })],
+  [/^comparison between pointer and integer/, () => ({
+    mistake: "char-quotes", title: "One character needs single quotes",
+    why: "\"y\" in double quotes is a text. 'y' in single quotes is one character, and only that can be compared with a char.",
+    fix: "Change the double quotes to single quotes: 'y'.",
+  })],
+  [/^suggest explicit braces to avoid ambiguous/, () => ({
+    mistake: "dangling-else", title: "It is not clear which if this else belongs to",
+    why: "C does not look at the spaces. An else belongs to the nearest if above it that has no else yet.",
+    fix: "Put { } around the block of every if.",
+  })],
+  [/^.else. without a previous .if./, () => ({
+    mistake: "else-alone", title: "This else has no if",
+    why: "An else must follow directly after the block of its if. A ; after the test, or another order in between, has already ended the if.",
+    fix: "Remove the ; after the test, and put { } around everything that belongs to the if.",
+  })],
+  [/^suggest parentheses around comparison in operand of .[&|]./, () => ({
+    mistake: "bitwise-and", title: "One & or | is not the same as two",
+    why: "A single & or | works on the switches of two numbers. It does not mean \"and\" or \"or\", and it always calculates both sides.",
+    fix: "Write && for \"and\", and || for \"or\".",
+  })],
+  [/^suggest parentheses around .&&. within/, () => ({
+    mistake: "and-or-mixed", title: "&& and || stand together without parentheses",
+    why: "C joins && first, and || after it. That may not be the order you had in mind.",
+    fix: "Put parentheses around the part that belongs together.",
+  })],
+  [/^logical not is only applied to the left hand side/, () => ({
+    mistake: "not-precedence", title: "The ! belongs only to the first value",
+    why: "!a == b first turns a into 0 or 1, and then compares that with b.",
+    fix: "Write !(a == b), or simply a != b.",
+  })],
+  [/^this statement may fall through/, () => ({
+    mistake: "missing-break", title: "The program runs on into the next case",
+    why: "A case is only a place to jump to. Without break, the program goes on with the orders of the next case.",
+    fix: "End the case with break; If you want it to run on, write the comment // fall through before the next case.",
+  })],
+  [/^case label does not reduce to an integer constant/, () => ({
+    mistake: "case-constant", title: "After case, C wants a fixed whole number",
+    why: "The compiler must know the value before the program starts. A variable does not work here, not even a const one, and neither does a number with decimals.",
+    fix: "Write a number, a character such as 'y', or a name made with #define. For anything else, use if.",
+  })],
+  [/^duplicate case value/, () => ({
+    mistake: "case-twice", title: "This case already exists",
+    why: "Every value may stand after case only once in a switch. Otherwise it would not be clear where to jump.",
+    fix: "Remove one of them, or correct its value.",
+  })],
+  [/^switch quantity not an integer/, () => ({
+    mistake: "switch-type", title: "switch works only with whole numbers",
+    why: "An int or a char can be compared exactly with a list of fixed values. A number with decimals cannot be used here.",
+    fix: "Use if and else if for this value.",
+  })],
+  [/^expected .:. or/, () => ({
+    mistake: "case-colon", title: "After case and its value comes a colon",
+    why: "case 1: only marks a place in the program. It is not an order, so it does not end with a semicolon.",
+    fix: "Write case 1: with a colon. Every value needs its own case.",
+  })],
+  [/^label .* defined but not used/, () => ({
+    mistake: "label-typo", title: "C does not know this word before the colon",
+    why: "Inside a switch, only case and default have a meaning. With any other word, C sees only a name for a place in the program.",
+    fix: "Check the spelling of default or case.",
+  })],
+  [/^expected .:. before/, () => ({
+    mistake: "ternary-form", title: "The short if needs a colon and a second value",
+    why: "It always has three parts: question ? value for yes : value for no.",
+    fix: "Add : and the value for the other case.",
   })],
 ];
 
@@ -232,8 +353,9 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
     const original = r.stderr.trim().split("\n").at(-1);
     if (python) add({ ...python[1], line, original });
     else if (/division by zero/.test(r.stderr) || r.signal === "SIGFPE") add({ mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing an integer by zero has no answer, so the program crashes.", fix: "Check that the number is not 0 before dividing.", line, original });
-    else if (/overflow: .*cannot be represented/.test(r.stderr)) add({ mistake: "overflow", title: "A number became too big for its type", why: "An int has a largest value (usually 2147483647). Going past it is an error in C, so the result cannot be trusted.", fix: "Use a larger type such as long long, or check the size first.", line, original });
+    else if (/(?:overflow:|runtime error: division of) .*cannot be represented/.test(r.stderr)) add({ mistake: "overflow", title: "A number became too big for its type", why: "An int has a largest value (usually 2147483647). Going past it is an error in C, so the result cannot be trusted.", fix: "Use a larger type such as long long, or check the size first.", line, original });
     else if (/buffer-overflow|out of bounds/.test(r.stderr)) add({ mistake: "out-of-bounds", title: "The program went past the end of an array", why: "An array with 3 items has the positions 0, 1 and 2. There is no position 3.", fix: "Check the loop condition. It is often < that is needed, not <=.", line, original });
+    else if (/unexpected format specifier/.test(r.stderr) && all.some((e) => e.mistake === "single-percent")) { /* The compiler's warning already explains it, with its line. */ }
     else add({ mistake: "bad-memory", title: "The program used memory that is not its own", why: "This often comes from a forgotten & in scanf, or a pointer that points nowhere.", fix: "Check the line shown, and any scanf above it.", line, original });
   }
   return [...now, ...all];

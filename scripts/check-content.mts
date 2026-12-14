@@ -10,6 +10,7 @@ import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/
 import { explainRun } from "../src/lib/diagnostics/explain";
 import { judge } from "../src/lib/runner/judge";
 import { runner } from "../src/lib/runner";
+import { usualLine } from "../src/lib/content/usual-line";
 import { makeDemos, makeMistakes } from "./demo.mjs";
 import { parse } from "yaml";
 import { readFileSync } from "node:fs";
@@ -27,6 +28,9 @@ async function prints(l: Lesson, where: string, code: string, stdin: string, out
 }
 
 async function question(l: Lesson, where: string, q: Question) {
+  for (const t of [q.prompt, q.explain, ...(q.type === "choice" ? q.options.flatMap((o) => [o.text, o.why ?? ""]) : [q.hint])]) {
+    ok(t.split("`").length % 2 === 1 && t.split("`").every((p, i) => i % 2 === 1 || p.split("**").length % 2 === 1), `${where}: a backtick or ** is not closed: ${t}`);
+  }
   if (q.type === "choice") {
     ok(q.options.filter((o) => o.correct).length === 1, `${where}: needs exactly one correct option`);
     ok(q.options.every((o) => o.correct || o.why), `${where}: every wrong option needs a "why"`);
@@ -59,7 +63,7 @@ async function lesson(l: Lesson) {
   };
   same(used("Ask", "id"), l.asks.map((q) => q.id), "question");
   same(used("Exercise", "id"), l.exercises.map((e) => e.id), "exercise");
-  for (const n of [...used("Code", "name"), ...used("Trace", "name")]) ok(n === "example" || n in l.demos, `${at}: program "${n}" does not exist`);
+  for (const n of [...used("Code", "name"), ...used("Trace", "name"), ...used("Talk", "name")]) ok(n === "example" || n in l.demos, `${at}: program "${n}" does not exist`);
   for (const tag of ["Read", "OwnWords", "Check", "Finish"]) ok(mdx.includes(`<${tag} />`), `${at}: <${tag} /> is missing`);
   const ids = [...l.asks, ...l.check, ...l.exercises].map((x) => x.id);
   ok(new Set(ids).size === ids.length, `${at}: two items share an id`);
@@ -67,12 +71,13 @@ async function lesson(l: Lesson) {
 
   const count = l.exampleCode.split("\n").length;
   for (const n of Object.keys(l.example.lines)) ok(Number(n) <= count && !!l.exampleCode.split("\n")[Number(n) - 1].trim(), `${at}: explanation for empty line ${n}`);
+  l.exampleCode.trimEnd().split("\n").forEach((x, i) => ok(!!(l.example.lines[String(i + 1)] || usualLine(x)), `${at}: line ${i + 1} of the example has no explanation: ${x.trim()}`));
   await prints(l, `${at} example`, l.exampleCode, l.example.stdin, l.example.output);
   for (const [n, d] of Object.entries(l.demos)) {
     if (!d.fails) { await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, d.warns); continue; }
     const r = await runner.run({ language: l.language, code: l.demoCode[n], stdin: "" });
     const e = explainRun(r)[0];
-    ok(["compile_error", "runtime_error"].includes(r.status) && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
+    ok(["compile_error", "runtime_error", "timeout", "output_limit"].includes(r.status) && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
   }
   for (const q of [...l.asks, ...l.check]) await question(l, `${at} question ${q.id}`, q);
 

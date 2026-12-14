@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parse } from "yaml";
 import type { LessonData, Question } from "../../src/lib/content/schema";
@@ -6,11 +6,13 @@ import type { LessonData, Question } from "../../src/lib/content/schema";
 const dirOf = (lesson: string) => `content/c/beginner/${lesson}`;
 const dataOf = (lesson: string) => parse(readFileSync(`${dirOf(lesson)}/lesson.yaml`, "utf8")) as LessonData;
 const solutionOf = (lesson: string, id: string) => readFileSync(`${dirOf(lesson)}/exercises/${id}.solution.c`, "utf8");
-const FIRST = ["what-is-a-program", "how-computers-run-code", "first-program", "compile-and-link", "reading-errors"];
+const map = parse(readFileSync("content/maps/c-beginner.yaml", "utf8")) as { modules: { lessons: { id: string }[] }[] };
+// Every written lesson, in course order.
+const FIRST = map.modules.flatMap((m) => m.lessons.map((l) => l.id)).filter((id) => existsSync(dirOf(id)));
 const data = dataOf("for-loops");
 const URL = "/learn/c/beginner/for-loops";
 const solution = (id: string) => solutionOf("for-loops", id);
-const plain = (s: string) => s.replaceAll("`", "");
+const plain = (s: string) => s.replaceAll("`", "").replaceAll("**", "");
 
 async function signUp(page: Page) {
   await page.goto("/login");
@@ -90,8 +92,8 @@ test("a student can complete the whole lesson", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a complete beginner can go through the first five lessons, one after the other", async ({ page }) => {
-  test.setTimeout(900_000);
+test("a complete beginner can go through every written lesson, one after the other", async ({ page }) => {
+  test.setTimeout(3_600_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -111,11 +113,11 @@ test("a complete beginner can go through the first five lessons, one after the o
   }
   expect(errors).toEqual([]);
 
-  // Now every lesson is open: look at all of them, also on a phone and in the dark.
+  // Now every lesson is open: look at the first ones, also on a phone and in the dark.
   for (const [name, width, theme] of [["desktop-light", 1280, "light"], ["desktop-dark", 1280, "dark"], ["phone-light", 390, "light"]] as const) {
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate((t) => localStorage.setItem("theme", t), theme);
-    for (const lesson of FIRST) {
+    for (const lesson of FIRST.slice(0, 5)) {
       await page.goto(`/learn/c/beginner/${lesson}`);
       for (const label of ["The problem", "The idea", "Look inside", "Read it", "Predict it", "Write it", "Solve it", "Use it well", "Prove it", "What comes next"]) {
         await page.getByRole("button", { name: label, exact: true }).click();

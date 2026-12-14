@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { TraceResult } from "@/lib/runner/types";
+import { usualLine } from "@/lib/content/usual-line";
 import { call } from "../call";
 import { CodeView } from "../CodeView";
 import { Flap } from "../Flap";
@@ -60,7 +61,7 @@ export function Read() {
     <section className="box" aria-label="Read the program line by line">
       <div className="head"><span>Choose a line</span></div>
       <CodeView code={view.example.code} language={view.ref.language} active={line} onLine={setLine} />
-      <p className="say-step" aria-live="polite">{line ? <><b>Line {line}.</b> <Inline>{text ?? "A closing brace ends the block that was opened above."}</Inline></> : "The explanation appears here."}</p>
+      <p className="say-step" aria-live="polite">{line ? <><b>Line {line}.</b> <Inline>{text ?? usualLine(view.example.code.split("\n")[line - 1] ?? "")}</Inline></> : "The explanation appears here."}</p>
     </section>
   );
 }

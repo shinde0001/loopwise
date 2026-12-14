@@ -9,8 +9,12 @@ import type { LessonView } from "@/components/lesson/context";
 import { Exercise } from "@/components/lesson/Exercise";
 import { LessonPlayer } from "@/components/lesson/LessonPlayer";
 import { LoopLab, LoopMap, Parts, Runaway } from "@/components/lesson/loops";
+import { CounterLab, DivisionLab, MixLab, NoteDispenser, WhoGoesFirst } from "@/components/lesson/calculating";
+import { CompareLab, GuardLab, ShortIfLab, SwitchLab, TruthTable, WithdrawalDesk } from "@/components/lesson/deciding";
 import { LetterBits, MessageParts, NewlineLab, Orders, Pipeline, TinyComputer } from "@/components/lesson/start";
 import { ByteCounter, FeeChange, MemoryLab, NameCheck, StoreLab } from "@/components/lesson/storing";
+import { BugHunt, GateGame, GridLab, RoundLab, TraceTable, TwoLoops } from "@/components/lesson/repeating";
+import { FormatLab, LeftoverLab, QueueLab, Talk } from "@/components/lesson/talking";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
 import { requireUser } from "@/lib/auth";
@@ -21,7 +25,11 @@ import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
 type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
 
 const components = {
+  CompareLab, GuardLab, ShortIfLab, SwitchLab, TruthTable, WithdrawalDesk,
+  BugHunt, GateGame, GridLab, RoundLab, TraceTable, TwoLoops,
   Ask, ByteCounter, Check, Code, Compare, Deeper, Exercise, FeeChange, Finish, Interview, LetterBits, LoopLab, LoopMap, MemoryLab, MessageParts, NameCheck, NewlineLab, Note, Orders, OwnWords, Parts, Pipeline, Read, Runaway, Say, StoreLab, TinyComputer, Trace, Trap, Try,
+  CounterLab, DivisionLab, MixLab, NoteDispenser, WhoGoesFirst,
+  FormatLab, LeftoverLab, QueueLab, Talk,
   table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

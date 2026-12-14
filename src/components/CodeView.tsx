@@ -12,6 +12,7 @@ function names(text: string, hues: Hues | undefined, at: number): ReactNode {
 }
 
 function tokens(line: string, language: string, hues?: Hues): ReactNode[] {
+  if (language === "text") return [line];
   const py = language === "python";
   const re = new RegExp(`(${py ? "#.*" : "//.*|/\\*.*?\\*/"})|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|<\\w+(?:\\.h)?>(?=\\s*$))|\\b(\\d[\\w.]*)\\b|(${py ? "" : "^\\s*#\\w+|"}\\b(?:${py ? PY_WORDS : C_WORDS})\\b)`, "g");
   const out: ReactNode[] = [];

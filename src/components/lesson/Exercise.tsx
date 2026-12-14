@@ -29,6 +29,7 @@ export function Exercise({ id }: { id: string }) {
   };
 
   const f = reply?.failed;
+  const reads = e.samples.some((s) => s.stdin);
   return (
     <section className={`box ex wide turn${solved.has(id) ? " right" : ""}`} aria-label={`Exercise: ${e.title}`}>
       <div className="head"><span>{e.title}</span><small>{solved.has(id) ? "Solved" : LEVEL[e.level]}</small></div>
@@ -36,16 +37,16 @@ export function Exercise({ id }: { id: string }) {
         <p className="story">{e.story}</p>
         <p className="task"><Inline>{e.task}</Inline></p>
         {e.samples.slice(0, 2).map((s, i) => (
-          <div key={i} className="samples" style={{ marginTop: "0.6rem" }}>
-            <figure><figcaption>Input</figcaption><pre>{s.stdin || "(none)"}</pre></figure>
-            <figure><figcaption>Output</figcaption><pre>{s.expect || "(nothing)"}</pre></figure>
+          <div key={i} className={`samples${reads ? "" : " one"}`} style={{ marginTop: "0.6rem" }}>
+            {reads && <figure><figcaption>Input</figcaption><pre>{s.stdin || "(none)"}</pre></figure>}
+            <figure><figcaption>{reads ? "Output" : "The screen must show"}</figcaption><pre>{s.expect || "(nothing)"}</pre></figure>
           </div>
         ))}
         {e.hints.slice(0, hints).map((h, i) => <p key={i} className="hint"><b>Hint {i + 1}.</b> <Inline>{h}</Inline></p>)}
         {hints < e.hints.length && <button type="button" className="btn quiet" onClick={() => setHints(hints + 1)}>{hints ? "Show the next hint" : "Show a hint"}</button>}
       </div>
       <div style={{ borderTop: "1px solid var(--line)" }}>
-        <Workbench title="Your solution" language={view.ref.language} start={e.starter} showInput stdin={e.samples[0]?.stdin}
+        <Workbench title="Your solution" language={view.ref.language} start={e.starter} showInput={reads} stdin={e.samples[0]?.stdin}
           draftKey={`draft/${view.ref.language}/${view.ref.level}/${view.ref.lesson}/${id}`}
           actions={(code, setProblems) => <button type="button" className="btn main" disabled={busy} onClick={() => submit(code, setProblems)}>{busy ? "Testing…" : "Submit"}</button>} />
       </div>
@@ -55,14 +56,14 @@ export function Exercise({ id }: { id: string }) {
           <>
             <div className={`result${reply.status === "passed" ? " good" : ""}`} style={{ marginTop: 0 }}>
               <b>{{
-                passed: `Solved. All ${reply.total} tests passed.`,
-                failed: `${reply.passedCount} of ${reply.total} tests passed.`,
-                compile_error: "The code does not compile yet, so no test could run.",
+                passed: reply.total > 1 ? `Solved. All ${reply.total} tests passed.` : "Solved. The screen shows exactly the right thing.",
+                failed: reply.total > 1 ? `${reply.passedCount} of ${reply.total} tests passed.` : "The program runs, but the screen does not match yet.",
+                compile_error: "The code does not compile yet, so it could not be tested.",
                 rule: "Nearly there.",
                 busy: "Too many programs are running. Please submit again.",
               }[reply.status]}</b>
               {reply.rule && <p>{reply.rule}</p>}
-              {f && <p>The first test that failed is about <b>{f.about}</b>.{f.hidden && " Its input is hidden. Think of an example like that and try it yourself with Run."}</p>}
+              {f && reads && <p>The first test that failed is about <b>{f.about}</b>.{f.hidden && " Its input is hidden. Think of an example like that and try it yourself with Run."}</p>}
               {f?.note && <p>{f.note}</p>}
             </div>
             {f && !f.hidden && (
@@ -71,7 +72,7 @@ export function Exercise({ id }: { id: string }) {
                   <figure><figcaption>Expected</figcaption><pre>{f.expected || "(nothing)"}</pre></figure>
                   <figure><figcaption>Your output</figcaption><pre>{f.got || "(nothing)"}</pre></figure>
                 </div>
-                <p className="small muted">Input for this test: <code>{f.stdin?.replace(/\n/g, " ") || "(none)"}</code>. Put it in the input box and press Step through to find the moment where things go wrong.</p>
+                {reads && <p className="small muted">Input for this test: <code>{f.stdin?.replace(/\n/g, " ") || "(none)"}</code>. Put it in the input box and press Step through to find the moment where things go wrong.</p>}
               </>
             )}
             {reply.explanations.length > 0 && <div style={{ marginTop: "0.8rem" }}><Tips items={reply.explanations} /></div>}

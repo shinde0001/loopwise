@@ -7,6 +7,7 @@ import path from "node:path";
 import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
 import { readLesson, type Lesson } from "../src/lib/content/load";
 import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/content/schema";
+import { explainRun } from "../src/lib/diagnostics/explain";
 import { judge } from "../src/lib/runner/judge";
 import { runner } from "../src/lib/runner";
 import { makeDemos, makeMistakes } from "./demo.mjs";
@@ -41,7 +42,8 @@ async function question(l: Lesson, where: string, q: Question) {
     ok(outputs.size === 1, `${where}: accepted answers behave differently: ${JSON.stringify([...outputs])}`);
   }
   if (q.type === "order" && l.language !== "python" && q.lines.some((x) => x.trim().endsWith(";"))) {
-    await prints(l, where, `#include <stdio.h>\nint main(void) {\n${q.lines.join("\n")}\nreturn 0;\n}`, q.stdin);
+    const body = q.lines.join("\n");
+    await prints(l, where, body.includes("int main") ? body : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
   }
 }
 
@@ -61,11 +63,17 @@ async function lesson(l: Lesson) {
   for (const tag of ["Read", "OwnWords", "Check", "Finish"]) ok(mdx.includes(`<${tag} />`), `${at}: <${tag} /> is missing`);
   const ids = [...l.asks, ...l.check, ...l.exercises].map((x) => x.id);
   ok(new Set(ids).size === ids.length, `${at}: two items share an id`);
+  for (const list of [l.asks, l.check]) ok(new Set(list.map((q) => q.prompt)).size === list.length, `${at}: two questions have the same text`);
 
   const count = l.exampleCode.split("\n").length;
   for (const n of Object.keys(l.example.lines)) ok(Number(n) <= count && !!l.exampleCode.split("\n")[Number(n) - 1].trim(), `${at}: explanation for empty line ${n}`);
   await prints(l, `${at} example`, l.exampleCode, l.example.stdin, l.example.output);
-  for (const [n, d] of Object.entries(l.demos)) await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, n === "semicolon");
+  for (const [n, d] of Object.entries(l.demos)) {
+    if (!d.fails) { await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, d.warns); continue; }
+    const r = await runner.run({ language: l.language, code: l.demoCode[n], stdin: "" });
+    const e = explainRun(r)[0];
+    ok(r.status === "compile_error" && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
+  }
   for (const q of [...l.asks, ...l.check]) await question(l, `${at} question ${q.id}`, q);
 
   for (const e of l.exercises) {
@@ -74,8 +82,9 @@ async function lesson(l: Lesson) {
     ok(v.status === "passed", `${where}: the solution fails: ${JSON.stringify(v)}`);
     ok(v.explanations.length === 0, `${where}: the solution has warnings`);
     const s = await judge(l.language, l.starters[e.id], e);
-    ok(s.status === "failed", `${where}: the starter code must compile and not pass (got ${s.status})`);
-    ok(e.tests.some((t) => t.hidden) && e.tests.some((t) => !t.hidden), `${where}: needs sample and hidden tests`);
+    ok(e.broken ? s.status === "compile_error" : ["failed", "rule"].includes(s.status), `${where}: the starter code must ${e.broken ? "not compile" : "compile and not pass"} (got ${s.status})`);
+    ok(e.tests.some((t) => !t.hidden), `${where}: needs a sample test`);
+    if (e.tests.some((t) => t.stdin)) ok(e.tests.length >= 3 && e.tests.some((t) => t.hidden), `${where}: a program with input needs three tests, one of them hidden`);
   }
 }
 

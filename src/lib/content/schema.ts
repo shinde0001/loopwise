@@ -62,7 +62,10 @@ export const exerciseSchema = z.object({
   hints: z.array(z.string()).min(3),
   /** Patterns the code must contain, so a lesson on loops is solved with a loop. */
   mustUse: z.array(z.object({ pattern: z.string(), say: z.string() })).default([]),
-  tests: z.array(testSchema).min(3),
+  /** One test is enough when the program reads no input. */
+  tests: z.array(testSchema).min(1),
+  /** The starter does not compile. Repairing it is the exercise. */
+  broken: z.boolean().default(false),
   solutionNotes: z.string(),
 });
 export type Exercise = z.infer<typeof exerciseSchema>;
@@ -72,7 +75,11 @@ export const lessonSchema = z.object({
   concepts: z.array(z.string()).min(1), requires: z.array(z.string()),
   goals: z.array(z.string()).min(3),
   example: z.object({ stdin: z.string().default(""), output: z.string(), lines: z.record(z.string(), z.string()) }),
-  demos: z.record(z.string(), z.object({ stdin: z.string().default(""), output: z.string().optional() })).default({}),
+  demos: z.record(z.string(), z.object({ stdin: z.string().default(""), output: z.string().optional(),
+    /** The compiler warns on purpose. */
+    warns: z.boolean().default(false),
+    /** It does not compile on purpose, and this is the mistake we must name. */
+    fails: z.string().optional() })).default({}),
   asks: z.array(questionSchema),
   exercises: z.array(exerciseSchema).min(2),
   ownWords: z.object({ prompt: z.string(), model: z.string() }),

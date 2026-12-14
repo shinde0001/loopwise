@@ -3,10 +3,13 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parse } from "yaml";
 import type { LessonData, Question } from "../../src/lib/content/schema";
 
-const dir = "content/c/beginner/for-loops";
-const data = parse(readFileSync(`${dir}/lesson.yaml`, "utf8")) as LessonData;
+const dirOf = (lesson: string) => `content/c/beginner/${lesson}`;
+const dataOf = (lesson: string) => parse(readFileSync(`${dirOf(lesson)}/lesson.yaml`, "utf8")) as LessonData;
+const solutionOf = (lesson: string, id: string) => readFileSync(`${dirOf(lesson)}/exercises/${id}.solution.c`, "utf8");
+const FIRST = ["what-is-a-program", "how-computers-run-code", "first-program", "compile-and-link", "reading-errors"];
+const data = dataOf("for-loops");
 const URL = "/learn/c/beginner/for-loops";
-const solution = (id: string) => readFileSync(`${dir}/exercises/${id}.solution.c`, "utf8");
+const solution = (id: string) => solutionOf("for-loops", id);
 const plain = (s: string) => s.replaceAll("`", "");
 
 async function signUp(page: Page) {
@@ -32,14 +35,11 @@ async function type(scope: Locator, code: string) {
   await scope.locator(".cm-content").fill(code);
 }
 
-test("a student can complete the whole lesson", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await signUp(page);
-  await page.getByRole("link", { name: "for loops", exact: true }).click();
+/** Does everything a student does, from the first step to "Lesson complete". */
+async function complete(page: Page, lesson: string) {
+  const data = dataOf(lesson);
   const next = page.getByRole("button", { name: "Continue", exact: true });
-  const mdx = readFileSync(`${dir}/lesson.mdx`, "utf8").split(/^=== /m).slice(1);
+  const mdx = readFileSync(`${dirOf(lesson)}/lesson.mdx`, "utf8").split(/^=== /m).slice(1);
 
   for (const [i, step] of mdx.entries()) {
     if (step.startsWith("prove")) break;
@@ -53,9 +53,9 @@ test("a student can complete the whole lesson", async ({ page }) => {
     for (const [, id] of step.matchAll(/<Exercise id="([^"]+)"/g)) {
       const e = data.exercises.find((x) => x.id === id)!;
       const b = page.getByRole("region", { name: `Exercise: ${e.title}` });
-      await type(b, solution(id));
+      await type(b, solutionOf(lesson, id));
       await b.getByRole("button", { name: "Submit" }).click();
-      await expect(b.getByText(/^Solved\. All/), id).toBeVisible({ timeout: 30_000 });
+      await expect(b.getByText(/^Solved\. (All|The screen)/), id).toBeVisible({ timeout: 30_000 });
     }
     if (i < mdx.length - 1) await next.click();
   }
@@ -74,11 +74,58 @@ test("a student can complete the whole lesson", async ({ page }) => {
   await expect(check.getByText("You scored 100%.")).toBeVisible();
   await next.click();
   await expect(page.getByText("Lesson complete", { exact: true })).toBeVisible();
+}
+
+test("a student can complete the whole lesson", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await signUp(page);
+  await page.getByRole("link", { name: "for loops", exact: true }).click();
+  await complete(page, "for-loops");
   await page.getByRole("region", { name: "Your result" }).getByRole("link", { name: "Course map" }).click();
   await expect(page.locator("li.done", { hasText: "for loops" })).toBeVisible();
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Well done. This lesson is complete." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Well done. Ready for the next one?" })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("a complete beginner can go through the first five lessons, one after the other", async ({ page }) => {
+  test.setTimeout(900_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await signUp(page);
+  for (const [i, lesson] of FIRST.entries()) {
+    await page.goto("/learn/c/beginner");
+    // The lesson after this one is still closed, so nobody skips ahead by accident.
+    if (FIRST[i + 1]) await expect(page.locator(`a[href$="/${FIRST[i + 1]}"]`)).toHaveCount(0);
+    await page.locator(`li a[href$="/${lesson}"]`).first().click();
+    await page.waitForURL(`**/${lesson}`);
+    const html = await (await page.request.get(page.url())).text();
+    const d = dataOf(lesson);
+    expect(html).toContain(d.exercises[0].title);
+    for (const e of d.exercises) expect(html, e.id).not.toContain(e.solutionNotes.slice(0, 40));
+    for (const q of [...d.asks, ...d.check]) expect(html, q.id).not.toContain(q.explain.slice(0, 35));
+    await complete(page, lesson);
+  }
+  expect(errors).toEqual([]);
+
+  // Now every lesson is open: look at all of them, also on a phone and in the dark.
+  for (const [name, width, theme] of [["desktop-light", 1280, "light"], ["desktop-dark", 1280, "dark"], ["phone-light", 390, "light"]] as const) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.evaluate((t) => localStorage.setItem("theme", t), theme);
+    for (const lesson of FIRST) {
+      await page.goto(`/learn/c/beginner/${lesson}`);
+      for (const label of ["The problem", "The idea", "Look inside", "Read it", "Predict it", "Write it", "Solve it", "Use it well", "Prove it", "What comes next"]) {
+        await page.getByRole("button", { name: label, exact: true }).click();
+        await page.waitForTimeout(150);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(wide, `${name} ${lesson} ${label} is too wide`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: `test-results/shots/${name}-${lesson}-${label.replaceAll(" ", "-")}.png`, fullPage: true });
+      }
+    }
+  }
 });
 
 test("mistakes get useful help", async ({ page }) => {

@@ -15,6 +15,11 @@ type Rule = [RegExp, (m: RegExpMatchArray) => Omit<Explanation, "line" | "severi
 const q = "[‘’'`\"]";
 
 const compileRules: Rule[] = [
+  [/^([\w./]+\.h|\w+): No such file or directory/, (m) => ({
+    mistake: "missing-header", title: `There is no file called ${m[1]}`,
+    why: "An #include line asks for a file by its exact name. One wrong letter is enough to miss it.",
+    fix: m[1].includes("std") || m[1].includes("sti") ? "Check the spelling. The file for printf is called stdio.h, short for standard input and output." : "Check the spelling of the file name.",
+  })],
   [/^expected .*;.* (before|at end)/, () => ({
     mistake: "missing-semicolon", title: "A semicolon is missing",
     why: "In C and C++, a semicolon ends a statement, like a full stop ends a sentence. Without it, the compiler thinks the statement continues on the next line.",
@@ -148,7 +153,8 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
   // without one. Keep the useful one, and treat it as the error it is.
   const unknown = all.filter((e) => e.mistake === "unknown-function");
   const isEcho = (e: Explanation) => e.mistake === "missing-definition" && unknown.some((u) => e.title.startsWith(u.title.match(/"\w+"/)![0]));
-  const errors = all.filter((e) => !isEcho(e) && (e.severity === "error" || (r.status === "compile_error" && e.mistake === "unknown-function")))
+  // gcc's JSON output also reports a missing quote only as a warning, before its echoes.
+  const errors = all.filter((e) => !isEcho(e) && (e.severity === "error" || (r.status === "compile_error" && ["unknown-function", "unclosed-quote"].includes(e.mistake))))
     .map((e) => ({ ...e, severity: "error" as const }));
   if (r.status === "compile_error") return errors.length ? errors : all;
   const now: Explanation[] = [];

@@ -54,7 +54,8 @@ export function updateCompletion(userId: string, lesson: Lesson) {
 
 export type LessonState = "planned" | "locked" | "open" | "started" | "done";
 
-/** A lesson opens when every written lesson before it is complete. */
+/** A lesson opens when the lesson before it is complete, or is not written yet.
+ *  A lesson that was started stays open. */
 export function courseStates(userId: string | null, language: string, level: string, course: Course): Record<string, LessonState> {
   const ids = course.modules.flatMap((m) => m.lessons.map((l) => l.id));
   const written = writtenLessons(language, level);
@@ -66,10 +67,10 @@ export function courseStates(userId: string | null, language: string, level: str
   let reachable = true;
   const out: Record<string, LessonState> = {};
   for (const id of ids) {
-    if (!written.has(id)) { out[id] = "planned"; continue; }
+    if (!written.has(id)) { out[id] = "planned"; reachable = true; continue; }
     const p = byId.get(id);
-    out[id] = p?.completedAt ? "done" : !reachable ? "locked" : p ? "started" : "open";
-    if (!p?.completedAt) reachable = false;
+    out[id] = p?.completedAt ? "done" : p ? "started" : reachable ? "open" : "locked";
+    reachable = !!p?.completedAt;
   }
   return out;
 }

@@ -27,9 +27,12 @@ function whereToContinue(userId: string): Resume | null {
     };
   }
   const states = courseStates(userId, language, level, course);
-  const next = course.modules.flatMap((m) => m.lessons).find((l) => writtenLessons(language, level).has(l.id) && (states[l.id] === "open" || states[l.id] === "started"));
+  const all = course.modules.flatMap((m) => m.lessons);
+  const ready = (l: (typeof all)[number]) => states[l.id] === "open" || states[l.id] === "started";
+  const after = all.slice(all.findIndex((l) => l.id === id) + 1).find(ready);
+  const next = after ?? all.find(ready);
   return next
-    ? { kind: "next", place, title: next.title, href: `/learn/${language}/${level}/${next.id}`, action: "Start the next lesson", say: `You completed "${lesson.title}". This one comes next.` }
+    ? { kind: "next", place, title: next.title, href: `/learn/${language}/${level}/${next.id}`, action: after ? "Start the next lesson" : "Open this lesson", say: `You completed "${lesson.title}". ${after ? "This one comes next." : "You have not done this one yet."}` }
     : { kind: "done", place, title: lesson.title, href: `/learn/${language}/${level}`, action: "See all lessons", say: "You have shown that you understand it. The next lesson is still being written." };
 }
 
@@ -64,7 +67,7 @@ export default async function Home() {
         <div className="wrap">
           <div className="lead"><h2>Ten steps from problem to proof</h2><p>Every lesson takes the same road. You move on when you can explain the idea, use it and repair it.</p></div>
           <ol className="road">{STEPS.map((s) => <li key={s}><h3>{STEP_NAMES[s]}</h3><p>{STEP_ABOUT[s]}</p></li>)}</ol>
-          <Link className="btn" href="/learn/c/beginner/for-loops">See a complete lesson: for loops</Link>
+          <Link className="btn" href="/learn/c/beginner/what-is-a-program">Open the first lesson</Link>
         </div>
       </section>
 

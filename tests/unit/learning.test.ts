@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reached, simulate } from "@/components/lesson/loops";
+import { bits, carryOut, printed, tinyRun } from "@/components/lesson/start";
 import { codeOnly, grade } from "@/lib/content/grade";
 import { readLesson } from "@/lib/content/load";
 import { publicQuestion } from "@/lib/content/public";
@@ -18,6 +19,9 @@ describe("beginner mistakes get the right explanation, on the right line", () =>
     ["unknown name", main("printf(\"%d\", speed);"), "undeclared-name", 3],
     ["loop variable after the loop", main("for (int i = 0; i < 3; i++);\n{ printf(\"%d\", i); }"), "undeclared-name", 4],
     ["misspelled printf", main("print(\"hi\");"), "unknown-function", 3],
+    ["missing quote", main("printf(\"Good);\nprintf(\"Day\");"), "unclosed-quote", 3],
+    ["misspelled header", "#include <stido.h>\nint main(void) { return 0; }", "missing-header", 1],
+    ["missing parenthesis", main("printf(\"hi\";"), "unbalanced-parentheses", 3],
     ["missing brace", "#include <stdio.h>\nint main(void) {\nfor (int i = 0; i < 3; i++) {\nreturn 0;\n}", "unbalanced-braces"],
     ["scanf without &", main("int x = 0;\nscanf(\"%d\", x);"), "scanf-missing-ampersand", 4],
     ["wrong printf code", main("printf(\"%d\\n\", 2.5);"), "wrong-format", 3],
@@ -101,5 +105,24 @@ describe("the loop lab", () => {
     expect(reached({}, "c", simulate(4, ">", 0, -1))).toEqual({ four: "c", down: "c" });
     expect(reached({}, "d", simulate(1, "<", 1, 1))).toEqual({ none: "d" });
     expect(reached({}, "e", simulate(1, "<", 5, 0))).toEqual({ endless: "e" });
+  });
+});
+
+describe("the parts of the first lessons", () => {
+  it("the machine obeys the orders exactly, also the dangerous ones", () => {
+    expect(carryOut(["card", "ask", "check", "pay"])).toMatchObject({ paid: false, good: true });
+    expect(carryOut(["card", "ask", "pay", "check"])).toMatchObject({ paid: true, good: false });
+    expect(carryOut(["card", "check", "ask", "pay"])).toMatchObject({ paid: false, good: false });
+    expect(carryOut(["card", "ask", "check"]).good).toBe(false);
+  });
+  it("the small processor calculates and then stops", () => {
+    expect(tinyRun(50, "Subtract", 5, 99)).toMatchObject({ screen: "45", over: true });
+    expect(tinyRun(50, "Add", 2, 99).screen).toBe("52");
+    expect(tinyRun(50, "Add", 2, 1)).toMatchObject({ hand: "", phase: "do", over: false });
+  });
+  it("letters become the right bits", () => expect([bits("A"), bits("a"), bits(" ")]).toEqual(["01000001", "01100001", "00100000"]));
+  it("only \\n starts a new line", () => {
+    expect(printed([false, false, false])).not.toContain("\n");
+    expect(printed([true, true, true]).match(/\n/g)).toHaveLength(3);
   });
 });

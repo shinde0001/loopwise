@@ -19,8 +19,8 @@ export function compareNote(expected: string, got: string): string | undefined {
   const squash = (s: string) => s.replace(/\s+/g, "").toLowerCase();
   if (squash(expected) === squash(got)) return "The content is right. Only spaces, new lines or capital letters are different.";
   const e = expected.split("\n"), g = got.split("\n");
-  if (g.length === e.length + 1 && (g.slice(1).join("\n") === expected || g.slice(0, -1).join("\n") === expected)) return "Your program printed one line too many. Check where the loop starts and stops.";
-  if (g.length === e.length - 1 && (e.slice(1).join("\n") === got || e.slice(0, -1).join("\n") === got)) return "One line is missing. Check where the loop starts and stops.";
+  if (g.length === e.length + 1 && (g.slice(1).join("\n") === expected || g.slice(0, -1).join("\n") === expected)) return "Your program printed one line too many. Compare the first and the last line.";
+  if (g.length === e.length - 1 && (e.slice(1).join("\n") === got || e.slice(0, -1).join("\n") === got)) return "One line is missing. Compare the first and the last line.";
   const at = e.findIndex((l, i) => l !== g[i]);
   return at > 0 ? `The first ${at === 1 ? "line is" : `${at} lines are`} right. The first difference is on line ${at + 1}.` : undefined;
 }

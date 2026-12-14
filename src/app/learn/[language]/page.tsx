@@ -1,18 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { LanguageArt, LevelArt } from "@/components/Art";
+import { Show } from "@/components/home/Show";
+import { Sign } from "@/components/Tiles";
 import { currentUser } from "@/lib/auth";
+import { getDemos } from "@/lib/content/demo";
 import { getCourse, getLanguages } from "@/lib/content/load";
-import { LEVELS } from "@/lib/content/schema";
+import { LEVEL_NAMES, LEVELS } from "@/lib/content/schema";
 import { courseStates } from "@/lib/mastery/progress";
 
 type Props = { params: Promise<{ language: string }> };
-const NAMES = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { language } = await params;
-  return { title: `Work with ${getLanguages().find((l) => l.id === language)?.name ?? "code"}` };
+  return { title: `Learn ${getLanguages().find((l) => l.id === language)?.name ?? "programming"}` };
 }
 
 export default async function LanguagePage({ params }: Props) {
@@ -21,33 +22,43 @@ export default async function LanguagePage({ params }: Props) {
   if (!l) notFound();
   const user = await currentUser();
   return (
-    <main id="main" className="wrap catalog">
-      <Link className="back" href="/">← Home</Link>
-      <header className="intro">
-        <div className={`tile tint-${l.id}`}><LanguageArt id={l.id} /></div>
-        <div><h1>Work with {l.name}</h1><p>{l.say}</p>
-          <Link className="btn main" href={`/learn/${l.id}/beginner`}>{getCourse(l.id, "beginner") ? "Start with Beginner" : "See the Beginner topics"} →</Link></div>
-      </header>
-      <section>
-        <h2>Choose your level</h2>
-        <ul className="cards">
-          {LEVELS.map((lv, i) => {
-            const course = getCourse(l.id, lv);
-            const states = course ? Object.values(courseStates(user?.id ?? null, l.id, lv, course)) : [];
-            const ready = states.filter((s) => s !== "planned").length;
-            const done = states.filter((s) => s === "done").length;
-            return (
-              <li key={lv} className="card big">
-                <div className={`pic tint-${l.id}`}><LevelArt height={(i + 1) as 1 | 2 | 3} /></div>
-                <div className="text">
-                  <h3><Link href={`/learn/${l.id}/${lv}`}>{NAMES[lv]}</Link></h3>
+    <main id="main">
+      <section className="cover">
+        <div className="wrap"><Link className="back" href="/">← All languages</Link></div>
+        <Sign title={l.name} lines={[l.name]} big />
+        <div className="wrap">
+          <p className="big">{l.choose}</p><p>{l.born}</p>
+          <ul className="uses" aria-label={`Where ${l.name} is used`}>{l.uses.map((u) => <li key={u}>{u}</li>)}</ul>
+        </div>
+      </section>
+
+      <section className="band">
+        <div className="wrap">
+          <div className="lead"><h2>How deep do you want to go?</h2></div>
+          <ol className="depth">
+            {LEVELS.map((lv) => {
+              const course = getCourse(l.id, lv);
+              const states = course ? Object.values(courseStates(user?.id ?? null, l.id, lv, course)) : [];
+              const ready = states.filter((s) => s !== "planned").length;
+              const done = states.filter((s) => s === "done").length;
+              return (
+                <li key={lv} className={lv}>
+                  <h3><Link href={`/learn/${l.id}/${lv}`}>{LEVEL_NAMES[lv]}</Link></h3>
                   <p>{l.levels[lv].say}</p>
-                  <p className="meta">{course ? `${states.length} lessons · ${ready} ready now${done ? ` · ${done} complete` : ""}` : `${l.levels[lv].topics.length} topics · Coming later`}</p>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                  <ul>{l.levels[lv].topics.map((t) => <li key={t}>{t}</li>)}</ul>
+                  <p className="state">{course ? `${ready} of ${states.length} lessons ready${done ? `, ${done} complete` : ""}` : "Coming later. See the plan."}</p>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </section>
+
+      <section className="band deep">
+        <div className="wrap">
+          <div className="lead"><h2>A first look at {l.name}</h2><p>A complete program that adds up a shopping bill. Read the sentence, then look at what changes in memory.</p></div>
+          <Show demos={getDemos().filter((d) => d.language === l.id)} />
+        </div>
       </section>
     </main>
   );

@@ -5,7 +5,7 @@ import type { SearchItem } from "./search-match";
 /** Everything a student can look for: languages, levels, lessons and planned topics. */
 export function searchItems(): SearchItem[] {
   return getLanguages().flatMap((l) => [
-    { title: `Work with ${l.name}`, where: "Language", href: `/learn/${l.id}`, ready: true },
+    { title: l.name, where: "Language", href: `/learn/${l.id}`, ready: true },
     ...LEVELS.flatMap((lv) => {
       const level = `${l.name} ${lv[0].toUpperCase()}${lv.slice(1)}`;
       const href = `/learn/${l.id}/${lv}`;

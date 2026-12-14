@@ -77,7 +77,7 @@ test("a student can complete the whole lesson", async ({ page }) => {
   await page.getByRole("region", { name: "Your result" }).getByRole("link", { name: "Course map" }).click();
   await expect(page.locator("li.done", { hasText: "for loops" })).toBeVisible();
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Well done, Asha" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Well done. This lesson is complete." })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -85,26 +85,26 @@ test("mistakes get useful help", async ({ page }) => {
   await signUp(page);
   await page.goto(URL);
   await page.getByRole("button", { name: "Solve it" }).click();
-  const b = page.getByRole("region", { name: "Exercise: Roll call" });
+  const b = page.getByRole("region", { name: "Exercise: The ticket machine" });
   const submit = b.getByRole("button", { name: "Submit" });
 
-  await type(b, solution("lamps").replace('i);\n', 'i)\n'));
+  await type(b, solution("tickets").replace('i);\n', 'i)\n'));
   await submit.click();
   await expect(b.getByText(/A semicolon is missing/)).toBeVisible({ timeout: 20_000 });
   await expect(b.locator(".cm-problem")).toContainText("printf");
 
-  await type(b, solution("lamps").replace("i <= n", "i < n"));
+  await type(b, solution("tickets").replace("i <= n", "i < n"));
   await submit.click();
   await expect(b.getByText(/One line is missing/)).toBeVisible({ timeout: 20_000 });
 
-  await type(b, solution("lamps").replace("i++", "i--").replace('printf("Lamp %d ready\\n", i);', ""));
+  await type(b, solution("tickets").replace("i++", "i--").replace('printf("Ticket %d\\n", i);', ""));
   await b.getByRole("button", { name: "Run", exact: true }).click();
   await expect(b.locator(".tip").first()).toBeVisible({ timeout: 20_000 });
 
   // Wrong only for the hidden case n = 0: says what it is about, not what it is.
-  await type(b, solution("lamps").replace("for (int i = 1;", 'if (n == 0) printf("none");\n    for (int i = 1;'));
+  await type(b, solution("tickets").replace("for (int i = 1;", 'if (n == 0) printf("none");\n    for (int i = 1;'));
   await submit.click();
-  await expect(b.getByText("no lamps at all")).toBeVisible({ timeout: 20_000 });
+  await expect(b.getByText("no customers at all")).toBeVisible({ timeout: 20_000 });
   await expect(b.getByText(/Its input is hidden/)).toBeVisible();
 });
 
@@ -118,7 +118,7 @@ test("the visualizer steps through a program", async ({ page }) => {
   await next.click();
   await expect(t.getByText(/i is now 1\. Next: line 5/)).toBeVisible();
   await next.click();
-  await expect(t.getByText(/Printed "Flash 1\\n"/)).toBeVisible();
+  await expect(t.getByText(/Printed "Note 1\\n"/)).toBeVisible();
   await next.click();
   await expect(t.getByText(/i changed from 1 to 2/)).toBeVisible();
   while (await next.isEnabled()) await next.click();
@@ -148,7 +148,7 @@ test("answers stay on the server and strangers stay out", async ({ page, request
   const evil = await page.request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
   expect(evil.status()).toBe(403);
   const html = await (await page.request.get(URL)).text();
-  expect(html).toContain("Roll call");
+  expect(html).toContain("The ticket machine");
   for (const e of data.exercises) {
     expect(html).not.toContain(e.solutionNotes.slice(0, 40));
     for (const t of e.tests.filter((x) => x.hidden)) expect(html).not.toContain(t.about);
@@ -183,6 +183,9 @@ test("pages fit a phone and look right in both themes", async ({ page }) => {
         await page.getByRole("button", { name: "Start the program" }).click().catch(() => {});
         await page.getByRole("region", { name: "Step through the program" }).getByRole("slider").fill("3");
       }
+      // The large parts must also be there on a phone.
+      if (what === "open") await expect(page.getByRole("group", { name: /cash machine/ })).toBeVisible();
+      if (what === "solve") await expect(page.getByRole("region", { name: "Exercise: The ticket machine" })).toBeVisible();
       await page.waitForTimeout(150); // let the editors settle
       await shot(what);
     }
@@ -197,7 +200,7 @@ test("without accounts the platform opens directly and remembers progress", asyn
   await expect(page.getByText(/Sign (in|out)/)).toHaveCount(0);
   // First visit: we ask. The search only promises what exists.
   await expect(page.getByRole("heading", { name: "What do you want to learn today?" })).toBeVisible();
-  const ask = page.getByRole("textbox", { name: "What do you want to learn?" });
+  const ask = page.getByRole("textbox", { name: "Type what you want to learn" });
   await ask.fill("zebra");
   await expect(page.getByText(/Nothing found/)).toBeVisible();
   await ask.fill("loops");
@@ -208,7 +211,7 @@ test("without accounts the platform opens directly and remembers progress", asyn
     await page.goto(home);
     await expect(page.getByText("You stopped at step 1 of 10: The problem.")).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
-  await page.getByRole("link", { name: "Work with C", exact: true }).click();
+  await page.getByRole("link", { name: "C", exact: true }).click();
   for (const level of ["Beginner", "Intermediate", "Advanced"]) await expect(page.getByRole("link", { name: level, exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Beginner", exact: true }).click();
   await page.getByRole("link", { name: "for loops", exact: true }).click();
@@ -234,4 +237,23 @@ test("every language and level has a page", async ({ page }) => {
     expect((await page.goto(`http://127.0.0.1:3101/learn/${l}${path}`))!.status(), l + path).toBe(200);
   }
   expect((await page.goto("http://127.0.0.1:3101/learn/java"))!.status()).toBe(404);
+});
+
+test("only the student can stop the runaway machine, and the loop lab counts goals", async ({ page }) => {
+  await page.goto(URL.replace(/^/, "http://127.0.0.1:3101"));
+  await page.getByRole("button", { name: "The problem" }).click();
+  const machine = page.getByRole("group", { name: /cash machine/ });
+  await expect(machine.getByText("The customer asked for 5. The machine does not stop.")).toBeVisible({ timeout: 10_000 });
+  await machine.getByRole("button", { name: "Cut the power" }).click();
+  await expect(machine.getByText(/^You cut the power at \d+ notes/)).toBeVisible();
+  await page.getByRole("button", { name: "The idea" }).click();
+  const lab = page.getByRole("region", { name: "Loop lab" });
+  await lab.getByLabel("Limit").fill("");
+  await expect(lab.getByText("Put a whole number in every box.")).toBeVisible();
+  await expect(lab.getByText("0 of 5 goals reached")).toBeVisible();
+  await lab.getByLabel("Limit").fill("4");
+  await expect(lab.getByText("1 of 5 goals reached")).toBeVisible();
+  await lab.getByLabel("Change per round").fill("0");
+  await expect(lab.getByText(/i never changes, so the test stays true/)).toBeVisible();
+  await expect(lab.getByText("2 of 5 goals reached")).toBeVisible();
 });

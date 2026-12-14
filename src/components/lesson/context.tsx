@@ -5,7 +5,7 @@ import type { Language } from "@/lib/runner/types";
 
 export interface LessonView {
   ref: { language: Language; level: string; lesson: string };
-  title: string;
+  title: string; courseTitle: string;
   example: { code: string; stdin: string; lines: Record<string, string> };
   demos: Record<string, { code: string; stdin: string }>;
   asks: PublicQuestion[];

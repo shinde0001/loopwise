@@ -5,7 +5,7 @@ import type { Language, RunResult, TraceResult } from "@/lib/runner/types";
 import { call } from "./call";
 import { CodeEditor } from "./CodeEditor";
 import { CodeView } from "./CodeView";
-import { TraceView } from "./TraceView";
+import { Machine } from "./Machine";
 
 export function Tips({ items }: { items: Explanation[] }) {
   // One mistake often causes many messages. The first few are the useful ones.
@@ -101,7 +101,7 @@ export function Workbench({ title, language, start, draftKey, stdin = "", editab
           </>
         )}
       </div>
-      {trace && <TraceView key={trace.n} trace={trace.result} code={trace.code} language={language} />}
+      {trace && <Machine key={trace.n} trace={trace.result} code={trace.code} language={language} />}
       {children}
     </section>
   );

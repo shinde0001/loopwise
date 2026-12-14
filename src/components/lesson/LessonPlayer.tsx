@@ -50,11 +50,12 @@ export function LessonPlayer({ view, steps, initial }: Props) {
     <LessonContext value={state}>
       <div className="lesson">
         <nav className="rail" aria-label="Steps of this lesson">
-          <Link href={view.mapHref}>Course map</Link>
+          <Link className="back" href={view.mapHref}>← {view.courseTitle}</Link>
+          <p className="name">{view.title}</p>
           <ol>{steps.map((s, i) => <li key={s.id}><button type="button" className={i <= furthest ? "seen" : ""} aria-current={i === at ? "step" : undefined} onClick={() => go(i)}><span>{STEP_NAMES[s.id]}</span></button></li>)}</ol>
         </nav>
         <main className="page" id="main">
-          <header><p>{view.title}</p><h1 ref={heading} tabIndex={-1}>{steps[at].title}</h1></header>
+          <header><h1 ref={heading} tabIndex={-1}>{steps[at].title}</h1></header>
           {/* A step stays mounted once opened, so typed answers survive moving around. */}
           {steps.map((s, i) => opened.has(i) && <div key={s.id} className="prose" hidden={i !== at}>{s.body}</div>)}
         </main>

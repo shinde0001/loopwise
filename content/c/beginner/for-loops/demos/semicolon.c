@@ -4,7 +4,7 @@ int main(void) {
     int i;
     for (i = 1; i <= 3; i++);
     {
-        printf("Flash %d\n", i);
+        printf("Note %d\n", i);
     }
     return 0;
 }

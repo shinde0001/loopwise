@@ -4,7 +4,7 @@ int main(void) {
     int n;
     scanf("%d", &n);
 
-    // Count down from n to 1, then print Horn!
+    // Read the n amounts and add them up.
 
     return 0;
 }

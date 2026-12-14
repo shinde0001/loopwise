@@ -4,9 +4,9 @@ import type { Language } from "@/lib/runner/types";
 import { Workbench } from "./Workbench";
 
 const START: Record<Language, { name: string; code: string }> = {
-  c: { name: "C", code: '#include <stdio.h>\n\nint main(void) {\n    printf("Hello, Grayrock Light!\\n");\n    return 0;\n}\n' },
-  cpp: { name: "C++", code: '#include <iostream>\n\nint main() {\n    std::cout << "Hello, Grayrock Light!\\n";\n    return 0;\n}\n' },
-  python: { name: "Python", code: 'print("Hello, Grayrock Light!")\n' },
+  c: { name: "C", code: '#include <stdio.h>\n\nint main(void) {\n    printf("Hello! This is my first program.\\n");\n    return 0;\n}\n' },
+  cpp: { name: "C++", code: '#include <iostream>\n\nint main() {\n    std::cout << "Hello! This is my first program.\\n";\n    return 0;\n}\n' },
+  python: { name: "Python", code: 'print("Hello! This is my first program.")\n' },
 };
 
 export function Playground() {

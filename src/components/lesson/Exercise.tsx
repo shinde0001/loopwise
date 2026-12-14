@@ -30,7 +30,7 @@ export function Exercise({ id }: { id: string }) {
 
   const f = reply?.failed;
   return (
-    <section className="box ex wide" aria-label={`Exercise: ${e.title}`}>
+    <section className={`box ex wide turn${solved.has(id) ? " right" : ""}`} aria-label={`Exercise: ${e.title}`}>
       <div className="head"><span>{e.title}</span><small>{solved.has(id) ? "Solved" : LEVEL[e.level]}</small></div>
       <div className="pad">
         <p className="story">{e.story}</p>

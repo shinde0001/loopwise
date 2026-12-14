@@ -68,7 +68,7 @@ export function Ask({ id }: { id: string }) {
     setBusy(false);
   };
   return (
-    <section className="box" aria-label={KIND[q.type]}>
+    <section className={`box turn${done ? " right" : ""}`} aria-label={KIND[q.type]}>
       <div className="head"><span>{KIND[q.type]}</span>{solved.has(id) && !result && <small className="muted">Answered before. Can you still do it?</small>}</div>
       <div className="pad">
         <QuestionBody q={q} value={value} disabled={done} onChange={(v) => { setValue(v); setResult(null); }} />
@@ -106,7 +106,7 @@ export function Check() {
     setBusy(false);
   };
   return (
-    <section className="box" aria-label="Lesson check">
+    <section className="box turn" aria-label="Lesson check">
       <div className="head"><span>Lesson check</span><small className="muted">{checkScore !== null ? `Best score: ${checkScore}%` : `${view.check.length} questions`}</small></div>
       {view.check.map((q) => {
         const r = result?.results.find((x) => x.id === q.id);
@@ -144,7 +144,7 @@ export function OwnWords() {
     try { setModel((await call<{ model: string }>("/api/own-words", { ref: view.ref, text })).model); } catch (e) { setError((e as Error).message); }
   };
   return (
-    <section className="box" aria-label="In your own words">
+    <section className="box turn" aria-label="In your own words">
       <div className="head">In your own words</div>
       <div className="pad ask">
         <p className="prompt" id="own-words">{view.ownWordsPrompt}</p>

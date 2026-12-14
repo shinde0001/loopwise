@@ -1,76 +1,81 @@
 import Link from "next/link";
-import { LanguageArt, PlayArt, SignpostArt } from "@/components/Art";
-import { LearnSearch } from "@/components/LearnSearch";
+import { Mistakes } from "@/components/home/Mistakes";
+import { Show } from "@/components/home/Show";
+import { Wall, type Resume } from "@/components/home/Wall";
 import { accountsOn, currentUser } from "@/lib/auth";
+import { getDemos, getMistakes } from "@/lib/content/demo";
 import { getCourse, getLanguages, readLesson, writtenLessons } from "@/lib/content/load";
-import { STEP_NAMES, STEPS } from "@/lib/content/schema";
+import { LEVEL_NAMES, LEVELS, STEP_ABOUT, STEP_NAMES, STEPS } from "@/lib/content/schema";
 import { searchItems } from "@/lib/content/search";
 import { courseStates, latestLesson } from "@/lib/mastery/progress";
-
-const RHYTHM = [
-  ["A problem first", "Every lesson opens with something broken at a lighthouse. You learn the idea because you need it."],
-  ["See inside", "Step through real programs and watch each variable change, one line at a time."],
-  ["Guess, then run", "Predict what code does before you press Run. That is how programmers train their thinking."],
-  ["Show it", "You move on when you can explain it, use it and fix it. Not when you press Next."],
-];
+import { site } from "@/lib/site";
 
 /** Where the student stopped, or the next lesson if that one is complete. */
-function whereToContinue(userId: string) {
+function whereToContinue(userId: string): Resume | null {
   const last = latestLesson(userId);
   if (!last) return null;
   const [language, level, id] = last.lessonId.split("/");
   const lesson = readLesson(language, level, id);
   const course = getCourse(language, level);
   if (!lesson || !course) return null;
-  const place = `${getLanguages().find((l) => l.id === language)!.name} ${level[0].toUpperCase()}${level.slice(1)}`;
+  const place = `${getLanguages().find((l) => l.id === language)!.name} ${LEVEL_NAMES[level as "beginner"]}`;
   if (!last.completedAt) {
     const at = Math.min(last.furthestStep, STEPS.length - 1);
-    return { kind: "lesson" as const, language, place, title: lesson.title, href: `/learn/${last.lessonId}`, at, say: `You stopped at step ${at + 1} of ${STEPS.length}: ${STEP_NAMES[STEPS[at]]}.` };
+    return {
+      kind: "lesson", place, title: lesson.title, href: `/learn/${last.lessonId}`, action: "Continue the lesson",
+      say: `You stopped at step ${at + 1} of ${STEPS.length}: ${STEP_NAMES[STEPS[at]]}.`, steps: { at, names: [...STEPS] },
+    };
   }
   const states = courseStates(userId, language, level, course);
   const next = course.modules.flatMap((m) => m.lessons).find((l) => writtenLessons(language, level).has(l.id) && (states[l.id] === "open" || states[l.id] === "started"));
   return next
-    ? { kind: "next" as const, language, place, title: next.title, href: `/learn/${language}/${level}/${next.id}`, at: null, say: `You completed "${lesson.title}". This one comes next.` }
-    : { kind: "done" as const, language, place, title: lesson.title, href: `/learn/${language}/${level}`, at: null, say: "Complete. The next lesson is still being written." };
+    ? { kind: "next", place, title: next.title, href: `/learn/${language}/${level}/${next.id}`, action: "Start the next lesson", say: `You completed "${lesson.title}". This one comes next.` }
+    : { kind: "done", place, title: lesson.title, href: `/learn/${language}/${level}`, action: "See all lessons", say: "You have shown that you understand it. The next lesson is still being written." };
 }
 
 export default async function Home() {
   const user = await currentUser();
-  const go = user ? whereToContinue(user.id) : null;
-  const name = user && accountsOn() ? `, ${user.name}` : "";
-  const cards = [
-    { href: "/start", tint: "sand", art: <SignpostArt />, title: "Not sure where to start?", say: "Answer two questions" },
-    ...getLanguages().map((l) => ({ href: `/learn/${l.id}`, tint: l.id, art: <LanguageArt id={l.id} />, title: `Work with ${l.name}`, say: l.say })),
-    { href: "/playground", tint: "sky", art: <PlayArt />, title: "Playground", say: "Write and run any code you like" },
-  ];
+  const languages = getLanguages().map((l) => ({
+    id: l.id, name: l.name, say: l.say,
+    levels: LEVELS.map((lv) => {
+      const ready = writtenLessons(l.id, lv).size;
+      return { id: lv, name: LEVEL_NAMES[lv], ready: ready > 0, note: ready ? `${ready} ${ready === 1 ? "lesson" : "lessons"} ready` : "Coming later" };
+    }),
+  }));
   return (
-    <main id="main">
-      <section className="welcome">
+    <main id="main" className="home">
+      <Wall languages={languages} items={searchItems()} resume={user ? whereToContinue(user.id) : null} />
+
+      <section className="band deep">
         <div className="wrap">
-          {go ? (
-            <>
-              <h1>{go.kind === "done" ? `Well done${name}` : `Welcome back${name}. Shall we continue?`}</h1>
-              <div className="card big resume">
-                <div className={`pic tint-${go.language}`}><LanguageArt id={go.language as "c"} /></div>
-                <div className="text">
-                  <p className="meta">{go.place}</p><h2>{go.title}</h2><p>{go.say}</p>
-                  {go.at !== null && <div className="steps" aria-hidden>{STEPS.map((s, i) => <i key={s} className={i <= go.at ? "on" : ""} />)}</div>}
-                  <Link className="btn main" href={go.href}>{go.kind === "lesson" ? "Continue the lesson" : go.kind === "next" ? "Start the next lesson" : "See all lessons"}{"\u00a0"}→</Link>
-                </div>
-              </div>
-              <h2 className="ask-new">Or learn something new today</h2>
-            </>
-          ) : (
-            <><h1>What do you want to learn today?</h1><p className="lead">Programming from zero, one clear step at a time.</p></>
-          )}
-          <LearnSearch items={searchItems()} />
-          <ul className="fan">{cards.map((c) => <li key={c.href}><div className={`pic tint-${c.tint}`}>{c.art}</div><div className="text"><h3><Link href={c.href}>{c.title}</Link></h3><p>{c.say}</p></div></li>)}</ul>
+          <div className="lead"><h2>Watch a program think</h2><p>This one adds up a shopping bill. You need no experience: read the sentence, then look at what changes in memory. Every name keeps its colour.</p></div>
+          <Show demos={getDemos()} />
         </div>
       </section>
-      <section className="wrap section">
-        <h2>How a lesson works</h2>
-        <div className="cycle">{RHYTHM.map(([t, p]) => <div key={t}><h3>{t}</h3><p>{p}</p></div>)}</div>
+
+      <section className="band">
+        <div className="wrap">
+          <div className="lead"><h2>When it breaks, you learn why</h2><p>Compilers write their messages for experts. Here you get the line, the reason and the way out, in plain English.</p></div>
+          <Mistakes items={getMistakes()} />
+        </div>
       </section>
+
+      <section className="band wash">
+        <div className="wrap">
+          <div className="lead"><h2>Ten steps from problem to proof</h2><p>Every lesson takes the same road. You move on when you can explain the idea, use it and repair it.</p></div>
+          <ol className="road">{STEPS.map((s) => <li key={s}><h3>{STEP_NAMES[s]}</h3><p>{STEP_ABOUT[s]}</p></li>)}</ol>
+          <Link className="btn" href="/learn/c/beginner/for-loops">See a complete lesson: for loops</Link>
+        </div>
+      </section>
+
+      <section className="band">
+        <div className="wrap two">
+          <div><h2>You have never written code</h2><p>Good. Nothing is taken for granted. Each new word is explained when it first appears, with something you already know: a bill, a queue, a bank counter.</p></div>
+          <div><h2>You have a degree and want the job</h2><p>You go below the surface: what happens in memory, where the bugs hide, how companies use each idea. Lessons end with the questions that interviewers ask.</p></div>
+        </div>
+      </section>
+
+      <footer className="foot"><div className="wrap"><p>{accountsOn() ? `${site.name}: ${site.tagline}` : `${site.name} runs on this computer. Your progress stays here.`}</p><p><Link href="/start">Help me choose a language</Link></p></div></footer>
     </main>
   );
 }

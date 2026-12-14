@@ -7,7 +7,7 @@ int main(void) {
     for (int i = n; i >= 1; i--) {
         printf("%d\n", i);
     }
-    printf("Horn!\n");
+    printf("Open\n");
 
     return 0;
 }

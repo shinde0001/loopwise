@@ -94,6 +94,25 @@ int main() {
   expect(v(t.steps.at(-1)!, "n")?.value.text).toBe("2");
 });
 
+it("shows a C++ range loop the way it is written", async () => {
+  const t = await trace("cpp", `int main() {
+    int prices[] = {5, 6};
+    int total = 0;
+    for (int price : prices) {
+        total += price;
+    }
+    return total == 11 ? 0 : 1;
+}`);
+  expect(t.steps.map((s) => s.line)).toEqual([2, 3, 4, 5, 4, 5, 4, 7, 8]);
+  expect(t.steps.flatMap((s) => s.frames[0].vars.map((x) => x.name)).some((n) => n.startsWith("__"))).toBe(false);
+  expect(t.steps.filter((s) => s.line === 5).map((s) => v(s, "price")?.value.text)).toEqual(["5", "6"]);
+});
+
+it("stops an endless loop that stands on one line", async () => {
+  const t = await trace("c", "int main(void) {\n  while (1);\n}");
+  expect(t.end.kind).toBe("step_limit");
+});
+
 it("steps through Python", async () => {
   const t = await trace("python", "nums = [1, 2]\ntotal = 0\nfor n in nums:\n    total += n\nprint(total)\n");
   expect(t.stdout).toBe("3\n");

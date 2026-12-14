@@ -17,7 +17,7 @@ export interface Lesson extends LessonData {
   steps: { id: StepId; title: string; mdx: string }[];
 }
 
-/** lesson.mdx is split into steps by lines like:  === open | A lamp that must blink */
+/** lesson.mdx is split into steps by lines like:  === open | The machine that would not stop */
 export function splitSteps(mdx: string) {
   const steps: Lesson["steps"] = [];
   for (const line of mdx.split("\n")) {

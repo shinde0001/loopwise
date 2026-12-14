@@ -4,10 +4,10 @@ int main(void) {
     int i = 1;
 
     while (i <= 5) {
-        printf("Flash %d\n", i);
+        printf("Note %d\n", i);
         i++;
     }
 
-    printf("Lamp off\n");
+    printf("Please take your cash\n");
     return 0;
 }

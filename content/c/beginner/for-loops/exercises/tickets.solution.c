@@ -5,7 +5,7 @@ int main(void) {
     scanf("%d", &n);
 
     for (int i = 1; i <= n; i++) {
-        printf("Lamp %d ready\n", i);
+        printf("Ticket %d\n", i);
     }
 
     return 0;

@@ -124,7 +124,7 @@ def frame_vars(frame, key, line):
         return found
     while block is not None:
         for s in block:
-            if not (s.is_variable or s.is_argument) or s.name in names or s.name is None:
+            if not (s.is_variable or s.is_argument) or s.name in names or s.name is None or s.name.startswith("__"):
                 continue
             if s.symtab.filename != SOURCE:
                 continue
@@ -241,7 +241,7 @@ def break_everywhere():
     """One breakpoint per statement. gdb's own `step` never returns when a loop
     jumps back to the line it is already on, and it can wander into libraries."""
     entries = [e for e in gdb.newest_frame().find_sal().symtab.linetable() if e.line > 0]
-    by_function = {}
+    by_function, headers = {}, set()
     for e in entries:
         block = gdb.block_for_pc(e.pc)
         while block is not None and block.function is None:
@@ -250,17 +250,20 @@ def break_everywhere():
             by_function.setdefault(block.start, (block.function, []))[1].append(e)
     for start, (function, es) in by_function.items():
         has_body_lines = any(e.line != function.line for e in es)
+        if has_body_lines:
+            headers.add(function.line)
         for pc in {e.pc for e in es if e.pc != start and not (has_body_lines and e.line == function.line)}:
             gdb.Breakpoint("*%#x" % pc, internal=True).silent = True
+    return headers
 
 
 try:
     quiet("tbreak main")
     quiet("run < /app/stdin > %s 2>&1" % OUT)
-    if ended is None:
-        break_everywhere()
+    headers = break_everywhere() if ended is None else set()
     count = 0
     last = None  # (frame, line, pc)
+    shown, repeats = None, 0
     while ended is None:
         f = gdb.newest_frame()
         now = (f.read_register("rbp"), f.find_sal().line, f.pc())
@@ -268,13 +271,20 @@ try:
         # inside one line is the same step; jumping back is a new one.
         same = last is not None and now[0] == last[0] and now[1] == last[1] and now[2] > last[2]
         last = now
-        if in_source(f) and not same:
-            if count >= MAX_STEPS:
+        if in_source(f) and not same and now[1] not in headers:
+            out, step = new_output(), snapshot()
+            # A C++ range loop visits its line twice per round. If nothing the
+            # student can see has changed, it is not a new step.
+            if step == shown and not out:
+                repeats += 1
+            else:
+                emit({"out": out})
+                emit({"step": step})
+                shown, repeats = step, 0
+                count += 1
+            if count >= MAX_STEPS or repeats >= MAX_STEPS:
                 emit({"end": {"kind": "step_limit"}, "out": new_output()})
                 break
-            emit({"out": new_output()})
-            emit({"step": snapshot()})
-            count += 1
         quiet("continue")
     if ended is not None:
         emit({"out": new_output()})

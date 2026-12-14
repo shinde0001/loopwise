@@ -1,12 +1,12 @@
 #include <stdio.h>
 
 int main(void) {
-    int flashes = 5;
+    int notes = 5;
 
-    for (int i = 1; i <= flashes; i++) {
-        printf("Flash %d\n", i);
+    for (int i = 1; i <= notes; i++) {
+        printf("Note %d\n", i);
     }
 
-    printf("Lamp off\n");
+    printf("Please take your cash\n");
     return 0;
 }

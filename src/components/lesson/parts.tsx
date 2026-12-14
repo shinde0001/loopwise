@@ -4,16 +4,18 @@ import { useState, type ReactNode } from "react";
 import type { TraceResult } from "@/lib/runner/types";
 import { call } from "../call";
 import { CodeView } from "../CodeView";
+import { Flap } from "../Flap";
 import { Inline } from "../Inline";
-import { TraceView } from "../TraceView";
+import { Machine } from "../Machine";
 import { Workbench } from "../Workbench";
 import { useLesson } from "./context";
 
 const program = (view: ReturnType<typeof useLesson>["view"], name: string) =>
   name === "example" ? { code: view.example.code, stdin: view.example.stdin } : view.demos[name];
 
-export function Say({ who, children }: { who: string; children: ReactNode }) {
-  return <div className="say"><div className="face" aria-hidden>{who[0]}</div><div><b>{who}</b><div>{children}</div></div></div>;
+/** A message from a colleague. */
+export function Say({ who, role, children }: { who: string; role: string; children: ReactNode }) {
+  return <div className="say"><span aria-hidden><Flap text={who[0]} /></span><div><p className="from"><b>{who}</b> <span>{role}</span></p><div className="text">{children}</div></div></div>;
 }
 export const Note = ({ children }: { children: ReactNode }) => <div className="note">{children}</div>;
 export const Try = ({ children }: { children: ReactNode }) => <div className="note">{children}</div>;
@@ -45,7 +47,7 @@ export function Trace({ name }: { name: string }) {
     <section className="box wide" aria-label="Step through the program">
       <div className="head"><span>Step through it</span>{!trace && <button type="button" className="btn main" disabled={state === "busy"} onClick={start}>{state === "busy" ? "Starting…" : "Start the program"}</button>}</div>
       {state !== "idle" && state !== "busy" && <div className="tip error"><b>{state}</b></div>}
-      {trace ? <TraceView trace={trace} code={p.code} language={view.ref.language} /> : <CodeView code={p.code} language={view.ref.language} />}
+      {trace ? <Machine trace={trace} code={p.code} language={view.ref.language} /> : <CodeView code={p.code} language={view.ref.language} />}
     </section>
   );
 }

@@ -8,7 +8,7 @@ import { CodeView } from "@/components/CodeView";
 import type { LessonView } from "@/components/lesson/context";
 import { Exercise } from "@/components/lesson/Exercise";
 import { LessonPlayer } from "@/components/lesson/LessonPlayer";
-import { LoopLab, LoopMap, Parts } from "@/components/lesson/loops";
+import { LoopLab, LoopMap, Parts, Runaway } from "@/components/lesson/loops";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
 import { requireUser } from "@/lib/auth";
@@ -19,7 +19,7 @@ import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
 type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
 
 const components = {
-  Ask, Check, Code, Compare, Deeper, Exercise, Finish, Interview, LoopLab, LoopMap, Note, OwnWords, Parts, Read, Say, Trace, Trap, Try,
+  Ask, Check, Code, Compare, Deeper, Exercise, Finish, Interview, LoopLab, LoopMap, Note, OwnWords, Parts, Read, Runaway, Say, Trace, Trap, Try,
   table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,
@@ -46,7 +46,7 @@ export default async function LessonPage({ params }: Props) {
   // Only public parts are passed to the browser. Answers and hidden tests stay here.
   const view: LessonView = {
     ref: { language: lesson.language, level: lesson.level, lesson: lesson.id },
-    title: lesson.title, mapHref,
+    title: lesson.title, courseTitle: course.title, mapHref,
     example: { code: lesson.exampleCode, stdin: lesson.example.stdin, lines: lesson.example.lines },
     demos: Object.fromEntries(Object.entries(lesson.demos).map(([n, d]) => [n, { code: lesson.demoCode[n], stdin: d.stdin }])),
     asks: lesson.asks.map(publicQuestion), check: lesson.check.map(publicQuestion),
@@ -58,8 +58,8 @@ export default async function LessonPage({ params }: Props) {
   const steps = await Promise.all(lesson.steps.map(async (s) => {
     const { default: Body } = await evaluate(s.mdx, { ...runtime, remarkPlugins: [remarkGfm] });
     return { id: s.id, title: s.title, body: <>
-      {s.id === "open" && <div className="note"><p><b>After this lesson you can:</b></p><ul>{lesson.goals.map((g) => <li key={g}>{g}</li>)}</ul><p className="small muted">About {lesson.minutes} minutes. You can stop at any time and continue later.</p></div>}
       <Body components={components} />
+      {s.id === "open" && <div className="goals"><p><b>After this lesson you can:</b></p><ul>{lesson.goals.map((g) => <li key={g}>{g}</li>)}</ul><p className="small muted">About {lesson.minutes} minutes. You can stop at any time and continue later.</p></div>}
       {s.id === "judge" && <p className="small muted">Read more: {lesson.references.map((r, i) => <span key={r.url}>{i > 0 && " · "}<a href={r.url} target="_blank" rel="noreferrer">{r.title}</a></span>)}</p>}
     </> };
   }));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { simulate } from "@/components/lesson/loops";
+import { reached, simulate } from "@/components/lesson/loops";
 import { codeOnly, grade } from "@/lib/content/grade";
 import { readLesson } from "@/lib/content/load";
 import { publicQuestion } from "@/lib/content/public";
@@ -25,7 +25,7 @@ describe("beginner mistakes get the right explanation, on the right line", () =>
     ["no starting value", main("int x;\nprintf(\"%d\", x);"), "uninitialized", 4],
     ["no main", "#include <stdio.h>\nint mian(void) { return 0; }", "no-main"],
     ["endless loop", main("int i = 1;\nwhile (i <= 5) { }"), "endless-loop"],
-    ["endless printing", main("for (int i = 1; i <= 5; ) { printf(\"Flash\\n\"); }"), "endless-loop"],
+    ["endless printing", main("for (int i = 1; i <= 5; ) { printf(\"Note\\n\"); }"), "endless-loop"],
     ["division by zero", main("int a = 1, b = 0;\nprintf(\"%d\", a / b);"), "divide-by-zero", 4],
     ["array overrun", main("int a[3] = {1, 2, 3};\nfor (int i = 0; i <= 3; i++) printf(\"%d\", a[i]);"), "out-of-bounds", 4],
     ["int overflow", main("int a = 2147483647;\na = a + 1;\nprintf(\"%d\", a);"), "overflow", 4],
@@ -68,7 +68,7 @@ describe("questions", () => {
 it("names the kind of difference in the output", () => {
   expect(compareNote("1\n2\n3", "1\n2")).toContain("One line is missing");
   expect(compareNote("1\n2", "0\n1\n2")).toContain("one line too many");
-  expect(compareNote("Horn!", "horn!")).toContain("capital letters");
+  expect(compareNote("Open", "open")).toContain("capital letters");
   expect(compareNote("a", "")).toContain("printed nothing");
 });
 
@@ -76,16 +76,30 @@ it("search finds what a student means", () => {
   const items = searchItems();
   const top = (t: string) => search(items, t)[0]?.title;
   expect(top("for loop")).toBe("for loops");
-  expect(top("I want to learn Python")).toBe("Work with Python");
-  expect(top("c")).toBe("Work with C");
-  expect(top("c++")).toBe("Work with C++");
+  expect(top("I want to learn Python")).toBe("Python");
+  expect(top("c")).toBe("C");
+  expect(top("c++")).toBe("C++");
   expect(search(items, "pointers").every((i) => /pointer/i.test(i.title))).toBe(true);
   expect(search(items, "the")).toEqual([]);
 });
 
-it("the loop lab behaves like C", () => {
-  expect(simulate(1, "<=", 5, 1)).toEqual({ values: [1, 2, 3, 4, 5], endless: false, last: 6 });
-  expect(simulate(9, ">", 0, -4).values).toEqual([9, 5, 1]);
-  expect(simulate(5, "<", 5, 1).values).toEqual([]);
-  expect(simulate(1, ">", 0, 1).endless).toBe(true);
+describe("the loop lab", () => {
+  it("behaves like C", () => {
+    expect(simulate(1, "<=", 5, 1)).toEqual({ values: [1, 2, 3, 4, 5], last: 6, cut: false, endless: false });
+    expect(simulate(9, ">", 0, -4).values).toEqual([9, 5, 1]);
+    expect(simulate(5, "<", 5, 1).values).toEqual([]);
+    expect(simulate(1, ">", 0, 1).endless).toBe(true);
+    expect(simulate(1, "<", 9, 0).endless).toBe(true);
+    // Long is not the same as endless.
+    expect(simulate(1, "<=", 100, 1)).toMatchObject({ cut: true, endless: false });
+  });
+  it("counts each goal once, and wants a second way for the second goal", () => {
+    const first = reached({}, "a", simulate(1, "<=", 4, 1));
+    expect(first).toEqual({ four: "a" });
+    expect(reached(first, "a", simulate(1, "<=", 4, 1))).toEqual({ four: "a" });
+    expect(reached(first, "b", simulate(0, "<", 4, 1))).toEqual({ four: "a", again: "b" });
+    expect(reached({}, "c", simulate(4, ">", 0, -1))).toEqual({ four: "c", down: "c" });
+    expect(reached({}, "d", simulate(1, "<", 1, 1))).toEqual({ none: "d" });
+    expect(reached({}, "e", simulate(1, "<", 5, 0))).toEqual({ endless: "e" });
+  });
 });

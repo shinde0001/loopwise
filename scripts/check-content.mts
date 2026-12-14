@@ -9,6 +9,7 @@ import { readLesson, type Lesson } from "../src/lib/content/load";
 import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/content/schema";
 import { judge } from "../src/lib/runner/judge";
 import { runner } from "../src/lib/runner";
+import { makeDemos, makeMistakes } from "./demo.mjs";
 import { parse } from "yaml";
 import { readFileSync } from "node:fs";
 
@@ -107,6 +108,12 @@ for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", 
     }
   }
 }
+// The programs on the home page are recordings. They must still match what really happens.
+const saved = (f: string) => JSON.parse(readFileSync(path.join(root, "demo", f), "utf8"));
+const again = "is out of date. Run: npx tsx scripts/demo.mts";
+ok(JSON.stringify(saved("demos.json")) === JSON.stringify(await makeDemos()), `content/demo/demos.json ${again}`);
+ok(JSON.stringify(saved("mistakes.json").map((m: { say: string; why: string; fix: string; line: number }) => [m.say, m.why, m.fix, m.line])) === JSON.stringify((await makeMistakes()).map((m) => [m.say, m.why, m.fix, m.line])), `content/demo/mistakes.json ${again}`);
+
 for (const p of problems) console.error("✗ " + p);
 console.log(`${lessons} lesson(s), ${checks} checks, ${problems.length} problem(s)`);
 process.exit(problems.length ? 1 : 0);

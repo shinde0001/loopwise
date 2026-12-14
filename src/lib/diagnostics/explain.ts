@@ -20,6 +20,12 @@ const compileRules: Rule[] = [
     why: "An #include line asks for a file by its exact name. One wrong letter is enough to miss it.",
     fix: m[1].includes("std") || m[1].includes("sti") ? "Check the spelling. The file for printf is called stdio.h, short for standard input and output." : "Check the spelling of the file name.",
   })],
+  // Functions
+  [/^expected .=., .,., .;., .asm.* before .\{. token/, () => ({
+    mistake: "prototype-semicolon", title: "A semicolon is missing above this line",
+    why: "The compiler met a { while it was still reading the line before. This often happens when the announcement of a function has no ; at its end.",
+    fix: "Look at the last line with code above this one. An announcement without a block ends with ;.",
+  })],
   [/^expected .=., .,., .;., .asm/, () => ({
     mistake: "declaration-form", title: "Something is wrong right after the name",
     why: "After a type, C wants exactly one name, and then = or ; to go on. A space or a minus inside the name breaks it, and so does a missing ; after the name.",
@@ -143,6 +149,16 @@ const compileRules: Rule[] = [
     why: "In the text of printf and scanf, % always begins a code such as %d. Here, something else follows it.",
     fix: "To show a percent sign, write it twice: %%. If you meant a seat, check the letter after the %.",
   })],
+  [/^format .*expects argument of type .char \*., but argument \d+ has type .char \(\*\)/, () => ({
+    mistake: "array-ampersand", title: "The name of a text needs no & here",
+    why: "The name of an array already stands for the address of its first place. With &, you hand over the address of the whole array, and that has another type.",
+    fix: "Write the name alone: scanf(\"%19s\", name);",
+  })],
+  [/^format .*expects argument of type .(?:unsigned |long |long long )?(?:int|double|long)., but argument \d+ has type .(?:const )?\w+ \*.$/, () => ({
+    mistake: "address-as-value", title: "This is an address, not a value",
+    why: "The % code expects a number, but after the text stands the address of a place in memory.",
+    fix: "For a pointer p, write *p to get the value in the place. For an array, choose one position, such as boxes[0]. For a text, use %s.",
+  })],
   [/^format .*expects/, () => ({
     mistake: "wrong-format", title: "The % code does not match the value",
     why: "printf trusts the % code completely. If the code says integer and you pass a decimal number, the output is meaningless.",
@@ -208,6 +224,52 @@ const compileRules: Rule[] = [
     fix: "Make sure every path reaches a return.",
   })],
   /* Decisions */
+  // Functions
+  [new RegExp(`^conflicting types for ${q}(\\w+)${q}`), (m) => ({
+    mistake: "conflicting-types", title: `"${m[1]}" is described in two different ways`,
+    why: "Somewhere above, the compiler already learned which types this function takes and gives back. This line says something else.",
+    fix: "Compare the first line of the function with its announcement, type by type. If there is no announcement, the compiler guessed at the first call, so announce the function above it.",
+  })],
+  [new RegExp(`^too (few|many) arguments to function ${q}(\\w+)${q}`), (m) => ({
+    mistake: "argument-count", title: `"${m[2]}" was called with too ${m[1]} values`,
+    why: "A call must hand over exactly one value for each parameter of the function.",
+    fix: `Look at the first line of "${m[2]}" and count its parameters. Then compare with the call.`,
+  })],
+  [/^void value not ignored as it ought to be/, () => ({
+    mistake: "void-as-value", title: "This function gives nothing back, but its result is used",
+    why: "void in front of the name means: there is no return value. So there is nothing to store, to print or to calculate with.",
+    fix: "Call it on a line of its own. Or change the function, so that it returns a value with a type such as int.",
+  })],
+  [/^.return. with a value, in function returning void/, () => ({
+    mistake: "return-mismatch", title: "A void function cannot return a value",
+    why: "The first line of the function says void, so nobody expects a value from it.",
+    fix: "Write the type of the value in place of void, or write return; without a value.",
+  })],
+  [/^.return. with no value, in function returning non-void/, () => ({
+    mistake: "return-mismatch", title: "This return has no value",
+    why: "The first line of the function promises a value. If the caller uses the missing value, the result cannot be trusted.",
+    fix: "Write the value behind return. If there is nothing to give back, the type of the function must be void.",
+  })],
+  [new RegExp(`^expected identifier or ${q}\\(${q} before ${q}\\{`), () => ({
+    mistake: "header-semicolon", title: "This block has no function that it belongs to",
+    why: "Most often, there is a ; at the end of the line above. It ends the line, so the { stands alone.",
+    fix: "Remove the ; between the first line of the function and its {. If there is none, count the braces above.",
+  })],
+  [new RegExp(`^${q}(\\w+)${q} redeclared as different kind of symbol`), (m) => ({
+    mistake: "declared-twice", title: `"${m[1]}" already has another meaning here`,
+    why: "A parameter is already a variable of the function. You cannot create a second one with the same name directly in its body.",
+    fix: `Use the parameter "${m[1]}" as it is, or choose another name for the new variable.`,
+  })],
+  [/^expected expression before .(?:int|double|char|float|long|void|const). ?(?:$|token)?/, () => ({
+    mistake: "type-in-call", title: "There is a type where C wants a value",
+    why: "Types belong into the place where something is created. In a call, you only hand over values.",
+    fix: "Leave out the type: twice(x) and not twice(int x).",
+  })],
+  [/^statement with no effect/, () => ({
+    mistake: "no-effect", title: "This statement does nothing",
+    why: "It works out a value and throws it away. The name of a function without ( ) also does nothing: the function does not run.",
+    fix: "To store a value, use =. To run a function, write ( ) after its name.",
+  })],
   [/^comparisons like .* do not have their mathematical meaning/, () => ({
     mistake: "chained-comparison", title: "Two comparisons in a row do not work as in mathematics",
     why: "C answers the first comparison with 0 or 1, and then compares this 0 or 1 with the last number.",
@@ -288,6 +350,118 @@ const compileRules: Rule[] = [
     why: "It always has three parts: question ? value for yes : value for no.",
     fix: "Add : and the value for the other case.",
   })],
+  /* Text and addresses */
+  [/^assignment to expression with array type/, () => ({
+    mistake: "array-assign", title: "An array cannot be filled with =",
+    why: "= works for an array only in the line that creates it. After that, its values can only be changed place by place.",
+    fix: "For a text, use snprintf(name, sizeof name, \"%s\", other); For numbers, copy them one by one in a loop.",
+  })],
+  [/^initializer-string for array of .char. is too long/, () => ({
+    mistake: "text-no-room", title: "This text is longer than the array",
+    why: "The array has fewer places than the text has letters, so the rest is thrown away. There is also no place left for the end mark.",
+    fix: "Make the array larger: the number of letters plus 1. Or leave the brackets empty, char name[] = ..., and the compiler counts for you.",
+  })],
+  [/^comparison with string literal/, () => ({
+    mistake: "text-compare", title: "== does not compare the letters of two texts",
+    why: "It compares the two addresses, so it asks whether both texts stand in the same place. The letters are not looked at.",
+    fix: "Use strcmp(a, b) == 0 from string.h.",
+  })],
+  [/^.%s. directive output (?:may be )?truncated/, () => ({
+    mistake: "text-cut", title: "The text may be longer than its place",
+    why: "snprintf never writes past the end. It cuts off what does not fit, and here nobody would notice.",
+    fix: "Store the number that snprintf gives back, and check whether it is smaller than the size of the array.",
+  })],
+  [/^.strncpy. (?:output|specified bound)/, () => ({
+    mistake: "no-end-mark", title: "The copy may have no end mark",
+    why: "If the text is not shorter than the number you give, strncpy fills every place with letters and does not write the \\0.",
+    fix: "Use snprintf(copy, sizeof copy, \"%s\", text); It always writes the end mark.",
+  })],
+  [/makes pointer from integer without a cast/, () => ({
+    mistake: "needs-address", title: "Here an address is needed, not a number",
+    why: "A pointer holds the address of a place in memory. A normal number is not the address of one of your variables.",
+    fix: "Put & in front of the variable to get its address: &left.",
+  })],
+  [/makes integer from pointer without a cast/, () => ({
+    mistake: "address-as-value", title: "An address is used as if it were a number",
+    why: "On one side stands a place for a number, and on the other side stands an address.",
+    fix: "If you want the value in the place, put * in front of the pointer. If you want to keep the address, declare a pointer: int *p.",
+  })],
+  [/from incompatible pointer type/, () => ({
+    mistake: "pointer-type", title: "The pointer and the place have different types",
+    why: "An int * may only point to an int. Through the wrong type, the bytes would be read in the wrong way.",
+    fix: "Give the pointer the same type as the variable: double *p for a double.",
+  })],
+  [/^function returns address of local variable/, () => ({
+    mistake: "dangling", title: "The function hands back the address of a place that disappears",
+    why: "A local variable exists only until its function ends. After that, the address leads to a place that no longer belongs to it.",
+    fix: "Return the value itself. Or let the caller hand over the address of one of its own variables.",
+  })],
+  [/^invalid type argument of unary/, () => ({
+    mistake: "star-needs-pointer", title: "* in front of a name needs a pointer",
+    why: "*p means: go to the address that is stored in p. But this variable holds no address.",
+    fix: "Use the name without *. Or check that the variable was declared as a pointer, such as int *p.",
+  })],
+  [/^assignment of read-only location/, () => ({
+    mistake: "const-changed", title: "This place may only be read here",
+    why: "const is a promise: through this name, the value will not be changed. The compiler stops everyone who breaks the promise.",
+    fix: "Remove the assignment. If the function really has to change the value, remove const.",
+  })],
+  /* Collections */
+  [/^expected expression before .\{. token/, () => ({
+    mistake: "list-after-declaration", title: "A list in { } is allowed only where the array is created",
+    why: "The list gives the first values. Later, the elements exist already, and each of them is changed on its own.",
+    fix: "Write the list in the declaration, such as int a[3] = {1, 2, 3}; Later use a[0] = 1; or a loop.",
+  })],
+  [/^excess elements in array initializer/, () => ({
+    mistake: "too-many-values", title: "There are more values than elements",
+    why: "The number in the brackets says how many places there are. A value without a place is thrown away.",
+    fix: "Make the number in the brackets larger, remove a value, or leave the brackets empty so that the compiler counts.",
+  })],
+  [/^array size missing in|^variable-sized object may not be initialized/, () => ({
+    mistake: "array-size", title: "C needs a fixed number of elements here",
+    why: "Together with a list of first values, the length must be a number that the compiler knows. A variable is not enough, not even a const one.",
+    fix: "Write a number, or a name that was made with #define.",
+  })],
+  [/^called object .* is not a function/, () => ({
+    mistake: "array-parentheses", title: "Parentheses after a name mean: call this function",
+    why: "This name does not belong to a function. If it is an array, an element is chosen with square brackets.",
+    fix: "Write a[1] and not a(1). If you wanted to multiply, write the *.",
+  })],
+  [/^subscripted value is neither array/, () => ({
+    mistake: "not-an-array", title: "This name does not belong to an array",
+    why: "Square brackets choose one element of an array. Here, the value in front of them is a single value.",
+    fix: "Declare it with a length, such as int a[5], or remove the brackets. In a table with rows and columns, two pairs are enough: t[row][col].",
+  })],
+  [/^array subscript is not an integer/, () => ({
+    mistake: "index-type", title: "An index must be a whole number",
+    why: "There is an element 1 and an element 2, but nothing between them.",
+    fix: "Use an int for the index.",
+  })],
+  [/^left-hand operand of comma expression has no effect/, () => ({
+    mistake: "comma-index", title: "The value before this comma is thrown away",
+    why: "A comma between two values means: calculate the first, forget it, and take the second. So t[1, 2] is only t[2].",
+    fix: "For a row and a column, write two pairs of brackets: t[1][2].",
+  })],
+  [/^.sizeof. on array function parameter/, () => ({
+    mistake: "sizeof-parameter", title: "Inside a function, sizeof cannot tell you the length of this array",
+    why: "The function received only the address of the first element. sizeof gives the size of this address and not the size of the array.",
+    fix: "Give the number of elements to the function as a parameter of its own.",
+  })],
+  [/^expected expression before .\]. token/, () => ({
+    mistake: "empty-brackets", title: "There is nothing between these brackets",
+    why: "Empty brackets are allowed only in some declarations, such as int a[] in the first line of a function. In a call, the name stands alone.",
+    fix: "To hand over the whole array, write only its name: sum(a, 3). For one element, write its index.",
+  })],
+  [/discards .const. qualifier/, () => ({
+    mistake: "const-lost", title: "This function does not promise to leave the array unchanged",
+    why: "The array is const, but the function could write into it, because const is missing in its parameter.",
+    fix: "If the function only reads, write const in front of its array parameter.",
+  })],
+  [/^array type has incomplete element type/, () => ({
+    mistake: "columns-missing", title: "C must know how many columns a row has",
+    why: "To find row 1, the program must know how long row 0 is. Only the first pair of brackets may stay empty.",
+    fix: "Write the number of columns: int t[][4].",
+  })],
 ];
 
 export function explainDiagnostic(d: Diagnostic): Explanation | null {
@@ -356,6 +530,9 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
     else if (/(?:overflow:|runtime error: division of) .*cannot be represented/.test(r.stderr)) add({ mistake: "overflow", title: "A number became too big for its type", why: "An int has a largest value (usually 2147483647). Going past it is an error in C, so the result cannot be trusted.", fix: "Use a larger type such as long long, or check the size first.", line, original });
     else if (/buffer-overflow|out of bounds/.test(r.stderr)) add({ mistake: "out-of-bounds", title: "The program went past the end of an array", why: "An array with 3 items has the positions 0, 1 and 2. There is no position 3.", fix: "Check the loop condition. It is often < that is needed, not <=.", line, original });
     else if (/unexpected format specifier/.test(r.stderr) && all.some((e) => e.mistake === "single-percent")) { /* The compiler's warning already explains it, with its line. */ }
+    else if (/(?:load of|store to) null pointer/.test(r.stderr)) add({ mistake: "null-pointer", title: "The program followed a pointer that points nowhere", why: "The pointer holds NULL, which means: no place. There is nothing to read or to change there.", fix: "Look where the pointer gets its value. Give it the address of a variable, or check that it is not NULL before you use *.", line, original });
+    else if (/stack-use-after/.test(r.stderr)) add({ mistake: "dangling", title: "The pointer leads to a variable that no longer exists", why: "A variable disappears at the end of its block or its function. The pointer still holds the old address.", fix: "Create the variable in a block that lasts at least as long as the pointer.", line, original });
+    else if (/stack-overflow/.test(r.stderr)) add({ mistake: "endless-recursion", title: "The program ran out of room for function calls", why: "Every call needs some memory until it has finished. Most often, a function calls itself again and again and never stops.", fix: "Find the case in which the function must not call itself. Does every call come closer to it?", line, original });
     else add({ mistake: "bad-memory", title: "The program used memory that is not its own", why: "This often comes from a forgotten & in scanf, or a pointer that points nowhere.", fix: "Check the line shown, and any scanf above it.", line, original });
   }
   return [...now, ...all];

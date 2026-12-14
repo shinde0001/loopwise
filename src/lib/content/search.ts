@@ -1,4 +1,4 @@
-import { getCourse, getLanguages, writtenLessons } from "./load";
+import { getCourse, getLanguages, getTasks, writtenLessons } from "./load";
 import { LEVELS } from "./schema";
 import type { SearchItem } from "./search-match";
 
@@ -16,6 +16,7 @@ export function searchItems(): SearchItem[] {
         ...(course
           ? course.modules.flatMap((m) => m.lessons).map((x) => ({ title: x.title, where: level, href: written.has(x.id) ? `${href}/${x.id}` : href, ready: written.has(x.id) }))
           : l.levels[lv].topics.map((t) => ({ title: t, where: level, href, ready: false }))),
+        ...getTasks(l.id, lv).map((t) => ({ title: t.title, where: `${level}, ${t.kind}`, href: `${href}/task/${t.id}`, ready: true })),
       ];
     }),
   ]);

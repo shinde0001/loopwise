@@ -1,0 +1,26 @@
+#include <stdio.h>
+
+#define COLS 3
+
+void print_turned(int t[][COLS], int rows) {
+    for (int col = 0; col < COLS; col++) {
+        for (int row = 0; row < rows; row++) {
+            printf("%d ", t[row][col]);
+        }
+        printf("\n");
+    }
+}
+
+int main(void) {
+    int table[10][COLS] = {0};
+    int rows = 0;
+    scanf("%d", &rows);
+    for (int row = 0; row < rows && row < 10; row++) {
+        for (int col = 0; col < COLS; col++) {
+            scanf("%d", &table[row][col]);
+        }
+    }
+
+    print_turned(table, rows);
+    return 0;
+}

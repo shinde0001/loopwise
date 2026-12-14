@@ -5,7 +5,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
-import { readLesson, type Lesson } from "../src/lib/content/load";
+import { getTasks, readLesson, type Lesson, type Task } from "../src/lib/content/load";
 import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/content/schema";
 import { explainRun } from "../src/lib/diagnostics/explain";
 import { judge } from "../src/lib/runner/judge";
@@ -93,6 +93,30 @@ async function lesson(l: Lesson) {
   }
 }
 
+async function task(t: Task) {
+  const at = `${t.language}/${t.level}/tasks/${t.id}`;
+  ok(order.has(`${t.language}/${t.level}/${t.after}`), `${at}: "${t.after}" is not a lesson`);
+  ok(!existsSync(path.join(root, t.language, t.level, t.id)), `${at}: a lesson has the same id`);
+  ok(new Set(t.stages.map((s) => s.id)).size === t.stages.length, `${at}: two stages share an id`);
+  if (t.kind === "challenge") ok(t.stages.length === 1 && t.stages[0].wrong.length >= 2 && t.rules.length > 0, `${at}: a challenge needs one stage, rules and two wrong versions`);
+  for (const x of [...t.context, ...t.rules, ...Object.values(t.debrief).flatMap((d) => typeof d === "string" ? [d] : d.map((o) => typeof o === "string" ? o : o.text)), ...t.stages.flatMap((s) => [s.story, s.task, s.solutionNotes, ...s.hints])]) ok(x.split("`").length % 2 === 1, `${at}: a backtick is not closed: ${x}`);
+  let before = t.starter;
+  for (const s of t.stages) {
+    const where = `${at} stage ${s.id}`;
+    const v = await judge(t.language, s.solution, s);
+    ok(v.status === "passed" && !v.explanations.length, `${where}: the solution fails or warns: ${JSON.stringify(v)}`);
+    const b = await judge(t.language, before, s);
+    ok(["failed", "rule"].includes(b.status), `${where}: the code from before must compile and not pass (got ${b.status})`);
+    ok(s.tests.length >= 3 && s.tests.some((x) => x.hidden) && s.tests.some((x) => !x.hidden), `${where}: needs three tests, one hidden and one visible`);
+    for (const w of s.wrong) {
+      ok(s.solution.split(w.find).length === 2, `${where}: "${w.find}" must be in the solution exactly once`);
+      const r = await judge(t.language, s.solution.replace(w.find, () => w.put), s);
+      ok(r.status === "failed", `${where}: the tests do not catch "${w.why}" (got ${r.status})`);
+    }
+    before = s.solution;
+  }
+}
+
 const root = path.join(process.cwd(), "content");
 const order = new Map<string, number>();
 languagesSchema.parse(parse(readFileSync(path.join(root, "maps", "languages.yaml"), "utf8")));
@@ -124,6 +148,11 @@ for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", 
     }
   }
 }
+let tasks = 0;
+for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
+  try { for (const t of getTasks(language, level)) if (!only.length || only.includes(t.id) || only.includes("tasks")) { tasks++; await task(t); } }
+  catch (e) { ok(false, `${language}/${level}/tasks: ${(e as Error).message}`); }
+}
 // The programs on the home page are recordings. They must still match what really happens.
 const saved = (f: string) => JSON.parse(readFileSync(path.join(root, "demo", f), "utf8"));
 const again = "is out of date. Run: npx tsx scripts/demo.mts";
@@ -131,5 +160,5 @@ ok(JSON.stringify(saved("demos.json")) === JSON.stringify(await makeDemos()), `c
 ok(JSON.stringify(saved("mistakes.json").map((m: { say: string; why: string; fix: string; line: number }) => [m.say, m.why, m.fix, m.line])) === JSON.stringify((await makeMistakes()).map((m) => [m.say, m.why, m.fix, m.line])), `content/demo/mistakes.json ${again}`);
 
 for (const p of problems) console.error("✗ " + p);
-console.log(`${lessons} lesson(s), ${checks} checks, ${problems.length} problem(s)`);
+console.log(`${lessons} lesson(s), ${tasks} task(s), ${checks} checks, ${problems.length} problem(s)`);
 process.exit(problems.length ? 1 : 0);

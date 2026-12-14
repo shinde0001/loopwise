@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { cache } from "react";
 import { parse } from "yaml";
-import { courseSchema, languagesSchema, lessonSchema, STEPS, type Course, type LessonData, type StepId } from "./schema";
+import { courseSchema, languagesSchema, lessonSchema, STEPS, taskSchema, type Course, type LessonData, type StepId, type TaskData } from "./schema";
 
 const ROOT = path.join(process.cwd(), "content");
 const safe = (s: string) => /^[a-z0-9-]+$/.test(s);
@@ -62,6 +62,21 @@ export const writtenLessons = cache((language: string, level: string): Set<strin
   const dir = path.join(ROOT, language, level);
   if (!safe(language) || !safe(level) || !existsSync(dir)) return new Set();
   return new Set(readdirSync(dir).filter((d) => existsSync(path.join(dir, d, "lesson.yaml"))));
+});
+
+export interface Task extends TaskData { language: Lesson["language"]; level: string }
+export function readTask(language: string, level: string, id: string): Task | null {
+  if (![language, level, id].every(safe)) return null;
+  const file = path.join(ROOT, language, level, "tasks", `${id}.yaml`);
+  return existsSync(file) ? { ...taskSchema.parse(parse(readFileSync(file, "utf8"))), language: language as Lesson["language"], level } : null;
+}
+/** All projects and challenges of a level. Challenges keep the order of the lessons that open them. */
+export const getTasks = cache((language: string, level: string): Task[] => {
+  const dir = path.join(ROOT, language, level, "tasks");
+  if (!safe(language) || !safe(level) || !existsSync(dir)) return [];
+  const order = getCourse(language, level)?.modules.flatMap((m) => m.lessons.map((l) => l.id)) ?? [];
+  return readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => readTask(language, level, f.slice(0, -5))!)
+    .sort((a, b) => order.indexOf(a.after) - order.indexOf(b.after));
 });
 
 export const lessonKey = (l: { language: string; level: string; id: string }) => `${l.language}/${l.level}/${l.id}`;

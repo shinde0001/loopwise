@@ -3,11 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Sign } from "@/components/Tiles";
 import { currentUser } from "@/lib/auth";
-import { getCourse, getLanguages, readLesson } from "@/lib/content/load";
+import { getCourse, getLanguages, getTasks, readLesson, type Task } from "@/lib/content/load";
 import { LEVEL_NAMES, LEVELS } from "@/lib/content/schema";
-import { courseStates, type LessonState } from "@/lib/mastery/progress";
+import { courseStates, taskState, type LessonState } from "@/lib/mastery/progress";
 
-type Props = { params: Promise<{ language: string; level: string }> };
+type Props = { params: Promise<{ language: string; level: string }>; searchParams: Promise<{ closed?: string }> };
 const LABEL: Record<LessonState, string> = { done: "Complete", started: "Continue", open: "Ready", locked: "Complete the lesson before it", planned: "Coming soon" };
 
 function find(language: string, level: string) {
@@ -20,8 +20,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: find(language, level)?.name };
 }
 
-export default async function LevelPage({ params }: Props) {
+export default async function LevelPage({ params, searchParams }: Props) {
   const { language, level } = await params;
+  const { closed } = await searchParams;
   const page = find(language, level);
   if (!page) notFound();
   const { l, levelName, name, plan } = page;
@@ -30,7 +31,20 @@ export default async function LevelPage({ params }: Props) {
   const states = course ? courseStates(user?.id ?? null, language, level, course) : {};
   const lessons = course?.modules.flatMap((m) => m.lessons) ?? [];
   const current = lessons.find((x) => states[x.id] === "started" || states[x.id] === "open");
+  const tasks = course ? getTasks(language, level) : [];
+  const closedLesson = lessons.find((x) => x.id === closed && states[x.id] === "locked") ?? tasks.find((t) => t.id === closed);
   const done = Object.values(states).filter((s) => s === "done").length;
+  const written = Object.values(states).filter((s) => s !== "planned").length;
+
+  const row = (t: Task) => {
+    const s = taskState(user?.id ?? null, t, states);
+    return (
+      <li key={t.id} className={s}>
+        <div><h3>{s === "locked" ? t.title : <Link href={`/learn/${language}/${level}/task/${t.id}`}>{t.title}</Link>}</h3><p>{t.tagline}</p></div>
+        <span>{t.kind === "project" && "Project, "}{t.minutes} min, {s === "locked" ? `after “${lessons.find((l) => l.id === t.after)?.title}”` : LABEL[s].toLowerCase()}</span>
+      </li>
+    );
+  };
 
   return (
     <main id="main">
@@ -39,7 +53,8 @@ export default async function LevelPage({ params }: Props) {
         <Sign title={name} lines={[l.name, levelName]} />
         <div className="wrap">
           <p className="big">{course?.intro ?? plan.say}</p>
-          {course && <p>{done} of {lessons.length} lessons complete. {Object.values(states).filter((s) => s !== "planned").length} ready to study now, the others are being written.</p>}
+          {course && <p>{done} of {lessons.length} lessons complete. {written < lessons.length && `${written} ready to study now, the others are being written.`}</p>}
+          {closedLesson && current && <p role="status"><b>“{closedLesson.title}” is still closed.</b> Each lesson builds on the one before it, so it opens when you have completed the lessons above it. Your place is “{current.title}”.</p>}
           {current && <Link className="btn main" href={`/learn/${language}/${level}/${current.id}`}>{states[current.id] === "started" ? "Continue" : "Start"} with “{current.title}”</Link>}
         </div>
       </section>
@@ -60,10 +75,17 @@ export default async function LevelPage({ params }: Props) {
                   </li>
                 );
               })}
-              {m.project && <li className="planned"><div><h3>Project: {m.project}</h3></div><span className="sr">Coming soon</span></li>}
+              {tasks.filter((t) => t.title === m.project).map(row)}
+              {m.project && !tasks.some((t) => t.title === m.project) && <li className="planned"><div><h3>Project: {m.project}</h3></div><span className="sr">Coming soon</span></li>}
             </ol>
           </section>
         ))}
+        {tasks.some((t) => t.kind === "challenge") && (
+          <section>
+            <div className="about"><h2>Logic challenges</h2><p>Harder tasks that nobody explains first. Each one opens when you know everything it needs. After you solve it, you see how others think about it.</p></div>
+            <ol>{tasks.filter((t) => t.kind === "challenge").map(row)}</ol>
+          </section>
+        )}
         {!course && (
           <section>
             <div className="about"><h2>The plan</h2><p>These lessons are not written yet. This is what you will learn, in this order.</p>{(language !== "c" || level !== "beginner") && <Link className="btn" href="/learn/c/beginner">See C Beginner, which has started</Link>}</div>

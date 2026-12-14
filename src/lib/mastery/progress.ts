@@ -1,6 +1,6 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { lessonKey, writtenLessons, type Lesson } from "@/lib/content/load";
+import { lessonKey, writtenLessons, type Lesson, type Task } from "@/lib/content/load";
 import type { Course } from "@/lib/content/schema";
 
 export const PASS_SCORE = 80;
@@ -73,6 +73,14 @@ export function courseStates(userId: string | null, language: string, level: str
     reachable = !!p?.completedAt;
   }
   return out;
+}
+
+/** A project or challenge opens with the lesson it belongs to. Solving it leaves a mark, but never blocks a lesson. */
+export function taskState(userId: string | null, task: Task, states: Record<string, LessonState>): LessonState {
+  const solved = userId ? solvedItems(userId, lessonKey(task)) : new Set<string>();
+  if (task.stages.filter((s) => s.required).every((s) => solved.has(s.id))) return "done";
+  if (solved.size) return "started";
+  return states[task.after] === "done" ? "open" : "locked";
 }
 
 export function latestLesson(userId: string) {

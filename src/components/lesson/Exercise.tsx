@@ -10,7 +10,7 @@ import { useLesson } from "./context";
 type Reply = Verdict & { complete: boolean; solution: { code: string; notes: string } | null };
 const LEVEL = { "warm-up": "Warm-up", core: "Core", stretch: "Bonus" };
 
-export function Exercise({ id }: { id: string }) {
+export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
   const { view, solved, markSolved, setComplete } = useLesson();
   const e = view.exercises.find((x) => x.id === id)!;
   const [hints, setHints] = useState(0);
@@ -47,7 +47,7 @@ export function Exercise({ id }: { id: string }) {
       </div>
       <div style={{ borderTop: "1px solid var(--line)" }}>
         <Workbench title="Your solution" language={view.ref.language} start={e.starter} showInput={reads} stdin={e.samples[0]?.stdin}
-          draftKey={`draft/${view.ref.language}/${view.ref.level}/${view.ref.lesson}/${id}`}
+          draftKey={`draft/${view.ref.language}/${view.ref.level}/${view.ref.lesson}/${draft}`}
           actions={(code, setProblems) => <button type="button" className="btn main" disabled={busy} onClick={() => submit(code, setProblems)}>{busy ? "Testing…" : "Submit"}</button>} />
       </div>
       <div className="pad" aria-live="polite" hidden={!reply && !error}>

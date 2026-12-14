@@ -70,6 +70,31 @@ export const exerciseSchema = z.object({
 });
 export type Exercise = z.infer<typeof exerciseSchema>;
 
+/**
+ * A project (one program that grows over several stages) or a logic challenge
+ * (one stage, with a debrief). Everything is in one file: tasks/<id>.yaml
+ */
+export const taskSchema = z.object({
+  id: z.string(), kind: z.enum(["project", "challenge"]), title: z.string(), tagline: z.string(), minutes: z.number(),
+  /** The lesson that opens this task when it is complete. */
+  after: z.string(),
+  context: z.array(z.string()).min(1),
+  /** What every input is guaranteed to be. */
+  rules: z.array(z.string()).default([]),
+  starter: z.string(),
+  stages: z.array(exerciseSchema.extend({
+    solution: z.string(),
+    /** Typical wrong versions, made from the solution. The tests must catch each of them. */
+    wrong: z.array(z.object({ find: z.string(), put: z.string(), why: z.string() })).default([]),
+  })).min(1),
+  /** Shown only after everything is solved. */
+  debrief: z.object({
+    idea: z.string(), cost: z.string(), other: z.array(z.object({ title: z.string(), text: z.string() })).min(1),
+    mistakes: z.array(z.string()).min(1), spot: z.string(),
+  }),
+});
+export type TaskData = z.infer<typeof taskSchema>;
+
 export const lessonSchema = z.object({
   id: z.string(), title: z.string(), tagline: z.string(), minutes: z.number(),
   concepts: z.array(z.string()).min(1), requires: z.array(z.string()),

@@ -57,6 +57,26 @@ int main(void) {
   expect(v(t.steps.at(-1)!, "r")?.value.text).toBe("24");
 });
 
+it("stores the result of a call only when the line is finished", async () => {
+  const t = await trace("c", `int twice(int x) {
+    int y = x * 2;
+    return y;
+}
+int main(void) {
+    int n = twice(4);
+    int m = twice(n);
+    return n + m == 24 ? 0 : 1;
+}`);
+  const main = (s: (typeof t.steps)[number], name: string) => s.frames[0].vars.find((x) => x.name === name);
+  for (const s of t.steps.filter((x) => x.frames.length > 1)) {
+    const open = s.frames[0].line === 6 ? "n" : "m";
+    expect(main(s, open)?.unset, `${open} at line ${s.line}`).toBe(true);
+  }
+  expect(main(t.steps.at(-1)!, "n")?.value.text).toBe("8");
+  expect(main(t.steps.at(-1)!, "m")?.value.text).toBe("16");
+  expect(main(t.steps.at(-1)!, "m")?.unset).toBeUndefined();
+});
+
 it("shows arrays and what pointers point at", async () => {
   const t = await trace("c", `int main(void) {
     int a[3] = {5, 6, 7};

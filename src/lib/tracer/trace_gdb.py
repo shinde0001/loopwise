@@ -106,6 +106,7 @@ def ser(v, depth=0):
 # leftovers, and showing those as if the program stored them would mislead.
 state = {}  # frame key -> {(name, decl line): {"set": bool, "first": text}}
 prev = None  # (frame key, line) of the previous step
+line_of = {}  # frame key -> line where this frame was seen last
 
 
 def stores_to(line_no, name):
@@ -115,7 +116,8 @@ def stores_to(line_no, name):
     return bool(re.search(r"(&\s*%s\b)|(\b%s\s*(\[[^\]]*\]\s*)*([-+*/%%&|^]|<<|>>)?=(?!=))|(\b%s\s*(\+\+|--))|((\+\+|--)\s*%s\b)|(>>\s*%s\b)|(\(\s*|,\s*)%s\s*[,)]" % (n, n, n, n, n, n), lines[line_no - 1]))
 
 
-def frame_vars(frame, key, line):
+def frame_vars(frame, key, line, finished):
+    """finished: the line of this frame that has just been carried out, or None."""
     known = state.setdefault(key, {})
     found, names, live = [], set(), set()
     try:
@@ -124,11 +126,15 @@ def frame_vars(frame, key, line):
         return found
     while block is not None:
         for s in block:
-            if not (s.is_variable or s.is_argument) or s.name in names or s.name is None or s.name.startswith("__"):
+            if not (s.is_variable or s.is_argument) or s.name is None or s.name.startswith("__"):
                 continue
             if s.symtab.filename != SOURCE:
                 continue
-            names.add(s.name)
+            # A variable of an inner block hides an outer one with the same name. Both exist, so both
+            # are shown, but a line can only mean the innermost one that is declared by then.
+            meant = bool(finished) and s.line <= finished and s.name not in names
+            if meant:
+                names.add(s.name)
             try:
                 v = s.value(frame)
             except (gdb.error, RuntimeError):
@@ -142,9 +148,7 @@ def frame_vars(frame, key, line):
             if not info["set"]:
                 if sig != info["first"]:
                     info["set"] = True
-                elif prev and prev[0] == key and (
-                    (prev[1] == s.line and stores_to(s.line, s.name)) or (prev[1] != s.line and stores_to(prev[1], s.name))
-                ):
+                elif meant and stores_to(finished, s.name):
                     info["set"] = True
             item = {"name": s.name, "value": value, "order": (0 if s.is_argument else 1, s.line)}
             if not info["set"]:
@@ -191,14 +195,18 @@ def snapshot():
             # The stack address just above a call is unique to that call.
             key = "%s@%s" % (f.name(), f.read_register("rbp"))
             keys.append(key)
+            # A line with a call is not finished while the function runs, nor directly after the way back.
+            finished = line_of.get(key) if top is None and prev and (prev[0] == key or line != line_of.get(key)) else None
             top = top or (key, line)
-            frames.append({"name": f.name(), "line": line, "vars": frame_vars(f, key, line)})
+            line_of[key] = line
+            frames.append({"name": f.name(), "line": line, "vars": frame_vars(f, key, line, finished)})
         if f.name() == "main":
             break
         f = f.older()
     for k in list(state):
         if k not in keys:
             del state[k]
+            line_of.pop(k, None)
     prev = top
     g = global_vars(gdb.newest_frame().find_sal().symtab)
     frames.reverse()

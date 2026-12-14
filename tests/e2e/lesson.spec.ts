@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
+import Database from "better-sqlite3";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parse } from "yaml";
-import type { LessonData, Question } from "../../src/lib/content/schema";
+import type { LessonData, Question, TaskData } from "../../src/lib/content/schema";
 
 const dirOf = (lesson: string) => `content/c/beginner/${lesson}`;
 const dataOf = (lesson: string) => parse(readFileSync(`${dirOf(lesson)}/lesson.yaml`, "utf8")) as LessonData;
@@ -12,7 +13,8 @@ const FIRST = map.modules.flatMap((m) => m.lessons.map((l) => l.id)).filter((id)
 const data = dataOf("for-loops");
 const URL = "/learn/c/beginner/for-loops";
 const solution = (id: string) => solutionOf("for-loops", id);
-const plain = (s: string) => s.replaceAll("`", "").replaceAll("**", "");
+// As on the page: stars inside backticks are code, outside they mark strong words.
+const plain = (s: string) => s.split("`").map((part, i) => (i % 2 ? part : part.replaceAll("**", ""))).join("");
 
 async function signUp(page: Page) {
   await page.goto("/login");
@@ -25,12 +27,20 @@ async function signUp(page: Page) {
     await page.waitForURL("**/learn/c/beginner", { timeout: 4_000 });
   }).toPass({ timeout: 40_000 });
 }
+/** Marks every lesson before this one as complete, for the newest student. */
+function openLesson(lesson: string, data = "data/e2e") {
+  const d = new Database(`${data}/loopwise.db`, { fileMustExist: true });
+  const { id } = d.prepare("select id from user order by created_at desc, rowid desc limit 1").get() as { id: string };
+  const add = d.prepare("insert or replace into lesson_progress(user_id, lesson_id, furthest_step, check_score, completed_at, updated_at) values(?, ?, 9, 100, ?, ?)");
+  for (const l of (FIRST.includes(lesson) ? FIRST.slice(0, FIRST.indexOf(lesson)) : FIRST)) add.run(id, `c/beginner/${l}`, 1, 1);
+  d.close();
+}
 async function answer(box: Locator, q: Question) {
   if (q.type === "choice") await box.getByRole("radio", { name: plain(q.options.find((o) => o.correct)!.text), exact: true }).click();
   if (q.type === "output") await box.getByRole("textbox").fill(q.answer);
   if (q.type === "blank") await box.getByRole("textbox").fill(q.accept[0]);
   if (q.type === "bug") await box.getByRole("button", { name: new RegExp(`^Line ${q.line}:`) }).click();
-  if (q.type === "order") for (const l of q.lines) await box.getByRole("group", { name: "Lines to choose from" }).getByRole("button", { name: l.trim(), exact: true }).click();
+  if (q.type === "order") for (const l of q.lines) await box.getByRole("group", { name: "Lines to choose from" }).locator("button", { hasText: new RegExp(`^${l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).first().click();
 }
 const box = (page: Page, prompt: string) => page.locator("section.box", { has: page.getByText(plain(prompt), { exact: true }) }).last();
 async function type(scope: Locator, code: string) {
@@ -50,7 +60,7 @@ async function complete(page: Page, lesson: string) {
       const b = box(page, q.prompt);
       await answer(b, q);
       await b.getByRole("button", { name: "Check", exact: true }).click();
-      await expect(b.getByText("Right."), id).toBeVisible();
+      await expect(b.getByText("Right.", { exact: true }), id).toBeVisible();
     }
     for (const [, id] of step.matchAll(/<Exercise id="([^"]+)"/g)) {
       const e = data.exercises.find((x) => x.id === id)!;
@@ -83,6 +93,11 @@ test("a student can complete the whole lesson", async ({ page }) => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await signUp(page);
+  // A new student who wants to skip ahead is told why this lesson is closed, and where to begin.
+  await page.goto(URL);
+  await expect(page.getByText(/“for loops” is still closed\..*Your place is “What a program is”/)).toBeVisible();
+  openLesson("for-loops");
+  await page.goto("/learn/c/beginner");
   await page.getByRole("link", { name: "for loops", exact: true }).click();
   await complete(page, "for-loops");
   await page.getByRole("region", { name: "Your result" }).getByRole("link", { name: "Course map" }).click();
@@ -98,7 +113,11 @@ test("a complete beginner can go through every written lesson, one after the oth
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await signUp(page);
+  // E2E_FROM=while-loops starts in the middle of the course.
+  const from = process.env.E2E_FROM ?? FIRST[0];
+  openLesson(from);
   for (const [i, lesson] of FIRST.entries()) {
+    if (i < FIRST.indexOf(from)) continue;
     await page.goto("/learn/c/beginner");
     // The lesson after this one is still closed, so nobody skips ahead by accident.
     if (FIRST[i + 1]) await expect(page.locator(`a[href$="/${FIRST[i + 1]}"]`)).toHaveCount(0);
@@ -130,8 +149,63 @@ test("a complete beginner can go through every written lesson, one after the oth
   }
 });
 
+test("a project grows step by step, and a challenge ends with a debrief", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await signUp(page);
+  await page.goto("/learn/c/beginner/task/night-shift");
+  await expect(page.getByText(/“The night shift” is still closed/)).toBeVisible();
+  openLesson("why-functions");
+
+  const yaml = (id: string) => parse(readFileSync(`content/c/beginner/tasks/${id}.yaml`, "utf8")) as TaskData;
+  const solve = async (s: TaskData["stages"][number], code = s.solution) => {
+    const b = page.getByRole("region", { name: `Exercise: ${s.title}` });
+    await type(b, code);
+    await b.getByRole("button", { name: "Submit" }).click();
+    return b;
+  };
+  for (const id of ["number-guessing-game", "night-shift"]) {
+    const t = yaml(id);
+    await page.goto("/learn/c/beginner");
+    await page.getByRole("link", { name: t.title, exact: true }).click();
+    await page.waitForURL(`**/task/${id}`);
+    const html = await (await page.request.get(page.url())).text();
+    expect(html).toContain(t.stages[0].title);
+    for (const s of t.stages) {
+      expect(html).not.toContain(s.solutionNotes.slice(0, 40));
+      for (const x of s.tests.filter((y) => y.hidden)) expect(html).not.toContain(x.about);
+    }
+    expect(html).not.toContain(t.debrief.spot.slice(0, 30));
+    const wrong = t.stages[0].wrong[0];
+    await expect((await solve(t.stages[0], t.stages[0].solution.replace(wrong.find, wrong.put))).getByText(/of \d+ tests passed/)).toBeVisible({ timeout: 20_000 });
+    for (const [i, s] of t.stages.entries()) {
+      await expect((await solve(s)).getByText(/^Solved\. All/), s.id).toBeVisible({ timeout: 20_000 });
+      if (t.stages[i + 1]) {
+        await page.getByRole("button", { name: `Go on with step ${i + 2}` }).click();
+        // The program comes along into the next step.
+        await expect(page.locator(".cm-content")).toContainText("secret");
+      }
+    }
+    await expect(page.getByRole("region", { name: "Debrief" })).toBeVisible();
+    for (const [name, width, theme] of [["light", 1280, "light"], ["dark", 1280, "dark"], ["phone", 360, "light"]] as const) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.evaluate((x) => localStorage.setItem("theme", x), theme);
+      await page.reload();
+      await page.waitForTimeout(200);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id} ${name}`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/shots/task-${id}-${name}.png`, fullPage: true });
+    }
+    await page.setViewportSize({ width: 1280, height: 850 });
+  }
+  await page.goto("/learn/c/beginner");
+  await expect(page.locator("li.done", { hasText: "The night shift" })).toBeVisible();
+  await page.screenshot({ path: "test-results/shots/task-map.png", fullPage: true });
+  expect(errors).toEqual([]);
+});
+
 test("mistakes get useful help", async ({ page }) => {
   await signUp(page);
+  openLesson("for-loops");
   await page.goto(URL);
   await page.getByRole("button", { name: "Solve it" }).click();
   const b = page.getByRole("region", { name: "Exercise: The ticket machine" });
@@ -159,6 +233,7 @@ test("mistakes get useful help", async ({ page }) => {
 
 test("the visualizer steps through a program", async ({ page }) => {
   await signUp(page);
+  openLesson("for-loops");
   await page.goto(URL);
   await page.getByRole("button", { name: "Look inside" }).click();
   await page.getByRole("button", { name: "Start the program" }).click();
@@ -176,6 +251,7 @@ test("the visualizer steps through a program", async ({ page }) => {
 
 test("line numbers stay next to their lines in every editor", async ({ page }) => {
   await signUp(page);
+  openLesson("for-loops");
   await page.goto(URL);
   for (const step of ["Write it", "Solve it", "Use it well"]) {
     await page.getByRole("button", { name: step }).click();
@@ -194,6 +270,7 @@ test("answers stay on the server and strangers stay out", async ({ page, request
   expect((await request.post("/api/run", { data: { language: "c", code: "" } })).status()).toBe(403);
   expect((await request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "http://127.0.0.1:3100" } })).status()).toBe(401);
   await signUp(page);
+  openLesson("for-loops");
   const evil = await page.request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
   expect(evil.status()).toBe(403);
   const html = await (await page.request.get(URL)).text();
@@ -208,6 +285,7 @@ test("answers stay on the server and strangers stay out", async ({ page, request
 
 test("pages fit a phone and look right in both themes", async ({ page }) => {
   await signUp(page);
+  openLesson("for-loops");
   for (const [name, width, theme] of [["desktop-light", 1280, "light"], ["desktop-dark", 1280, "dark"], ["phone-light", 390, "light"]] as const) {
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate((t) => localStorage.setItem("theme", t), theme);
@@ -252,10 +330,10 @@ test("without accounts the platform opens directly and remembers progress", asyn
   const ask = page.getByRole("textbox", { name: "Type what you want to learn" });
   await ask.fill("zebra");
   await expect(page.getByText(/Nothing found/)).toBeVisible();
-  await ask.fill("loops");
-  await expect(page.locator(".found a").first()).toContainText("for loops");
+  await ask.fill("what a program is");
+  await expect(page.locator(".found a").first()).toContainText("What a program is");
   await ask.press("Enter");
-  await expect(page).toHaveURL(`${home}/learn/c/beginner/for-loops`);
+  await expect(page).toHaveURL(`${home}/learn/c/beginner/what-is-a-program`);
   await expect(async () => {
     await page.goto(home);
     await expect(page.getByText("You stopped at step 1 of 10: The problem.")).toBeVisible({ timeout: 1_000 });
@@ -263,7 +341,7 @@ test("without accounts the platform opens directly and remembers progress", asyn
   await page.getByRole("link", { name: "C", exact: true }).click();
   for (const level of ["Beginner", "Intermediate", "Advanced"]) await expect(page.getByRole("link", { name: level, exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Beginner", exact: true }).click();
-  await page.getByRole("link", { name: "for loops", exact: true }).click();
+  await page.getByRole("link", { name: "What a program is", exact: true }).click();
   const saved = page.waitForResponse((x) => x.url().endsWith("/api/progress") && x.request().postDataJSON().step === 1);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await saved;
@@ -275,7 +353,7 @@ test("without accounts the platform opens directly and remembers progress", asyn
   await expect(page.getByRole("heading", { name: "Welcome back. Shall we continue?" })).toBeVisible();
   await expect(page.getByText("You stopped at step 2 of 10: The idea.")).toBeVisible();
   await page.getByRole("link", { name: "Continue the lesson" }).click();
-  await expect(page.getByRole("heading", { name: "Three parts, one line" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "A list of orders" })).toBeVisible();
   // Open to the person at this computer, still closed to other websites.
   const evil = await request.post(`${home}/api/run`, { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
   expect(evil.status()).toBe(403);
@@ -289,7 +367,9 @@ test("every language and level has a page", async ({ page }) => {
 });
 
 test("only the student can stop the runaway machine, and the loop lab counts goals", async ({ page }) => {
-  await page.goto(URL.replace(/^/, "http://127.0.0.1:3101"));
+  await page.goto("http://127.0.0.1:3101/learn/c/beginner");
+  openLesson("for-loops", "data/e2e/local");
+  await page.goto(`http://127.0.0.1:3101${URL}`);
   await page.getByRole("button", { name: "The problem" }).click();
   const machine = page.getByRole("group", { name: /cash machine/ });
   await expect(machine.getByText("The customer asked for 5. The machine does not stop.")).toBeVisible({ timeout: 10_000 });

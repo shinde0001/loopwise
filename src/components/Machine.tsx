@@ -50,6 +50,11 @@ function Var({ v, before, names, hue, used }: { v: TraceVar; before?: TraceVar; 
       <span className="type">{v.value.type}</span>
       <span className="place">
         {v.unset ? <span className="empty">no value yet</span>
+          : kids?.[0]?.value.children ? <span className="table-cells">{kids.map((row, r) => (
+            <span key={r} className="table-row"><small>{row.name}</small>{(row.value.children ?? []).map((c, i) => (
+              <Flap key={i} text={show(c.value, names)} className={isNew(c.value, before?.value.children?.[r]?.value.children?.[i]?.value) ? "changed" : ""} />
+            ))}</span>
+          ))}</span>
           : kids ? kids.map((c, i) => (
             <span key={i} className={`cell${used === i ? " used" : ""}`}>
               <Flap text={show(c.value, names)} className={isNew(c.value, before?.value.children?.[i]?.value) ? "changed" : ""} />
@@ -62,22 +67,38 @@ function Var({ v, before, names, hue, used }: { v: TraceVar; before?: TraceVar; 
   );
 }
 
-const find = (s: TraceStep | undefined, frame: number, name: string) => s?.frames[frame]?.vars.find((v) => v.name === name);
+/** Every single place of a value, by name: total, a[2] or t[1][3]. */
+function places(name: string, v: TraceValue, out = new Map<string, TraceValue>()) {
+  if (v.children && !v.text.startsWith('"')) v.children.forEach((c) => places(/^\d+$/.test(c.name) ? `${name}[${c.name}]` : `${name}.${c.name}`, c.value, out));
+  else out.set(name, v);
+  return out;
+}
+
+/** Two variables may share a name, so the address decides. */
+const find = (s: TraceStep | undefined, frame: number, v: TraceVar) =>
+  s?.frames[frame]?.vars.find((x) => x.name === v.name && (!x.value.addr || !v.value.addr || x.value.addr === v.value.addr));
 
 /** Says in words what the last executed line did. */
 export function narrate(steps: TraceStep[], at: number, stdout: string): string {
   const now = steps[at], before = steps[at - 1];
   const parts: string[] = [];
+  const text = (v: TraceVar, s: TraceStep) => show(v.value, nameAddresses(s));
   if (before && now) {
     if (now.frames.length > before.frames.length) parts.push(`The function ${now.frames.at(-1)!.name} was called.`);
     if (now.frames.length < before.frames.length) parts.push(`The function ${before.frames.at(-1)!.name} has finished.`);
     now.frames.forEach((f, i) => f.vars.forEach((v) => {
-      const old = find(before, i, v.name);
+      const old = find(before, i, v);
       if (v.unset || now.frames.length > before.frames.length && i === now.frames.length - 1) return;
-      if (!old || old.unset) parts.push(`${v.name} is now ${v.value.text}.`);
-      else if (old.value.text !== v.value.text) parts.push(`${v.name} changed from ${old.value.text} to ${v.value.text}.`);
+      if (!old || old.unset) parts.push(v.value.children && !v.value.text.startsWith('"') ? `${v.name} now has its first values.` : text(v, now).startsWith("points") ? `${v.name} now ${text(v, now)}.` : `${v.name} is now ${text(v, now)}.`);
+      else if (v.value.children && !v.value.text.startsWith('"')) {
+        const was = places(v.name, old.value);
+        const moved = [...places(v.name, v.value)].filter(([n, x]) => was.get(n)?.text !== x.text);
+        if (moved.length > 3) parts.push(`${moved.length} places of ${v.name} changed.`);
+        else for (const [n, x] of moved) parts.push(`${n} changed from ${was.has(n) ? show(was.get(n)!, nameAddresses(before)) : "?"} to ${show(x, nameAddresses(now))}.`);
+      }
+      else if (old.value.text !== v.value.text) parts.push(text(v, now).startsWith("points") ? `${v.name} now ${text(v, now)}.` : `${v.name} changed from ${text(old, before)} to ${text(v, now)}.`);
     }));
-    const gone = before.frames.length === now.frames.length ? before.frames.at(-1)!.vars.filter((v) => !find(now, now.frames.length - 1, v.name)) : [];
+    const gone = before.frames.length === now.frames.length ? before.frames.at(-1)!.vars.filter((v) => !find(now, now.frames.length - 1, v)) : [];
     for (const v of gone) parts.push(`${v.name} no longer exists.`);
   }
   if (before) {
@@ -141,7 +162,7 @@ export function Machine({ trace, code, language, say, auto = false }: Props) {
           {step.frames.map((f, i) => (
             <div key={i} className={`frame${i === step.frames.length - 1 ? " top-frame" : ""}`}>
               {step.frames.length > 1 && <h5>{f.name}</h5>}
-              {f.vars.length ? f.vars.map((v) => <Var key={v.name} v={v} hue={hues.get(v.name) ?? 0} before={find(before, i, v.name)} names={names} used={i === step.frames.length - 1 ? used.get(v.name) : undefined} />) : <p className="none">Memory is still empty.</p>}
+              {f.vars.length ? f.vars.map((v) => <Var key={`${v.name}${v.value.addr ?? ""}`} v={v} hue={hues.get(v.name) ?? 0} before={find(before, i, v)} names={names} used={i === step.frames.length - 1 ? used.get(v.name) : undefined} />) : <p className="none">Memory is still empty.</p>}
             </div>
           ))}
           <div className="screen"><span>Screen</span><pre>{printed || " "}</pre></div>

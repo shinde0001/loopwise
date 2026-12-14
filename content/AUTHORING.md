@@ -65,3 +65,11 @@ Each module should have about one new interactive part per lesson where playing 
 - `**bold**` works in questions. Close every backtick and every `**`.
 - Do not use these stories again: Patriot 1991, Ariane 5, Gangnam Style, 2038, Mars Climate Orbiter, USS Yorktown, Vancouver index, Linux 2003, goto fail, AT&T 1990. Look at the other lessons for more.
 - gnu.org is often slow. Prefer cppreference, Wikipedia and Microsoft Learn for references.
+
+## Projects and logic challenges
+
+Each one is a single file: `content/<language>/<level>/tasks/<id>.yaml` (format: `taskSchema` in `src/lib/content/schema.ts`). `after` names the lesson that opens it. A project has several stages that all work on the same program. A challenge has one stage and a list of rules.
+
+- `wrong` lists typical wrong versions. The check makes each one from the solution and fails if the tests let it pass, so every mistake needs a test that catches it.
+- The solution of one stage must not pass the next stage.
+- The debrief appears only when everything is solved. It explains how to think, not only what to type.

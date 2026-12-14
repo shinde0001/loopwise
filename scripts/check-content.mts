@@ -6,7 +6,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
 import { readLesson, type Lesson } from "../src/lib/content/load";
-import { courseSchema, STEPS, type Question } from "../src/lib/content/schema";
+import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/content/schema";
 import { judge } from "../src/lib/runner/judge";
 import { runner } from "../src/lib/runner";
 import { parse } from "yaml";
@@ -80,7 +80,8 @@ async function lesson(l: Lesson) {
 
 const root = path.join(process.cwd(), "content");
 const order = new Map<string, number>();
-for (const f of readdirSync(path.join(root, "maps"))) {
+languagesSchema.parse(parse(readFileSync(path.join(root, "maps", "languages.yaml"), "utf8")));
+for (const f of readdirSync(path.join(root, "maps")).filter((x) => x !== "languages.yaml")) {
   const c = courseSchema.parse(parse(readFileSync(path.join(root, "maps", f), "utf8")));
   c.modules.flatMap((m) => m.lessons).forEach((l, i) => {
     ok(!order.has(`${c.language}/${c.level}/${l.id}`), `${f}: lesson ${l.id} is listed twice`);

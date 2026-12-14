@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { cache } from "react";
 import { parse } from "yaml";
-import { courseSchema, lessonSchema, STEPS, type Course, type LessonData, type StepId } from "./schema";
+import { courseSchema, languagesSchema, lessonSchema, STEPS, type Course, type LessonData, type StepId } from "./schema";
 
 const ROOT = path.join(process.cwd(), "content");
 const safe = (s: string) => /^[a-z0-9-]+$/.test(s);
@@ -65,3 +65,5 @@ export const writtenLessons = cache((language: string, level: string): Set<strin
 });
 
 export const lessonKey = (l: { language: string; level: string; id: string }) => `${l.language}/${l.level}/${l.id}`;
+
+export const getLanguages = cache(() => languagesSchema.parse(parse(readFileSync(path.join(ROOT, "maps", "languages.yaml"), "utf8"))));

@@ -37,7 +37,7 @@ test("a student can complete the whole lesson", async ({ page }) => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await signUp(page);
-  await page.getByRole("link", { name: "for loops" }).click();
+  await page.getByRole("link", { name: "for loops", exact: true }).click();
   const next = page.getByRole("button", { name: "Continue", exact: true });
   const mdx = readFileSync(`${dir}/lesson.mdx`, "utf8").split(/^=== /m).slice(1);
 
@@ -167,6 +167,8 @@ test("pages fit a phone and look right in both themes", async ({ page }) => {
     };
     await page.goto("/"); await shot("home");
     await page.goto("/learn/c/beginner"); await shot("map");
+    await page.goto("/learn/c"); await shot("language");
+    await page.goto("/learn/python/advanced"); await shot("planned");
     await page.goto("/playground"); await shot("playground");
     await page.goto(URL);
     for (const [label, what] of [["The problem", "open"], ["The idea", "idea"], ["Look inside", "inside"], ["Solve it", "solve"], ["Use it well", "judge"]]) {
@@ -186,8 +188,11 @@ test("without accounts the platform opens directly and remembers progress", asyn
   await page.goto(`${home}/login`);
   await expect(page).toHaveURL(`${home}/`);
   await expect(page.getByText(/Sign (in|out)/)).toHaveCount(0);
-  await page.getByRole("link", { name: "Open the course" }).click();
-  await page.getByRole("link", { name: "for loops" }).click();
+  await page.getByRole("link", { name: "Choose a language" }).click();
+  await page.getByRole("link", { name: "Work with C", exact: true }).click();
+  for (const level of ["Beginner", "Intermediate", "Advanced"]) await expect(page.getByRole("link", { name: level, exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Beginner", exact: true }).click();
+  await page.getByRole("link", { name: "for loops", exact: true }).click();
   const saved = page.waitForResponse("**/api/progress");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await saved;
@@ -200,4 +205,11 @@ test("without accounts the platform opens directly and remembers progress", asyn
   // Open to the person at this computer, still closed to other websites.
   const evil = await request.post(`${home}/api/run`, { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
   expect(evil.status()).toBe(403);
+});
+
+test("every language and level has a page", async ({ page }) => {
+  for (const l of ["c", "cpp", "python"]) for (const path of ["", "/beginner", "/intermediate", "/advanced"]) {
+    expect((await page.goto(`http://127.0.0.1:3101/learn/${l}${path}`))!.status(), l + path).toBe(200);
+  }
+  expect((await page.goto("http://127.0.0.1:3101/learn/java"))!.status()).toBe(404);
 });

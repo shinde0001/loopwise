@@ -71,9 +71,16 @@ export type LessonData = z.infer<typeof lessonSchema>;
 export const courseSchema = z.object({
   language: z.enum(["c", "cpp", "python"]), level: z.string(), title: z.string(), intro: z.string(),
   modules: z.array(z.object({
-    title: z.string(), system: z.string(),
+    title: z.string(), system: z.string(), glyph: z.string(),
     lessons: z.array(z.object({ id: z.string(), title: z.string() })),
     project: z.string().optional(),
   })),
 });
 export type Course = z.infer<typeof courseSchema>;
+
+export const LEVELS = ["beginner", "intermediate", "advanced"] as const;
+const level = z.object({ say: z.string(), topics: z.array(z.string()).min(5) });
+export const languagesSchema = z.array(z.object({
+  id: z.enum(["c", "cpp", "python"]), name: z.string(), say: z.string(),
+  levels: z.object({ beginner: level, intermediate: level, advanced: level }),
+}));

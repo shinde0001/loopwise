@@ -14,7 +14,6 @@ export async function Header() {
         </Link>
         <nav aria-label="Main">
           <NavLink href="/">Home</NavLink>
-          <NavLink href="/learn/c/beginner">Course</NavLink>
           {user && <NavLink href="/playground">Playground</NavLink>}
           <NavLink href="/settings">Settings</NavLink>
           {accountsOn() && (user ? <SignOut /> : <NavLink href="/login">Sign in</NavLink>)}

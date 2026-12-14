@@ -1,13 +1,9 @@
 import Link from "next/link";
+import { LanguageArt } from "@/components/Art";
 import { accountsOn, currentUser } from "@/lib/auth";
-import { getCourse, readLesson } from "@/lib/content/load";
+import { getLanguages, readLesson } from "@/lib/content/load";
 import { latestLesson } from "@/lib/mastery/progress";
 
-const LANGUAGES = [
-  { id: "c", name: "C", say: "See how a computer really works, down to the memory." },
-  { id: "cpp", name: "C++", say: "Build large, fast programs such as games and engines." },
-  { id: "python", name: "Python", say: "Solve everyday problems, data and the web in few lines." },
-];
 const RHYTHM = [
   ["A problem first", "Every lesson opens with something broken at a lighthouse. You learn the idea because you need it."],
   ["See inside", "Step through real programs and watch each variable change, one line at a time."],
@@ -29,7 +25,7 @@ export default async function Home() {
             <p>{lesson ? `${last!.completedAt ? "You finished" : "You were in the middle of"} "${lesson.title}".` : "Start from zero. Learn what each idea is, why it exists and what the computer does with it, then use it to solve real problems."}</p>
             <div className="row">
               {lesson && !last!.completedAt ? <Link className="btn main" href={`/learn/${last!.lessonId}`}>Continue the lesson</Link>
-                : <Link className="btn main" href={user ? "/learn/c/beginner" : "/login"}>{user ? "Open the course" : "Start learning"}</Link>}
+                : <Link className="btn main" href={user ? "#courses" : "/login"}>{user ? "Choose a language" : "Start learning"}</Link>}
             </div>
           </div>
           <svg viewBox="0 0 500 360" aria-hidden>
@@ -40,20 +36,16 @@ export default async function Home() {
           </svg>
         </div>
       </section>
-      <section className="wrap section">
-        <h2>Courses</h2>
-        <div className="courses">
-          {LANGUAGES.map((l) => (
-            <div key={l.id} className="course">
-              <div><h3>{l.name}</h3><p className="muted" style={{ margin: "0.3rem 0 0" }}>{l.say}</p></div>
-              <ul>
-                {["beginner", "intermediate", "advanced"].map((lv) => (
-                  <li key={lv}><span style={{ textTransform: "capitalize" }}>{lv}</span>{getCourse(l.id, lv) ? <Link href={`/learn/${l.id}/${lv}`}>Open</Link> : <span className="small muted">Coming later</span>}</li>
-                ))}
-              </ul>
-            </div>
+      <section className="wrap section" id="courses">
+        <h2>Choose a language</h2>
+        <ul className="cards">
+          {getLanguages().map((l) => (
+            <li key={l.id} className="card big">
+              <div className={`pic tint-${l.id}`}><LanguageArt id={l.id} /></div>
+              <div className="text"><h3><Link href={`/learn/${l.id}`}>Work with {l.name}</Link></h3><p>{l.say}</p><p className="meta">Beginner · Intermediate · Advanced</p></div>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
       <section className="wrap section" style={{ borderTop: "1px solid var(--line)" }}>
         <h2>How a lesson works</h2>

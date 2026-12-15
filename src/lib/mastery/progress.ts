@@ -1,6 +1,7 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { lessonKey, writtenLessons, type Lesson, type Task } from "@/lib/content/load";
+import { scheduleFirstReview } from "./review";
 import type { Course } from "@/lib/content/schema";
 
 export const PASS_SCORE = 80;
@@ -48,6 +49,7 @@ export function updateCompletion(userId: string, lesson: Lesson) {
   if (p && passed && !missing.length && !p.completedAt) {
     db().update(lessonProgress).set({ completedAt: new Date() })
       .where(and(eq(lessonProgress.userId, userId), eq(lessonProgress.lessonId, id))).run();
+    scheduleFirstReview(userId, id, new Date());
   }
   return { complete: passed && !missing.length, passed, missing };
 }

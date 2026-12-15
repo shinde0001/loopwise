@@ -54,7 +54,7 @@ export const attempt = sqliteTable("attempt", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   lessonId: text("lesson_id").notNull(),
   itemId: text("item_id").notNull(),
-  kind: text("kind", { enum: ["ask", "check", "exercise", "own-words"] }).notNull(),
+  kind: text("kind", { enum: ["ask", "check", "exercise", "own-words", "review"] }).notNull(),
   correct: integer("correct", { mode: "boolean" }),
   /** The answer or code the student gave. */
   answer: text("answer").notNull(),
@@ -72,4 +72,15 @@ export const lessonProgress = sqliteTable("lesson_progress", {
   checkScore: integer("check_score"),
   completedAt: date("completed_at"),
   updatedAt: date("updated_at").notNull().default(now),
+}, (t) => [primaryKey({ columns: [t.userId, t.lessonId] })]);
+
+/** When a completed lesson comes back for a short review. */
+export const review = sqliteTable("review", {
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  lessonId: text("lesson_id").notNull(),
+  /** How many reviews in a row were passed. */
+  step: integer("step").notNull().default(0),
+  /** Empty when the lesson needs no more reviews. */
+  dueAt: date("due_at"),
+  lastAt: date("last_at"),
 }, (t) => [primaryKey({ columns: [t.userId, t.lessonId] })]);

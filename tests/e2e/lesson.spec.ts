@@ -254,6 +254,55 @@ test("the AI teacher helps with the student's own key, and never sees answers", 
   }
 });
 
+test("finished lessons come back as reviews, and the progress page shows what is known", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await signUp(page);
+  await page.goto("/review");
+  await expect(page.getByText("No reviews yet.")).toBeVisible();
+  openLesson("printf"); // the ten lessons before it are complete, so they are due tomorrow at the latest
+  await page.goto("/review");
+  await expect(page.getByRole("link", { name: /^Review \(10\)$/ })).toBeVisible();
+  for (let n = 0; n < 2; n++) {
+    const set = page.getByRole("region", { name: /^Review: / });
+    const title = (await set.getAttribute("aria-label"))!.slice("Review: ".length);
+    const lesson = FIRST.find((l) => dataOf(l).title === title)!;
+    const qs = [...dataOf(lesson).check, ...dataOf(lesson).asks];
+    for (const part of await set.locator(".pad:has(.prompt)").all()) {
+      const text = await part.locator(".prompt").first().innerText();
+      const q = qs.find((x) => plain(x.prompt).replace(/\s+/g, " ") === text.replace(/\s+/g, " "))!;
+      expect(q, text).toBeTruthy();
+      if (n === 0) await answer(part, q); // the first one right, the second one wrong
+      else if (q.type === "choice") await part.getByRole("radio", { name: plain(q.options.find((o) => !o.correct)!.text), exact: true }).click();
+      else if (q.type === "output" || q.type === "blank") await part.getByRole("textbox").fill("wrong");
+      else await answer(part, q);
+    }
+    await set.getByRole("button", { name: "Check my answers" }).click();
+    await expect(set.getByText(n === 0 ? /next review of this lesson is in 3 days/ : /comes back tomorrow|next review/)).toBeVisible();
+    await set.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByRole("region", { name: `Review: ${title}` })).toHaveCount(0);
+  }
+  await expect(page.getByRole("link", { name: /^Review \(8\)$/ })).toBeVisible();
+
+  await page.getByRole("link", { name: "Progress", exact: true }).click();
+  await expect(page.getByText("10", { exact: true }).first()).toBeVisible();
+  await expect(page.locator(".badges li.got", { hasText: "First program" })).toBeVisible();
+  await expect(page.locator(".badges li:not(.got)", { hasText: "Builder" })).toBeVisible();
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 850 });
+    for (const path of ["/progress", "/review"]) {
+      await page.goto(path);
+      const wide = await page.evaluate(() => [...document.querySelectorAll("body *")]
+        .filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1 && !e.closest(".tiles"))
+        .slice(0, 3).map((e) => `${e.tagName}.${e.className} ${(e.textContent ?? "").slice(0, 40)}`));
+      expect(wide, `${path} ${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${path} ${width}`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/shots/${path.slice(1)}-${width}.png`, fullPage: true });
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 test("mistakes get useful help", async ({ page }) => {
   await signUp(page);
   openLesson("for-loops");

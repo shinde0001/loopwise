@@ -8,6 +8,8 @@ import * as schema from "./schema";
 export const dataDir = process.env.LOOPWISE_DATA ?? path.join(process.cwd(), "data");
 
 const store = globalThis as { loopwiseDb?: BetterSQLite3Database<typeof schema> };
+/** A running dev server keeps its connection, so new migrations are applied once after each reload of this file. */
+let migrated = false;
 
 export function db() {
   if (!store.loopwiseDb) {
@@ -16,8 +18,11 @@ export function db() {
     sqlite.pragma("journal_mode = WAL");
     sqlite.pragma("foreign_keys = ON");
     const d = drizzle(sqlite, { schema });
-    migrate(d, { migrationsFolder: path.join(process.cwd(), "src", "db", "migrations") });
     store.loopwiseDb = d;
+  }
+  if (!migrated) {
+    migrate(store.loopwiseDb, { migrationsFolder: path.join(process.cwd(), "src", "db", "migrations") });
+    migrated = true;
   }
   return store.loopwiseDb;
 }

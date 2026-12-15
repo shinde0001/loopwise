@@ -1,0 +1,282 @@
+=== open | Bit 2, without arithmetic
+
+The status byte is 45, which is `0x2D`, which is 0010 1101. Tomas has a customer on the phone who says that nothing happens when they push in the card.
+
+<Say who="Tomas" role="customer support">You told me that place 2 is the "stripe damaged" place. Is it on?</Say>
+
+Last time, you found a way with the tools you had: divide by 4, and then take the remainder of the division by 2.
+
+```c
+int stripe_damaged = (45 / 4) % 2;
+```
+
+It works. Dividing by 4 throws away the two right-most bits. The rest moves two places to the right, and the remainder of the division by 2 is then the bit at the right end.
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">The hardware does these moves in a single step. C gives you operators for it. They work directly on the bits, not on the value.</Say>
+
+=== understand | Operators that look at every bit
+
+Until now, `+` and `*` worked on numbers as a whole. The **bitwise operators** work on each bit of the number on its own. Bit 0 of the left side meets bit 0 of the right side, bit 1 meets bit 1, and so on. The places never mix.
+
+### AND, OR, XOR and NOT
+
+For one pair of bits, there are four tables:
+
+| Left | Right | `&` (and) | `\|` (or) | `^` (xor) |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 0 | 1 | 1 |
+| 1 | 0 | 0 | 1 | 1 |
+| 1 | 1 | 1 | 1 | 0 |
+
+- **`&`**: the result is 1 only if both bits are 1. Think: "both".
+- **`|`**: the result is 1 if at least one of the bits is 1. Think: "one or both".
+- **`^`**: **exclusive or**. The result is 1 if the bits are different, so exactly one of them is 1.
+- **`~`**: **not**. It has only one side, and turns every bit around: 0 becomes 1, and 1 becomes 0.
+
+The same for a whole byte. Here are `a` = `0x2D` and `b` = `0x0F`:
+
+<Code name="operators" title="AND, OR, XOR and NOT" edit />
+
+`%-10s` prints a text and fills it with spaces up to 10 places. Look at `a & b`: where `b` has zeros, the result has zeros. Where `b` has ones, the result is a copy of `a`. So `& 0x0F` **keeps** the low four bits and **erases** the others. A number that you use like this is called a **mask**, like the tape that a painter puts on a window frame: only the free places are touched.
+
+<Ask id="and-output" />
+
+Two more things to notice. `a | b` turns bits **on**: where `b` has a 1, the result has a 1. And `a ^ b` **turns bits around**: where `b` has a 1, the bit of `a` flips. If you do the same flip twice, you are back where you started.
+
+<Ask id="xor-choice" />
+
+<OperatorLab />
+
+### A trap that looks harmless: & and &&
+
+You know `&&` from the lesson about conditions. It asks two questions: is the left side true, and is the right side true? A single `&` combines the bits.
+
+<Code name="and-and" title="One sign or two" edit />
+
+6 is 110 and 3 is 011. Only the middle bit is on in both, so `6 & 3` is 2. But for `&&`, both numbers are "true" (not zero), so the answer is 1. The compiler cannot know which one you meant. The result of `&&` is always 0 or 1.
+
+<Ask id="and-andand" />
+
+### Shifts: moving the bits
+
+**`x << n`** moves all bits of `x` by n places to the **left**. Free places on the right are filled with zeros. **`x >> n`** moves them to the right, and the bits that fall off the right end are lost.
+
+<Code name="shifts" title="Move the bits" edit />
+
+Look at the results. Each place to the left doubles the value, like adding a zero to a decimal number multiplies it by 10. And each place to the right halves it, and drops the remainder. So `x << n` is `x * 2` n times, and `x >> n` is `x / 2` n times, for numbers without a sign.
+
+<Ask id="shift-output" />
+
+<Ask id="shift-right-blank" />
+
+Now the question from the beginning has an answer, in one line: shift the byte so that the bit you want is at the right end, and keep only that bit.
+
+```c
+(status >> 2) & 1
+```
+
+<Ask id="high-half" />
+
+=== inside | What the machine does with the bits
+
+<Trace name="extract" />
+
+Step through the program. `status` is 101101. After `>> 2`, `moved` is 1011: the two right-most bits fell off. Then `& 1` keeps only the right-most bit of this: 1. So bit 2 is on.
+
+### Small numbers are calculated as int
+
+The processor does not calculate with single bytes. Before an operator works on a `char` or a `short`, C turns the value into an `int`. This is called **integer promotion**. For `&`, `|` and `<<` it usually does not matter. But look at `~`:
+
+<Code name="promotion" title="Not of one byte" edit />
+
+`b` is `0x2D`, one byte. But `~b` is calculated as an `int` with 32 bits: the three left bytes were zero, and now they are ones. The result is the negative number -46. Only after the cast `(unsigned char)`, it is a byte again, and it is 210, that is 0xD2.
+
+<Ask id="promote-output" />
+
+### Why it is -46: negative numbers
+
+How does an `int` store a negative number? Nearly all computers use the **two's complement**. To get the bits of -45, turn every bit of 45 around, and add 1. With 32 bits:
+
+| | Bits | Hex |
+|---|---|---|
+| 45 | 0000 0000 0000 0000 0000 0000 0010 1101 | `0x0000002D` |
+| turned around | 1111 1111 1111 1111 1111 1111 1101 0010 | `0xFFFFFFD2` |
+| plus 1 is -45 | 1111 1111 1111 1111 1111 1111 1101 0011 | `0xFFFFFFD3` |
+
+This is the `ffffffd3` that you saw in the last lesson. The left-most bit tells whether a number is negative, the **sign bit**. And `~45` is the number just before -45, that is -46. For this reason `~x` equals `-x - 1`.
+
+### Shifts and negative numbers
+
+Here the standard becomes careful. The shifts of numbers **without** a sign are simple. With a sign, there are three different cases, and you should know them by their names:
+
+- **Right shift of a negative number: implementation-defined.** Each compiler decides, and must write down what it does. gcc keeps the sign bit, so `-16 >> 2` is -4. (For numbers that do not divide evenly, it rounds down, and `/` does not. `-17 >> 2` is -5, and `-17 / 4` is -4.) Another compiler may fill with zeros.
+- **Left shift that does not fit: undefined behaviour.** If the result is not representable in the signed type, anything may happen. With 32 bits, `1 << 31` is undefined for an `int`, because the number 2,147,483,648 is too big. A left shift of a negative number is undefined, too.
+- **A shift count that is negative, or as large as the number of bits or larger: undefined behaviour.** `x << 32` is not "everything is gone". It is a mistake.
+
+<Code name="signed-shift" title="Negative and unsigned" edit />
+
+The first line shows what gcc does. The second line shows what happens with the same bits when the number has no sign: the left bits are filled with zeros, and the result is a large number.
+
+<Ask id="signed-right" />
+
+<Code name="shift-too-far" title="Into the sign bit" edit />
+
+The sanitizer of our runner, which watches for undefined behaviour, stops the program here, and says what went wrong. On your own computer, without such a tool, you would just see -2147483648, and the next compiler version may give something else.
+
+<Ask id="left-shift-ub" />
+
+**The rule for bits is easy: use `unsigned` types for everything that you shift, and mask.** For constants, write the letter `u` behind the number: `1u << 31` is fine, `1 << 31` is not.
+
+### Who goes first?
+
+Bitwise operators sit in the middle of the table of precedence, and this causes one of the most common mistakes. From the strong to the weak:
+
+| Operators | |
+|---|---|
+| `~` `!` `-` (one side) | strongest |
+| `*` `/` `%` | |
+| `+` `-` | |
+| `<<` `>>` | |
+| `<` `<=` `>` `>=` | |
+| `==` `!=` | |
+| `&` | |
+| `^` | |
+| `\|` | |
+| `&&` | |
+| `\|\|` | weakest |
+
+The comparisons `==` and `!=` are **stronger** than `&`. So `status & 0x04 == 0` means `status & (0x04 == 0)`, and `0x04 == 0` is 0.
+
+<Code name="precedence" title="The line that always says no" edit />
+
+The compiler warns here: *suggest parentheses around comparison in operand of '&'*. It is right. This program says "on" for a byte where bit 2 is off. The **rule: put parentheses around every bit operation, if there is another operator close by.** `(status & 0x04) == 0` is safe.
+
+<Deeper title="For the curious: a number that says it all">
+
+`n & (n - 1)` turns the lowest bit that is on **off**, and leaves everything else: 0b101100 minus 1 is 0b101011, and the `&` of both is 0b101000. The subtraction changes the lowest 1 into 0 and all zeros behind it into ones. Nothing but these bits is different, so the `&` clears exactly them.
+
+If you repeat this until the number is 0, and count the rounds, you have counted the bits that are on. The stretch exercise asks for this. And `(n & (n - 1)) == 0` is true for every power of two, and also for 0.
+
+</Deeper>
+
+=== read | The status byte, bit by bit
+
+<Read />
+
+<Code name="example" title="Take the byte apart" edit />
+
+Press **Step through**, and watch the loop. `i` goes from 7 to 0, and each time one bit appears at the right end of `(status >> i)`. Then change `0x2D` to `0x81`, and see which bits appear. Is bit 2 on?
+
+=== predict | Work it out on paper
+
+Write each number in binary, and apply the operator place by place.
+
+<Ask id="predict-ops" />
+
+<Ask id="predict-shift" />
+
+<Ask id="bug-precedence" />
+
+=== write | Pick the byte apart
+
+<Code name="write-it" title="Halves and bits" edit />
+
+<Try>
+
+- Change `status` to `0xA7`. Check the three lines by hand.
+- Print the bits of `status << 4`. What happens to the left four bits? Print `(status << 4) & 0xFF` as well.
+- Print the byte with its bits turned around: `~status & 0xFF`.
+- Add a line with the status and 0x0F joined with `|`, and one with `^`. Which one gives back the original bits at a place where you flip twice?
+- Print only the bits 2 and 3 of the status as a number from 0 to 3: shift, then mask with 3.
+
+</Try>
+
+=== solve | Tools for the card reader
+
+<Exercise id="bit-at" />
+
+<Exercise id="swap-halves" />
+
+<Exercise id="count-bits" />
+
+=== judge | Use it well
+
+### When to use bit operations
+
+- **To look at single bits of a status, a mask or a code** that comes from hardware or from a file format.
+- **To pack several small values into one number** (the next lesson).
+- **Not to be clever.** `x << 3` instead of `x * 8` does not make the program faster: the compiler knows `x * 8` and does the best thing. Write the multiplication when you mean a multiplication.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The comparison goes first">
+
+`if (status & 0x04 == 0)` compiles, and the compiler warns, but the program does not do what you wanted. Always write `if ((status & 0x04) == 0)`. The same happens with `|` and `^`.
+
+</Trap>
+
+<Trap title="One sign instead of two">
+
+`if (a & b)` and `if (a && b)` are different questions. In the first one, the bits decide. In the second one, only "zero or not zero". The compiler cannot know which one you wanted, so it stays quiet in most cases. Also `&` always evaluates both sides, but `&&` stops early when the left side is false.
+
+</Trap>
+
+<Trap title="Shifting a signed number">
+
+`int` is a signed type, so the left shift into its top bit is undefined, and a right shift of a negative number is implementation-defined. Put `unsigned` in front of everything you shift. A shift by as many places as the number has bits is undefined, too. For a 32-bit `unsigned`, the largest allowed shift count is 31.
+
+</Trap>
+
+<Trap title="The not that grows">
+
+After `~` on a `char` or a `short`, the result is an `int` with many ones on the left. If you compare it with a byte, or print it as hex, you get surprises. Cut it back with a mask (`& 0xFF`) or a cast.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Pictures:** a colour is often one number, with red, green and blue in separate bytes. Software gets the red part with a shift and a mask.
+- **Passwords and checks:** a check number for a file or a message is built from `^` and shifts.
+- **Hardware drivers:** every driver reads and writes registers, and a register is a row of bits with names.
+- **Other languages:** Python, Java, JavaScript and many others have the same operators with the same signs. Their rules for negative numbers differ.
+
+### Interview questions
+
+<Interview q="What is the difference between & and &&?">
+`&` is a bitwise operator: it combines each pair of bits of two integers and gives an integer. `&&` is the logical operator: it treats both sides as true or false, gives 0 or 1, and does not evaluate the right side if the left side is already false.
+</Interview>
+
+<Interview q="How do you test whether bit n of an unsigned number x is set?">
+`(x >> n) & 1`, or `(x & (1u << n)) != 0`. Both need parentheses, because the comparison operators are stronger than `&`. Use an unsigned type, so that the shift cannot go into a sign bit.
+</Interview>
+
+<Interview q="What does the C standard say about x >> 1 when x is negative?">
+For a signed negative value, the result is implementation-defined: the compiler decides and must document it. Most compilers do an arithmetic shift and keep the sign. A left shift of a negative value, or one that does not fit the type, is undefined behaviour.
+</Interview>
+
+### What this connects to
+
+**Binary and hex** gave you the bits. **Precedence** in C Beginner told you the order of the operators: this is where it hurts the most. **Pointers to bytes** come back in the lesson about byte order, and the **flags** in the next lesson use the four main operations all the time.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can look at any bit, cut a byte into halves and shift values around. The status byte is no riddle any more.
+
+<Say who="Tomas" role="customer support">Now I can answer the customer. But the hardware team also wants us to send commands: "lock the card", "light up the green lamp", and so on. All in one byte, again.</Say>
+
+<Say who="Mira" role="senior engineer">Then we need to switch single bits on and off, and leave all the others as they are. And we should give every bit a name. Nobody remembers that "0x08" means locked.</Say>
+
+**Next time:** masks, setting, clearing, toggling and testing single bits, and flags with names.
+
+<Finish />

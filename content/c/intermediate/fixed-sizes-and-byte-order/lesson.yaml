@@ -1,0 +1,369 @@
+id: fixed-sizes-and-byte-order
+title: Fixed sizes and byte order
+tagline: Use types with a known size, see the bytes of a number in memory, and read numbers that arrive in a fixed order.
+minutes: 30
+concepts: [fixed-width-types, inttypes, endianness, byte-assembly, wire-format]
+requires: [bit-flags, binary-files]
+goals:
+  - Say what C promises about the size of int, long and the other types, and what it does not promise
+  - Choose int8_t to uint64_t when the size matters, and print them with the macros of inttypes.h
+  - Explain little endian and big endian, and see the bytes of a number in memory
+  - Build and take apart a number from bytes with shifts, so that the code works on every computer
+example:
+  output: |
+    Status:  0x2D
+    Counter: 258
+    In bytes: 00 00 01 02
+  lines:
+    "2": "`stdint.h` has the types with a fixed size, such as `uint8_t` and `uint32_t`."
+    "3": "`inttypes.h` has the macros for printing them, such as `PRIu32`."
+    "5": "The function reads four bytes, starting at `p`, as one number. The bytes are in the order of the document: the most significant byte first. `const`, because the function only reads."
+    "6": "Each byte is first made into a `uint32_t`, and then moved into its place: 24, 16, 8 and 0 places to the left. The `|` joins the four parts. This works the same on every computer, because shifts work on values and not on memory."
+    "10": "The five bytes of a packet, as the reader sends them: the status byte, and then the counter in four bytes."
+    "11": "The first byte is the status."
+    "12": "`packet + 1` is the address of the second byte. The counter starts there."
+    "13": "`PRIX8` is the right letters for printing a `uint8_t` in capital hex. The string around it is joined with it by the compiler."
+    "14": "`PRIu32` prints a `uint32_t` as a decimal number."
+    "15": "The same four bytes, as they are in the packet."
+demos:
+  sizes: { output: "char      1 byte,  8 bits\nshort     2 bytes\nint       4 bytes\nlong      8 bytes\nlong long 8 bytes\n" }
+  exact-types: { output: "small   200\nbalance -1500\ncounter 4000000000 = 0xEE6B2800\nbig     5000000000\nINT32_MAX  2147483647\nUINT16_MAX 65535\n" }
+  dump: { output: "value 258 = 0x00000102\nbyte 0: 02\nbyte 1: 01\nbyte 2: 00\nbyte 3: 00\n" }
+  assemble: { output: "258\n" }
+  wrong-order: { output: "copied  33619968\nbuilt   258\n" }
+  shift-promotion: { fails: bad-shift }
+  wrong-format: { warns: true }
+  struct-size: { output: "members: 5 bytes\nstruct:  8 bytes\n" }
+  write-it: { output: "0 0 1 2\n1 2 3 4\n238 107 40 0\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: endianness
+    prompt: "The document says: four bytes, the most significant byte first. What is the most significant byte of a number?"
+    options:
+      - { text: "The byte with the most bits turned on", why: "Take the number 256 and the number 3. Which one has more bits on? Is that what 'significant' means?", mistake: significant-byte }
+      - { text: "The byte that holds the biggest part of the value, the left-most one when you write the number", correct: true }
+      - { text: "The byte that the program reads first", why: "This is the order in which the bytes come, not what the word says about the byte itself.", mistake: significant-byte }
+    explain: "In the number 1,234, the digit 1 is the most significant one: it says the most. For bytes, it is the same. In 0x01020304, the byte 01 is the most significant, and 04 the least significant."
+  - id: int-size
+    type: choice
+    concept: fixed-width-types
+    prompt: "What does the C standard promise about the size of an `int`?"
+    options:
+      - { text: "It has exactly 32 bits", why: "Many computers do that, but is it a promise of the language? Think about the small chips in a card reader.", mistake: int-is-32 }
+      - { text: "It is the same as `long`", why: "On some computers they are the same, and on others they are not. Look at the output of the demo.", mistake: int-is-32 }
+      - { text: "It has at least 16 bits", correct: true }
+      - { text: "It has at least 32 bits", why: "This is true for `long`, but not for `int`. Older computers and small chips have a 16-bit int.", mistake: int-is-32 }
+    explain: "The standard fixes only the smallest ranges. `int` must hold at least -32767 to 32767, which means 16 bits. Most computers today give it 32 bits, but the program cannot count on it."
+  - id: wrap-output
+    type: output
+    concept: fixed-width-types
+    prompt: "A `uint8_t` holds a number from 0 to 255. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint8_t x = 250;
+          x += 10;
+          printf("%d", x);
+          return 0;
+      }
+    answer: "4"
+    hint: "250 plus 10 is 260. Which number from 0 to 255 is it after the byte is full?"
+    explain: "An unsigned type wraps around: 260 is 256 + 4, and only the 4 fits. This is defined for unsigned types."
+  - id: type-blank
+    type: blank
+    concept: fixed-width-types
+    prompt: "Fill the gap with the name of the type for an unsigned number of exactly 16 bits."
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+      #include <inttypes.h>
+
+      int main(void) {
+          ____ port = 65535;
+          printf("%" PRIu16, port);
+          return 0;
+      }
+    accept: ["uint16_t"]
+    hint: "The name has three parts: u for unsigned, the number of bits, and _t."
+    explain: "`uint16_t` is unsigned and has exactly 16 bits. 65535 is the largest number that fits."
+  - id: pri-choice
+    type: choice
+    concept: inttypes
+    prompt: "A program prints an `int32_t` with `printf(\"%\" PRId32, x)` and not with `%d`. Why?"
+    options:
+      - { text: "On some computers, `int32_t` is `long` and not `int`, and then `%d` is the wrong letter", correct: true }
+      - { text: "`%d` cannot print negative numbers of 32 bits", why: "Look at the demo: a negative balance printed with the macro. What does the macro stand for in the end?", mistake: pri-reason }
+      - { text: "`PRId32` prints the number in hex", why: "The `d` in the name is the same as in `%d`. What would a hex macro end with?", mistake: pri-reason }
+      - { text: "The macro makes the program faster", why: "A macro in a string is replaced before the program runs. Does it change what the computer does?", mistake: pri-reason }
+    explain: "`int32_t` is a name for a basic type, and the basic type is chosen by the computer. The macro stands for the right letters for it: usually `d`, sometimes `ld`."
+  - id: dump-output
+    type: output
+    concept: endianness
+    prompt: "The runner uses a little endian computer. `p` is the address of the first byte of `x`, so `p[0]` is the byte at the lowest address. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint16_t x = 0x0102;
+          const unsigned char *p = (const unsigned char *)&x;
+          printf("%d %d", p[0], p[1]);
+          return 0;
+      }
+    answer: "2 1"
+    hint: "Little endian puts the least significant byte at the lowest address. Which byte of 0x0102 is that?"
+    explain: "The least significant byte is 02, and it comes first in memory. So p[0] is 2 and p[1] is 1. On a big endian computer, the line would print `1 2`."
+  - id: which-end
+    type: choice
+    concept: endianness
+    prompt: "A 32-bit number 0x0A0B0C0D is stored on a **big endian** computer. Which byte is at the lowest address?"
+    options:
+      - { text: "0x0D", why: "This is the least significant byte. Which kind of computer puts it first?", mistake: endian-mixed }
+      - { text: "0x0B", why: "This is the second byte of the number. Big endian does not start in the middle.", mistake: endian-mixed }
+      - { text: "0x0A", correct: true }
+      - { text: "0x0C", why: "This is the third byte of the number. Start with the first one and think about the name of the order.", mistake: endian-mixed }
+    explain: "Big endian puts the big end, the most significant byte, first: 0A, 0B, 0C, 0D. Little endian would start with 0D."
+  - id: assemble-output
+    type: output
+    concept: byte-assembly
+    prompt: "Two bytes arrive, the most significant first. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint8_t b[2] = {1, 2};
+          uint16_t v = (uint16_t)((b[0] << 8) | b[1]);
+          printf("%u", v);
+          return 0;
+      }
+    answer: "258"
+    hint: "Moving by 8 places multiplies by 256."
+    explain: "1 times 256 is 256, and 2 is added: 258. The result is the same on little and big endian computers, because the shift works on values."
+  - id: shift-bug
+    type: bug
+    concept: byte-assembly
+    prompt: "The first byte is 200. The program has undefined behaviour in one line. Choose it."
+    code: |
+      uint8_t b[4] = {200, 1, 2, 3};
+      uint32_t v = b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
+      printf("%" PRIu32 "\n", v);
+    line: 2
+    hint: "A byte is made into an int before it is shifted. Does 200 times 2 to the power 24 fit into an int?"
+    explain: "`b[0]` becomes an `int`, and 200 << 24 is larger than the largest int. This is undefined behaviour. Write `(uint32_t)b[0] << 24`, and the same for the other bytes."
+  - id: why-order
+    type: choice
+    concept: wire-format
+    prompt: "Computer A writes a 4-byte number into a file as it is in memory. Computer B reads the file. When can this fail?"
+    options:
+      - { text: "Only when the number is negative", why: "The sign is part of the number. Which part of the way of storing differs between computers?", mistake: order-why }
+      - { text: "When A and B store the bytes of a number in a different order", correct: true }
+      - { text: "Never: a number is a number", why: "In memory, a number is a row of bytes. What does the dump of 258 say about the row?", mistake: order-why }
+      - { text: "Only when the file is bigger than 4 bytes", why: "A single number is enough to see the problem. How many bytes does it have?", mistake: order-why }
+    explain: "The four bytes come in the order of the writing computer. If the other computer expects the opposite order, it reads another number, like 33619968 instead of 258."
+  - id: sizeof-output
+    type: output
+    concept: fixed-width-types
+    prompt: "What does this print? The type name tells the size."
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          printf("%zu %zu", sizeof(uint16_t), sizeof(int64_t));
+          return 0;
+      }
+    answer: "2 8"
+    hint: "A byte has 8 bits."
+    explain: "16 bits are 2 bytes, and 64 bits are 8 bytes."
+  - id: shift-order
+    type: choice
+    concept: byte-assembly
+    prompt: "`v >> 8` is calculated on a little endian and on a big endian computer, for the same `uint32_t v`. What is true?"
+    options:
+      - { text: "The results are different, because the bytes lie in another order", why: "Does a shift look at the addresses of the bytes, or at the number that the bytes make?", mistake: shift-memory }
+      - { text: "The result of the big endian computer is always zero", why: "Where does this idea come from? The shift moves the bits of the value.", mistake: shift-memory }
+      - { text: "The results are the same, because a shift works on the value and not on the memory", correct: true }
+    explain: "The shift operators are defined for the value of a number. Only the picture in memory, and a program that looks at single bytes, depends on the order."
+  - id: bytes-blank
+    type: blank
+    concept: wire-format
+    prompt: "Two bytes arrive, the most significant first. Fill the gap with the first byte, so that the program prints 256."
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint8_t b[2] = {____, 0x00};
+          unsigned v = (b[0] << 8) | b[1];
+          printf("%u", v);
+          return 0;
+      }
+    accept: ["1", "0x01", "0x1"]
+    hint: "The first byte moves 8 places to the left, so it is multiplied by 256."
+    explain: "0x0100 is 1 times 256, and plus 0: 256."
+exercises:
+  - id: split-bytes
+    title: The four bytes of a counter
+    level: warm-up
+    concept: byte-assembly
+    story: Mira wants to see what the reader would send for a counter. She needs the four bytes, one by one.
+    task: "Read the counter, an unsigned number from 0 to 4294967295. Print its four bytes in decimal, most significant first, with a space between them. For 258 the answer is `0 0 1 2`. At the moment, the program prints four zeros."
+    hints:
+      - "The most significant byte is the one that is moved the furthest to the right: by 24 places."
+      - "Shift by 24, 16, 8 and 0 places, and keep only the right-most byte with `& 255`."
+      - "`printf(\"%u %u %u %u\\n\", (counter >> 24) & 255, (counter >> 16) & 255, (counter >> 8) & 255, counter & 255);`"
+    mustUse: [{ pattern: ">>", say: "The output is right. Now take the bytes out with the shift operator." }]
+    tests:
+      - { stdin: "258", expect: "0 0 1 2", about: "the counter of the story" }
+      - { stdin: "16909060", expect: "1 2 3 4", about: "the number 0x01020304" }
+      - { stdin: "4294967295", expect: "255 255 255 255", hidden: true, about: "all bits on" }
+      - { stdin: "0", expect: "0 0 0 0", hidden: true, about: "zero" }
+      - { stdin: "3735928559", expect: "222 173 190 239", hidden: true, about: "a number whose first byte is above 127" }
+    solutionNotes: "`counter` is unsigned, so the shifts are safe. The mask `& 255` keeps only the lowest byte after each shift."
+  - id: read-counter
+    title: Read the counter, and misread it
+    level: core
+    concept: byte-assembly
+    story: The counter arrives as four bytes, most significant first. Tomas wants to see what the number would be if somebody read the bytes in the wrong order.
+    task: "Read four byte values (0 to 255), in the order in which they arrive. Print two numbers on one line, separated by a space: the counter when the first byte is the most significant, and the number that you get when the first byte is the least significant. For `0 0 1 2` the line is `258 33619968`. At the moment, the program prints only zeros."
+    hints:
+      - "For the first number, put the first byte at the left end, and the last byte at the right end."
+      - "The first number is `(b0 << 24) | (b1 << 16) | (b2 << 8) | b3`, with every byte as `uint32_t`. The second number uses the opposite order."
+      - "`uint32_t big = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];` and the same with the indexes 3, 2, 1, 0 for the second one."
+    mustUse: [{ pattern: "<<", say: "Put each byte in its place with a shift." }]
+    tests:
+      - { stdin: "0 0 1 2", expect: "258 33619968", about: "the counter of the story" }
+      - { stdin: "0 0 0 0", expect: "0 0", about: "zero is zero in both orders" }
+      - { stdin: "255 255 255 255", expect: "4294967295 4294967295", hidden: true, about: "all bytes the same" }
+      - { stdin: "1 0 0 0", expect: "16777216 1", hidden: true, about: "one byte is moved all the way" }
+      - { stdin: "128 0 0 0", expect: "2147483648 128", hidden: true, about: "the first byte is above 127, so a shift of an int would fail" }
+    solutionNotes: "Every byte is made a `uint32_t` before it is shifted. Without this, `128 << 24` is a shift of an int into the sign bit, and that is undefined behaviour."
+  - id: swap-order
+    title: Turn the order around
+    level: stretch
+    required: false
+    concept: byte-assembly
+    story: "An old test computer writes its counters in the other order. A converter has to turn the order of the four bytes around."
+    task: "Read an unsigned number (0 to 4294967295). Print the number that has the same four bytes in the opposite order. For 258 (bytes 0 0 1 2) the answer is 33619968 (bytes 2 1 0 0). At the moment, the program prints the number as it is."
+    hints:
+      - "Take each of the four bytes out, and put it in the opposite place."
+      - "The lowest byte goes to the left end, and the highest byte goes to the right end. The two middle ones change places."
+      - "`((v & 0xFF) << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24)` with `v` of the type `uint32_t`."
+    tests:
+      - { stdin: "258", expect: "33619968", about: "the counter of the story" }
+      - { stdin: "1", expect: "16777216", about: "the lowest byte goes to the left end" }
+      - { stdin: "3735928559", expect: "4022250974", hidden: true, about: "0xDEADBEEF becomes 0xEFBEADDE" }
+      - { stdin: "4294967295", expect: "4294967295", hidden: true, about: "all bytes the same" }
+      - { stdin: "0", expect: "0", hidden: true, about: "zero" }
+    solutionNotes: "The four masks pick one byte each. Doing the swap twice brings the first number back, which is a good test."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why can the same four bytes mean two different numbers, and how does a program make sure that both sides read the same number?"
+  model: "A number that is bigger than 255 needs several bytes, like a long number needs several digits. The bytes can lie in memory with the big end first or with the small end first, and computers differ. If the two sides do not agree, they read different numbers. So a document fixes an order, and the program builds the number from the bytes with shifts, which do not care about the order in memory."
+check:
+  - id: c-types
+    type: choice
+    concept: fixed-width-types
+    prompt: "A file format needs a counter of exactly 32 bits without a sign. Which type is the right choice?"
+    options:
+      - { text: "`unsigned int`", why: "On most computers this has 32 bits, but is it promised? Which type says the size in its name?", mistake: int-is-32 }
+      - { text: "`uint32_t`", correct: true }
+      - { text: "`long`", why: "The size of `long` is 32 bits on some computers and 64 bits on others.", mistake: int-is-32 }
+      - { text: "`size_t`", why: "This type is for sizes of objects. Its width depends on the computer.", mistake: int-is-32 }
+    explain: "`uint32_t` has exactly 32 bits and no sign, on every computer that has it."
+  - id: c-pri
+    type: blank
+    concept: inttypes
+    prompt: "Fill the gap with the macro that prints a `uint64_t` as a decimal number."
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+      #include <inttypes.h>
+
+      int main(void) {
+          uint64_t big = 5000000000u;
+          printf("%" ____ "\n", big);
+          return 0;
+      }
+    accept: ["PRIu64"]
+    hint: "PRI, then the letter of the format, then the number of bits. `u` is for unsigned decimal."
+    explain: "`PRIu64` is PRI, `u` (unsigned decimal) and 64 (bits)."
+  - id: c-wrap
+    type: output
+    concept: fixed-width-types
+    prompt: "A byte is counted down below zero. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint8_t x = 3;
+          x -= 5;
+          printf("%d", x);
+          return 0;
+      }
+    answer: "254"
+    hint: "3 - 5 is -2. Which number of 0 to 255 is two below 0?"
+    explain: "The result -2 does not fit, and an unsigned type wraps around: 256 - 2 is 254."
+  - id: c-dump
+    type: output
+    concept: endianness
+    prompt: "On the little endian runner, what does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint32_t x = 0x0A0B0C0D;
+          const unsigned char *p = (const unsigned char *)&x;
+          printf("%X", p[0]);
+          return 0;
+      }
+    answer: "D"
+    hint: "Which byte lies at the lowest address on a little endian computer?"
+    explain: "The least significant byte, 0x0D, comes first. `%X` prints it as D."
+  - id: c-assemble
+    type: blank
+    concept: byte-assembly
+    prompt: "Fill the gap with the number of places, so that the line builds a number from two bytes, the most significant first."
+    code: |
+      #include <stdio.h>
+      #include <stdint.h>
+
+      int main(void) {
+          uint8_t b[2] = {0x12, 0x34};
+          unsigned v = (b[0] << ____) | b[1];
+          printf("%X", v);
+          return 0;
+      }
+    accept: ["8"]
+    hint: "How many bits does one byte have?"
+    explain: "One byte has 8 bits, so the first byte goes 8 places to the left. The result is 0x1234."
+  - id: c-bug
+    type: bug
+    concept: wire-format
+    prompt: "The program should send a struct to another computer, byte by byte, and the other side keeps reading nonsense. Choose the line with the idea that is wrong."
+    code: |
+      struct packet { uint8_t status; uint32_t counter; };
+      struct packet p = { 0x2D, 258 };
+      fwrite(&p, sizeof p, 1, wire);
+    line: 3
+    hint: "What is in the bytes of a struct, besides its members? And in which order is the counter?"
+    explain: "The struct has padding bytes, and the counter lies in the order of this computer. The other side cannot rely on either. Write each member into a byte array in the documented order."
+  - id: c-network
+    type: choice
+    concept: wire-format
+    prompt: "Why do the protocols of the internet fix one byte order?"
+    options:
+      - { text: "Because big endian is faster", why: "Is speed the problem when two different computers talk? What must they agree about?", mistake: order-why }
+      - { text: "So that computers of both kinds read the same number from the same bytes", correct: true }
+      - { text: "Because the cables can send only the big end first", why: "A cable carries any bytes in any order. The order is a rule that people agree on.", mistake: order-why }
+    explain: "A rule that both sides know removes the doubt. The internet protocols chose big endian, and it is called network byte order."
+references:
+  - { title: "cppreference: Fixed width integer types", url: "https://en.cppreference.com/w/c/types/integer" }
+  - { title: "cppreference: Limits of integer types", url: "https://en.cppreference.com/w/c/types/limits" }
+  - { title: "Wikipedia: Endianness", url: "https://en.wikipedia.org/wiki/Endianness" }
+  - { title: "Wikipedia: Integer (computer science)", url: "https://en.wikipedia.org/wiki/Integer_(computer_science)" }

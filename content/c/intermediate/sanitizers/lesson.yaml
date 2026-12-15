@@ -1,0 +1,299 @@
+id: sanitizers
+title: Tools that catch memory bugs
+tagline: Let the compiler and the sanitizers stop the program at the very first forbidden step.
+minutes: 35
+concepts: [warnings, werror, address-sanitizer, ub-sanitizer, report-reading]
+requires: [debugger, memory-bugs]
+goals:
+  - Build with -Wall -Wextra -Werror, and read a compiler warning
+  - Build with -fsanitize=address,undefined, and say which bugs each part catches
+  - Read a sanitizer report from the top, and find the line, the variable and the kind of bug
+  - Name bugs that no sanitizer finds
+example:
+  output: |
+    8:00 1
+    9:00 2
+    10:00 0
+    11:00 0
+    12:00 1
+    13:00 0
+    14:00 0
+    15:00 0
+    16:00 0
+    17:00 1
+    18:00 1
+  lines:
+    "4": "One place for every hour from 8 to 18. That makes eleven hours, and the first place is index 0, so the table needs 11 places."
+    "5": "The hours of six withdrawals on a Friday. The last one is at 18:00, because on Fridays the machines are open one hour longer."
+    "6": "One turn for every withdrawal."
+    "7": "Hour 8 belongs in place 0, hour 18 in place 10. The difference is the index."
+    "8": "Count one more customer in this hour."
+    "10": "One turn for every place of the table."
+    "11": "Hour and count. `h + 8` turns the place back into an hour."
+demos:
+  friday-hours: { fails: out-of-bounds }
+  big-sum: { fails: overflow }
+  zero-customers: { fails: divide-by-zero }
+  warned: { warns: true }
+  write-it: { output: "Busiest hour: 9:00 with 2\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: address-sanitizer
+    prompt: "Mira stepped through the Friday report in gdb. Every line looked right, and the crash came at the very end. What does this tell you?"
+    options:
+      - { text: "There is no bug, and the machine is broken", why: "The same program works on other days. What differs on Fridays?", mistake: no-bug }
+      - { text: "gdb is too slow to see the bug", why: "gdb shows every line. Can a wrong line be invisible when every line looks right?", mistake: debugger-slow }
+      - { text: "A line has damaged memory that another part uses, and the damage shows up later", correct: true }
+    explain: "A write outside an array does not stop the program at once. It changes something else, and the crash comes where that something is used."
+  - id: which-flags
+    type: choice
+    concept: warnings
+    prompt: "Which two options ask gcc to warn about suspicious code, without running anything?"
+    options:
+      - { text: "`-g` and `-O0`", why: "These two prepare the program for gdb. Do they say anything about suspicious code?", mistake: g-is-warning }
+      - { text: "`-Wall` and `-Wextra`", correct: true }
+      - { text: "`-fsanitize=address,undefined`", why: "This one adds checks that work while the program **runs**. The question is about the time of compiling.", mistake: sanitizer-is-warning }
+    explain: "Warnings come from reading your code at build time. Sanitizers work later, in the running program."
+  - id: werror
+    type: choice
+    concept: werror
+    prompt: "What does `-Werror` change?"
+    options:
+      - { text: "Every warning is turned into an error, so the build fails", correct: true }
+      - { text: "Warnings are not shown any more", why: "That would hide the problem. What does the word error say?", mistake: werror-hides }
+      - { text: "The program stops at run time at the first warning", why: "A warning belongs to the time of compiling. Is there a program yet?", mistake: werror-hides }
+    explain: "Teams use it so that nobody can ignore a warning by accident."
+  - id: bug-assign
+    type: bug
+    concept: warnings
+    prompt: "gcc warns: `suggest parentheses around assignment used as truth value`. Choose the line that it means."
+    code: |
+      int limit = 100;
+      int fee = 0;
+      if (limit = 500) {
+          fee = 5;
+      }
+    line: 3
+    hint: "Which sign in the condition changes the variable?"
+    explain: "`limit = 500` stores 500 and is true, because 500 is not 0. `limit == 500` compares."
+  - id: asan-catches
+    type: choice
+    concept: address-sanitizer
+    prompt: "Which of these bugs does AddressSanitizer stop the program for?"
+    options:
+      - { text: "The sum of two ints is too large for an int", why: "A number that does not fit is a different kind of bug. Which of the two checks looks at numbers?", mistake: sanitizers-mixed }
+      - { text: "A write behind the last place of an array", correct: true }
+      - { text: "A fee that is calculated with the wrong formula", why: "The program stays inside its memory. Can any tool know your formula?", mistake: sanitizer-knows-logic }
+    explain: "AddressSanitizer watches every access to memory. It does not know what you wanted to calculate."
+  - id: ubsan-catches
+    type: choice
+    concept: ub-sanitizer
+    prompt: "Which of these does UndefinedBehaviorSanitizer report?"
+    options:
+      - { text: "`total = a + b;` with a signed int that gets too large", correct: true }
+      - { text: "A text that was written into a block that was already freed", why: "This one is about memory that was given back. Which check watches memory?", mistake: sanitizers-mixed }
+      - { text: "A loop that runs one time too often, but stays inside its array", why: "No rule of C is broken, only your plan. Can a tool see your plan?", mistake: sanitizer-knows-logic }
+    explain: "UBSan checks that arithmetic and shifts stay inside the rules of C: signed overflow, division by zero, a shift that is too large, and others."
+  - id: first-line
+    type: choice
+    concept: report-reading
+    prompt: "A report has a long list of lines with numbers like `0x10002c9e9b30: 00 00 00`, and above it a line `#0 0x61e1 in main main.c:8`. Where do you look first?"
+    options:
+      - { text: "At the numbers with 0x, because they show the damaged memory", why: "They are only a picture of the guard's map. Which line of the report names a line of your program?", mistake: report-numbers }
+      - { text: "At the first line that names your own file and a line number", correct: true }
+      - { text: "At the last line, because that one is the newest", why: "The last lines are a table for tool builders. Where does the report tell you what happened?", mistake: report-numbers }
+    explain: "Read from the top: the kind of error, the access, the first line with your file, and then the variable. The shadow bytes at the end are for the authors of the tool."
+  - id: which-index
+    type: blank
+    concept: report-reading
+    prompt: "The report says: `[112, 152) 'customers'` and `Memory access at offset 152`. The array has ints of 4 bytes, and its first byte is at offset 112. Which index of customers was used? Write the number."
+    accept: ["10"]
+    hint: "How many bytes from the start of the array is offset 152? Divide by the size of one int."
+    explain: "152 - 112 = 40 bytes, and 40 / 4 = 10. The valid indexes are 0 to 9, so the access is exactly one place behind the end."
+  - id: ubsan-goes-on
+    type: choice
+    concept: ub-sanitizer
+    prompt: "The program of the demo adds 1500000000 and 1500000000 in an int. UBSan prints `runtime error: signed integer overflow`. What does the program do next, with the default settings?"
+    options:
+      - { text: "It stops at once, like AddressSanitizer", why: "In the demo, the next line still printed a number. Look at the output.", mistake: ubsan-stops }
+      - { text: "It goes on, and prints a wrong number", correct: true }
+      - { text: "It repairs the number and prints 3000000000", why: "An int cannot hold this value. Could any tool change the type?", mistake: ubsan-repairs }
+    explain: "By default, UBSan reports and goes on. With `-fno-sanitize-recover=undefined` it stops at the first report."
+  - id: predict-busiest
+    type: output
+    concept: address-sanitizer
+    prompt: "The table is big enough this time. What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int counts[11] = {0};
+          int hours[4] = {18, 8, 18, 18};
+          for (int i = 0; i < 4; i++) {
+              counts[hours[i] - 8]++;
+          }
+          printf("%d %d %d", counts[0], counts[10], counts[9]);
+          return 0;
+      }
+    answer: "1 3 0"
+    hint: "Hour 18 belongs to index 10, and hour 8 to index 0. Index 9 stays empty."
+    explain: "Three withdrawals at 18, one at 8, and none at 17."
+  - id: silent
+    type: choice
+    concept: address-sanitizer
+    prompt: "The same program with the wrong table size printed correct results on some machines, and crashed on others. Why can both happen?"
+    options:
+      - { text: "Writing outside an array is undefined behaviour: the C standard promises nothing, and what is behind the array differs", correct: true }
+      - { text: "Some machines check array limits, and others do not", why: "C itself does not check them. Who does that on your computer, and only if you ask?", mistake: c-checks-bounds }
+      - { text: "The compiler of the lucky machine repaired the program", why: "Compilers do not change the meaning of the program. What was behind the array there?", mistake: c-checks-bounds }
+    explain: "The place behind the array may be unused, or part of another variable, or the safety value of the stack. The sanitizer does not depend on luck: it checks every access."
+  - id: no-catch
+    type: choice
+    concept: report-reading
+    prompt: "Which of these bugs would AddressSanitizer and UBSan both **not** find?"
+    options:
+      - { text: "Reading an element behind the end of an array", why: "That is exactly the case of this lesson. Look for a bug where all memory accesses are allowed.", mistake: sanitizers-mixed }
+      - { text: "A fee rule that says `>` where the bank wants `>=`", correct: true }
+      - { text: "Dividing by a variable that holds 0", why: "UBSan reports a division by zero. Look for a bug that follows all the rules of C.", mistake: sanitizers-mixed }
+    explain: "A wrong plan follows all the rules of C. For these bugs you need the debugger, a test, and your head."
+  - id: ship-it
+    type: choice
+    concept: address-sanitizer
+    prompt: "Should the program for the real cash machines be built with the sanitizers?"
+    options:
+      - { text: "Yes, every machine should check itself all the time", why: "According to the documentation, a program with the guard usually runs about twice as slowly and uses more memory. Would you pay this on every machine?", mistake: ship-with-sanitizer }
+      - { text: "No. Use them in tests and during development, and build the real program without", correct: true }
+      - { text: "Only on Fridays", why: "How would the machine know? And does the bug care about the weekday?", mistake: ship-with-sanitizer }
+    explain: "The sanitizers cost time and memory. The place for them is the test run, where a failure costs nothing."
+exercises:
+  - id: busiest
+    title: The busiest hour
+    level: warm-up
+    concept: address-sanitizer
+    story: This is the Friday report from the opening, with input. The machines are open from 8:00 to 18:00.
+    task: "The program reads the number of withdrawals and then the hour of each (a whole number from 8 to 18). It prints the hour with the most withdrawals, and how many there were. When two hours have the same number, the earlier hour wins. At the moment, it crashes whenever someone withdraws at 18. Run it and read the report, then repair it."
+    hints:
+      - "Run it with the hours 18 and 10. Which line does the report name, and which array?"
+      - "The hours 8 to 18 are eleven different hours. How many places does `counts` have?"
+      - "Make the array `counts[11]`, and let the second loop go up to `h < 11`."
+    tests:
+      - { stdin: "6\n8 9 9 17 12 18", expect: "Busiest hour: 9:00 (2)", about: "the Friday of the lesson" }
+      - { stdin: "3\n18 18 10", expect: "Busiest hour: 18:00 (2)", about: "the busiest hour is the last one" }
+      - { stdin: "4\n10 12 10 12", expect: "Busiest hour: 10:00 (2)", hidden: true, about: "two hours with the same number" }
+      - { stdin: "1\n8", expect: "Busiest hour: 8:00 (1)", hidden: true, about: "one withdrawal in the first hour" }
+    solutionNotes: "Two places had to change: the size of the table, and the end of the second loop. If only one of them is repaired, the 18:00 hour is either still outside the array or is never looked at."
+  - id: total-cents
+    title: A total that does not fit
+    level: core
+    concept: ub-sanitizer
+    story: A report adds up the amounts of a whole day, in cents. On a busy day, the numbers become very large.
+    task: "The program reads the number of amounts (1 to 10), and then the amounts, each one a whole number that fits into an int. It must print the total as `Total: ` and the number. The sum of several large amounts is larger than an int can hold. Run it with 2000000000 twice, read the report, and repair it."
+    hints:
+      - "Run it with two amounts of 2000000000. What does the report say, and in which line?"
+      - "A sum of two ints can be larger than any int. Which type has more room, and which format does printf need for it?"
+      - "`long long total = 0;` and `printf(\"Total: %lld\\n\", total);`. The amounts themselves can stay ints."
+    mustUse: [{ pattern: "\\blong\\s+long\\b", say: "The output is right. Now let the total live in a type that has room for it." }]
+    tests:
+      - { stdin: "3\n100 250 75", expect: "Total: 425", about: "three small amounts" }
+      - { stdin: "2\n2000000000 2000000000", expect: "Total: 4000000000", about: "the sum is larger than an int" }
+      - { stdin: "3\n2147483647 2147483647 2147483647", expect: "Total: 6442450941", hidden: true, about: "the largest int, three times" }
+      - { stdin: "1\n0", expect: "Total: 0", hidden: true, about: "a single zero" }
+    solutionNotes: "UBSan did not stop the program, it printed the report and went on with a wrong number. Only the report tells you that something was wrong."
+  - id: rises
+    title: Bigger than the one before
+    level: stretch
+    required: false
+    concept: address-sanitizer
+    story: Mira wants to know on how many occasions the amount was larger than the one before. A small loop does this, and the loop reads a place that does not exist.
+    task: "The program reads the number of amounts (1 to 50) and then the amounts. It must print how many amounts are larger than the amount directly before them. The first amount has no one before it. At the moment, the program crashes under the guard. Read the report and repair the loop."
+    hints:
+      - "Which index is used in the comparison when i is 0?"
+      - "`amounts[i - 1]` for i = 0 is `amounts[-1]`, a place in front of the array. Where must the loop begin?"
+      - "Start the second loop with `int i = 1`."
+    tests:
+      - { stdin: "5\n10 20 15 30 25", expect: "Rises: 2", about: "up, down, up, down" }
+      - { stdin: "1\n5", expect: "Rises: 0", about: "only one amount" }
+      - { stdin: "4\n5 5 5 5", expect: "Rises: 0", hidden: true, about: "equal amounts are not rises" }
+      - { stdin: "6\n1 2 3 4 5 6", expect: "Rises: 5", hidden: true, about: "always rising" }
+    solutionNotes: "Index -1 is just as wrong as index n. Both lie outside of the array, and the report says so with the words stack-buffer-underflow or overflow."
+ownWords:
+  prompt: "Explain to somebody who does not code: what do the sanitizers do, and why can a program with a bug run without any problem when they are off?"
+  model: "Normally a program can write into the wrong place in memory, and nobody notices at that moment, because C does not check. The damage may be harmless, or it may show up much later in a different place. A sanitizer is a checker that the compiler builds into the program. It looks at every access, and stops the program at the first one that is not allowed, with a report of the line. Without it, the bug is like a leak behind a wall: it may do nothing for months, and then it does a lot of harm."
+check:
+  - id: c-flags
+    type: choice
+    concept: address-sanitizer
+    prompt: "Which command line builds a program with both sanitizers, for use with gdb as well?"
+    options:
+      - { text: "`gcc -O0 -g -fsanitize=address,undefined fees.c -o fees`", correct: true }
+      - { text: "`gcc -O0 -g -Wall -Wextra -Werror fees.c -o fees`", why: "These are warnings. They work while compiling, and the program is built without the guards.", mistake: sanitizer-is-warning }
+      - { text: "`gcc -O3 -fsanitize fees.c -o fees`", why: "The option names no sanitizer, and -O3 hides names and lines from the report. What must follow `=`?", mistake: g-adds-library }
+    explain: "-g gives the report your line numbers, and -O0 keeps your code as you wrote it."
+  - id: c-kind
+    type: choice
+    concept: report-reading
+    prompt: "A report says `ERROR: AddressSanitizer: stack-buffer-overflow` and `WRITE of size 4`. What happened?"
+    options:
+      - { text: "A write of one int behind the end of an array on the stack", correct: true }
+      - { text: "A read from a block of the heap that was freed", why: "That one has the words heap-use-after-free. Which word names the stack?", mistake: report-mixed }
+      - { text: "An int that became too large", why: "UBSan says this, and in other words. A WRITE of size 4 is an access to memory.", mistake: report-mixed }
+    explain: "Two words give the place (stack, heap or global), and the kind (overflow, use-after-free). READ or WRITE says what the program tried."
+  - id: c-werror
+    type: blank
+    concept: werror
+    prompt: "Type the one option that you add after `gcc -Wall -Wextra` to make every warning an error."
+    accept: ["-Werror"]
+    hint: "W for warning, and then the word error."
+    explain: "`-Werror` lets the build fail at the first warning."
+  - id: c-bug
+    type: bug
+    concept: address-sanitizer
+    prompt: "A table for the hours 9 to 17 is declared and used. Choose the line that is outside the table."
+    code: |
+      int visits[9] = {0};
+      int hour = 17;
+      int slot = hour - 9;
+      visits[slot + 1]++;
+    line: 4
+    hint: "9 places have the indexes 0 to 8. What is slot, and what is slot + 1?"
+    explain: "slot is 8, the last valid index. `slot + 1` is 9, one behind the end."
+  - id: c-ub
+    type: output
+    concept: ub-sanitizer
+    prompt: "The program does not break a rule of C. What does it print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          unsigned int small = 0;
+          small = small - 1;
+          printf("%d", small == 4294967295u);
+          return 0;
+      }
+    answer: "1"
+    hint: "For unsigned types, C defines that the numbers wrap around. UBSan has nothing to report."
+    explain: "unsigned arithmetic wraps around by definition (modulo 2 to the power of 32 here). That is not undefined behaviour, in contrast to a signed overflow."
+  - id: c-no
+    type: choice
+    concept: report-reading
+    prompt: "A variable of the program is used before it ever got a value, and the program prints rubbish. What do the two sanitizers of this lesson say?"
+    options:
+      - { text: "AddressSanitizer reports it, because the value is outside the memory", why: "The place belongs to the program. Is something outside of its memory here?", mistake: sanitizers-mixed }
+      - { text: "Nothing. But -Wall may warn about it, and other tools such as valgrind find it at run time", correct: true }
+      - { text: "UBSan reports it as a signed overflow", why: "No arithmetic breaks a rule here. What is wrong with the variable?", mistake: sanitizers-mixed }
+    explain: "A leftover value is a different kind of bug, as in the lesson about memory bugs. The warning `is used uninitialized` is the cheapest guard against it."
+  - id: c-leaks
+    type: choice
+    concept: address-sanitizer
+    prompt: "On your own computer, the AddressSanitizer of gcc on Linux also reports memory leaks at the end of the program. What does our runner do?"
+    options:
+      - { text: "It reports them in the same way", why: "Earlier lessons said how it is configured. Does a leaking program report anything here?", mistake: leaks-reported }
+      - { text: "It does not look for leaks, so a leaking program ends normally", correct: true }
+      - { text: "It stops every program that has a leak", why: "Which part of the guard would do it, if it is switched off?", mistake: leaks-reported }
+    explain: "The runner switches this part off. So what you read about leaks in earlier lessons is what your own computer would print."
+references:
+  - { title: "AddressSanitizer on GitHub: how it works", url: "https://github.com/google/sanitizers/wiki/AddressSanitizer" }
+  - { title: "GCC documentation: Instrumentation options", url: "https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html" }
+  - { title: "Clang documentation: UndefinedBehaviorSanitizer", url: "https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html" }
+  - { title: "Valgrind: home page", url: "https://valgrind.org/" }

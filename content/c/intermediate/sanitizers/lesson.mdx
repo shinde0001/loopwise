@@ -1,0 +1,284 @@
+=== open | The crash at the end of Friday
+
+The report of the busiest hours of the day crashes. Only on Fridays, and only at the very end:
+
+```text
+$ ./hours
+*** stack smashing detected ***: terminated
+```
+
+Mira went through the whole program in gdb. Every line did what it should. No error, no wrong value, until the end. This message comes from the safety system of Mira's Linux, and it says that something has written over a guard value that the program keeps on its stack of calls. Other systems may print nothing at all, or a different result.
+
+<Code name="friday-hours" title="The report of the busiest hours" />
+
+<Say who="Tomas" role="customer support">So the last line crashes, but you say the last line is fine?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">The debugger shows you the lines that you ask about. This bug hides in a line that looks innocent. I need a tool that checks **every** access to memory, not only the ones I look at.</Say>
+
+=== understand | Two guards
+
+Two kinds of guards help here. The first one works before the program runs. The second one works inside the running program.
+
+### Guard one: the compiler warns
+
+You know `-Wall -Wextra` from your first lessons, and the runner uses both. They ask the compiler to say what looks suspicious. A real example, with four typical mistakes in one small file:
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int limit = 100;
+    int unused = 3;
+    int fee;
+    long big = 5;
+    if (limit = 500) {
+        printf("%d %d\n", fee, big);
+    }
+    return 0;
+}
+```
+
+```text
+$ gcc -std=c17 -O0 -g -Wall -Wextra -c check.c
+check.c: In function ‘main’:
+check.c:8:9: warning: suggest parentheses around assignment used as truth value [-Wparentheses]
+    8 |     if (limit = 500) {
+      |         ^~~~~
+check.c:9:21: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long int’ [-Wformat=]
+    9 |         printf("%d %d\n", fee, big);
+      |                    ~^          ~~~
+check.c:5:9: warning: unused variable ‘unused’ [-Wunused-variable]
+    5 |     int unused = 3;
+      |         ^~~~~~
+check.c:9:9: warning: ‘fee’ is used uninitialized [-Wuninitialized]
+    9 |         printf("%d %d\n", fee, big);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+Every warning gives the file, the line and the column, a sentence, and in brackets the name of the group (`-Wformat=`). You can find that name in the manual.
+
+<Code name="warned" title="The same four mistakes, in the runner" edit />
+
+Warnings are easy to overlook, especially in a long list. Teams add one more option: **`-Werror`**. Then each warning is an error, and the program is not built:
+
+```text
+$ gcc -std=c17 -Wall -Wextra -Werror -c check.c
+check.c:8:9: error: suggest parentheses around assignment used as truth value [-Werror=parentheses]
+...
+cc1: all warnings being treated as errors
+```
+
+<Ask id="which-flags" />
+
+<Ask id="werror" />
+
+<Ask id="bug-assign" />
+
+### Guard two: the sanitizers
+
+A **sanitizer** is a set of checks that the compiler builds into your program. Before every access to memory, and before some calculations, the program asks the checker: is this allowed? If the answer is no, the program stops, or reports, with the line. You switch them on when you compile:
+
+```text
+$ gcc -std=c17 -O0 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer fees.c -o fees
+```
+
+This is the command that our runner uses, too. You have seen their reports (Memory error ...) since the lesson about memory bugs. There are two sanitizers in the option:
+
+| | Option | It reports | Example |
+|---|---|---|---|
+| **AddressSanitizer** (ASan) | `address` | a forbidden access to memory | a write behind an array, use after free, double free |
+| **UndefinedBehaviorSanitizer** (UBSan) | `undefined` | a calculation that breaks a rule of C | signed overflow, division by zero, a shift that is too large, an index outside of an array with a known size |
+
+<Ask id="asan-catches" />
+
+<Ask id="ubsan-catches" />
+
+What the two sanitizers do **not** find:
+
+- a **wrong plan**: a comparison with `>` where `>=` was meant. All rules of C are followed.
+- a **leftover value** in a variable that never got a value. The warning `is used uninitialized` helps a little. Other tools find it while the program runs (**valgrind** is one of them. It checks a finished program without building it again, and it needs to be installed on its own. We only name it here).
+- the **leaks** of memory, in our runner. On your own computer, the AddressSanitizer of gcc and clang on Linux also looks for them at the end of the program, as you saw in the lesson about ownership. The runner of this course switches this part off.
+
+And they cost something: according to their documentation, a program with ASan typically runs about twice as slowly and needs more memory. So you use them in tests, and not in the program that you give to the cash machines.
+
+<Ask id="ship-it" />
+
+=== inside | Reading a report from the top
+
+Here is the real report of the Friday program, from Mira's computer. Paths and addresses are shortened, and lines that only help the authors of the tool are left out:
+
+```text
+main.c:8:36: runtime error: index 10 out of bounds for type 'int [10]'
+==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x7ffd64f8d9e8 at pc ...
+READ of size 4 at 0x7ffd64f8d9e8 thread T0
+    #0 0x61e14d9dc829 in main main.c:8
+    #1 0x790339a29d8f in __libc_start_call_main ...
+Address 0x7ffd64f8d9e8 is located in stack of thread T0 at offset 152 in frame
+    #0 0x61e14d9dc318 in main main.c:3
+  This frame has 2 object(s):
+    [48, 72) 'hours' (line 5)
+    [112, 152) 'customers' (line 4) <== Memory access at offset 152 overflows this variable
+SUMMARY: AddressSanitizer: stack-buffer-overflow main.c:8 in main
+```
+
+Each part tells one thing, from the top down. Click the lines in the reader, and do the four tasks:
+
+<ReportReader />
+
+The runner shows the same story in fewer words. For this program, it prints:
+
+```text
+Memory error: stack-buffer-overflow
+at line 8
+near variable 'customers' (declared on line 4)
+```
+
+<Ask id="first-line" />
+
+<Ask id="which-index" />
+
+### UBSan reports, and goes on
+
+AddressSanitizer stops the program at the first error. UBSan, by default, prints its report and lets the program **go on**. Look at the demo:
+
+<Code name="big-sum" title="Two sums that are too large" edit />
+
+The line `runtime error: signed integer overflow: 1500000000 + 1500000000 cannot be represented in type 'int'` tells you the line and the numbers. And the program still prints a number, a wrong one. If you want it to stop at the first report, you add `-fno-sanitize-recover=undefined`.
+
+<Ask id="ubsan-goes-on" />
+
+### Why the bug can hide
+
+Writing behind an array is **undefined behaviour**: the C standard says nothing about what happens. The place behind `customers` can be unused, or hold another variable, or the guard value of the stack. On Mira's machine, it was the guard, and the safety system stopped the program at the end. On another machine it might have changed the value of `hours` or of a counter, and the program would be silently wrong.
+
+The sanitizer does not hope for the best. It leaves a few forbidden bytes, called **red zones**, around each variable and keeps a map of what is allowed. This is the idea that you saw in the lesson about memory bugs.
+
+<Ask id="silent" />
+
+<Deeper title="For the curious: -Werror and old code">
+
+A large old program can have thousands of warnings. If the team switches on `-Werror` at once, nothing compiles any more. So many teams do it in steps: first no new warnings (every new file builds with `-Werror`), and then they repair the old ones one by one. The idea is the same as for fixing a leaking boat: first stop the water that comes in, then pump out what is already there.
+
+Warnings are also different between compilers and versions. A new version of gcc can give new warnings for old code. Some projects therefore use `-Werror` only in their own tests, and not for the people who build the project from the source.
+
+</Deeper>
+
+=== read | The repaired report
+
+<Read />
+
+<Code name="example" title="The repaired table of hours" edit />
+
+Press **Step through**. How many places does `customers` have? At which index does the Friday customer of 18:00 land? Then run the program with the table of 10 places (`demos` of this lesson show it): the guard shows the crash that Mira saw.
+
+=== predict | Think like a guard
+
+<Ask id="predict-busiest" />
+
+<Ask id="no-catch" />
+
+=== write | Break it, and read the report
+
+<Code name="write-it" title="The busiest hour" edit />
+
+<Try>
+
+- Change `customers[11]` to `customers[10]`. Read the report from the top. Which line, which variable?
+- Put `hours[6]` in the first line of the loop: change `i < 6` to `i < 7`. Which array is read behind its end this time?
+- Change `customers[slot] + 1` to `customers[slot] + 2000000000`, and run it a few times with larger numbers. Which of the two guards speaks first?
+- Make a `-1` index: `customers[slot - 20]`. Does the report say overflow or underflow?
+- Repair everything, and look: do both guards stay silent?
+
+</Try>
+
+=== solve | Three programs for the guard
+
+<Exercise id="busiest" />
+
+<Exercise id="total-cents" />
+
+<Exercise id="rises" />
+
+=== judge | Use it well
+
+### When to use the sanitizers
+
+- In every test run during development. A bug that is found on the day when it is written costs a minute.
+- In an automatic build that tests the program after each change.
+- When a bug appears only on some machines or some days: it is probably a memory bug, and the guard shows it on yours.
+
+Not for the program itself on the machines of the bank: it is slower, it needs more memory, and it stops programs at the first error, which is not what a cash machine should do in front of a customer.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Ignoring the first message">
+
+A report can be long, and a long program can print several errors. Only the first one is certain: the second may be the child of the first. Repair the first, and run again.
+
+</Trap>
+
+<Trap title="Building without -g">
+
+Without `-g`, the report shows addresses, and no lines and no names. The report is much less useful. Always add `-g` when you use the sanitizers.
+
+</Trap>
+
+<Trap title="The sanitizer is silent, so the program is right">
+
+A guard can only judge the run that it sees. If the Friday data never came into the test, nothing is reported. A program is not proven right by one quiet run. Test with the **edge cases**: the first and last hour, the empty list, the biggest number.
+
+</Trap>
+
+<Trap title="Treating the symptom">
+
+A report names the line where the program was stopped. The cause can be elsewhere: a table that was made too small in line 4, but was hit in line 8. Look at the variable that the report names, and ask: who decided its size?
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Browsers and operating systems:** large projects run their tests with sanitizers all the time. Google's fuzzers feed random input to a program built with ASan, and every report is a bug that nobody had to wait for.
+- **Other languages:** Rust, Python and Java check array limits in every run, so this kind of bug is a clear error message there, and not a silent change of memory. The price is a small loss of speed, and C leaves the choice to you.
+- **Compilers elsewhere:** clang and gcc offer the same two options. Microsoft's compiler has its own version of AddressSanitizer.
+
+### Interview questions
+
+<Interview q="What is the difference between a compiler warning and a sanitizer report?">
+A warning comes from reading the source code at build time, and cannot know the values of a run. A sanitizer report comes from checks inside the running program, so it sees real values and real accesses, but only for the code that was run.
+</Interview>
+
+<Interview q="Which bugs does AddressSanitizer find, and which not?">
+Accesses outside of allowed memory: a buffer overflow on the stack, the heap or a global array, use after free, double free and use after return or scope. It does not find a read of an uninitialised variable, a wrong algorithm, or an overflow of a number.
+</Interview>
+
+<Interview q="Why do you not ship a program built with the sanitizers?">
+It runs slower and uses more memory, and it stops at the first error. They are meant for development and tests, where they find bugs early.
+</Interview>
+
+### What this connects to
+
+**Memory bugs** showed you four bugs and their reports. **Pointer arithmetic** and **arrays** told you why an index outside of the array is allowed by the compiler. Now you have the tools that check it for you. The next lesson turns the three tools of this module (debugger, warnings, sanitizers) into one method.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | The guard is green, the bug is not gone
+
+The table now has eleven places, and the Friday report runs. Tomas puts a note on the wall.
+
+<Say who="Tomas" role="customer support">Mira, there is another one. The report of the largest balance change says 0 on Fridays. On other days, it is right.</Say>
+
+Mira looks at it for a minute. No warning. No report from the guard. The debugger shows that every line does exactly what it says.
+
+<Say who="Mira" role="senior engineer">No tool will find this one for us. All the rules of C are followed, and the answer is still wrong. This is the moment when the method counts, not the tool.</Say>
+
+**Next time:** a method for bugs that no tool announces: make it happen every time, shrink the input, form a hypothesis, test it, and keep a test that fails first.
+
+<Finish />

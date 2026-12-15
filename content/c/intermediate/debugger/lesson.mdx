@@ -1,0 +1,340 @@
+=== open | The bug that comes on Fridays
+
+Every Friday evening, the bank counts the fees of the cash machines by hand. Every Friday, the machine's own report is a few units too low. On Monday to Thursday, nothing is wrong.
+
+Mira has cut the report down to one function that calculates fees, and a Friday with four withdrawals:
+
+<Code name="friday" title="The fees of one Friday" />
+
+The program prints 10. The bank counted 15.
+
+<Say who="Tomas" role="customer support">Why only on Fridays? Do the machines hate payday?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Stop reading the code a third time. Stop the program, and ask it.</Say>
+
+=== understand | A film with a pause button
+
+A normal run of a program is like a film that you see only at the very end: you get the last picture, the printed result. A **debugger** is a program that runs **your** program under its control. You can pause the film wherever you like, look at everything on the screen, and then go on, frame by frame.
+
+The debugger of the GNU tools is called **gdb**. On Linux, it is usually one command away (`sudo apt install gdb` on Ubuntu and Debian). Other systems have their own: `lldb` on macOS, and the debuggers of Visual Studio and of VS Code. They differ in the buttons, and they offer the same ideas. This lesson uses gdb. The transcripts are real: Mira made them with gdb 12.1 on Linux.
+
+### Build with -g
+
+A program is only numbers for the processor. It knows nothing about your line numbers or the name `amount`. The compiler option **`-g`** adds a map to the file: this machine code belongs to line 4, this place in memory is called `amount`. Without the map, gdb can show only addresses. You should also use `-O0`, which tells the compiler not to rearrange your code. Our runner always builds like this: `gcc -std=c17 -O0 -g -Wall -Wextra`.
+
+<Ask id="what-g" />
+
+### The first stop: a breakpoint
+
+You start the program inside gdb, and you tell it where to stop. A **breakpoint** is a place that you choose, where the program stops **before** it carries out that line.
+
+```text
+$ gcc -O0 -g -Wall -Wextra -o fees fees.c
+$ gdb ./fees
+(gdb) break fee_for
+Breakpoint 1 at 0x1174: file fees.c, line 4.
+(gdb) run
+Starting program: /home/mira/fees
+
+Breakpoint 1, fee_for (amount=200) at fees.c:4
+4	    int fee = amount / 100;
+```
+
+`(gdb)` is the prompt. You write what comes after it. gdb stops in `fee_for` with `amount` equal to 200, and it shows line 4, the line that will run next.
+
+<Ask id="shown-line" />
+
+### Look around
+
+Two commands show where you are and what you have:
+
+```text
+(gdb) backtrace
+#0  fee_for (amount=200) at fees.c:4
+#1  0x00005555555551e6 in day_total (amounts=0x7fffffffec00, n=4) at fees.c:14
+#2  0x0000555555555242 in main () at fees.c:21
+(gdb) print amount
+$1 = 200
+```
+
+**`backtrace`** (short: `bt`) shows the **stack of calls**: the functions that have been called and have not yet returned. Frame 0 is the newest one. Each line also says from which line the call was made. Here: main called day_total in line 21, and day_total called fee_for in line 14. The strange numbers are addresses, and yours will differ.
+
+**`print`** (short: `p`) calculates any expression of C with the real values and shows the result. You can write `print amount * 2`, `print amount > 500`, or `print amounts[1]`.
+
+<Ask id="backtrace-read" />
+
+### Move step by step
+
+| Command | Short | What it does |
+|---|---|---|
+| `next` | `n` | Carries out one line. A call on that line runs as one piece. |
+| `step` | `s` | Carries out one line, and goes **into** a function that the line calls. |
+| `finish` | | Runs on until the current function returns, and shows the returned value. |
+| `continue` | `c` | Runs on until the next breakpoint, or until the end. |
+
+```text
+(gdb) next
+5	    if (amount > 500) {
+(gdb) next
+8	    return fee;
+(gdb) print fee
+$2 = 2
+(gdb) finish
+Run till exit from #0  fee_for (amount=200) at fees.c:8
+0x00005555555551e6 in day_total (amounts=0x7fffffffec00, n=4) at fees.c:14
+14	        total = total + fee_for(amounts[i]);
+Value returned is $3 = 2
+(gdb) continue
+Continuing.
+
+Breakpoint 1, fee_for (amount=500) at fees.c:4
+4	    int fee = amount / 100;
+```
+
+After `finish`, gdb stands in the **middle** of line 14: the call has returned, but the `+` and the `=` of this line are still to come. `continue` runs on to the next stop of the breakpoint: this time with `amount` equal to 500.
+
+<Ask id="step-or-next" />
+
+<Ask id="finish-command" />
+
+=== inside | Ask the program
+
+Now the Friday customer. You are at the stop with `amount` equal to 500. The bank says that the fee must be 10. Two steps, and a question:
+
+```text
+(gdb) step
+5	    if (amount > 500) {
+(gdb) step
+8	    return fee;
+(gdb) print fee
+$4 = 5
+(gdb) print amount > 500
+$5 = 0
+```
+
+Line 6, the extra 5, was skipped. The expression `amount > 500` is 0, which means false, because 500 is not larger than 500. Mira's rule says: 500 **or more**.
+
+<Ask id="print-compare" />
+
+### Practise: the debugger desk
+
+The desk below is a small model of gdb for exactly this program. Click a line number to set a breakpoint, and use the buttons. Try the goals.
+
+<DebuggerDesk />
+
+### Where is the sum made?
+
+A second way to catch the bug is to watch the sum. A **watchpoint** tells gdb: stop whenever the value of this variable changes. Inside `day_total`:
+
+```text
+(gdb) break day_total
+(gdb) run
+(gdb) next
+13	    for (int i = 0; i < n; i++) {
+(gdb) watch total
+Hardware watchpoint 2: total
+(gdb) continue
+Continuing.
+
+Hardware watchpoint 2: total
+
+Old value = 0
+New value = 2
+day_total (amounts=0x7fffffffec00, n=4) at fees.c:13
+13	    for (int i = 0; i < n; i++) {
+(gdb) continue
+Continuing.
+
+Hardware watchpoint 2: total
+
+Old value = 2
+New value = 7
+day_total (amounts=0x7fffffffec00, n=4) at fees.c:13
+13	    for (int i = 0; i < n; i++) {
+(gdb) continue
+Continuing.
+
+Hardware watchpoint 2: total
+
+Old value = 7
+New value = 10
+day_total (amounts=0x7fffffffec00, n=4) at fees.c:13
+13	    for (int i = 0; i < n; i++) {
+(gdb) continue
+Continuing.
+
+Watchpoint 2 deleted because the program has left the block in
+which its expression is valid.
+0x0000555555555242 in main () at fees.c:21
+21	    int total = day_total(friday, 4);
+```
+
+Three reports, and the program is at 13 each time. Every report says the old and the new value. The line that is shown is the line that is **next**, not the line that changed the value: the change happened in line 14. At the end of the function, gdb says that the watchpoint was deleted, because `total` of day_total no longer exists.
+
+The second customer, with 500, added 5 and not 10. And the customer with 90 does not appear at all: 90 / 100 is 0, and a sum that stays the same is no change.
+
+<Ask id="watch-when" />
+
+<Ask id="watch-skip" />
+
+### What if there are two totals?
+
+main has a variable `total`, too, and so has day_total. They are two different places. If you stand in `fee_for` and type `print total`, gdb looks in `fee_for`, and finds nothing. With **`up`** you move to the frame of the caller, and then `print total` means the total of day_total. The program itself does not move: you only look at another frame. `down` goes back.
+
+<Ask id="up-command" />
+
+### Step through is gdb, too
+
+You have used **Step through** since your first lessons. Under the cover, it starts gdb on your program, stops at each statement, and draws the variables and the stack of calls as pictures. You have been using a debugger all the time. The screen is different, but the ideas are the same: a stop, the values at this moment, the next step.
+
+<Trace name="friday" />
+
+Press the step button, and watch the stack of calls grow when `fee_for` starts, and shrink when it returns. This is what `backtrace` lists. Where gdb needs a command for each step, Step through needs only a click. The price is the freedom: it does not know your breakpoints, conditions or watchpoints, and it does not run your program for a long time. For a program that runs for minutes, or that needs a file, you need gdb itself.
+
+<Deeper title="For the curious: how can a debugger stop a program">
+
+A breakpoint is, on a common PC processor, a very small trick. gdb replaces the first machine instruction of the line by a special one that makes the processor call the operating system. The system stops your program and tells gdb. gdb puts the original instruction back, shows you the line, and later runs the instruction as if nothing had happened.
+
+A watchpoint is checked by the processor itself. It has a few special registers where gdb can store the address of a variable. When the program writes there, the processor stops it. This is why gdb calls it a **hardware** watchpoint, and why the program runs at nearly full speed. Without such help, gdb would have to carry out one instruction at a time and compare, and the program would be many times slower.
+
+The map that `-g` creates is stored in a standard format, called DWARF.
+
+</Deeper>
+
+=== read | A Friday under the microscope
+
+<Read />
+
+<Code name="example" title="The fees of one Friday" edit />
+
+Press **Step through**. Watch `fee` and `total` for each customer. At which customer does the result differ from what the bank expects? Then press **Run** and change `>` into `>=` in line 5. Is the answer 15?
+
+=== predict | Think like gdb
+
+<Ask id="predict-total" />
+
+<Ask id="bug-rule" />
+
+<Ask id="hypothesis" />
+
+=== write | Find your own
+
+<Code name="write-it" title="The repaired program, for your tests" edit />
+
+<Try>
+
+- Press Step through and count the stops inside `fee_for`. Why does the amount 500 have one stop more than the others?
+- Change the Friday array to `{499, 500, 501, 1000}`. Calculate the result by hand, and then run it.
+- Which amount gives the smallest fee that is not 0?
+- Add a fifth amount, and change the 4 in line 21 to 5. What happens if you forget the 4?
+- Make `fee_for` return `fee * 2`. Where does Step through show the changed value first?
+
+</Try>
+
+=== solve | Three programs that need a look
+
+<Exercise id="friday-fees" />
+
+<Exercise id="average" />
+
+<Exercise id="notes" />
+
+=== judge | Use it well
+
+### When a debugger is the right tool
+
+- The result is wrong, and you cannot see why when you read the code.
+- You need the **real** values at one moment, not your idea of them.
+- You want to know **how** the program got to a function: `backtrace`.
+- You look for **who** changes a variable: a watchpoint.
+
+It is less useful when the bug is a mistake about the whole design, or when the program runs for hours and the bug shows up only once. Then you need output in a file, and the next lessons.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The line on the screen has not run yet">
+
+When gdb shows line 5, line 5 is the next one to run. If you type `print fee` to see the result of line 4, that is right. If you want the result of line 5, you must go on first. Many beginners are one line off for a whole hour.
+
+</Trap>
+
+<Trap title="next jumps over the guilty function">
+
+If you use `next` on line 14, the whole call of `fee_for` happens in one piece, and you never see its inside. When the number after the line is wrong, first ask: is it wrong **before** the line or **after** it? Then use `step` for the line where it becomes wrong. If you went too far, `finish` brings you out of a function, and `continue` with a breakpoint brings you back to the interesting place.
+
+</Trap>
+
+<Trap title="An optimised program tells half the truth">
+
+The same program, built with `gcc -O2 -g`:
+
+```text
+(gdb) break fee_for
+Breakpoint 1 at 0x11f0: fee_for. (2 locations)
+(gdb) run
+Breakpoint 1, fee_for (amount=200) at fees.c:4
+4	    int fee = amount / 100;
+(gdb) print fee
+$1 = <optimized out>
+```
+
+With `-O2`, the compiler removes variables and copies functions into their callers (here: 2 locations). `<optimized out>` means: this value has no place in memory at this moment. For a debugging session, always build with `-O0 -g`.
+
+<Ask id="optimised" />
+
+</Trap>
+
+<Trap title="No -g, no names">
+
+Without `-g`, gdb shows `Breakpoint 1, 0x0000555555555171 in fee_for ()`: no line, no parameters, no variables. If you see `(No debugging symbols found in ...)` when gdb starts, build again with `-g`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every large program of the world** has been seen by a debugger at some time. Operating systems, games and browsers are tested with them.
+- **A crash report** from a program often holds a backtrace: the list of calls. Developers read it from the top, as you did.
+- **Other languages:** Python has `pdb`, and every browser has a debugger for JavaScript with the same buttons: breakpoint, step over, step into, step out, watch.
+- **Spreadsheets** have "Evaluate formula": step through a calculation, one part at a time.
+
+### Interview questions
+
+<Interview q="What is a breakpoint, and when does the program stop?">
+A place in the program that the debugger knows. The program stops when it is about to carry out that line, before the line has been carried out. You can add a condition, so that it stops only when it is true.
+</Interview>
+
+<Interview q="What is the difference between step, next and finish?">
+step carries out one line and enters functions that this line calls. next carries out one line and treats a call as one piece. finish runs until the current function returns, and shows its return value.
+</Interview>
+
+<Interview q="How do you find out who changes a variable?">
+Set a watchpoint on it. The debugger stops every time the value changes, and shows the old and the new value and the place where the program stands. A backtrace at that moment shows how the program got there.
+</Interview>
+
+### What this connects to
+
+**Arrays and functions** gave you the stack of calls. **Memory bugs** gave you bugs that show only in some runs. The debugger lets you look inside such a run. The next lesson adds tools that stop the program by themselves when it does something forbidden.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | Fridays are not over
+
+The repaired rule gives 15, and the bank is content. A week later, Mira comes with another report.
+
+<Say who="Mira" role="senior engineer">The fee report is right now. But the report of the busiest hours crashes on Fridays, and only on Fridays. I opened it in the debugger and it went through every line. No error shown.</Say>
+
+<Say who="Tomas" role="customer support">So the debugger says that everything is fine, and the report is still broken?</Say>
+
+<Say who="Mira" role="senior engineer">The debugger shows what you ask for. This bug does not live in a line that you look at. It lives in a place that the program should not touch at all. There are tools that watch **every** access to memory for you.</Say>
+
+**Next time:** the compiler as a first guard, and the sanitizers that stop a program at the very first forbidden access.
+
+<Finish />

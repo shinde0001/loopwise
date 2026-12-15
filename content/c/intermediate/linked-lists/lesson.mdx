@@ -1,0 +1,244 @@
+=== open | The queue that keeps changing
+
+The cash machine team has a new job: a small screen in the branch that shows who is waiting at the counter. Every customer takes a ticket. Customers arrive at the end, and some give up and leave from the middle. Your first idea is an array of ticket numbers:
+
+<Code name="shifting" title="Ticket 102 leaves" />
+
+It works. But look at the second line of the output: the program had to copy tickets just because one person went home.
+
+<Say who="Tomas" role="customer support">In a real queue nobody moves when somebody leaves. The people on both sides just stand a bit closer.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">An array keeps its items side by side, so that it can find the 500th one at once. That is its strength, and it is also why a gap cannot exist. What if each customer only knew who stands behind them?</Say>
+
+=== understand | A node that knows the next one
+
+Think of a treasure hunt. Every card holds a small prize and tells you where to find the next card. The cards can lie anywhere. You only need the first card, and then you follow the clues.
+
+In C, such a card is a struct with two parts: the **data** (here, a ticket number) and the **address of the next card**. We call this struct a **node**. A row of nodes, each one pointing to the next, is a **linked list**.
+
+```c
+struct node {
+    int ticket;
+    struct node *next;
+};
+```
+
+The member `next` has the type `struct node *`: a pointer to a node. So a node holds a pointer to a thing of its own type. This is allowed. A `struct node` inside `struct node` would not be, because that node would hold a node, which holds a node, and so on without end. A pointer always has the same size, so the compiler can calculate the size of a node.
+
+<Ask id="why-pointer" />
+
+### Words for the parts
+
+- The first node is the **head**. You keep its address in a pointer, here also called `head`. Without it, you could not find the list.
+- Every node holds the address of the next one. The last node holds **NULL**, the address of no place. It says: nothing follows.
+- A list without nodes is an **empty list**. Its head is NULL.
+
+### Nodes without malloc
+
+The idea is easier to see if the nodes are normal variables for a moment. The `->` you know from structs: `p->next` means the member `next` of the struct at the end of the arrow `p`.
+
+<Code name="by-hand" title="Three nodes, linked by hand" edit />
+
+The nodes are made from the last to the first, because the node `b` must exist before `a` can hold its address. Draw it:
+
+```
+head
+  |
+  v
+[101 | *]--->[102 | *]--->[103 | NULL]
+```
+
+<Ask id="chain-read" />
+
+### Walking
+
+To visit every node you need a **walker**: a pointer that starts at the head and moves from node to node. The step is always `cur = cur->next;`. The walker may not follow NULL, so the loop stops when `cur` is NULL. Play with it:
+
+<NodeWalk />
+
+<Ask id="why-stops" />
+
+<Ask id="empty-head" />
+
+<Ask id="walk-blank" />
+
+=== inside | Nodes on the heap
+
+A list needs a new node for each customer, and nobody knows in advance how many. This is a job for `malloc`: each node is a block of its own on the heap, and it stays there until you call `free`. You know this from the module "Memory you control".
+
+<Trace name="example" />
+
+Step through it. The tool shows each pointer as an address, so look at `head` and `n`: after the first round, `head` holds the address that `n` had, and in the second round `n->next` receives it. Three things happen in every round of the first loop:
+
+1. `malloc` makes a node. Its `ticket` and `next` are still garbage.
+2. `n->ticket = t;` and `n->next = head;` fill it. The new node points to the old first node.
+3. `head = n;` moves the head. The new node is now first.
+
+The order of the last two steps matters. The new node must learn about the old first node **before** `head` forgets it.
+
+<Ask id="link-blank" />
+
+<Ask id="swapped-order" />
+
+Because every new node goes to the front, the list shows the tickets in the opposite order to the one in which they were made:
+
+<Ask id="reverse-output" />
+
+### Where the nodes are
+
+The nodes of a list do not stand side by side. Each `malloc` is free to give an address anywhere on the heap. The `next` pointers are what keeps them together. Each node needs room for the ticket, and for the pointer:
+
+<Code name="sizes" title="How big is a node?" edit />
+
+On this machine, an `int` has 4 bytes and a pointer 8. The node has 16, not 12: the compiler adds some unused bytes, so that the pointer starts at a suitable address. You will see this padding again in the module "Your own types". And `malloc` keeps some bookkeeping of its own for each block. So a node costs more than the data it holds.
+
+### Giving the list back
+
+When the list is no longer needed, every node must be freed, one `free` for each `malloc`. The problem: after `free(cur)`, the node is gone, and its `next` with it. So the address of the next node must be written down **before** the node is freed. This is the loop at the end of the example.
+
+<Ask id="bug-free" />
+
+### List or array?
+
+| Job | Array | Linked list |
+|---|---|---|
+| Read item number 500 | One step: the address is calculated | Follow 499 arrows |
+| Put a new item in front | Move every item one place | Two assignments |
+| Remove an item from the middle (you hold its neighbour) | Move every item behind it | Change one arrow |
+| Find a value | Look at every item | Look at every item |
+| Memory | Items side by side, nothing else | A pointer and some bookkeeping for each node |
+| When it is full | `realloc`, and the items may move | There is no "full": one more `malloc` |
+
+<Deeper title="For the curious: addresses that stay">
+
+When `realloc` moves an array, every pointer to one of its items becomes invalid. The nodes of a list never move. A pointer to a node stays valid as long as that node exists, however many nodes are added or removed around it. That makes lists useful when other parts of the program keep addresses of items.
+
+On the other hand, an array keeps its items close together in memory. Modern processors read memory in small blocks and are fast with data that is close together. So for plain walking through many items, an array is often faster in practice, although both need the same number of steps. Measure before you decide.
+
+</Deeper>
+
+<Ask id="cost-choice" />
+
+=== read | A queue in thirty lines
+
+This program builds a list of three tickets, shows it, and gives it back:
+
+<Read />
+
+<Code name="example" title="Three tickets" edit />
+
+Change the loop so that it makes five nodes. Which line decides that the list ends after the last node?
+
+=== predict | Follow the arrows
+
+Draw a box for each node and an arrow for each `next`.
+
+<Ask id="sum-output" />
+
+<Ask id="bug-lost" />
+
+=== write | Count them
+
+<Code name="write-it" title="How many are waiting?" edit />
+
+<Try>
+
+- Change the loop so that the list gets five nodes. What does the program print?
+- Write a function `sum` that adds all tickets. What does it return for an empty list?
+- Write a function `last` that returns the ticket of the last node. Which loop condition do you need now: `cur != NULL`, or `cur->next != NULL`?
+- Remove the `free` loop. Does the program still print the right answer? Does our runner say anything? (It does not look for leaks. A tool such as LeakSanitizer on your own computer would.)
+- Add a second `printf` before the loop that prints the address of each node with `%p`. Are they side by side?
+
+</Try>
+
+=== solve | The counter screen
+
+<Exercise id="length" />
+
+<Exercise id="largest" />
+
+<Exercise id="reverse" />
+
+=== judge | Use it well
+
+### When a list is the right tool
+
+- The number of items changes a lot, and items are added or removed at the front or in the middle, next to a node you already hold.
+- You walk through all items anyway, and rarely ask for "number 500".
+- Pointers to items must stay valid while the collection grows.
+
+For a fixed or slowly growing collection that you read by number, or sort, or search quickly, an array is simpler and usually faster. In many programs, the dynamic array from the module "Memory you control" is the better choice.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Freeing a node and then reading it">
+
+<Code name="free-then-next" title="The next arrow of a freed node" edit />
+
+`free(cur)` gives the node back. Reading `cur->next` afterwards is a use after free. It can look as if it works, because the old bytes are often still there. Write down the next address first.
+
+</Trap>
+
+<Trap title="Losing the head">
+
+<Code name="lost-head" title="Three nodes, one reachable" edit />
+
+Each round overwrites `head`, because `n->next` is NULL and not the old head. Two nodes are still reserved, but nobody knows where they are. This is a **memory leak**. Our runner does not report it, so the program ends without a warning. On a cash machine that runs for months, such nodes add up.
+
+</Trap>
+
+<Trap title="Walking one step too far">
+
+<Code name="past-the-end" title="The last ticket" edit />
+
+The loop ends when `cur` is NULL. At this moment, there is no last node any more: `cur` holds nothing. If you want the last node, stop one step earlier, with `cur->next != NULL`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Playlists and slide shows:** "next" leads from one item to the next, and an item can be inserted without moving the others.
+- **Browser history, undo lists:** a chain of steps, each knowing the one before or after.
+- **Operating systems:** the Linux kernel, for example, has a ready-made linked list that it uses in many places.
+
+### Interview questions
+
+<Interview q="What is a linked list, and how does it differ from an array?">
+A sequence of nodes, each holding data and a pointer to the next node. Items are not side by side, so reaching item n costs n steps. But inserting or removing next to a node you already hold changes only a few pointers, and nothing is moved.
+</Interview>
+
+<Interview q="Why can a struct contain a pointer to its own type, but not a member of its own type?">
+A member of its own type would make the size infinite: the struct would contain itself. A pointer has a fixed size, whatever it points to, so the size of the struct can be calculated.
+</Interview>
+
+<Interview q="How do you free a linked list?">
+Walk through it with a pointer. Before each node is freed, save the address of the next node, because after `free` the node must not be read. Stop when the pointer is NULL.
+</Interview>
+
+### What this connects to
+
+**Structs and pointers** (the two modules before) come together here. **`malloc` and `free`** decide when the nodes live. In the next lessons, the same chain becomes a queue and a stack.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The counter screen shows the right number, and Tomas has stopped asking how many people are in the queue. You can build a chain of nodes, walk it, and give it back.
+
+But a customer has just left from the middle of the queue, and the screen still shows their ticket.
+
+<Say who="Tomas" role="customer support">Can you take somebody out of the middle? And what if it is the first one, or the only one?</Say>
+
+You could change the arrows by hand. But the first node and the only node are special cases, and they are the places where list code usually breaks.
+
+**Next time:** Inserting after a node, deleting from anywhere, and the two test cases that every list function must survive: the empty list and the list with one node.
+
+<Finish />

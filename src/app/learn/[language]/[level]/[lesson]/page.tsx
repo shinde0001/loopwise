@@ -24,6 +24,9 @@ import { LayoutLab, ParamLab, StructCopyLab } from "@/components/lesson/typing";
 import { BuildLab, MacroLab } from "@/components/lesson/preprocessing";
 import { FailLab, FgetsLab, RecordLab, SplitLab } from "@/components/lesson/filing";
 import { IncludeLab, LinkLab, MakeLab } from "@/components/lesson/modules";
+import { BitsLab, EndianLab, OperatorLab, StatusLab } from "@/components/lesson/bitting";
+import { DeleteLab, NodeWalk, RingLab } from "@/components/lesson/linking";
+import { DebuggerDesk, ReportReader, ShrinkLab } from "@/components/lesson/debugging";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
 import { requireUser } from "@/lib/auth";
@@ -48,6 +51,9 @@ const components = {
   BuildLab, MacroLab,
   FailLab, FgetsLab, RecordLab, SplitLab,
   IncludeLab, LinkLab, MakeLab,
+  BitsLab, EndianLab, OperatorLab, StatusLab,
+  DeleteLab, NodeWalk, RingLab,
+  DebuggerDesk, ReportReader, ShrinkLab,
   table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

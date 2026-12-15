@@ -1,0 +1,340 @@
+id: dynamic-strings
+title: Text of any length
+tagline: Room for exactly the text you have, end mark included.
+minutes: 35
+concepts: [end-mark-room, own-strdup, join, read-line]
+requires: [malloc-and-free, growing-arrays, memory-ownership, memory-bugs]
+goals:
+  - Reserve exactly strlen + 1 bytes for a copy of a text, and say why
+  - Write your own copy function, and know where strdup comes from
+  - Join texts into a new block of the right size, with strcat or snprintf
+  - Read a line of any length into a block that grows
+example:
+  output: |
+    Alexandra Montgomery-Okafor, 27 signs
+  lines:
+    "2": "stdlib.h brings malloc and free."
+    "3": "string.h brings strlen and strcpy."
+    "5": "The promise to the caller: a new block, owned by you."
+    "6": "`const char *` says: the text is only borrowed and read."
+    "7": "One byte per sign, and one more for the end mark. A char always has the size 1, so there is no sizeof here."
+    "8": "Copy only if malloc said yes."
+    "9": "strcpy copies all signs and the end mark. The block has exactly enough room for both."
+    "11": "The caller receives the new block, or NULL."
+    "15": "The name lives in its own block now, and main owns it."
+    "16": "NULL means: no memory."
+    "17": "Stop, and report a problem with the 1."
+    "19": "strlen counts 27 signs. The block has 28 bytes."
+    "20": "The owner gives the copy back."
+demos:
+  short-room: { output: "Good morning, Alexandra Montgomer.\n", warns: true }
+  no-end-mark: { fails: out-of-bounds }
+  library-copy: { fails: bad-memory }
+  join: { output: "Nora Lindqvist (14 signs)\n" }
+  greeting: { output: "Good morning, Alexandra Montgomery-Okafor.\n42 signs\n" }
+  any-line: { stdin: "Nora\n\nAlexandra Montgomery-Okafor, Station Square\n" }
+  write-it: { output: "Station Square, Lakeside\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: end-mark-room
+    prompt: "A program must keep a copy of a name that a customer typed. How many bytes should it reserve?"
+    options:
+      - { text: "20, because names are rarely longer", why: "What happens on the day a longer name arrives? You saw it above.", mistake: bigger-array }
+      - { text: "Exactly as many as the name has signs", why: "printf and strlen stop at something. Where is it stored?", mistake: forgets-end-mark }
+      - { text: "The number of signs, plus one for the end mark", correct: true }
+    explain: "A text in C is its signs and the end mark. A copy needs room for both, and not one byte less."
+  - id: plus-one
+    type: blank
+    concept: end-mark-room
+    prompt: "Fill the gap, so that the copy has exactly the room it needs."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      int main(void) {
+          const char *text = "Lakeside";
+          char *copy = malloc(strlen(text) ____);
+          if (copy == NULL) {
+              return 1;
+          }
+          strcpy(copy, text);
+          printf("%s", copy);
+          free(copy);
+          return 0;
+      }
+    accept: ["+ 1", "+1"]
+    hint: "strlen counts the signs. What does it not count?"
+    explain: "strlen gives 8, and strcpy writes 9 bytes: eight signs and the end mark."
+  - id: no-sizeof
+    type: choice
+    concept: end-mark-room
+    prompt: "Why can you write `malloc(strlen(text) + 1)` without `* sizeof *copy`?"
+    options:
+      - { text: "Because sizeof does not work for char", why: "Try `sizeof(char)` in a program. Does it compile?", mistake: sizeof-char-fails }
+      - { text: "Because a char has the size 1 by definition, so the multiplication changes nothing", correct: true }
+      - { text: "Because malloc counts in signs, not in bytes, for texts", why: "How would malloc know that the block is for a text?", mistake: malloc-knows-type }
+    explain: "The C standard says that sizeof(char) is 1. Writing `* sizeof *copy` anyway is not wrong, and some teams prefer it."
+  - id: library-strdup
+    type: choice
+    concept: own-strdup
+    prompt: "Why does this course write its own copy function, and not use `strdup`?"
+    options:
+      - { text: "strdup comes from POSIX and is in standard C only since C23. Our runner uses C17, where string.h does not declare it", correct: true }
+      - { text: "strdup does not exist on any system", why: "Many systems have it. Which standard is our runner using?", mistake: strdup-missing }
+      - { text: "strdup copies without the end mark", why: "strdup makes a complete copy. The problem is somewhere else.", mistake: strdup-broken }
+    explain: "Linux, macOS and others have strdup. But in strict C17 mode, it is not declared, and calling it goes badly wrong, as the trap below shows."
+  - id: same-block
+    type: output
+    concept: own-strdup
+    prompt: "One copy, two pointers. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      int main(void) {
+          const char *typed = "Nora";
+          char *a = malloc(strlen(typed) + 1);
+          if (a == NULL) {
+              return 1;
+          }
+          strcpy(a, typed);
+          char *b = a;
+          b[0] = 'D';
+          printf("%s %s", typed, a);
+          free(a);
+          return 0;
+      }
+    answer: "Nora Dora"
+    hint: "How many blocks were made with malloc? Where does b lead?"
+    explain: "a is a real copy of typed, so typed stays Nora. b is only a second name for the copy."
+  - id: join-size
+    type: choice
+    concept: join
+    prompt: "A full name is first, a space, and last. How many bytes does its block need?"
+    options:
+      - { text: "`strlen(first) + strlen(last)`", why: "Count the space and the end mark. Are they included?", mistake: forgets-end-mark }
+      - { text: "`strlen(first) + 1 + strlen(last) + 1`", correct: true }
+      - { text: "`sizeof first + sizeof last`", why: "first and last are pointers. What does sizeof measure for a pointer?", mistake: sizeof-sees-block }
+    explain: "Every sign of both names, one for the space, one for the end mark. Write the sum in the same order as the text, then it is easy to check."
+  - id: ask-snprintf
+    type: output
+    concept: join
+    prompt: "snprintf may get NULL and 0 as its first two arguments. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int needed = snprintf(NULL, 0, "%d-%s", 42, "ab");
+          printf("%d", needed);
+          return 0;
+      }
+    answer: "5"
+    hint: "With room for nothing, snprintf writes nothing. But what does it still return?"
+    explain: "snprintf returns the number of signs the whole text would need, without the end mark: 42-ab has 5. Reserve that number plus 1."
+  - id: why-int
+    type: choice
+    concept: read-line
+    prompt: "`int c = getchar();` Why is c an `int`, and not a `char`?"
+    options:
+      - { text: "Because getchar can also return EOF, which must differ from every sign", correct: true }
+      - { text: "Because an int is faster than a char", why: "Speed is not the reason. What else can getchar return besides a sign?", mistake: int-is-faster }
+      - { text: "Because getchar returns the number of signs it has read", why: "getchar reads exactly one sign. What does it return when there is none?", mistake: getchar-counts }
+    explain: "EOF is a negative int. If c were a char, a real sign could look like EOF, or EOF could look like a sign, depending on the system."
+  - id: keep-one
+    type: choice
+    concept: read-line
+    prompt: "The read_line function grows its block when `size + 1 == capacity`, and not when `size == capacity`. Why?"
+    options:
+      - { text: "So that it grows less often", why: "Which one grows earlier: at size + 1, or at size?", mistake: grow-later }
+      - { text: "So that one place is always free for the end mark at the end", correct: true }
+      - { text: "Because size starts at 1", why: "Look at the code: where does size start?", mistake: index-from-one }
+    explain: "After the last sign, the function writes the end mark at line[size]. That place must exist, whatever the length of the line."
+  - id: bug-room
+    type: bug
+    concept: end-mark-room
+    prompt: "The guard reports heap-buffer-overflow. Choose the line with the mistake."
+    code: |
+      const char *typed = "Nora";
+      char *name = malloc(strlen(typed));
+      if (name == NULL) {
+          return 1;
+      }
+      strcpy(name, typed);
+    line: 2
+    hint: "strcpy writes how many bytes? How many did malloc reserve?"
+    explain: "The block has 4 bytes, and strcpy writes 5. It must be `malloc(strlen(typed) + 1)`."
+  - id: bug-literal
+    type: bug
+    concept: own-strdup
+    prompt: "The guard reports attempting free. Choose the line with the mistake."
+    code: |
+      char *greeting = "Good morning";
+      printf("%s\n", greeting);
+      free(greeting);
+    line: 3
+    hint: "Where does the text \"Good morning\" live? Did malloc make it?"
+    explain: "A text in quotes is stored by the compiler for the whole run of the program. Only blocks from malloc may be freed."
+exercises:
+  - id: copy-text
+    title: A copy of its own
+    level: warm-up
+    concept: own-strdup
+    story: The machine keeps the name of the customer while the typing field is cleared for the next entry. At the moment, it keeps only a pointer to the field.
+    task: "Complete `copy_text`, so that it returns a new block with a copy of text. main clears the field after the copy: your copy must not change."
+    hints:
+      - "What does the starter return, and where does that address lead after main clears the field?"
+      - "Reserve strlen(text) + 1 bytes, check for NULL, copy with strcpy, return the new address."
+      - "`char *copy = malloc(strlen(text) + 1);`, then `if (copy == NULL) { return NULL; }`, `strcpy(copy, text);`, `return copy;`"
+    mustUse: [{ pattern: "\\bmalloc\\s*\\(", say: "The output is right. Now let copy_text make a new block with malloc." }]
+    tests:
+      - { stdin: "Nora Lind\n", expect: "Kept: Nora Lind (9 signs)\nTyped now: ----", about: "a short name" }
+      - { stdin: "Alexandra Montgomery-Okafor\n", expect: "Kept: Alexandra Montgomery-Okafor (27 signs)\nTyped now: ----", about: "a long name" }
+      - { stdin: "\n", expect: "Kept:  (0 signs)\nTyped now: ----", hidden: true, about: "an empty line" }
+      - { stdin: "Bo", expect: "Kept: Bo (2 signs)\nTyped now: ----", hidden: true, about: "a name without Enter at the end" }
+    solutionNotes: "An empty text needs one byte, for the end mark alone. strlen + 1 handles that case without any extra code."
+  - id: join
+    title: Last name first
+    level: core
+    concept: join
+    story: The bank's letters put the last name first, with a comma, like Lind, Nora. The two names arrive separately.
+    task: "Complete `join`: it returns a new block with last, a comma, a space and first, and exactly the room it needs. main prints the result and its length."
+    hints:
+      - "Count the bytes before you call malloc: which parts does the new text have, and what comes at the very end?"
+      - "Room: strlen(last) + 2 + strlen(first) + 1. Then strcpy the last name, strcat the comma and space, strcat the first name."
+      - "`char *full = malloc(strlen(last) + 2 + strlen(first) + 1);`, check NULL, then `strcpy(full, last); strcat(full, \", \"); strcat(full, first);`"
+    mustUse: [{ pattern: "\\bmalloc\\s*\\(", say: "The output is right. Now let join make a new block of the right size." }]
+    tests:
+      - { stdin: "Nora Lind", expect: "Lind, Nora|10", about: "a short name" }
+      - { stdin: "Alexandra Montgomery-Okafor", expect: "Montgomery-Okafor, Alexandra|28", about: "a long last name" }
+      - { stdin: "A B", expect: "B, A|4", hidden: true, about: "two letters" }
+    solutionNotes: "snprintf works too: `int n = snprintf(NULL, 0, \"%s, %s\", last, first);`, then malloc(n + 1) and the same snprintf with n + 1. It counts for you, which is safer when the format grows."
+  - id: any-length
+    title: Lines of any length
+    level: stretch
+    required: false
+    concept: read-line
+    story: The complaint form of the bank has no limit. Some customers write a single line of several hundred signs.
+    task: "Rewrite `read_line`, so that it reads one line of any length with getchar into a block that grows. It returns NULL when the input has ended before a line began. main prints the length of each line."
+    hints:
+      - "Read one sign at a time. When must the block grow, and what must there always be room for?"
+      - "Start with 16 bytes. Before storing a sign, if size + 1 equals capacity, double with realloc and a second pointer. At the end, write the end mark at line[size]."
+      - "`int c = getchar(); if (c == EOF) { return NULL; }`, then the loop `while (c != EOF && c != '\\n') { ...; c = getchar(); }`"
+    mustUse: [{ pattern: "\\bgetchar\\s*\\(", say: "The output is right. Now read with getchar, sign by sign, so the length has no limit at all." }]
+    tests:
+      - { stdin: "Nora\nThe card was kept by the machine\n", expect: "1: 4\n2: 32", about: "two lines" }
+      - { stdin: "\nabc", expect: "1: 0\n2: 3", about: "an empty line, and a last line without Enter" }
+      - { stdin: "This machine took my card and did not give it back, although I typed the right PIN twice and waited for a long time in the rain, which I do not find acceptable for a bank of this size, and I would like to have an answer from somebody who is responsible for it, please, as soon as you can.\n", expect: "1: 288", hidden: true, about: "a very long line" }
+      - { stdin: "", expect: "", hidden: true, about: "no input at all" }
+    solutionNotes: "The first getchar decides between no line at all and a line that may be empty. An empty line still returns a block of one byte with only the end mark, and main frees it like any other."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why does a copy of the word Nora need five bytes, and why should a program not just reserve a hundred bytes for every name?"
+  model: "A word in C is stored letter by letter, followed by a special mark that says: the word ends here. Nora has four letters and the mark, so five places. A hundred places for every name would waste room for short names, and the hundred-and-first letter of a long name would still have nowhere to go. Counting the letters first and asking for exactly that much plus one fits every name."
+check:
+  - id: c-bytes
+    type: choice
+    concept: end-mark-room
+    prompt: "How many bytes does `malloc(strlen(\"Lakeside\") + 1)` reserve?"
+    options:
+      - { text: "8", why: "That is what strlen returns. What does the + 1 add?", mistake: forgets-end-mark }
+      - { text: "9", correct: true }
+      - { text: "The size of a pointer", why: "strlen measures the text, not the pointer.", mistake: sizeof-sees-block }
+    explain: "Eight letters and the end mark."
+  - id: c-output
+    type: output
+    concept: join
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      int main(void) {
+          const char *town = "Lakeside";
+          const char *machine = "7";
+          char *label = malloc(strlen(town) + 1 + strlen(machine) + 1);
+          if (label == NULL) {
+              return 1;
+          }
+          strcpy(label, town);
+          strcat(label, "-");
+          strcat(label, machine);
+          printf("%s %zu", label, strlen(label));
+          free(label);
+          return 0;
+      }
+    answer: "Lakeside-7 10"
+    hint: "strcpy puts the town in, each strcat adds to the end. How many signs is that?"
+    explain: "8 + 1 + 1 = 10 signs, and the block has 11 bytes for them and the end mark."
+  - id: c-copy
+    type: blank
+    concept: own-strdup
+    prompt: "Fill the gap, so that the block receives the text."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      int main(void) {
+          const char *text = "Station Square";
+          char *copy = malloc(strlen(text) + 1);
+          if (copy == NULL) {
+              return 1;
+          }
+          strcpy(____);
+          printf("%s", copy);
+          free(copy);
+          return 0;
+      }
+    accept: ["copy, text"]
+    hint: "strcpy takes the target first, then the source, like an assignment."
+    explain: "`strcpy(copy, text)` reads like `copy = text`: the left one receives."
+  - id: c-bug
+    type: bug
+    concept: join
+    prompt: "The guard reports heap-buffer-overflow when the two texts are joined. Choose the line with the mistake."
+    code: |
+      char *full = malloc(strlen(first) + strlen(last) + 1);
+      if (full == NULL) {
+          return 1;
+      }
+      strcpy(full, first);
+      strcat(full, " ");
+      strcat(full, last);
+    line: 1
+    hint: "Count every sign that ends up in full, including the ones that are not in first or last."
+    explain: "The space has no room. It must be `strlen(first) + 1 + strlen(last) + 1`."
+  - id: c-strdup
+    type: choice
+    concept: own-strdup
+    prompt: "Which sentence about strdup is true?"
+    options:
+      - { text: "It is part of every C standard since 1989", why: "Then our runner with C17 would declare it. Does it?", mistake: strdup-always-standard }
+      - { text: "It comes from POSIX, it is standard C since C23, and its result must be freed", correct: true }
+      - { text: "It returns a text that must not be freed", why: "Where does strdup get the room for its copy?", mistake: strdup-no-free }
+    explain: "strdup does what copy_text does: malloc of strlen + 1, then a copy. So the caller owns the result."
+  - id: c-eof
+    type: choice
+    concept: read-line
+    prompt: "A loop reads signs with `c = getchar();`. When must it stop?"
+    options:
+      - { text: "When c is EOF, or when c is the new line", correct: true }
+      - { text: "Only when c is the new line", why: "What if the last line of the input has no Enter at its end?", mistake: endless-without-eof }
+      - { text: "When c is the end mark", why: "Does typed input contain end marks? Which value marks the end of input?", mistake: input-has-end-mark }
+    explain: "The new line ends a line, and EOF ends the input. A last line without Enter must still be read completely."
+  - id: c-literal
+    type: choice
+    concept: own-strdup
+    prompt: "`char *name = \"Nora\";` Which of these is allowed?"
+    options:
+      - { text: "`free(name);` when the name is no longer needed", why: "Did malloc make this text?", mistake: free-literal }
+      - { text: "`name[0] = 'D';` to change the first letter", why: "A text in quotes must not be changed. Where does it live?", mistake: change-literal }
+      - { text: "Making a copy with copy_text, and changing and freeing the copy", correct: true }
+    explain: "A text in quotes lives as long as the program and must not be changed or freed. A copy from the heap can be both."
+references:
+  - { title: "cppreference: strlen", url: "https://en.cppreference.com/w/c/string/byte/strlen" }
+  - { title: "cppreference: strdup", url: "https://en.cppreference.com/w/c/string/byte/strdup" }
+  - { title: "cppreference: snprintf", url: "https://en.cppreference.com/w/c/io/fprintf" }
+  - { title: "cppreference: getchar", url: "https://en.cppreference.com/w/c/io/getchar" }

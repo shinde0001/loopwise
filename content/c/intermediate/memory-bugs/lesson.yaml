@@ -1,0 +1,310 @@
+id: memory-bugs
+title: Use after free and other memory bugs
+tagline: Four bugs that work almost every time, and the guard that catches them.
+minutes: 35
+concepts: [use-after-free, double-free, heap-overflow, uninitialised, guard-report]
+requires: [malloc-and-free, growing-arrays, memory-ownership]
+goals:
+  - Recognise use after free, double free, writing past a block and leftovers in code
+  - Read what the guard reports for each of them, and find the line it means
+  - Explain why these bugs often stay invisible without a tool
+  - "Prevent them with four habits: calloc, i < n, use before free, NULL after free"
+example:
+  output: |
+    0 6
+  lines:
+    "2": "stdlib.h brings calloc and free."
+    "5": "The number of places, kept in a variable, because the block itself does not know it."
+    "6": "calloc, so that every place starts at 0 and nothing is a leftover."
+    "7": "Check the answer before the first use."
+    "8": "Stop, and report a problem with the 1."
+    "10": "`i < n`: the last index is n - 1. Not one step more."
+    "11": "This reads `fees[i]` before it writes it. With malloc, that would be a leftover. With calloc, it is 0."
+    "13": "Every use of the block comes before free."
+    "14": "The block goes back. From here on, fees must not be followed."
+    "15": "NULL makes a second free harmless, and a later use stops clearly."
+demos:
+  wrong-fee: { fails: use-after-free }
+  twice: { fails: double-free }
+  past-end: { fails: out-of-bounds }
+  leftovers: { output: "-1094795585\n" }
+  write-it: { output: "150\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: use-after-free
+    prompt: "The customer's balance was freed, and then a block for fees was reserved. How can `balances[3]` show the fee?"
+    options:
+      - { text: "free copies the values of a block into the next block", why: "free only gives a block back. Who writes into fees[3]?", mistake: free-copies }
+      - { text: "The freed place was handed out again as fees, so both pointers lead to it", correct: true }
+      - { text: "printf mixed up the two variables", why: "printf received balances[3]. Where does that address lead now?", mistake: blame-printf }
+    explain: "After free, malloc may give the same place to the next request. The old pointer still leads there, and now reads somebody else's data."
+  - id: name-it
+    type: choice
+    concept: use-after-free
+    prompt: "`free(list); total = total + list[0];` What is this bug called?"
+    options:
+      - { text: "A double free", why: "How many times is free called here?", mistake: bug-names-mixed }
+      - { text: "A leak", why: "A leak is memory that is never given back. Here it was given back. What happens afterwards?", mistake: bug-names-mixed }
+      - { text: "A use after free", correct: true }
+    explain: "The block was given back, and then read through the old address. The guard calls this heap-use-after-free."
+  - id: twice-report
+    type: choice
+    concept: double-free
+    prompt: "Two pointers hold the address of one block, and both are freed. What does the guard of our runner report?"
+    options:
+      - { text: "Memory error: attempting double-free", correct: true }
+      - { text: "Memory error: heap-buffer-overflow", why: "Was anything written behind the end of a block?", mistake: report-mixed }
+      - { text: "Nothing, because free accepts every address", why: "free accepts NULL. Does it accept a block that was already given back?", mistake: free-accepts-all }
+    explain: "free must be called exactly once per block. The second call through another name is still the second call."
+  - id: bug-edge
+    type: bug
+    concept: heap-overflow
+    prompt: "The guard reports heap-buffer-overflow. Choose the line with the mistake."
+    code: |
+      int *notes = malloc(n * sizeof *notes);
+      if (notes == NULL) {
+          return 1;
+      }
+      for (int i = 1; i <= n; i++) {
+          notes[i] = 10 * i;
+      }
+    line: 5
+    hint: "The block has n places. Which indexes does the loop visit?"
+    explain: "The loop visits 1 to n, so index n lies one place behind the block, and index 0 is never set. It must be `for (int i = 0; i < n; i++)`."
+  - id: silent-one
+    type: choice
+    concept: uninitialised
+    prompt: "Which of these four bugs does our guard **not** report?"
+    options:
+      - { text: "Reading a place from malloc that was never written", correct: true }
+      - { text: "Writing one place behind a block", why: "Look at the past-end program. What did the guard say?", mistake: guard-sees-all }
+      - { text: "Freeing a block twice", why: "Look at the twice program. Did it end normally?", mistake: guard-sees-all }
+      - { text: "Reading a block after free", why: "This was the first program of this lesson. What stopped it?", mistake: guard-sees-all }
+    explain: "AddressSanitizer checks whether a place belongs to you, not whether it holds a real value. Leftovers need another tool, or calloc."
+  - id: fix-leftovers
+    type: choice
+    concept: uninitialised
+    prompt: "`int *counts = malloc(kinds * sizeof *counts);` Then every counter is increased with `counts[k] = counts[k] + 1;`. What is the best repair?"
+    options:
+      - { text: "Use `calloc(kinds, sizeof *counts)`", correct: true }
+      - { text: "Check `counts[k] > 0` before increasing it", why: "Can a leftover be larger than 0?", mistake: check-leftover }
+      - { text: "Free the block once and ask for it again", why: "Does a new block from malloc hold zeros?", mistake: malloc-zeroes }
+    explain: "Counters must start at 0. calloc does that for every place. A loop that sets every counter to 0 is also correct."
+  - id: bug-alias
+    type: bug
+    concept: double-free
+    prompt: "This code is stopped with attempting double-free. Choose the line that should not be there."
+    code: |
+      int *today = malloc(4 * sizeof *today);
+      if (today == NULL) {
+          return 1;
+      }
+      int *shown = today;
+      shown[0] = 120;
+      free(today);
+      free(shown);
+    line: 8
+    hint: "How many blocks were reserved? How many calls to free are there?"
+    explain: "today and shown are two names for one block. It has one owner, today, and needs one free."
+  - id: which-line
+    type: choice
+    concept: guard-report
+    prompt: "The guard says: `Memory error: heap-use-after-free` and `at line 17`. What happened in line 17?"
+    options:
+      - { text: "The block was freed there", why: "Freeing is allowed. What is not allowed afterwards?", mistake: report-line-is-free }
+      - { text: "Memory was used there that had been freed before", correct: true }
+      - { text: "The block was reserved there", why: "Reserving does not break anything. Which step does the guard catch?", mistake: report-line-is-free }
+    explain: "The line is where the program touched freed memory. The free itself is somewhere above it, often in another function."
+  - id: lucky
+    type: choice
+    concept: guard-report
+    prompt: "Without the guard, a program with a use after free prints the right result in every test. Which sentence is true?"
+    options:
+      - { text: "The code is fine on this computer, so it can be used", why: "Will the next malloc always choose a different place?", mistake: works-means-correct }
+      - { text: "The code has undefined behaviour, and it can break with the next change or input", correct: true }
+      - { text: "The guard was wrong, because the result is right", why: "Was the memory still the program's when it was read?", mistake: works-means-correct }
+    explain: "Undefined behaviour means the C standard promises nothing. Right results today prove nothing about tomorrow."
+  - id: null-after
+    type: output
+    concept: double-free
+    prompt: "With NULL after free. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *p = malloc(sizeof *p);
+          if (p == NULL) {
+              return 1;
+          }
+          *p = 5;
+          free(p);
+          p = NULL;
+          free(p);
+          if (p != NULL) {
+              printf("%d", *p);
+          } else {
+              printf("gone");
+          }
+          return 0;
+      }
+    answer: "gone"
+    hint: "What does p hold at the if? And what did the second free do?"
+    explain: "The second free received NULL and did nothing. The test then protects the program from following the pointer."
+  - id: stale-pointer
+    type: choice
+    concept: use-after-free
+    prompt: "`int *first = &items[0];` Then the list grows with realloc, and `items = grown;`. May you still use first?"
+    options:
+      - { text: "Yes, it still points to the first value", why: "Where is the first value after realloc moved the block?", mistake: old-block-stays }
+      - { text: "No. If the block moved, first points into freed memory", correct: true }
+      - { text: "Only if the list grew by doubling", why: "Does the strategy change whether the block may move?", mistake: realloc-in-place }
+    explain: "Every pointer into a block becomes dangling when the block moves. After realloc, take addresses again from the new pointer."
+exercises:
+  - id: print-first
+    title: Print, then free
+    level: warm-up
+    concept: use-after-free
+    story: The report of the largest withdrawal sometimes showed nonsense. Under the guard it never even gets that far.
+    task: "Run the program and read what the guard says. Then repair it, so that it prints the largest amount and its number, and gives the block back correctly."
+    hints:
+      - "Which line does the guard name, and what happened to the block before it?"
+      - "Every use of the block must come before free. Change the order of two lines."
+      - "Put `printf(...)` above `free(amounts);`, and set `amounts = NULL;` after free."
+    tests:
+      - { stdin: "3\n120 300 75", expect: "Largest: 300 (number 2)", about: "three amounts" }
+      - { stdin: "1\n40", expect: "Largest: 40 (number 1)", about: "a single amount" }
+      - { stdin: "4\n-5 -2 -9 -2", expect: "Largest: -2 (number 2)", hidden: true, about: "only negative amounts, with a tie" }
+    solutionNotes: "With the guard, the bug is caught at once. Without it, the old value would often still be printed correctly, which is why such a bug can survive for years."
+  - id: note-counts
+    title: Counting notes
+    level: core
+    concept: uninitialised
+    story: The machine counts how many withdrawals there were of 10, 20, 30 and so on. The first number is the largest amount it pays out. The program has two memory bugs.
+    task: "Repair both bugs. The guard shows you the first one. The second one is silent: look at the numbers that the program prints once the first one is gone."
+    hints:
+      - "Which counter belongs to the amount 10, and which index does the program use for it? Then: what is in a counter before it is increased the first time?"
+      - "The counter for amount a is at index a / 10 - 1. And the counters must start at 0."
+      - "`counts[amount / 10 - 1] = counts[amount / 10 - 1] + 1;`, and `calloc(kinds, sizeof *counts)` in place of malloc."
+    tests:
+      - { stdin: "30\n10 20 30 30", expect: "10: 1\n20: 1\n30: 2", about: "four withdrawals" }
+      - { stdin: "20", expect: "10: 0\n20: 0", about: "no withdrawals at all" }
+      - { stdin: "50\n50 50 15 60 0 -10 10", expect: "10: 1\n20: 0\n30: 0\n40: 0\n50: 2", hidden: true, about: "amounts that are not counted" }
+    solutionNotes: "The guard caught the index, because it pointed behind the block. It could not catch the leftovers, because those places belonged to the program. Without the guard, malloc often returns zeros for a fresh block, and the bug hides completely."
+  - id: first-three
+    title: Only sometimes a copy
+    level: stretch
+    required: false
+    concept: double-free
+    story: "first_three should hand back a new block with the first three values. For short lists, somebody took a shortcut."
+    task: "The program crashes for lists of 3 or fewer values. Find out why, and repair `first_three` so that it always keeps its promise from the comment. main is correct."
+    hints:
+      - "For a short list, what does the function return, and who frees it in main?"
+      - "The shortcut returns the borrowed list itself. main frees the list and then uses and frees the result: the same block. Always make a new block."
+      - "`int count = n < 3 ? n : 3;`, then malloc count places and copy count values, for every n."
+    tests:
+      - { stdin: "5\n1 2 3 4 5", expect: "1\n2\n3", about: "a long list" }
+      - { stdin: "2\n5 6", expect: "5\n6", about: "a short list" }
+      - { stdin: "3\n7 8 9", expect: "7\n8\n9", hidden: true, about: "exactly three values" }
+      - { stdin: "1\n-4", expect: "-4", hidden: true, about: "a single value" }
+    solutionNotes: "The cast `(int *)list` was a warning sign: it removed the const, the promise to only borrow. A function that sometimes returns a new block and sometimes a borrowed one has no clear owner for its result."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why can a program that reads freed memory give the right result for months, and then suddenly a wrong one? Use an example from daily life."
+  model: "It is like a hotel room after check-out. If you go back with your old key card and it still opens, your things may still be on the table, because nobody has cleaned yet. One day a new guest has moved in, and what you find on the table is theirs. In C, free is the check-out. The old address still leads to the room, and whether your values are still there depends on luck."
+check:
+  - id: c-uaf
+    type: bug
+    concept: use-after-free
+    prompt: "Choose the line that uses memory after it was given back."
+    code: |
+      int *fees = malloc(3 * sizeof *fees);
+      if (fees == NULL) {
+          return 1;
+      }
+      fees[0] = 2;
+      int first = fees[0];
+      free(fees);
+      int again = fees[0];
+    line: 8
+    hint: "Which reading happens after free?"
+    explain: "first was copied while the block was still reserved, so it is safe. again reads freed memory."
+  - id: c-double
+    type: choice
+    concept: double-free
+    prompt: "Which habit makes a double free through the same pointer impossible?"
+    options:
+      - { text: "Setting the pointer to NULL right after free", correct: true }
+      - { text: "Using calloc in place of malloc", why: "calloc decides what a new block holds. Does it change how often it is freed?", mistake: calloc-prevents-all }
+      - { text: "Checking the result of malloc for NULL", why: "This protects the start of a block's life. Where does a double free happen?", mistake: null-check-prevents-all }
+    explain: "free(NULL) does nothing. It does not help when a second pointer still holds the old address, which is why one owner matters."
+  - id: c-guard
+    type: choice
+    concept: guard-report
+    prompt: "`int *p = malloc(4 * sizeof *p);` Then `p[4] = 1;`. What does our guard report?"
+    options:
+      - { text: "heap-use-after-free", why: "Was the block freed before this line?", mistake: report-mixed }
+      - { text: "heap-buffer-overflow", correct: true }
+      - { text: "Nothing, because p[4] is the fourth place", why: "Count from 0: which indexes does a block of 4 have?", mistake: index-from-one }
+    explain: "The block has the indexes 0 to 3. p[4] is the first place behind it, in the guard's red zone."
+  - id: c-leftover
+    type: choice
+    concept: uninitialised
+    prompt: "A program reads `counts[0]` from a block that malloc returned, before anything was stored. Which sentence is true?"
+    options:
+      - { text: "It always reads 0", why: "Who would have written the 0?", mistake: malloc-zeroes }
+      - { text: "Our guard stops it with a memory error", why: "Does the place belong to the program?", mistake: guard-sees-all }
+      - { text: "It reads a leftover, and the guard does not complain", correct: true }
+    explain: "The place is the program's own, so AddressSanitizer is satisfied. Our guard fills new blocks with a pattern, so the leftover is easy to recognise."
+  - id: c-null
+    type: blank
+    concept: double-free
+    prompt: "Fill the gap, so that the second free is harmless."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *p = malloc(sizeof *p);
+          if (p == NULL) {
+              return 1;
+          }
+          free(p);
+          p = ____;
+          free(p);
+          printf("done");
+          return 0;
+      }
+    accept: ["NULL", "(void *)0", "0"]
+    hint: "Which value does free ignore?"
+    explain: "With NULL, free does nothing. `0` written as a pointer means NULL too, but NULL says it more clearly."
+  - id: c-why-tool
+    type: choice
+    concept: guard-report
+    prompt: "Why do teams run their tests with AddressSanitizer, although the program seems to work without it?"
+    options:
+      - { text: "It makes the program faster", why: "It adds checks to every access. Is that faster?", mistake: guard-faster }
+      - { text: "It turns silent memory bugs into clear stops at the line that touched the memory", correct: true }
+      - { text: "It repairs memory bugs while the program runs", why: "What does the guard do when it finds one: repair, or stop?", mistake: guard-repairs }
+    explain: "Without the tool, the same bug may print the right result, a wrong result, or crash somewhere else much later."
+  - id: c-stale
+    type: bug
+    concept: use-after-free
+    prompt: "The guard reports heap-use-after-free. Choose the line that uses an old address."
+    code: |
+      int *last = &items[size - 1];
+      int *grown = realloc(items, 2 * capacity * sizeof *grown);
+      if (grown == NULL) {
+          return 1;
+      }
+      items = grown;
+      capacity = 2 * capacity;
+      printf("%d\n", *last);
+    line: 8
+    hint: "last was taken before realloc. Where does it lead if the block moved?"
+    explain: "last points into the old block, which realloc freed when it moved. Take the address again: `items[size - 1]`."
+references:
+  - { title: "Clang documentation: AddressSanitizer", url: "https://clang.llvm.org/docs/AddressSanitizer.html" }
+  - { title: "Wikipedia: Dangling pointer", url: "https://en.wikipedia.org/wiki/Dangling_pointer" }
+  - { title: "CWE-416: Use After Free", url: "https://cwe.mitre.org/data/definitions/416.html" }
+  - { title: "Wikipedia: Heartbleed", url: "https://en.wikipedia.org/wiki/Heartbleed" }

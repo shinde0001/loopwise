@@ -1,0 +1,261 @@
+=== open | The promise that leaked
+
+Mira's review is short: `first_over` only reads, so its parameters should say so. You add `const` to both of them, as you learned in C Beginner:
+
+<Code name="open-review" title="const in, int * out" />
+
+It compiles and runs, but with a warning at `return from;`. And look at main: `*hit = 0;` has just overwritten the 300 that the function promised to leave alone.
+
+<Say who="Tomas" role="customer support">So the function promised not to touch the amounts, and then handed main a key to change them.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">A pointer has two things that could be protected: the place it points to, and the pointer itself. const can stand in front of either. Today you learn to read which one it is.</Say>
+
+=== understand | Two things to protect
+
+Every pointer involves two things:
+
+- the **value at the end of the arrow**, such as the balance
+- the **pointer itself**, the arrow, which could point somewhere else
+
+`const` can protect either of them, or both. Where it stands decides which one.
+
+| Declaration | `*p = 5;` changes the value | `p = &limit;` moves the arrow | Read it as |
+|---|---|---|---|
+| `int *p` | allowed | allowed | p is a pointer to an int |
+| `const int *p` | **refused** | allowed | p is a pointer to a const int |
+| `int *const p` | allowed | **refused** | p is a const pointer to an int |
+| `const int *const p` | **refused** | **refused** | p is a const pointer to a const int |
+
+### Read from right to left
+
+There is a simple way to read every such declaration. Start at the name, and read to the left. Say "pointer to" for every `*`:
+
+- `int *const p`: p, const, pointer to, int. **p is a const pointer to an int.**
+- `const int *p`: p, pointer to, int, const. **p is a pointer to an int that is const.**
+
+The rule behind it: a `const` protects what stands **directly on its left**. Only when there is nothing on its left, as in `const int`, does it protect what stands on its right. So `int const *p` means the same as `const int *p`. Both spellings are common.
+
+In short: look at which side of the `*` the const stands. Left of it, the value is protected. Right of it, the pointer.
+
+<Ask id="read-rtl" />
+
+<Ask id="which-refused" />
+
+<Ask id="same-meaning" />
+
+<ConstLab />
+
+<Ask id="lab-pair" />
+
+<Ask id="blank-const" />
+
+### Two error messages
+
+When you break a promise, gcc tells you which of the two it was:
+
+<Code name="read-only" title="Changing the value through a pointer to const" edit />
+
+<Code name="fixed-pointer" title="Moving a const pointer" edit />
+
+"read-only location" means: the place at the end of the arrow. "read-only variable" means: the pointer itself.
+
+### Adding a promise is free
+
+An `int *` turns into a `const int *` on its own, without a cast and without a warning. You give away less right than you had, so nothing can go wrong.
+
+The other direction would give away a right that you do not have. So gcc warns:
+
+<Code name="discards" title="A const array, and a function without const" edit />
+
+This is the same warning that you saw in the open problem: "discards 'const' qualifier". A **qualifier** is a word such as const that adds a rule to a type. The fix is never to remove the const in main. It is to add `const` to the function that only reads.
+
+<Ask id="convert" />
+
+### Why the library is full of const char *
+
+Look at the first lines of a few functions that you know. Some details that are not needed here are left out:
+
+```c
+size_t strlen(const char *s);
+char *strcpy(char *to, const char *from);
+int strcmp(const char *a, const char *b);
+int printf(const char *format, ...);
+```
+
+Without reading one line of their code, you know: strlen and strcmp only read. strcpy writes into `to` and only reads `from`. And because `const char *` accepts every text, const or not, you can pass a text in quotes, a `const char *` and your own char array alike.
+
+This is the main reason for const: **the first line of a function becomes a contract.** Whoever calls it knows which of their data may change.
+
+<Ask id="library" />
+
+=== inside | The compiler checks, the machine does not
+
+`const` is mainly a check at compile time. For a normal const variable inside a function, the machine stores it in the same kind of memory as every other variable. Nobody watches it while the program runs.
+
+That is why a pointer to const can walk. Step through it: `p` moves from element to element, and `best` changes, but no amount does.
+
+<Trace name="reader" />
+
+### Another name may still change it
+
+`const int *view` is a promise about **view**, not about the int. If the int has another name without const, it can change, and view sees the new value:
+
+<Code name="other-name" title="A read-only view of a changing balance" edit />
+
+<Ask id="alias-output" />
+
+### Casting const away
+
+A cast such as `(int *)` can remove the const from an address. The compiler accepts it without a warning, because a cast means: trust me.
+
+<Code name="cast-away" title="A const outside of all functions" edit />
+
+Here `max_notes` is defined const outside of all functions. gcc puts such a variable into memory that the program may only read, and the system stops the write. Writing to an object that was **defined** const is undefined behaviour. In other cases the program may seem to work, or print the old value, because the compiler had already used 40 in its place.
+
+If the object itself was never const, and only the pointer had the const, the write through the cast is allowed. But then somebody else's promise is broken. A cast that removes const almost always hides a mistake in the design.
+
+<Ask id="cast-choice" />
+
+<Deeper title="For the curious: where const comes from">
+
+C did not have const at first. Bjarne Stroustrup added it in 1981 to "C with Classes", the language that later became C++. It was first called `readonly`. Stroustrup wanted two things: constants with a type and a scope, and a way to declare an object in memory as unchangeable.
+
+The `* const` spelling for a const pointer was suggested by Dennis Ritchie, the creator of C. The C standard committee then took const into the first standard of C, ANSI C of 1989.
+
+Not everybody liked it. Ritchie himself argued that some of the new qualifiers did not "carry their weight". Java and C#, both strongly influenced by C, chose not to copy const types in this form. In C, const is here to stay, and the whole library uses it.
+
+</Deeper>
+
+=== read | Mira's version
+
+The search from the last two lessons, now with every promise in its first line:
+
+<Read />
+
+<Code name="example" title="const all the way" edit />
+
+Try three changes, one after the other, and read what the compiler says each time: add `*from = 0;` in the loop of the function. Write `end = amounts;` in main. Change `const int *hit` to `int *hit`.
+
+=== predict | Which promise?
+
+For every const, ask first: does it stand left or right of the `*`?
+
+<Ask id="predict-move" />
+
+<Ask id="bug-const" />
+
+<Ask id="param-blank" />
+
+=== write | Count letters with a promise
+
+<Code name="write-it" title="A function that only reads" edit />
+
+<Try>
+
+- Remove the `const` from the parameter `text`. Which of the two calls gives a warning now, and why only that one?
+- Put it back, and add `*p = 'x';` in the loop. Read the error.
+- Change the loop pointer to `const char *const p`. What stops working?
+- Count the spaces in the message.
+- Write `int count_upper(const char *text)`, which counts the letters from A to Z.
+
+</Try>
+
+=== solve | Promises in practice
+
+<Exercise id="add-const" />
+
+<Exercise id="skip-spaces" />
+
+<Exercise id="find-last" />
+
+=== judge | Use it well
+
+### Where const belongs
+
+- **Every pointer parameter that is only read** gets a `const` on the left of the `*`: `const int *a`, `const char *text`. This should be your normal case.
+- **A function that returns a place inside const data** returns a pointer to const too, as `first_over` does now.
+- **A text in quotes** is held in a `const char *`.
+- `int *const p` is less common. It is useful for a pointer that must always stay on the same place, such as `end` in the example.
+- `const int n` for a parameter that is passed by value only protects the function's own copy. The caller does not care, so most people leave it out.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Removing the const instead of adding one">
+
+<Code name="discards" title="The warning that asks for const" edit />
+
+The quick fix seems to be: remove the const from `limits` in main. Then the limits are no longer protected anywhere. The right fix is one word in the function: `const int *a`.
+
+</Trap>
+
+<Trap title="Casting the warning away">
+
+<Code name="cast-away" title="The cast compiles, the program crashes" edit />
+
+`show((int *)limits, 3)` makes the warning disappear, and so does `(int *)&max_notes`. But a cast does not change what the object is. If it was defined const, every write is undefined behaviour.
+
+</Trap>
+
+<Trap title="The const on the wrong side">
+
+`int *const p` looks like a read-only pointer, but it is the opposite: `*p = 0;` compiles, and only `p = ...` is refused. If you want to protect the values, the const must stand **left** of the `*`.
+
+</Trap>
+
+<Trap title="Believing const means unchanging">
+
+<Code name="other-name" title="It changed, although the pointer was const" edit />
+
+A pointer to const only promises that nobody changes the value **through this pointer**. Another name, or another function with a normal pointer, may still change it.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every header of the C library:** string.h, stdio.h and stdlib.h are full of `const char *`. Now you can read what each function will do with your data.
+- **C++:** const is used even more there, also for functions in classes. What you learned here carries over directly.
+- **Code reviews:** a missing const on a parameter that is only read is one of the most common review comments.
+
+### Interview questions
+
+<Interview q="What is the difference between const int *p and int *const p?">
+const int *p is a pointer to a const int: the pointer may change, the int may not be changed through it. int *const p is a const pointer to an int: it must always point to the same object, but the object may be changed through it.
+</Interview>
+
+<Interview q="Why do library functions take const char * parameters?">
+It documents and enforces that the function only reads the string. It also allows callers to pass string literals and const arrays, because a char * converts implicitly to const char *, but not the other way round.
+</Interview>
+
+<Interview q="Is it safe to cast away const?">
+Only if the object itself was not defined const. Modifying an object that was defined const, through a pointer with the const cast away, is undefined behaviour. Even when it is allowed, it breaks the promise that the const was meant to give.
+</Interview>
+
+### What this connects to
+
+**Pointers to const** now appear in the first line of nearly every function you write. In the next lesson, the pointers themselves are stored in variables and arrays, and you will meet `const char *names[]`: an array of pointers to texts that must not change.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+Mira approves the review. Every function now says in its first line what it will leave alone, and the compiler holds it to its word.
+
+Then Tomas brings a new request. The machine should skip the small amounts at the beginning of a list, and the caller should then continue from where the skipping stopped.
+
+You write `void skip_small(const int *p, const int *end)`, move p inside, and call it. Nothing happens in main. The pointer in main still points to the first amount.
+
+<Say who="Tomas" role="customer support">This looks familiar. Was there not a swap in C Beginner that did not swap?</Say>
+
+It is the same problem, one level higher. The function got a copy of the pointer. To change the caller's pointer, it needs the address of the pointer.
+
+**Next time:** pointers to pointers. `int **`, functions that move the caller's pointer, arrays of texts, and the two parameters that every C program can receive from the outside.
+
+<Finish />

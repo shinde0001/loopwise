@@ -1,0 +1,340 @@
+id: const-and-pointers
+title: const and pointers
+tagline: Say what may change through a pointer, and let the compiler watch it.
+minutes: 30
+concepts: [pointer-to-const, const-pointer, read-right-to-left, const-parameter, cast-away-const]
+requires: [pointers-and-arrays]
+goals:
+  - Tell const int *p, int *const p and const int *const p apart
+  - Read any pointer declaration from right to left
+  - Explain why library functions take const char *, and write such functions yourself
+  - Know why removing const with a cast is a trap
+example:
+  output: |
+    Over 500: 600
+    Over 500: 999
+    Over 500: 1200
+  lines:
+    "3": "The function promises to only read the amounts. So it also returns a `const int *`: whoever gets this address may read through it, but not change."
+    "4": "`from` is a pointer to const ints. The ints are protected. The pointer itself may move."
+    "5": "Allowed: the pointer changes, not the amounts."
+    "7": "The type of `from` matches the return type, so the compiler has nothing to warn about."
+    "11": "The amounts themselves are not const. main may still change them directly."
+    "12": "`end` is a const pointer to const ints. It must always mark the same place, and nobody may change an amount through it."
+    "13": "`amounts` becomes a `const int *` without any cast, because adding a promise is always allowed. hit may move, but it cannot change an amount."
+    "15": "As before: `end` means that nothing more was found."
+    "16": "Reading through a pointer to const is always fine."
+    "17": "hit itself is not const, so it may get a new address."
+demos:
+  open-review: { output: "0\n", warns: true }
+  read-only: { fails: const-changed }
+  fixed-pointer: { fails: const-changed }
+  other-name: { output: "190\n" }
+  discards: { output: "200 500 1000 \n", warns: true }
+  cast-away: { fails: bad-memory }
+  reader: { output: "40\n" }
+  write-it: { output: "3 2\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: pointer-to-const
+    prompt: "The parameters have `const` now, and the compiler warns at `return from;`. What is it worried about?"
+    options:
+      - { text: "from has moved, so it is not const any more", why: "Does `const int *from` forbid the pointer to move? The loop moved it without any complaint.", mistake: const-freezes-pointer }
+      - { text: "The caller gets an `int *`, and can change the amounts that the function promised to leave alone", correct: true }
+      - { text: "A function may not return one of its parameters", why: "It returned from in the last lesson without any warning. What is different now?", mistake: no-return-parameter }
+    explain: "The promise would leak away through the return value. main used it at once: `*hit = 0;`."
+  - id: read-rtl
+    type: choice
+    concept: read-right-to-left
+    prompt: "`int *const p = &balance;` Read it from right to left. What is p?"
+    options:
+      - { text: "A const pointer to an int", correct: true }
+      - { text: "A pointer to a const int", why: "Read the words in order, from p to the left: first const, then *, then int.", mistake: const-wrong-side }
+      - { text: "A const int", why: "What does the * between them say?", mistake: star-mixed }
+    explain: "p, const, pointer to, int: p is a const pointer to an int. The pointer is fixed, the int is not."
+  - id: which-refused
+    type: choice
+    concept: pointer-to-const
+    prompt: "`const int *p = &balance;` Which line does the compiler refuse?"
+    options:
+      - { text: "`p = &limit;`", why: "Read it from right to left: is p const, or the int?", mistake: const-freezes-pointer }
+      - { text: "`balance = 0;`", why: "balance is a normal int. Does a const on p change what balance is?", mistake: const-freezes-object }
+      - { text: "`int copy = *p;`", why: "Does reading change anything?", mistake: const-forbids-reading }
+      - { text: "`*p = 0;`", correct: true }
+    explain: "Through p, the int may only be read. p may point elsewhere, and balance may still change under its own name."
+  - id: same-meaning
+    type: choice
+    concept: read-right-to-left
+    prompt: "Which declaration means exactly the same as `const int *p`?"
+    options:
+      - { text: "`int *const p`", why: "On which side of the * does the const stand here?", mistake: const-wrong-side }
+      - { text: "`int const *p`", correct: true }
+      - { text: "`const int *const p`", why: "How many things are protected here?", mistake: const-wrong-side }
+    explain: "What counts is the side of the *. Left of it, const protects the int. `const int` and `int const` are two spellings of the same."
+  - id: blank-const
+    type: blank
+    concept: const-pointer
+    prompt: "Fill the gap, so that p can never point anywhere else, but the balance can still change through it."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int balance = 240;
+          ____ p = &balance;
+          *p = 190;
+          printf("%d", balance);
+          return 0;
+      }
+    accept: ["int *const"]
+    hint: "The const must protect p itself. On which side of the * does it go?"
+    explain: "`int *const p`: read from right to left, p is a const pointer to an int."
+  - id: lab-pair
+    type: choice
+    concept: const-pointer
+    prompt: "In the lab, `const int *const p` refused two orders. Which one did it still allow?"
+    options:
+      - { text: "`p = &limit;`", why: "The const right of the * protects p itself.", mistake: const-wrong-side }
+      - { text: "`*p = 5;`", why: "The const left of the * protects the int.", mistake: const-wrong-side }
+      - { text: "Reading `*p`", correct: true }
+    explain: "With both consts, p is a pure reader: it always points to the same place, and it only reads."
+  - id: convert
+    type: choice
+    concept: const-parameter
+    prompt: "`const int limits[3]` is handed to `void show(int *a, int n)`. What happens?"
+    options:
+      - { text: "It compiles without a word", why: "show could write into limits. Would the compiler let that pass?", mistake: const-ignored }
+      - { text: "It is fine, because show does not change anything", why: "Does the compiler read the body of show to decide? It looks only at the first line.", mistake: const-from-body }
+      - { text: "The compiler warns that the const is lost", correct: true }
+    explain: "From `const int *` to `int *` would remove a promise, so gcc warns. The fix is `const int *a` in show."
+  - id: library
+    type: choice
+    concept: const-parameter
+    prompt: "`char *strcpy(char *to, const char *from);` What does this first line tell you?"
+    options:
+      - { text: "strcpy may write into `to`, and only reads `from`", correct: true }
+      - { text: "strcpy changes both texts", why: "What does the const in front of `from` promise?", mistake: const-ignored }
+      - { text: "`from` must be a text in quotes", why: "Can you pass a normal char array to a `const char *`?", mistake: const-only-literals }
+    explain: "The first line of a function is a contract. Without reading any code, you know which of your arrays may change."
+  - id: alias-output
+    type: output
+    concept: pointer-to-const
+    prompt: "A const pointer view, and a change under another name. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int balance = 240;
+          const int *view = &balance;
+          balance = balance - 50;
+          printf("%d", *view);
+          return 0;
+      }
+    answer: "190"
+    hint: "Does `const int *view` freeze the balance, or only forbid changes through view?"
+    explain: "The const is a promise about view, not about balance. Through its own name, balance may change, and view sees it."
+  - id: cast-choice
+    type: choice
+    concept: cast-away-const
+    prompt: "`const int limit = 500; int *p = (int *)&limit; *p = 900;` What does C say about the last statement?"
+    options:
+      - { text: "It is fine, the cast has removed the const", why: "The cast changes the type of the address. Does it change what limit is?", mistake: cast-makes-legal }
+      - { text: "It is undefined behaviour, because limit was defined as const", correct: true }
+      - { text: "The compiler refuses it", why: "A cast says to the compiler: trust me. Does it still complain?", mistake: cast-checked }
+    explain: "The cast silences the compiler, but the object is still const. Writing to it is undefined. Our demo crashes, another program may print 500."
+  - id: predict-move
+    type: output
+    concept: const-pointer
+    prompt: "One pointer may move, the other may write. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int a[3] = {1, 2, 3};
+          const int *p = a;
+          int *const q = a + 2;
+          p++;
+          *q = 9;
+          printf("%d %d", *p, *(p + 1));
+          return 0;
+      }
+    answer: "2 9"
+    hint: "Where does p point after `p++`? And which element did q change?"
+    explain: "p moved to `a[1]`, which is 2. q is fixed on `a[2]`, but may change it to 9."
+  - id: bug-const
+    type: bug
+    concept: const-parameter
+    prompt: "This function should take a fee from the balance. The compiler reports an error in line 3. Which line must change?"
+    code: |
+      void take_fee(const int *balance, int fee) {
+          if (fee > 0) {
+              *balance = *balance - fee;
+          }
+      }
+    line: 1
+    hint: "Line 3 does exactly what the function is for. Which promise is wrong?"
+    explain: "This function must change the balance, so its parameter must not promise the opposite: `int *balance`."
+  - id: param-blank
+    type: blank
+    concept: pointer-to-const
+    prompt: "Fill the gap with the first parameter, so that sum promises not to change the amounts, and can still walk with `from++`."
+    code: |
+      #include <stdio.h>
+
+      int sum(____, const int *end) {
+          int total = 0;
+          while (from < end) {
+              total = total + *from;
+              from++;
+          }
+          return total;
+      }
+
+      int main(void) {
+          int a[3] = {5, 6, 7};
+          printf("%d", sum(a, a + 3));
+          return 0;
+      }
+    accept: ["const int *from", "int const *from"]
+    hint: "The ints must be protected, not the pointer."
+    explain: "`const int *from` protects the amounts. With `const int *const from`, `from++` would not compile."
+exercises:
+  - id: add-const
+    title: Keep the promise
+    level: warm-up
+    concept: const-parameter
+    story: The withdrawal limits are const, because nobody may change them by mistake. The function that adds them up works, but the compiler complains about the call.
+    task: "Read the warning, and repair the first line of `total`, so that it promises to only read. The output is already right. Do not remove the const in main. The input is how many limits to add."
+    hints:
+      - "What does the warning say is lost?"
+      - "Both parameters point to ints that the function only reads."
+      - "`int total(const int *from, const int *end)`"
+    mustUse: [{ pattern: "total\\s*\\(\\s*(const\\s+int|int\\s+const)\\s*\\*\\s*\\w+\\s*,\\s*(const\\s+int|int\\s+const)\\s*\\*", say: "The output is right. Now let both parameters of total promise to only read." }]
+    tests:
+      - { stdin: "4", expect: "The first 4 limits add up to 1950", about: "all four limits" }
+      - { stdin: "2", expect: "The first 2 limits add up to 700", about: "two limits" }
+      - { stdin: "0", expect: "The first 0 limits add up to 0", hidden: true, about: "no limits at all" }
+      - { stdin: "9", expect: "The first 4 limits add up to 1950", hidden: true, about: "a number that is too large" }
+    solutionNotes: "With `const int *`, the function accepts const and normal arrays alike. `from++` still works, because only the ints are protected, not the pointer."
+  - id: skip-spaces
+    title: Spaces in front
+    level: core
+    concept: pointer-to-const
+    story: Some customers type spaces before their name. The program should not copy the name, only find where it really begins.
+    task: "Complete `skip_spaces`. It returns the address of the first character that is not a space. If the line has only spaces, it returns the address of the end mark. main prints the result between brackets."
+    hints:
+      - "text is a pointer to const chars. May the pointer itself move?"
+      - "Move text forward as long as it points to a space. The end mark is not a space, so the loop stops there."
+      - "`while (*text == ' ') { text++; }` and then `return text;`"
+    tests:
+      - { stdin: "   Nora Berg", expect: "[Nora Berg]", about: "three spaces in front" }
+      - { stdin: "Ben", expect: "[Ben]", about: "no spaces at all" }
+      - { stdin: "      ", expect: "[]", hidden: true, about: "only spaces" }
+      - { stdin: " A B", expect: "[A B]", hidden: true, about: "a space inside the name" }
+    solutionNotes: "Nothing is copied: the returned address points into the same array. The return type is `const char *`, so the promise of the parameter is kept for the caller too. strspn in string.h can count such characters as well."
+  - id: find-last
+    title: The last time
+    level: stretch
+    required: false
+    concept: const-parameter
+    story: A customer asks when they last withdrew a certain amount. The search must start at the end, and it must not leave the array on the way.
+    task: "Complete `find_last`. It returns the address of the last element equal to value, or NULL. Walk backwards from `end`. The input is the number of amounts, the amounts, and then the amount to search for."
+    hints:
+      - "Where may a pointer start that walks backwards? Remember the trap from the lesson about walking."
+      - "Start with `p = end`. While `p > from`, step back first, and then compare."
+      - "`const int *p = end; while (p > from) { p--; if (*p == value) { return p; } } return NULL;`"
+    tests:
+      - { stdin: "6\n5 3 5 1 5 2\n5", expect: "Last at 4", about: "the amount three times" }
+      - { stdin: "3\n1 2 3\n9", expect: "Not found", about: "an amount that is not there" }
+      - { stdin: "3\n7 1 2\n7", expect: "Last at 0", hidden: true, about: "only the first element matches" }
+      - { stdin: "0\n4", expect: "Not found", hidden: true, about: "no amounts at all" }
+    solutionNotes: "Stepping back before the read means that p never goes below from, so no address before the array is ever computed. `const int *p` may walk, because only the amounts are protected."
+ownWords:
+  prompt: "Explain to a colleague: what is the difference between const int *p and int *const p, and how do you tell them apart in a hurry?"
+  model: "Look at which side of the * the const is on. const int *p, with const on the left, protects the int: you may move p, but not change the value through it. int *const p, with const on the right, protects p itself: it always points to the same place, but the value may change. Reading from right to left helps: p is a pointer to a const int, or p is a const pointer to an int."
+check:
+  - id: c-rtl
+    type: choice
+    concept: read-right-to-left
+    prompt: "`const char *const name = \"Nora\";` What may change through the name `name`?"
+    options:
+      - { text: "Nothing: neither the letters nor the place it points to", correct: true }
+      - { text: "The letters, but not the place", why: "Which const stands left of the *?", mistake: const-wrong-side }
+      - { text: "The place, but not the letters", why: "Which const stands right of the *?", mistake: const-wrong-side }
+    explain: "Two consts, two protections: name is a const pointer to const chars."
+  - id: c-forbid
+    type: choice
+    concept: const-pointer
+    prompt: "`int *const p = &a;` Which line is refused?"
+    options:
+      - { text: "`*p = 5;`", why: "Is the int protected here, or the pointer?", mistake: const-wrong-side }
+      - { text: "`p = &b;`", correct: true }
+      - { text: "`printf(\"%d\", *p);`", why: "Does reading change anything?", mistake: const-forbids-reading }
+    explain: "p is a const pointer. The int it points to may change, but p must stay on a."
+  - id: c-output
+    type: output
+    concept: pointer-to-const
+    prompt: "A pointer to const moves, and a variable changes. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int a = 1;
+          int b = 2;
+          const int *p = &a;
+          p = &b;
+          b = 7;
+          printf("%d", *p);
+          return 0;
+      }
+    answer: "7"
+    hint: "Where does p point at the end? And may b change under its own name?"
+    explain: "p may move to b. b changes to 7 through its own name, and p reads 7."
+  - id: c-auto
+    type: choice
+    concept: const-parameter
+    prompt: "Which conversion happens without a cast and without a warning?"
+    options:
+      - { text: "From `const int *` to `int *`", why: "Would that give somebody the right to change something that was protected?", mistake: const-ignored }
+      - { text: "From `int *` to `const int *`", correct: true }
+      - { text: "From `const char *` to `char *`", why: "Which promise would be lost?", mistake: const-ignored }
+    explain: "Adding a promise is always safe. Removing one needs a cast, and that is a warning sign."
+  - id: c-lib
+    type: choice
+    concept: const-parameter
+    prompt: "Why does `strlen` take a `const char *` and not a `char *`?"
+    options:
+      - { text: "Because strlen returns a const value", why: "Its result is a number. What does the parameter promise?", mistake: const-from-result }
+      - { text: "So that you may pass const texts too, and know that it will not change them", correct: true }
+      - { text: "Because only texts in quotes have an end mark", why: "Your own arrays have an end mark as well. Who may call strlen with them?", mistake: const-only-literals }
+    explain: "A `const char *` parameter accepts every text, const or not, and promises to only read it."
+  - id: c-cast
+    type: choice
+    concept: cast-away-const
+    prompt: "You cast away const and write through the pointer. When is that undefined behaviour?"
+    options:
+      - { text: "Never, the cast makes it legal", why: "Does a cast change where the object lives, or only what the compiler believes?", mistake: cast-makes-legal }
+      - { text: "When the object itself was defined as const", correct: true }
+      - { text: "Always, even if the object is a normal int", why: "If the int itself was never const, is anything broken by writing to it?", mistake: cast-always-ub }
+    explain: "An object defined const may lie in memory that is only for reading. If only the pointer had the const, the write is allowed, but you have broken a promise."
+  - id: c-bug
+    type: bug
+    concept: pointer-to-const
+    prompt: "This function should return the address of the largest amount. It does not compile, and that is good news. Choose the line with the mistake."
+    code: |
+      const int *largest(const int *from, const int *end) {
+          const int *best = from;
+          for (const int *p = from; p < end; p++) {
+              if (*p > *best) {
+                  *best = *p;
+              }
+          }
+          return best;
+      }
+    line: 5
+    hint: "Should this line change an amount, or the pointer?"
+    explain: "It should move the pointer: `best = p;`. Without const, this line would quietly have overwritten an amount."
+references:
+  - { title: "cppreference: const type qualifier (C)", url: "https://en.cppreference.com/w/c/language/const" }
+  - { title: "Wikipedia: const (computer programming)", url: "https://en.wikipedia.org/wiki/Const_(computer_programming)" }
+  - { title: "cppreference: strcpy", url: "https://en.cppreference.com/w/c/string/byte/strcpy" }

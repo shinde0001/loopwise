@@ -1,0 +1,344 @@
+id: memory-ownership
+title: Leaks and who owns memory
+tagline: Every block has exactly one owner, and the owner gives it back.
+minutes: 35
+concepts: [leak, owner, borrow, free-null, cleanup]
+requires: [malloc-and-free, growing-arrays, const-and-pointers]
+goals:
+  - Explain what a memory leak is, and why a long-running program suffers from it
+  - Decide for every block who owns it, and who only borrows it
+  - Write and document a function that hands a new block to its caller
+  - Use free(NULL) and p = NULL to make cleanup safe, also on early returns
+example:
+  output: |
+    0 0 5
+  lines:
+    "2": "stdlib.h brings calloc and free."
+    "4": "The most important line of the function is a comment. C cannot say who must free a block, so people write it down."
+    "5": "The function creates a block and gives it away. From now on, the caller is responsible."
+    "6": "calloc returns the address of the new block, or NULL. The function passes it on unchanged."
+    "10": "main receives the address, and with it the ownership of the block."
+    "11": "NULL means: no memory. Here there is no block, so there is nothing to free."
+    "12": "Stop, and report a problem with the 1."
+    "14": "The block lives on after new_counters has ended. That is why it could come from the heap, and not from a local array."
+    "15": "The first two counters are still 0 from calloc."
+    "16": "The owner gives the block back. One malloc or calloc, one free."
+    "17": "The address is now worthless. NULL says so clearly."
+    "18": "free(NULL) does nothing. So a second free through this pointer can no longer do harm."
+demos:
+  leaky: { output: "Report 1 for 1000 customers\nReport 2 for 1000 customers\nReport 3 for 1000 customers\n" }
+  adds-up: { output: "40000000 bytes reserved, and nothing leads to them\n" }
+  overwritten: { output: "2\n" }
+  borrower-frees: { fails: double-free }
+  write-it: { output: "2 2\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: leak
+    prompt: "The machine at the station becomes slower every day, until somebody restarts it. What is the most likely reason in this code?"
+    options:
+      - { text: "Each report reserves a block that is never given back", correct: true }
+      - { text: "The local variables of make_report pile up on the stack", why: "What happens to the local variables of a function when it returns?", mistake: stack-piles-up }
+      - { text: "printf keeps a copy of every line it has printed", why: "The output goes to the screen. Which part of the program asks for memory and keeps it?", mistake: blame-printf }
+    explain: "Every call reserves 4,000 bytes, and nothing ever frees them. The program does not crash. It just keeps growing."
+  - id: what-leak
+    type: choice
+    concept: leak
+    prompt: "Which of these is a memory leak?"
+    options:
+      - { text: "A local array of 1,000 int values in main", why: "When is a local array given back? Does anybody have to do it?", mistake: leak-is-big }
+      - { text: "A block from malloc whose only address was overwritten", correct: true }
+      - { text: "A block from malloc that is used until the line before free", why: "It is given back in the end. What is missing for a leak?", mistake: leak-is-big }
+    explain: "A leak is reserved memory that the program no longer gives back, usually because it no longer knows the address."
+  - id: count-reserved
+    type: output
+    concept: leak
+    prompt: "This program counts its own blocks. What does it print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int reserved = 0;
+          int *p = malloc(sizeof *p);
+          reserved++;
+          p = malloc(sizeof *p);
+          reserved++;
+          int *q = p;
+          free(q);
+          reserved--;
+          printf("%d", reserved);
+          return 0;
+      }
+    answer: "1"
+    hint: "Two blocks were asked for. Which of them did q lead to when it was freed?"
+    explain: "The first block lost its only address at the second malloc. It stays reserved until the program ends."
+  - id: who-frees
+    type: choice
+    concept: owner
+    prompt: "`int *copy = copy_list(today, 3);` The comment of copy_list says: the caller owns the result. Who must free the block?"
+    options:
+      - { text: "copy_list itself, before it returns", why: "What would the caller receive then?", mistake: function-frees-result }
+      - { text: "Nobody: it is freed when copy_list ends", why: "Is that true for a block from malloc?", mistake: heap-ends-with-block }
+      - { text: "The code that called copy_list, when it no longer needs the block", correct: true }
+    explain: "Ownership travels with the address. The function created the block, but it handed it on, and with it the duty to free it."
+  - id: free-null
+    type: output
+    concept: free-null
+    prompt: "Look closely at the pointer. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *fees = NULL;
+          free(fees);
+          fees = malloc(2 * sizeof *fees);
+          if (fees == NULL) {
+              return 1;
+          }
+          fees[0] = 3;
+          free(fees);
+          fees = NULL;
+          free(fees);
+          printf("%s", fees == NULL ? "clean" : "dirty");
+          return 0;
+      }
+    answer: "clean"
+    hint: "What does free do when it receives NULL?"
+    explain: "free(NULL) does nothing, by the rule of the C standard. So both calls with NULL are harmless."
+  - id: why-null
+    type: choice
+    concept: free-null
+    prompt: "Why do many teams write `p = NULL;` directly after `free(p);`?"
+    options:
+      - { text: "Without it, free does not really give the block back", why: "free has finished its work before the next line runs. What does the next line change?", mistake: null-completes-free }
+      - { text: "A second free(p) becomes harmless, and a later *p stops clearly", correct: true }
+      - { text: "It frees the pointer variable itself", why: "p is a local variable. Who gives it back, and when?", mistake: null-frees-pointer }
+    explain: "A dangling address looks like a real one. NULL can be tested, free ignores it, and following it usually stops the program at once."
+  - id: borrow
+    type: choice
+    concept: borrow
+    prompt: "`int total(const int *list, int n)` adds up a list. Should it call `free(list)` at the end?"
+    options:
+      - { text: "Yes, every function that receives a block must free it", why: "Then what happens to the caller, who still wants to use the list?", mistake: borrower-frees }
+      - { text: "No. It only borrows the list, and the caller still owns it", correct: true }
+      - { text: "Only if the list is long", why: "Does the length change who owns the block?", mistake: borrower-frees }
+    explain: "`const int *` already says: I only read. A function that only borrows never frees."
+  - id: document
+    type: choice
+    concept: owner
+    prompt: "Which comment above `char *make_label(int amount)` helps the caller most?"
+    options:
+      - { text: "`// Makes a label.`", why: "After reading it, do you know whether to call free?", mistake: comment-no-owner }
+      - { text: "`// Uses malloc inside.`", why: "It hints at it. But who frees, and what does NULL mean?", mistake: comment-no-owner }
+      - { text: "`// The caller owns the result and must free it. NULL means: no memory.`", correct: true }
+    explain: "A good comment answers the two questions that C cannot answer: who frees, and how does the function report failure."
+  - id: bug-early
+    type: bug
+    concept: cleanup
+    prompt: "This function needs two blocks. If the second malloc fails, memory leaks. Choose the line with the mistake."
+    code: |
+      int *a = malloc(n * sizeof *a);
+      if (a == NULL) {
+          return 0;
+      }
+      int *b = malloc(n * sizeof *b);
+      if (b == NULL) {
+          return 0;
+      }
+    line: 7
+    hint: "On which way out of the function is a block still reserved?"
+    explain: "When b fails, a is already reserved. This exit must free it first: `free(a); return 0;`"
+  - id: bug-lost
+    type: bug
+    concept: leak
+    prompt: "This code leaks one block every time it runs. Choose the line where the address is lost."
+    code: |
+      int *list = malloc(4 * sizeof *list);
+      if (list == NULL) {
+          return 1;
+      }
+      list[0] = 120;
+      list = malloc(8 * sizeof *list);
+      if (list == NULL) {
+          return 1;
+      }
+    line: 6
+    hint: "After which line does no variable hold the address of the first block?"
+    explain: "The second malloc overwrites the only address of the first block. To grow a block, use realloc with a second pointer."
+  - id: runner-says
+    type: choice
+    concept: leak
+    prompt: "You run the leaky report program with the Run button. What happens?"
+    options:
+      - { text: "The guard stops it with a memory error", why: "Look at the output above. Was the program stopped?", mistake: runner-finds-leaks }
+      - { text: "It ends normally, and nothing mentions the leak", correct: true }
+      - { text: "The compiler refuses it with a warning", why: "Can the compiler know whether somebody will call free later?", mistake: compiler-catches-all }
+    explain: "Our runner turns leak detection off. A leak never shows up by itself here: you must find it by reading the code."
+exercises:
+  - id: with-fee
+    title: A new list, the old one untouched
+    level: warm-up
+    concept: owner
+    story: The planning screen shows each balance next to what it would be after a fee of 2. The real balances must stay as they are.
+    task: "Complete `with_fee`. It returns a new block with every balance minus fee, and leaves balances unchanged. If malloc fails, it returns NULL. main is finished: it owns the result and frees it."
+    hints:
+      - "Can the function write the new values into balances? What does `const` say?"
+      - "malloc a block of n places, check it for NULL, fill it in a loop, and return its address."
+      - "`int *result = malloc(n * sizeof *result);`, then `result[i] = balances[i] - fee;` in a loop, and `return result;`"
+    mustUse: [{ pattern: "\\bmalloc\\s*\\(", say: "The output is right. Now let with_fee create a new block with malloc." }]
+    tests:
+      - { stdin: "3\n120 40 300", expect: "120 -> 118\n40 -> 38\n300 -> 298", about: "three balances" }
+      - { stdin: "1\n0", expect: "0 -> -2", about: "a balance of 0" }
+      - { stdin: "4\n5 2 1 -3", expect: "5 -> 3\n2 -> 0\n1 -> -1\n-3 -> -5", hidden: true, about: "small and negative balances" }
+    solutionNotes: "The function creates the block, but it does not free it: that would hand a dangling address to main. The comment above it tells main what to do."
+  - id: merge
+    title: Morning and evening
+    level: core
+    concept: borrow
+    story: Two machines send their sorted lists of withdrawals, one from the morning and one from the evening. The report needs one sorted list for the day.
+    task: "Complete `merge`: it returns a new block with all values of a and b in ascending order. Both lists are sorted already, and they are only borrowed. Then, in main, free every block that main owns at the comment."
+    hints:
+      - "How large must the new block be? And which value comes first, if you look only at the front of each list?"
+      - "Keep one position for a, one for b, and one for the result. Take the smaller front value, move on in that list. When one list is used up, copy the rest of the other."
+      - "`while (i < na && j < nb) { if (a[i] <= b[j]) { result[k] = a[i]; i++; } else { result[k] = b[j]; j++; } k++; }`, then two loops for the rests. In main: `free(day); free(evening); free(morning);`"
+    mustUse: [{ pattern: "\\bfree\\s*\\(\\s*day\\s*\\)", say: "The list is right. But main owns the merged block now, so it must free it." }]
+    tests:
+      - { stdin: "3\n1 5 9\n2\n2 10", expect: "1 2 5 9 10", about: "two short lists" }
+      - { stdin: "2\n7 8\n3\n1 2 3", expect: "1 2 3 7 8", about: "the evening is entirely smaller" }
+      - { stdin: "1\n4\n1\n4", expect: "4 4", hidden: true, about: "the same value in both lists" }
+      - { stdin: "4\n-5 0 0 20\n3\n-5 1 30", expect: "-5 -5 0 0 1 20 30", hidden: true, about: "negative values and repeats" }
+    solutionNotes: "merge borrows a and b and owns nothing at the end: it handed its result away. main owns three blocks, so it calls free three times. Look at its error paths too: each one frees exactly what exists at that moment."
+  - id: split
+    title: Two results, two owners
+    level: stretch
+    required: false
+    concept: cleanup
+    story: The risk team wants the amounts below a limit and the amounts from the limit up, in two separate lists.
+    task: "Complete `split`. The first number is the limit, then come the amounts. split makes two new blocks and hands both to the caller through the pointers. If the second malloc fails, it must free the first one and return 0."
+    hints:
+      - "How many places does each block need? You can count before you ask for memory."
+      - "Count the values below limit. Ask for two blocks. If the second fails, free the first. Fill both, then store the addresses and lengths with `*small = ...`."
+      - "`int *l = malloc(...); if (l == NULL) { free(s); return 0; }`. A count can be 0, and malloc(0) may return NULL: ask for count + 1 places."
+    tests:
+      - { stdin: "100\n50 200 100 20", expect: "Below 100: 50 20\nFrom 100: 200 100", about: "a mixed list" }
+      - { stdin: "10\n20 30", expect: "Below 10:\nFrom 10: 20 30", about: "nothing below the limit" }
+      - { stdin: "0", expect: "Below 0:\nFrom 0:", hidden: true, about: "no amounts at all" }
+      - { stdin: "-5\n-10 -5 -6 0", expect: "Below -5: -10 -6\nFrom -5: -5 0", hidden: true, about: "a negative limit" }
+    solutionNotes: "The function gets two blocks and owns them only for a moment. On success, it hands both over. On failure, it frees what it already had, so the caller never has to guess. The `+ 1` avoids malloc(0), which may return NULL even when nothing is wrong."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: what does it mean that a part of a program owns a block of memory? Use an example from daily life."
+  model: "It is like a library book. The person who borrowed it from the library must bring it back. They may lend it to a friend for an evening, but the friend must not return it, and must not keep reading after it is gone. In a program, the part that owns a block must free it exactly once. Other parts may use it for a while, but they never free it."
+check:
+  - id: c-leak
+    type: choice
+    concept: leak
+    prompt: "A program leaks 100 bytes per customer and ends after each customer. Another one leaks 100 bytes per customer and runs for months. Which sentence is true?"
+    options:
+      - { text: "Both are equally harmful", why: "What happens to all memory of a program when it ends?", mistake: leak-forever }
+      - { text: "The leak hurts the second one much more, because its memory keeps growing", correct: true }
+      - { text: "Neither is harmful, because 100 bytes is very little", why: "How much is 100 bytes times a million customers?", mistake: leak-is-small }
+    explain: "On normal systems, all memory comes back when a program ends. A server or a cash machine program does not end, so every leak adds up."
+  - id: c-owner
+    type: choice
+    concept: owner
+    prompt: "`void show(const int *list, int n)` prints a list. What is its relation to the block?"
+    options:
+      - { text: "It borrows the block and must not free it", correct: true }
+      - { text: "It owns the block and must free it at the end", why: "Would the caller still be able to use the list after show?", mistake: borrower-frees }
+      - { text: "It must set list to NULL at the end", why: "list is its own copy of the address. Would the caller notice?", mistake: null-frees-pointer }
+    explain: "Reading is borrowing. Only the owner frees, and only once."
+  - id: c-output
+    type: output
+    concept: free-null
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *a = malloc(sizeof *a);
+          if (a == NULL) {
+              return 1;
+          }
+          *a = 4;
+          free(a);
+          a = NULL;
+          free(a);
+          printf("%d", a == NULL);
+          return 0;
+      }
+    answer: "1"
+    hint: "Which free calls receive NULL? And what is `a == NULL` as a number?"
+    explain: "The second free receives NULL and does nothing. A comparison gives 1 for true."
+  - id: c-cleanup
+    type: blank
+    concept: cleanup
+    prompt: "The second block failed. Fill the gap, so that the function leaks nothing on this way out."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int two_blocks(int n) {
+          int *a = malloc(n * sizeof *a);
+          if (a == NULL) {
+              return 0;
+          }
+          int *b = malloc(n * sizeof *b);
+          if (b == NULL) {
+              ____;
+              return 0;
+          }
+          free(b);
+          free(a);
+          return 1;
+      }
+
+      int main(void) {
+          printf("%d", two_blocks(3));
+          return 0;
+      }
+    accept: ["free(a)", "free (a)"]
+    hint: "Which block exists at this moment?"
+    explain: "Only a was reserved, so only a is freed. b is NULL, and `free(b)` would also be harmless, but it is not needed."
+  - id: c-return
+    type: choice
+    concept: owner
+    prompt: "A function must hand a new list of n values to its caller. Which way is correct?"
+    options:
+      - { text: "Return the address of a local array of the function", why: "What happens to a local array at the closing brace?", mistake: dangling-pointer }
+      - { text: "Return a block from malloc, and document that the caller frees it", correct: true }
+      - { text: "Return a block from malloc, and free it inside the function before return", why: "What would the caller find at the address?", mistake: function-frees-result }
+    explain: "Only the heap outlives the function. And only a comment tells the caller about the duty that comes with it."
+  - id: c-report
+    type: choice
+    concept: leak
+    prompt: "LeakSanitizer reports: `Direct leak of 4000 byte(s) in 1 object(s) allocated from: #1 in make_report main.c:5 #2 in main main.c:14`. What does it tell you?"
+    options:
+      - { text: "Line 5 forgot to call free", why: "A leak has no line where something happened. Which line does the report show?", mistake: leak-line-is-missing-free }
+      - { text: "The block that leaked was reserved by malloc in make_report, line 5, called from main, line 14", correct: true }
+      - { text: "main used 4,000 bytes too many in line 14", why: "Is this report about writing too far, or about giving back?", mistake: leak-is-overflow }
+    explain: "LeakSanitizer can only say where a lost block was born. Where it should have been freed is your decision as the owner."
+  - id: c-bug
+    type: bug
+    concept: borrow
+    prompt: "The guard reports attempting double-free in main. Choose the line in this function that causes it."
+    code: |
+      int largest(int *list, int n) {
+          int best = list[0];
+          for (int i = 1; i < n; i++) {
+              if (list[i] > best) {
+                  best = list[i];
+              }
+          }
+          free(list);
+          return best;
+      }
+    line: 8
+    hint: "Who owns the list? Did largest create it?"
+    explain: "largest only borrows the list. When main frees it later, it is the second free. The parameter should be `const int *list`, and the free must go."
+references:
+  - { title: "cppreference: free", url: "https://en.cppreference.com/w/c/memory/free" }
+  - { title: "Wikipedia: Memory leak", url: "https://en.wikipedia.org/wiki/Memory_leak" }
+  - { title: "Clang documentation: LeakSanitizer", url: "https://clang.llvm.org/docs/LeakSanitizer.html" }

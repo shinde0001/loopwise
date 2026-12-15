@@ -1,0 +1,238 @@
+=== open | Somebody else's fee
+
+A customer was shown a balance of 2 yesterday. Their real balance was 75. It happened once, and nobody can make it happen again. Mira has cut the code down to the lines that matter:
+
+<Code name="wrong-fee" title="A balance that becomes a fee" />
+
+Under the guard of our runner, the program stops at line 17. But on the machine, without the guard, it printed 2.
+
+<Say who="Tomas" role="customer support">How can a balance turn into a fee? Nobody wrote a 2 into balances.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Nobody wrote into balances. Somebody wrote into the place that balances still points to. That is the whole trick of every bug in this lesson.</Say>
+
+=== understand | Four bugs, one cause
+
+All four bugs of this lesson come from the same thing: the program uses a place in memory that it should not use **at this moment**. The C standard calls all of them **undefined behaviour**: it promises nothing about what happens. The program may crash, print nonsense, or, worst of all, print the right result.
+
+### 1. Use after free
+
+The block was given back, and the program still reads or writes through the old address. After free, malloc may hand the same place to the next request. Then two parts of the program share one place without knowing it.
+
+Our guard says: **`Memory error: heap-use-after-free`**, and the line where the freed memory was touched.
+
+<Ask id="name-it" />
+
+### 2. Double free
+
+The same block is freed twice. Usually there are two pointers with the same address, and both "owners" free it. free keeps its notes next to the block. A second free can damage those notes, and later calls to malloc may hand out the same place twice. The C library on Linux notices the simplest cases by itself and stops the program, but it cannot notice all of them.
+
+<Code name="twice" title="Two names, two frees" edit />
+
+Our guard says: **`Memory error: attempting double-free`**.
+
+<Ask id="twice-report" />
+
+### 3. Writing past the end
+
+A block of n places has the indexes 0 to n - 1. Writing at index n, or at -1, lands outside the block, maybe in the notes of malloc, maybe in another block.
+
+<Code name="past-end" title="One step too far" edit />
+
+Our guard says: **`Memory error: heap-buffer-overflow`**. The word *overflow* is used for reading too far as well.
+
+<Ask id="bug-edge" />
+
+### 4. Leftovers
+
+malloc does not clean a block. Until you store a value, a place holds whatever was there before. Reading it gives a **leftover**: not an error that stops the program, but a wrong number.
+
+<Code name="leftovers" title="A counter that was never set" edit />
+
+Our guard does **not** report this, because the place belongs to the program. But it fills every new block with the same byte pattern, so a leftover shows up as a strange number such as -1094795586 (plus whatever you added). Without the guard, a fresh block from the system is often full of zeros, and the program seems right.
+
+| Bug | What our guard says |
+|---|---|
+| use after free | `heap-use-after-free` |
+| double free | `attempting double-free` |
+| writing or reading past the end | `heap-buffer-overflow` |
+| reading a leftover | nothing |
+
+<Ask id="silent-one" />
+
+<Ask id="fix-leftovers" />
+
+=== inside | Why it worked on the machine
+
+<Trace name="wrong-fee" />
+
+Step through does not use the guard. It runs the program as the machine does. Look at the two addresses: after line 12, **fees holds exactly the same address as balances**. malloc saw a free place of the right size, and it handed it out again. Line 16 writes 2 there, and line 17 reads it through the old name.
+
+With the guard, this cannot happen: freed blocks are held back for a while, and every access to them is stopped. That is why the guard catches the bug at line 17, every time, while the machine printed a wrong number once in a while.
+
+### Try them all
+
+Make each of the bugs happen on purpose. Watch which ones the guard stops, and which one it lets through.
+
+<HeapLab focus="bugs" />
+
+<Ask id="which-line" />
+
+### The whole report
+
+Our runner shortens the guard's report to two lines. On your own computer, with `gcc -fsanitize=address`, the same program prints much more. The start of it looks like this (shortened):
+
+```text
+ERROR: AddressSanitizer: heap-use-after-free on address 0x50200000001c
+READ of size 4 at 0x50200000001c thread T0
+    #0 ... in main main.c:17
+
+0x50200000001c is located 12 bytes inside of 16-byte region
+freed by thread T0 here:
+    #0 ... in __interceptor_free
+    #1 ... in main main.c:10
+
+previously allocated by thread T0 here:
+    #0 ... in __interceptor_malloc
+    #1 ... in main main.c:5
+```
+
+Read it from the top: a **read** of 4 bytes (one int) in line 17, 12 bytes into a block of 16 (so `balances[3]`). The block was **freed** in line 10, and **allocated** in line 5. Three lines, and you know the whole story of the bug. The module about debugging comes back to these reports.
+
+<Deeper title="For the curious: how the guard knows">
+
+AddressSanitizer keeps a second, small map of memory, called **shadow memory**: one byte of shadow for every 8 bytes of real memory. It says how much of those 8 bytes may be used right now. The compiler adds a check of this map before every read and write of the program.
+
+Around each block, the guard leaves a few bytes that are marked as forbidden, the **red zones**. A step past the end lands in one. A freed block is marked as forbidden as a whole, and it is kept out of use for a while (the **quarantine**), so that a late access still finds it marked.
+
+All of this costs time and memory: according to its documentation, a program usually runs about twice as slowly. That is why teams use it for testing, and not in the finished product.
+
+Bugs like these are not only crashes. In 2014, a missing check of a length in OpenSSL, a library that protects a large part of the web, let attackers read memory of servers that they were not meant to see. The bug was called **Heartbleed**. It was an over-read past the end of a buffer, the third bug of this lesson.
+
+</Deeper>
+
+=== read | Four habits in one program
+
+<Read />
+
+<Code name="example" title="Fees, done carefully" edit />
+
+Change `calloc(n, sizeof *fees)` to `malloc(n * sizeof *fees)`. What does the program print now, and why? Then change `i < n` to `i <= n`.
+
+=== predict | Find the place
+
+For each program, ask: at this line, does the place still belong to the program, and does it hold a real value?
+
+<Ask id="bug-alias" />
+
+<Ask id="lucky" />
+
+<Ask id="null-after" />
+
+<Ask id="stale-pointer" />
+
+=== write | Break it on purpose
+
+<Code name="write-it" title="A clean program to break" edit />
+
+<Try>
+
+- Move `free(notes);` above the second loop. Read the guard's message and its line.
+- Copy the line `free(notes);` and remove `notes = NULL;`. What does the guard say? Then put `notes = NULL;` back between the two frees.
+- Change the first loop to `i <= n`.
+- Change calloc to malloc and remove the first loop. What does the total become?
+- Make every bug, and for each one, write down the guard's message before you look.
+
+</Try>
+
+=== solve | Repair what works almost always
+
+<Exercise id="print-first" />
+
+<Exercise id="note-counts" />
+
+<Exercise id="first-three" />
+
+=== judge | Use it well
+
+### Four habits
+
+- **Fill or clear.** Use calloc, or write every place before you read it.
+- **`i < n`.** The last index of n places is n - 1. Check every index that comes from outside.
+- **Use, then free.** Free a block only after its last use, and only once, by its owner.
+- **NULL after free.** And after realloc, take every address into the block again.
+
+And run your tests with the guard. Our runner always does. On your own computer, add `-fsanitize=address` while you develop.
+
+### Mistakes nearly everyone makes
+
+<Trap title="It worked without the guard">
+
+A memory bug that prints the right result is still a memory bug. It depends on what malloc happens to do, which can change with the next input, the next compiler, or a change in a far away line.
+
+</Trap>
+
+<Trap title="Two names, two owners">
+
+`int *shown = today;` does not create a second block. If both are freed, it is a double free. If one is freed and the other used, it is a use after free. Decide which name owns the block.
+
+</Trap>
+
+<Trap title="Addresses into a block that moved">
+
+A pointer like `&items[3]` is an address inside the block. When realloc moves the block, that pointer leads into freed memory, even though you never called free yourself.
+
+</Trap>
+
+<Trap title="Trusting zeros from malloc">
+
+A fresh block often happens to hold zeros, so the code with malloc works in a test. In a program that has already freed many blocks, the same malloc returns old data. Use calloc when you need zeros.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Security warnings:** use after free and buffer overflows are among the most common reasons for security updates of browsers and operating systems. The list of weaknesses CWE gives use after free its own number, 416.
+- **Other languages:** Java, Python and Rust do not let a normal program reach freed memory or go past the end of a list. Much of their safety is protection against exactly these four bugs.
+- **Code reviews:** experienced reviewers look first at every free, every realloc, and every `<=` in a loop over a block.
+
+### Interview questions
+
+<Interview q="What is a use-after-free bug, and why is it dangerous?">
+Accessing memory through a pointer after the memory was freed. The allocator may already have reused the memory for another object, so the access can read or corrupt unrelated data. It is undefined behaviour and a frequent source of security vulnerabilities.
+</Interview>
+
+<Interview q="Why does a program with a double free sometimes not crash immediately?">
+free updates the allocator's internal bookkeeping. A second free of the same block corrupts that bookkeeping, but the damage often shows up only later, for example when malloc returns the same block twice. Tools such as AddressSanitizer detect it at the second free.
+</Interview>
+
+<Interview q="Which memory errors does AddressSanitizer not find?">
+It does not report reads of uninitialised memory (MemorySanitizer or Valgrind do), and leak detection depends on LeakSanitizer being enabled. It also only finds errors on code paths that actually run during the test.
+</Interview>
+
+### What this connects to
+
+**Ownership** from the last lesson prevents most of these bugs: one owner, one free. **realloc** explains the dangling pointers that appear without any free. And the **dangling pointer** from C Beginner was the same bug on the stack. Next, all of this comes together in text, where the length is never known in advance.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The balance of the customer is safe again: the report prints before it frees, and every pointer is set to NULL after free. The tests now always run under the guard.
+
+<Say who="Tomas" role="customer support">The new screen should greet each customer by name. "Good morning, Alexandra Montgomery-Okafor." Some names are long.</Say>
+
+You remember `char name[20]` from C Beginner, and the overflow lab where strcpy wrote into the PIN. A name of any length needs a block of the right size, and so does a line that a customer types.
+
+<Say who="Mira" role="senior engineer">Text is where all of this comes together. Count the end mark, and you have already avoided half the bugs.</Say>
+
+**Next time:** strings of any length, a copy function of your own, and reading a line however long it is.
+
+<Finish />

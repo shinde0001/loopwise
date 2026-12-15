@@ -1,0 +1,412 @@
+id: growing-arrays
+title: Arrays that grow
+tagline: A block that gets larger while you fill it, without losing a single value.
+minutes: 35
+concepts: [realloc, temp-pointer, size-capacity, doubling]
+requires: [malloc-and-free, pointers-to-pointers]
+goals:
+  - Make a block larger with realloc, and keep the old block safe if it fails
+  - Keep size and capacity apart, and grow exactly when size reaches capacity
+  - Explain why doubling the capacity is cheap on average, and growing by one is not
+  - Write a function that adds a value to a growing list
+example:
+  output: |
+    size 0: room for 1
+    size 1: room for 2
+    size 2: room for 4
+    size 4: room for 8
+    last: 40
+  lines:
+    "2": "stdlib.h brings realloc and free."
+    "5": "No block yet. realloc accepts NULL and then behaves exactly like malloc."
+    "6": "How many places the block has. The number of values stored so far is size, the loop counter."
+    "7": "Five values arrive, one per turn. size counts the values that are already stored."
+    "8": "The block is full exactly when size has reached capacity."
+    "9": "Start with 1, and after that double: 1, 2, 4, 8."
+    "10": "Ask for the larger block. The answer goes into a new pointer, so that items is not lost if realloc says no."
+    "11": "realloc failed. The old block is untouched and still ours."
+    "12": "So we free it ourselves."
+    "13": "And stop, with 1 for a problem."
+    "15": "Only now, after success, does items take the new address."
+    "16": "Shows when the block grows. Note the sizes at which it happens."
+    "18": "There is room now. Store the value at index size."
+    "20": "All five values arrived. The last one is 10 times 4."
+    "21": "One block, one free, however often it grew."
+demos:
+  list-ends: { fails: out-of-bounds }
+  keeps: { output: "120 40 300 75\n" }
+  plus-one: { output: "1000 calls, at most 499500 copies\n" }
+  doubling: { output: "11 calls, at most 1023 copies\n" }
+  old-address: { fails: use-after-free }
+  write-it: { output: "10 fees, room for 16, last 30\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: realloc
+    prompt: "The values come one by one, and nobody says how many. What can the program do?"
+    options:
+      - { text: "Read all values once to count them, then ask for the block and read them again", why: "Can scanf give you a value a second time, after it has taken it from the input?", mistake: read-twice }
+      - { text: "Start with a block, and when it is full, get a larger one and take the values along", correct: true }
+      - { text: "Ask malloc for the largest block that the computer can give", why: "Is that a good neighbour for every other program on the machine? And is it still a limit?", mistake: bigger-array }
+    explain: "This is the idea of a growing array. C has a function for the step \"get a larger block and take the values along\": realloc."
+  - id: realloc-does
+    type: choice
+    concept: realloc
+    prompt: "`grown = realloc(items, 8 * sizeof *items);` works. Which sentence is true?"
+    options:
+      - { text: "The block got larger in its place, so grown and items are always equal", why: "What if the memory right behind the block already belongs to another block?", mistake: realloc-in-place }
+      - { text: "grown leads to an empty block of 8 places, and the old values are gone", why: "Then why would realloc need the old address at all?", mistake: realloc-empty }
+      - { text: "grown leads to 8 places that begin with the old values, maybe at a new address", correct: true }
+    explain: "realloc copies the old values when it has to move. Then it frees the old block. You cannot know in advance whether it moves."
+  - id: temp-why
+    type: choice
+    concept: temp-pointer
+    prompt: "Why do careful programmers write `int *grown = realloc(items, ...);` and not `items = realloc(items, ...);`?"
+    options:
+      - { text: "If realloc fails, it returns NULL, and items would lose the only address of the old block", correct: true }
+      - { text: "realloc may not write into the same variable that it reads", why: "The right side is calculated completely before the assignment. Would that be a problem?", mistake: realloc-same-variable }
+      - { text: "The compiler warns about the short version", why: "Try it: does gcc say anything? The danger is not in the syntax.", mistake: compiler-catches-all }
+    explain: "On failure, the old block is untouched and still reserved. Overwrite its only address with NULL, and nobody can free it or use it any more."
+  - id: realloc-null
+    type: choice
+    concept: realloc
+    prompt: "items holds NULL. What does `realloc(items, 4 * sizeof *items)` do?"
+    options:
+      - { text: "It crashes, because there is nothing to make larger", why: "Look at the example: what does items hold when realloc is called the first time?", mistake: realloc-null-crash }
+      - { text: "It does exactly what malloc would do", correct: true }
+      - { text: "It returns NULL, because there was no block", why: "Then the example could never get its first block. It does.", mistake: realloc-null-crash }
+    explain: "With NULL, realloc is a malloc. That is why a growing list can start with no block at all."
+  - id: grow-when
+    type: blank
+    concept: size-capacity
+    prompt: "Fill the gap, so that the block grows exactly when it is full."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *items = NULL;
+          int capacity = 0;
+          for (int size = 0; size < 6; size++) {
+              if (size == ____) {
+                  int bigger = capacity == 0 ? 2 : capacity * 2;
+                  int *grown = realloc(items, bigger * sizeof *grown);
+                  if (grown == NULL) {
+                      free(items);
+                      return 1;
+                  }
+                  items = grown;
+                  capacity = bigger;
+              }
+              items[size] = size;
+          }
+          printf("%d %d", items[5], capacity);
+          free(items);
+          return 0;
+      }
+    accept: ["capacity", "(capacity)"]
+    hint: "size is the number of values stored. When is there no free place left?"
+    explain: "When size equals capacity, every place is used, and the next value needs a larger block."
+  - id: capacity-output
+    type: output
+    concept: doubling
+    prompt: "Nine values, capacity doubled from 1. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *items = NULL;
+          int capacity = 0;
+          int grows = 0;
+          for (int size = 0; size < 9; size++) {
+              if (size == capacity) {
+                  int bigger = capacity == 0 ? 1 : capacity * 2;
+                  int *grown = realloc(items, bigger * sizeof *grown);
+                  if (grown == NULL) {
+                      free(items);
+                      return 1;
+                  }
+                  items = grown;
+                  capacity = bigger;
+                  grows++;
+              }
+              items[size] = size;
+          }
+          printf("%d %d", capacity, grows);
+          free(items);
+          return 0;
+      }
+    answer: "16 5"
+    hint: "Write the capacities down: 1, 2, 4, ... When does the ninth value (size 8) arrive?"
+    explain: "The block grows at size 0, 1, 2, 4 and 8, so five times. After that, there is room for 16."
+  - id: plus-one-calls
+    type: output
+    concept: doubling
+    prompt: "This list grows by one place each time. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *items = NULL;
+          int capacity = 0;
+          int copies = 0;
+          for (int size = 0; size < 5; size++) {
+              if (size == capacity) {
+                  int *grown = realloc(items, (capacity + 1) * sizeof *grown);
+                  if (grown == NULL) {
+                      free(items);
+                      return 1;
+                  }
+                  items = grown;
+                  capacity = capacity + 1;
+                  copies = copies + size;
+              }
+              items[size] = size;
+          }
+          printf("%d %d", capacity, copies);
+          free(items);
+          return 0;
+      }
+    answer: "5 10"
+    hint: "The block grows every time. How many values does it carry along at size 0, 1, 2, 3 and 4?"
+    explain: "0 + 1 + 2 + 3 + 4 = 10 values may have to be copied. With 1,000 values it is already 499,500."
+  - id: bug-bytes
+    type: bug
+    concept: realloc
+    prompt: "This step should make room for capacity int values. The guard stops the program soon after. Choose the line with the mistake."
+    code: |
+      if (size == capacity) {
+          capacity = capacity * 2;
+          int *grown = realloc(items, capacity);
+          if (grown == NULL) {
+              free(items);
+              return 1;
+          }
+          items = grown;
+      }
+    line: 3
+    hint: "realloc counts like malloc. In which unit?"
+    explain: "realloc wants bytes. It must be `capacity * sizeof *grown`, or the block has room for only a quarter of the values."
+  - id: bug-greater
+    type: bug
+    concept: size-capacity
+    prompt: "The list grows too late, and the guard reports heap-buffer-overflow. Choose the line with the mistake."
+    code: |
+      while (scanf("%d", &value) == 1) {
+          if (size > capacity) {
+              int bigger = capacity == 0 ? 4 : capacity * 2;
+              int *grown = realloc(items, bigger * sizeof *grown);
+              if (grown == NULL) {
+                  break;
+              }
+              items = grown;
+              capacity = bigger;
+          }
+          items[size] = value;
+          size++;
+      }
+    line: 2
+    hint: "Size 4, capacity 4: is there a free place? Does the condition notice?"
+    explain: "When size equals capacity, the block is already full. With `>`, the value is written to index capacity, one place behind the block."
+  - id: old-pointer
+    type: choice
+    concept: temp-pointer
+    prompt: "realloc returned a new address in grown. May you still use the old address in items?"
+    options:
+      - { text: "Yes, both lead to the same values", why: "If realloc had to move, what did it do with the old block?", mistake: old-block-stays }
+      - { text: "Only for reading, not for writing", why: "Reading memory that is no longer yours is just as wrong as writing.", mistake: read-is-safe }
+      - { text: "No. Use only grown, and copy it into items", correct: true }
+    explain: "After a successful realloc, the old address must be treated as freed, even on the days when it happens to be the same."
+  - id: why-double
+    type: choice
+    concept: doubling
+    prompt: "Why do growing lists double their capacity, and not add one place each time?"
+    options:
+      - { text: "Doubling uses less memory", why: "After doubling, up to half of the block can be empty. Is that less?", mistake: doubling-saves-memory }
+      - { text: "With doubling, realloc is called rarely, and there are fewer than two copies per value", correct: true }
+      - { text: "realloc can only double a block", why: "realloc accepts any size in bytes. Look at the plus-one program.", mistake: realloc-only-doubles }
+    explain: "Doubling trades some empty places for much less copying. On average, each value is copied fewer than two times."
+exercises:
+  - id: whole-day
+    title: The whole day, backwards
+    level: warm-up
+    concept: realloc
+    story: The night report shows the withdrawals of the day, newest first. Nobody knows how many there were.
+    task: "The program reads amounts until the input ends, and prints them in reverse order. The block has room for 4, and it never grows. Make it double its capacity whenever it is full, with a second pointer for the result of realloc."
+    hints:
+      - "When must the block grow, and where in the loop must that happen?"
+      - "Before `amounts[size] = value;`: if size equals capacity, call realloc with twice the room, check the result, then update amounts and capacity."
+      - "`int *grown = realloc(amounts, 2 * capacity * sizeof *grown);`, then `if (grown == NULL) { free(amounts); return 1; }`, `amounts = grown;`, `capacity = 2 * capacity;`"
+    mustUse: [{ pattern: "\\brealloc\\s*\\(", say: "The output is right. Now let the block grow with realloc." }]
+    tests:
+      - { stdin: "120 40 300", expect: "3 amounts: 300 40 120", about: "three amounts" }
+      - { stdin: "1 2 3 4 5 6 7 8 9 10", expect: "10 amounts: 10 9 8 7 6 5 4 3 2 1", about: "ten amounts, so the block grows twice" }
+      - { stdin: "", expect: "0 amounts:", hidden: true, about: "a day without withdrawals" }
+      - { stdin: "5 6 7 8 9", expect: "5 amounts: 9 8 7 6 5", hidden: true, about: "one more than the first block holds" }
+    solutionNotes: "The order matters: grow first, then store. And amounts is only updated after realloc said yes."
+  - id: push
+    title: A function that adds
+    level: core
+    concept: size-capacity
+    story: Three programs of the bank need growing lists. Mira wants one function for it, not three copies of the same lines.
+    task: "Write `push`. It adds value at the end of the list. If the list is full, it first grows: room for 4 at the start, then twice the room. It returns 1 on success, and 0 if realloc fails, without changing anything. main is finished."
+    hints:
+      - "push must change three variables of main. What does it receive to be able to do that?"
+      - "`*list`, `*size` and `*capacity` are main's variables. Grow exactly as in the lesson, but with a star in front of each of them."
+      - "`int bigger = *capacity == 0 ? 4 : *capacity * 2;`, `int *grown = realloc(*list, bigger * sizeof *grown);`, and at the end `(*list)[*size] = value;` and `*size = *size + 1;`"
+    tests:
+      - { stdin: "10 20 30", expect: "Count: 3\nRoom: 4\nTotal: 60", about: "three values fit into the first block" }
+      - { stdin: "1 1 1 1 1 1 1 1 1", expect: "Count: 9\nRoom: 16\nTotal: 9", about: "nine values, so the list grows twice" }
+      - { stdin: "", expect: "Count: 0\nRoom: 0\nTotal: 0", hidden: true, about: "no values at all" }
+      - { stdin: "5 -5 7 -7 100", expect: "Count: 5\nRoom: 8\nTotal: 100", hidden: true, about: "five values with negative ones" }
+    solutionNotes: "`(*list)[*size]` needs the brackets: first go to main's pointer, then to the place in the block. `*list[*size]` would mean something completely different."
+  - id: each-card-once
+    title: Each card once
+    level: stretch
+    required: false
+    concept: realloc
+    story: The security team wants to know which cards were used at a machine today. A card used three times should appear once.
+    task: "Read card numbers until the input ends. Store a card only if it is not in the list yet, in the order of its first appearance. Grow the list as needed (start with room for 4, then double). Print the count, then each card on its own line."
+    hints:
+      - "Before you store a card, what must you check, and where do you look?"
+      - "Walk the cards stored so far. If one is equal, skip this card with `continue`. Otherwise grow if needed, then store."
+      - "`int seen = 0; for (int i = 0; i < size; i++) { if (cards[i] == card) { seen = 1; } }`, then `if (seen) { continue; }`"
+    mustUse: [{ pattern: "\\brealloc\\s*\\(", say: "The output is right. Now let the list grow with realloc, so any number of cards fits." }]
+    tests:
+      - { stdin: "4711 1234 4711 9999 1234", expect: "3 different cards\n4711\n1234\n9999", about: "two cards used twice" }
+      - { stdin: "1 2 3 4 5 6", expect: "6 different cards\n1\n2\n3\n4\n5\n6", about: "six different cards, so the list grows" }
+      - { stdin: "", expect: "0 different cards", hidden: true, about: "no card at all" }
+      - { stdin: "7 7 7 7 7 7 7", expect: "1 different cards\n7", hidden: true, about: "the same card again and again" }
+    solutionNotes: "The search walks the whole list for every card, so this gets slow for many thousands of cards. Sorting, or later a better data structure, solves that."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why does a growing list double its room, instead of adding one place each time? Use an example from daily life."
+  model: "Imagine a family that moves into a flat with exactly one room more each time a child is born. They move all their furniture every time. If they move into a flat twice as large, they move rarely, and most of the time some rooms are empty but ready. Moving is the expensive part. A growing list in C moves its values to a new block when it is full, so it doubles to move rarely."
+check:
+  - id: c-fails
+    type: choice
+    concept: temp-pointer
+    prompt: "realloc returns NULL. What has happened to the old block?"
+    options:
+      - { text: "It was freed, so all values are lost", why: "Then the advice to keep the old address would be pointless.", mistake: realloc-frees-on-failure }
+      - { text: "Nothing. It is still reserved, with all its values", correct: true }
+      - { text: "It was made as large as possible", why: "realloc gives you the size you asked for, or nothing.", mistake: realloc-partial }
+    explain: "On failure, realloc leaves the old block alone. You can keep working with it, or free it."
+  - id: c-capacity
+    type: output
+    concept: doubling
+    prompt: "Capacity starts at 3 and doubles. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int capacity = 3;
+          int grows = 0;
+          for (int size = 0; size < 20; size++) {
+              if (size == capacity) {
+                  capacity = capacity * 2;
+                  grows++;
+              }
+          }
+          printf("%d %d", capacity, grows);
+          return 0;
+      }
+    answer: "24 3"
+    hint: "Write the capacities down: 3, 6, 12, ... At which size does each growth happen?"
+    explain: "The block grows at size 3, 6 and 12. After the third growth there is room for 24, enough for 20 values."
+  - id: c-assign
+    type: blank
+    concept: temp-pointer
+    prompt: "realloc worked. Fill the gap, so that items leads to the larger block."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *items = malloc(2 * sizeof *items);
+          if (items == NULL) {
+              return 1;
+          }
+          items[0] = 5;
+          int *grown = realloc(items, 4 * sizeof *grown);
+          if (grown == NULL) {
+              free(items);
+              return 1;
+          }
+          items = ____;
+          items[3] = 9;
+          printf("%d %d", items[0], items[3]);
+          free(items);
+          return 0;
+      }
+    accept: ["grown", "(grown)"]
+    hint: "Which pointer holds the address of the larger block?"
+    explain: "Only after the check do you copy the new address into items. The old address must not be used any more."
+  - id: c-bug
+    type: bug
+    concept: temp-pointer
+    prompt: "This works in every test, but it has a dangerous line. Choose it."
+    code: |
+      int *amounts = malloc(4 * sizeof *amounts);
+      if (amounts == NULL) {
+          return 1;
+      }
+      amounts = realloc(amounts, 8 * sizeof *amounts);
+      if (amounts == NULL) {
+          return 1;
+      }
+    line: 5
+    hint: "Imagine that realloc says no. Who still knows the address of the first block?"
+    explain: "If realloc fails, amounts becomes NULL, and the first block can never be freed. Use a second pointer."
+  - id: c-average
+    type: choice
+    concept: doubling
+    prompt: "A list doubles its capacity and receives one million values. Which statement is right?"
+    options:
+      - { text: "realloc is called about 20 times, and there are about one million copies in total", correct: true }
+      - { text: "realloc is called one million times, once per value", why: "How often does a block of 1,000 need to grow before it can hold 1,001 values?", mistake: grows-every-time }
+      - { text: "The copies add up to about half a million million", why: "That is what happens with one more place at a time. What changes with doubling?", mistake: doubling-quadratic }
+    explain: "1, 2, 4, ... reaches a million after 20 doublings. The copies are 1 + 2 + 4 + ... + 524,288, which is 1,048,575: about one per value."
+  - id: c-size
+    type: choice
+    concept: size-capacity
+    prompt: "A list has size 5 and capacity 8. What does that mean?"
+    options:
+      - { text: "Five values are stored, and the block has places for eight", correct: true }
+      - { text: "The block has 5 bytes, and it may grow to 8", why: "Are these numbers counted in bytes or in values?", mistake: size-in-bytes }
+      - { text: "Eight values are stored, and five of them are valid", why: "Which number says how many places are in use?", mistake: size-capacity-swapped }
+    explain: "size counts the values in use. capacity counts the places that the block has. Only places below size hold real values."
+  - id: c-moved
+    type: output
+    concept: realloc
+    prompt: "The block grows from 2 to 3 places. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          int *fees = malloc(2 * sizeof *fees);
+          if (fees == NULL) {
+              return 1;
+          }
+          fees[0] = 2;
+          fees[1] = 3;
+          int *grown = realloc(fees, 3 * sizeof *grown);
+          if (grown == NULL) {
+              free(fees);
+              return 1;
+          }
+          fees = grown;
+          fees[2] = fees[0] + fees[1];
+          printf("%d %d %d", fees[0], fees[1], fees[2]);
+          free(fees);
+          return 0;
+      }
+    answer: "2 3 5"
+    hint: "Which values does realloc carry over into the larger block?"
+    explain: "The old values stay, whether the block moved or not. Only the new third place had to be filled."
+references:
+  - { title: "cppreference: realloc", url: "https://en.cppreference.com/w/c/memory/realloc" }
+  - { title: "Wikipedia: Dynamic array", url: "https://en.wikipedia.org/wiki/Dynamic_array" }
+  - { title: "Wikipedia: Amortized analysis", url: "https://en.wikipedia.org/wiki/Amortized_analysis" }

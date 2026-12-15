@@ -1,0 +1,397 @@
+id: unions-and-layout
+title: Unions and how a struct lies in memory
+tagline: See the gaps the compiler puts into a struct, close them, and let one place hold one of several things.
+minutes: 35
+concepts: [alignment, padding, member-order, union, tagged-union]
+requires: [structs, enums]
+goals:
+  - Measure a struct with sizeof and offsetof, and explain where the padding comes from
+  - Order the members so that a struct wastes fewer bytes
+  - Store one of several kinds of values in a union, and explain why only the member written last may be read
+  - Build a tagged union, an enum that says which member of the union is valid
+example:
+  output: |
+    Withdrawal of 50
+    Error E-JAM
+    12 bytes each
+  lines:
+    "3": "The kinds of transaction. This enum will say which member of the union is valid."
+    "5": "A struct that holds a tag and a union: a **tagged union**."
+    "6": "The tag. It is set together with the union, every time."
+    "7": "A union without a name of its own type. Its members all begin at the same place."
+    "8": "Either an amount, for a withdrawal,"
+    "9": "or an error code of up to seven letters. The union is as large as its largest member: 8 bytes."
+    "10": "The union is the member `data` of the struct."
+    "11": "The end of the struct. 4 bytes of tag and 8 bytes of union make 12."
+    "13": "Shows one transaction, and only reads it."
+    "14": "First the tag. It decides which member of the union may be read."
+    "15": "For a withdrawal,"
+    "16": "the amount is valid. `t->data.amount`: the arrow to the struct, then the dot into the union."
+    "17": "Leaves the switch."
+    "18": "For an error,"
+    "19": "the code is valid. The amount must not be read here."
+    "20": "Leaves the switch."
+    "25": "An array of transactions, with designated initialisers."
+    "26": "`.data.amount = 50` goes through the struct into the union and names the member that gets the value."
+    "27": "The second one stores a text in the same place of its own union."
+    "28": "The end of the list."
+    "30": "A loop over both transactions."
+    "31": "Hands over each address. show reads the tag first."
+    "33": "Each transaction has 12 bytes, whatever kind it is."
+demos:
+  thirteen: { output: "Members: 13 bytes\nStruct:  16 bytes\n" }
+  offsets: { output: "kind   at 0\namount at 4\ndone   at 8\nsize      12\n" }
+  reorder: { output: "careless: 24 bytes\ncareful:  16 bytes\nA million careless ones: 24000000 bytes\n" }
+  union: { output: "size 8\namount 50\ncode E-JAM\namount 1095380293\n" }
+  tagged: { output: "Error E-JAM\n" }
+  wrong-member: { output: "Paid out today: 1095380293\n" }
+  write-it: { output: "size 12\namount at 4\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: padding
+    prompt: "The members of the struct need 13 bytes, and sizeof says 16. Where are the other 3 bytes?"
+    options:
+      - { text: "sizeof also counts the name of the struct", why: "Is the name of a type stored in each variable while the program runs?", mistake: sizeof-counts-name }
+      - { text: "The compiler added unused bytes, so that the members lie at good addresses", correct: true }
+      - { text: "An enum always needs 4 extra bytes for its names", why: "The enum member is already counted in the 13. Does an enum variable store its names?", mistake: enum-is-text }
+    explain: "The compiler may put unused bytes, called **padding**, between members and at the end. Here they are at the end, after `done`."
+  - id: offsets-choice
+    type: choice
+    concept: alignment
+    prompt: "In `struct record { char kind; int amount; char done; }`, why does `amount` begin at 4 and not at 1?"
+    options:
+      - { text: "Because an int on our machine wants an address that is a multiple of 4", correct: true }
+      - { text: "Because every member needs at least 4 bytes", why: "Then done would take 4 bytes too. Does it?", mistake: member-min-size }
+      - { text: "Because the compiler sorts the members by size", why: "In which order does offsetof show them?", mistake: compiler-sorts }
+    explain: "The alignment of int is 4 here. The compiler leaves bytes 1, 2 and 3 empty, so that amount begins at 4."
+  - id: end-padding
+    type: output
+    concept: padding
+    prompt: "On our machine, an int has 4 bytes and must lie at a multiple of 4. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      struct entry {
+          int amount;
+          char kind;
+      };
+
+      int main(void) {
+          struct entry list[3];
+          printf("%zu %zu", sizeof(struct entry), sizeof list);
+          return 0;
+      }
+    answer: "8 24"
+    hint: "In an array, the next entry begins right after this one. Where must its amount lie?"
+    explain: "4 + 1 = 5 bytes of members, and 3 bytes at the end, so that `list[1].amount` lies at 8, a multiple of 4."
+  - id: order-choice
+    type: choice
+    concept: member-order
+    prompt: "Members: `char a; double b; char c; int d;`. Which order gives the smallest struct on our machine?"
+    options:
+      - { text: "`double b; int d; char a; char c;`", correct: true }
+      - { text: "`char a; char c; int d; double b;`", why: "Count the bytes: where does b have to begin?", mistake: small-first }
+      - { text: "Every order gives the same size", why: "Try two orders in the lab. Do they agree?", mistake: order-free }
+      - { text: "`char a; double b; char c; int d;`", why: "That is the careless order. How many bytes are empty after a?", mistake: order-free }
+    explain: "Largest first: 8 + 4 + 1 + 1 = 14, and 2 bytes at the end make 16. The order `char a; char c; int d; double b;` also reaches 16, but with a gap in the middle. The careless one needs 24."
+  - id: write-offset
+    type: blank
+    concept: alignment
+    prompt: "Fill the gap, so that the program prints where `amount` begins in the struct."
+    code: |
+      #include <stdio.h>
+      #include <stddef.h>
+
+      struct record {
+          char kind;
+          int amount;
+      };
+
+      int main(void) {
+          printf("%zu", ____);
+          return 0;
+      }
+    accept: ["offsetof(struct record, amount)"]
+    hint: "The tool from stddef.h takes a type and the name of a member."
+    explain: "`offsetof(struct record, amount)` is 4 here: kind at 0, then 3 bytes of padding."
+  - id: union-size
+    type: output
+    concept: union
+    prompt: "A struct and a union with the same members. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      struct both {
+          int amount;
+          char code[8];
+      };
+
+      union either {
+          int amount;
+          char code[8];
+      };
+
+      int main(void) {
+          printf("%zu %zu", sizeof(struct both), sizeof(union either));
+          return 0;
+      }
+    answer: "12 8"
+    hint: "In a struct, the members lie one after another. In a union, where do they begin?"
+    explain: "The struct holds both members, 4 + 8. The union holds one of them at a time, so it needs only the size of the largest."
+  - id: union-output
+    type: output
+    concept: union
+    prompt: "Two members of one union, written one after the other. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      union payload {
+          int amount;
+          int new_pin;
+      };
+
+      int main(void) {
+          union payload p;
+          p.amount = 50;
+          p.new_pin = 4711;
+          printf("%d", p.amount);
+          return 0;
+      }
+    answer: "4711"
+    hint: "Where does new_pin lie? Where does amount lie?"
+    explain: "Both members share the same 4 bytes. The second assignment overwrote the first. That both are int is why you see exactly 4711, and not some strange number."
+  - id: tag-choice
+    type: choice
+    concept: tagged-union
+    prompt: "A union holds either an amount or an error code. How does the program know later which one is in it?"
+    options:
+      - { text: "It asks the union, which remembers the member that was written last", why: "The union is 8 bytes of data. Where would it keep such a note?", mistake: union-remembers }
+      - { text: "It stores an enum next to the union, and sets it every time it writes the union", correct: true }
+      - { text: "It reads both members, and takes the one that looks sensible", why: "Can 1095380293 be a sensible amount? Who decides?", mistake: guess-member }
+    explain: "C does not remember which member was written. The tag, an enum in the same struct, does that work, and every write must set it."
+  - id: nonsense-output
+    type: choice
+    concept: union
+    prompt: "The program wrote the code E-JAM into the union, and then read `amount`. It printed 1095380293. What happened?"
+    options:
+      - { text: "The four bytes of E, -, J and A were read as if they were one int", correct: true }
+      - { text: "The union turned the text into a number, as atoi would", why: "Is E-JAM a number? What does a union do with the bytes?", mistake: union-converts }
+      - { text: "This is a random number from another part of memory", why: "Run it again. Is the number different?", mistake: union-random }
+    explain: "Nothing is converted. The same bytes are simply looked at as an int. How four bytes form one number is a topic of the module about bits and bytes."
+  - id: tag-bug
+    type: bug
+    concept: tagged-union
+    prompt: "This adds up all money paid out today. Sometimes the total is absurd. Choose the line with the mistake."
+    code: |
+      int total = 0;
+      for (int i = 0; i < n; i++) {
+          if (log[i].kind == KIND_ERROR) {
+              printf("Error %s\n", log[i].data.code);
+          }
+          total = total + log[i].data.amount;
+      }
+    line: 6
+    hint: "For which kinds of transaction is the amount valid?"
+    explain: "The amount is added for errors too, and then the bytes of the code are read as a number. The line must stand in an `else`, or check `log[i].kind == KIND_WITHDRAWAL` itself."
+  - id: designated-union
+    type: output
+    concept: tagged-union
+    prompt: "A tagged union with designated initialisers. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      enum kind { KIND_AMOUNT, KIND_CODE };
+
+      struct item {
+          enum kind kind;
+          union {
+              int amount;
+              char code[8];
+          } data;
+      };
+
+      int main(void) {
+          struct item a = {.kind = KIND_CODE, .data.code = "E-17"};
+          struct item b = {.kind = KIND_AMOUNT, .data.amount = 70};
+          if (a.kind == KIND_CODE) {
+              printf("%s ", a.data.code);
+          }
+          if (b.kind == KIND_CODE) {
+              printf("%s ", b.data.code);
+          } else {
+              printf("%d ", b.data.amount);
+          }
+          printf("%zu", sizeof a);
+          return 0;
+      }
+    answer: "E-17 70 12"
+    hint: "Each print asks the tag first. And the size: 4 bytes of tag, and the largest member of the union."
+    explain: "Each struct reads only the member that its tag allows. Both have the same size, 12 bytes."
+exercises:
+  - id: tighter
+    title: Twenty-four becomes sixteen
+    level: warm-up
+    concept: member-order
+    story: "The log keeps a million records a day. Each one is 8 bytes larger than it needs to be."
+    task: "Change only the order of the four members of `struct record`, so that the program prints 16. Keep all four members with their types and names."
+    hints:
+      - "Which member needs the strictest alignment? Where does it cause gaps?"
+      - "Put the members in order of their size: the largest first."
+      - "`double fee;`, `int amount;`, `char kind;`, `char done;`"
+    mustUse: [{ pattern: "^(?=[\\s\\S]*\\bdouble\\s+fee\\s*;)(?=[\\s\\S]*\\bint\\s+amount\\s*;)(?=[\\s\\S]*\\bkind\\s*[;,])(?=[\\s\\S]*\\bdone\\s*[;,])(?=[\\s\\S]*sizeof\\s*\\(\\s*struct\\s+record\\s*\\))", say: "Keep all four members and the sizeof, and change only their order." }]
+    tests:
+      - { expect: "16", about: "the size of the struct" }
+    solutionNotes: "From 24 to 16 bytes: a third less memory for a million records, without changing one line that uses the struct. `int amount; char kind; char done; double fee;` would work too, with the gap in the middle."
+  - id: log
+    title: The transaction log
+    level: core
+    concept: tagged-union
+    story: "The log holds withdrawals, deposits and error codes, each in a tagged union of 12 bytes."
+    task: "Read n (at most 20), then n transactions: `w` and an amount for a withdrawal, `d` and an amount for a deposit, `e` and a code of up to 7 letters for an error. Store each with its tag. Then print each one with `show` as `withdrawal 50`, `deposit 20` or `error E-JAM`, and at the end `net ` and the deposits minus the withdrawals."
+    hints:
+      - "For each letter, which member of the union gets the value, and which tag goes with it?"
+      - "Set `log[i].kind` and then read into `log[i].data.amount` or `log[i].data.code`. In show and for the net, ask the tag before you read the union."
+      - "`if (letter == 'e') { log[i].kind = KIND_ERROR; scanf(\"%7s\", log[i].data.code); }`, and in show a switch with three cases."
+    mustUse: [{ pattern: "\\bswitch\\s*\\(\\s*t\\s*->\\s*kind\\s*\\)", say: "The output is right. Now let show decide with a switch over the tag, t->kind." }]
+    tests:
+      - { stdin: "3\nw 50\nd 20\ne E-JAM", expect: "withdrawal 50\ndeposit 20\nerror E-JAM\nnet -30", about: "one of each kind" }
+      - { stdin: "2\nd 100\nd 5", expect: "deposit 100\ndeposit 5\nnet 105", about: "only deposits" }
+      - { stdin: "2\ne E-17\ne E-JAM", expect: "error E-17\nerror E-JAM\nnet 0", hidden: true, about: "only errors" }
+      - { stdin: "3\ne ABCD\nw 10\ne E-1", expect: "error ABCD\nwithdrawal 10\nerror E-1\nnet -10", hidden: true, about: "errors between withdrawals" }
+    solutionNotes: "The net must ask the tag too. Adding `data.amount` of an error would add the letters of its code as a number, and the hidden tests would catch it."
+  - id: same-value
+    title: The same value?
+    level: stretch
+    required: false
+    concept: tagged-union
+    story: "A value in a settings file is either a number or a word. Two values are the same only if they are the same kind and have the same content."
+    task: "Complete `read_value`: `n` and a number, or `t` and a word of up to 15 letters. Then write `same_value`, which returns 1 only if both values have the same tag and the same content. Compare words with strcmp."
+    hints:
+      - "Can you compare two of these structs with ==? And is it enough to compare the bytes of the union?"
+      - "Compare the tags first. If they differ, the answer is 0. If not, a switch over the tag decides which member to compare."
+      - "`if (a->kind != b->kind) { return 0; }` then `case VALUE_NUMBER: return a->as.number == b->as.number;` and `case VALUE_TEXT: return strcmp(a->as.text, b->as.text) == 0;`"
+    tests:
+      - { stdin: "n 42\nn 42", expect: "same", about: "two equal numbers" }
+      - { stdin: "t gold\nt cold", expect: "different", about: "two different words" }
+      - { stdin: "t ABCD\nn 1145258561", expect: "different", hidden: true, about: "a word and a number with the same bytes" }
+      - { stdin: "t E-JAM\nt E-JAM", expect: "same", hidden: true, about: "two equal words" }
+      - { stdin: "n 7\nt 7", expect: "different", hidden: true, about: "a number and a word that look alike" }
+    solutionNotes: "The third hidden test is the trap: the word ABCD and the number 1145258561 have exactly the same four bytes on our machine. Only the tag tells them apart. This is also why comparing structs byte by byte is a bad idea."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: what is the difference between a struct and a union, and why does a union need a tag?"
+  model: "A struct is like a form with a field for every piece of information, and all fields are filled at the same time. A union is like a single box that can hold one thing at a time: either a number or a word. The box does not remember what was put in last. So I stick a label on it, the tag, and every time I put something in, I change the label. Anyone who opens the box reads the label first."
+check:
+  - id: c-size
+    type: output
+    concept: padding
+    prompt: "On our machine, a double has 8 bytes and must lie at a multiple of 8. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      struct rate {
+          char kind;
+          double value;
+      };
+
+      int main(void) {
+          printf("%zu", sizeof(struct rate));
+          return 0;
+      }
+    answer: "16"
+    hint: "Where must value begin? What lies between kind and value?"
+    explain: "kind at 0, 7 bytes of padding, value at 8: 16 bytes."
+  - id: c-order
+    type: choice
+    concept: member-order
+    prompt: "May the compiler change the order of the members of a struct to save memory?"
+    options:
+      - { text: "Yes, gcc does it with -Wall", why: "What did offsetof show for the careless struct?", mistake: compiler-sorts }
+      - { text: "No. The members stay in the order written, and the first one begins at 0", correct: true }
+      - { text: "Only for members of the same type", why: "Is there any exception in the rules of C?", mistake: compiler-sorts }
+    explain: "The C standard fixes the order and the start of the first member. The compiler only decides where padding goes. Reordering is your job."
+  - id: c-union
+    type: output
+    concept: union
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      union box {
+          int number;
+          char letters[12];
+      };
+
+      int main(void) {
+          union box b;
+          b.number = 65;
+          b.number = b.number + 1;
+          printf("%d %zu", b.number, sizeof b);
+          return 0;
+      }
+    answer: "66 12"
+    hint: "Only number is used. And the size of a union is the size of which member?"
+    explain: "The program reads the member it wrote last, so 66 is safe. The union is as large as letters, 12 bytes."
+  - id: c-read
+    type: choice
+    concept: union
+    prompt: "A union has the members `int amount` and `char code[8]`. The program wrote `code` last. What do you get if you read `amount`?"
+    options:
+      - { text: "The first bytes of the code, looked at as an int, a number without meaning here", correct: true }
+      - { text: "The amount that was stored before the code", why: "Where did the code go?", mistake: union-remembers }
+      - { text: "0, because the member was not written", why: "Do amount and code have places of their own?", mistake: union-converts }
+    explain: "All members share one place. Reading another member reinterprets the bytes. C allows it, but for an amount the result means nothing."
+  - id: c-tag
+    type: blank
+    concept: tagged-union
+    prompt: "Fill the gap, so that the program prints the code only when the tag says that it is valid."
+    code: |
+      #include <stdio.h>
+
+      enum kind { KIND_AMOUNT, KIND_CODE };
+
+      struct item {
+          enum kind kind;
+          union {
+              int amount;
+              char code[8];
+          } data;
+      };
+
+      int main(void) {
+          struct item t = {.kind = KIND_CODE, .data.code = "E-9"};
+          if (____) {
+              printf("%s", t.data.code);
+          }
+          return 0;
+      }
+    accept: ["t.kind == KIND_CODE", "KIND_CODE == t.kind", "t.kind != KIND_AMOUNT"]
+    hint: "Which member of the struct says what is in the union?"
+    explain: "The tag `t.kind` is checked before the union is read."
+  - id: c-bug
+    type: bug
+    concept: tagged-union
+    prompt: "A transaction changes from a withdrawal to an error. Later, show prints a withdrawal with an absurd amount. Choose the line with the mistake."
+    code: |
+      struct transaction t;
+      t.kind = KIND_WITHDRAWAL;
+      t.data.amount = 50;
+      strcpy(t.data.code, "E-JAM");
+      show(&t);
+    line: 4
+    hint: "What does the tag say after this line, and what does the union hold?"
+    explain: "The union now holds a code, but the tag still says withdrawal. Set `t.kind = KIND_ERROR;` together with the code, every time."
+  - id: c-memcmp
+    type: choice
+    concept: padding
+    prompt: "Why is it a bad idea to compare two structs byte by byte, padding included?"
+    options:
+      - { text: "The padding bytes can hold anything, so equal members may still give different bytes", correct: true }
+      - { text: "Comparing bytes is always slower than comparing members", why: "Is speed the problem, or the answer?", mistake: memcmp-slow }
+      - { text: "The padding bytes are always 0, so the comparison is fine", why: "Does the C standard promise any values for padding?", mistake: padding-zero }
+    explain: "The values of padding bytes are unspecified. Two customers with equal members can differ in their padding. Compare the members."
+references:
+  - { title: "cppreference: offsetof", url: "https://en.cppreference.com/w/c/types/offsetof" }
+  - { title: "cppreference: Union declaration (C)", url: "https://en.cppreference.com/w/c/language/union" }
+  - { title: "Wikipedia: Data structure alignment", url: "https://en.wikipedia.org/wiki/Data_structure_alignment" }
+  - { title: "Wikipedia: Tagged union", url: "https://en.wikipedia.org/wiki/Tagged_union" }

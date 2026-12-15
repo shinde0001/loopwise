@@ -462,6 +462,57 @@ const compileRules: Rule[] = [
     why: "To find row 1, the program must know how long row 0 is. Only the first pair of brackets may stay empty.",
     fix: "Write the number of columns: int t[][4].",
   })],
+  /* Your own types */
+  [/^invalid operands to binary [=!]= \(have .(?:struct|union) /, () => ({
+    mistake: "struct-compare", title: "C cannot compare two structs with ==",
+    why: "A struct can hold texts, numbers and gaps that nobody uses. C does not guess what \"equal\" should mean for all of that.",
+    fix: "Compare the members that matter, one by one: strcmp for texts, == for numbers. A small function such as same_customer keeps this in one place.",
+  })],
+  [/^incompatible type for argument (\d+) of/, (m) => ({
+    mistake: "argument-type", title: `Argument ${m[1]} has the wrong type`,
+    why: "The call hands over a value that C cannot turn into the type of the parameter. A common case: the function wants a struct and gets its address, or it wants an address and gets the struct.",
+    fix: "Compare the call with the first line of the function. If the parameter is a pointer, hand over the address with &. If it is not, leave the & away.",
+  })],
+  [new RegExp(`has no member named ${q}(\\w+)${q}`), (m) => ({
+    mistake: "no-member", title: `This struct has no member called "${m[1]}"`,
+    why: "After the dot or the arrow, C looks only at the members in the definition of the struct. The name must match exactly.",
+    fix: "Look at the definition of the struct and copy the name of the member from there.",
+  })],
+  [/is a pointer; did you mean to use .->./, () => ({
+    mistake: "arrow-needed", title: "This is a pointer to a struct, so it needs ->",
+    why: "The dot works on a struct itself. A pointer only holds the address of a struct.",
+    fix: "Write p->balance, which is short for (*p).balance.",
+  })],
+  [/^invalid type argument of .->. \(have .(?:struct|union) /, () => ({
+    mistake: "dot-needed", title: "This is a struct, not a pointer, so it needs a dot",
+    why: "The arrow first follows an address. Here there is no address to follow: the struct itself is right here.",
+    fix: "Write a.balance with a dot.",
+  })],
+  [new RegExp(`^unknown type name ${q}(\\w+)${q}; use ${q}(struct|union|enum)${q} keyword`), (m) => ({
+    mistake: "struct-keyword", title: `The type is called "${m[2]} ${m[1]}"`,
+    why: `In C, the word ${m[2]} belongs to the name of the type. "${m[1]}" alone is unknown, unless a typedef gives it this short name.`,
+    fix: `Write ${m[2]} ${m[1]}, or create a short name with typedef.`,
+  })],
+  [/^missing initializer for field/, () => ({
+    mistake: "missing-field", title: "The list in { } has fewer values than the struct has members",
+    why: "The values are given out in order. If one is forgotten, the next value lands in the wrong member, and the members at the end silently become 0.",
+    fix: "Give every member a value, or name them: { .name = \"Nora\", .pin = 4711 }. Then the missing ones become 0 on purpose.",
+  })],
+  [/^assignment of member .\w+. in read-only object/, () => ({
+    mistake: "const-changed", title: "This struct may only be read here",
+    why: "The struct is const here, so none of its members may change. The compiler holds the function to its promise.",
+    fix: "If the function really has to change the struct, remove const from its parameter.",
+  })],
+  [new RegExp(`^enumeration value ${q}(\\w+)${q} not handled in switch`), (m) => ({
+    mistake: "switch-missing-case", title: `The switch forgets ${m[1]}`,
+    why: "The switch works on an enum, and one of its names has no case. When the value is this one, nothing at all happens.",
+    fix: `Add case ${m[1]}:. If doing nothing is right, write that case anyway, so the reader knows that it was not forgotten.`,
+  })],
+  [new RegExp(`^redeclaration of enumerator ${q}(\\w+)${q}`), (m) => ({
+    mistake: "enum-name-twice", title: `Two enums both have a name ${m[1]}`,
+    why: "The names inside every enum share one space with all other names of the file. So each name may exist only once, even in different enums.",
+    fix: "Give the names a prefix that says where they belong, such as CARD_ACTIVE and LIGHT_ACTIVE.",
+  })],
 ];
 
 export function explainDiagnostic(d: Diagnostic): Explanation | null {
@@ -531,6 +582,11 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
     else if (/buffer-overflow|out of bounds/.test(r.stderr)) add({ mistake: "out-of-bounds", title: "The program went past the end of an array", why: "An array with 3 items has the positions 0, 1 and 2. There is no position 3.", fix: "Check the loop condition. It is often < that is needed, not <=.", line, original });
     else if (/unexpected format specifier/.test(r.stderr) && all.some((e) => e.mistake === "single-percent")) { /* The compiler's warning already explains it, with its line. */ }
     else if (/(?:load of|store to) null pointer/.test(r.stderr)) add({ mistake: "null-pointer", title: "The program followed a pointer that points nowhere", why: "The pointer holds NULL, which means: no place. There is nothing to read or to change there.", fix: "Look where the pointer gets its value. Give it the address of a variable, or check that it is not NULL before you use *.", line, original });
+    // Module "Memory you control": memory from malloc that was already given back.
+    // A pointer that was never given a value can happen to hold an old heap address: then the warning about it is the real cause.
+    else if (/heap-use-after-free/.test(r.stderr) && !all.some((e) => e.mistake === "uninitialized")) add({ mistake: "use-after-free", title: "The program used memory after it was freed", why: "After free, the memory belongs to the system again. The pointer still holds the old address, but nothing there is yours.", fix: "Use the memory only before free. Set the pointer to NULL right after free, so a later mistake is easy to see.", line, original });
+    else if (/double-free/.test(r.stderr)) add({ mistake: "double-free", title: "The same memory was freed twice", why: "Each piece from malloc may be freed exactly once. Often two pointers hold the same address, and both are freed.", fix: "Decide who owns the memory, and let only that part of the program call free. Set the pointer to NULL after free.", line, original });
+    else if (/attempting free on address which was not malloc/.test(r.stderr) || /Memory error: attempting free/.test(r.stderr)) add({ mistake: "bad-free", title: "free got an address that did not come from malloc", why: "free can only give back memory that malloc, calloc or realloc handed out, and only the address of its first place.", fix: "Pass free exactly the pointer that malloc returned. Never free a normal variable or an array.", line, original });
     else if (/stack-use-after/.test(r.stderr)) add({ mistake: "dangling", title: "The pointer leads to a variable that no longer exists", why: "A variable disappears at the end of its block or its function. The pointer still holds the old address.", fix: "Create the variable in a block that lasts at least as long as the pointer.", line, original });
     else if (/stack-overflow/.test(r.stderr)) add({ mistake: "endless-recursion", title: "The program ran out of room for function calls", why: "Every call needs some memory until it has finished. Most often, a function calls itself again and again and never stops.", fix: "Find the case in which the function must not call itself. Does every call come closer to it?", line, original });
     else add({ mistake: "bad-memory", title: "The program used memory that is not its own", why: "This often comes from a forgotten & in scanf, or a pointer that points nowhere.", fix: "Check the line shown, and any scanf above it.", line, original });

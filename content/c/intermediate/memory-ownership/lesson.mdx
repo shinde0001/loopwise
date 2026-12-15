@@ -1,0 +1,244 @@
+=== open | The machine that gets tired
+
+The machine at the station has been restarted three times this month. Each time, it had become slower for days. Mira finds the function that prepares the balance report:
+
+<Code name="leaky" title="Three reports" />
+
+It runs perfectly. Every report is right. Nothing crashes.
+
+<Say who="Tomas" role="customer support">So where is the problem? It works.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">It works three times. The machine runs this ten thousand times a day, and it never ends. Count with me.</Say>
+
+<Code name="adds-up" title="Ten thousand reports" edit />
+
+=== understand | Owners and borrowers
+
+### A leak
+
+A **memory leak** is memory that a program has reserved and never gives back. Usually the program has even lost the address, so it could not give it back if it wanted to.
+
+When a program ends, a normal operating system takes all its memory back, leaked or not. So a small tool that runs for one second hardly notices a leak. A cash machine, a web server or a phone app runs for days or months. There, every leak adds up, until the machine slows down or the program is stopped.
+
+<Ask id="what-leak" />
+
+A block can be lost in quiet ways. Here, the address of the first block is overwritten by the second malloc:
+
+<Code name="overwritten" title="The first block is still reserved" edit />
+
+<Ask id="count-reserved" />
+
+### Who frees?
+
+C has no rule about who frees a block. Any pointer that holds the address can call free, and C will not stop a second one from doing it too. So teams agree on a rule of their own:
+
+**Every block has exactly one owner. The owner frees it, exactly once.** Everybody else may only **borrow** it: use it for a while, and never free it.
+
+Think of a library book. The person who borrowed it from the library must bring it back. They can lend it to a friend for an evening. But the friend does not return it to the library, and must not keep reading after it is gone.
+
+| Role | May use the block | Must free it | Example |
+|---|---|---|---|
+| owner | yes | yes, once | main, which called malloc |
+| borrower | yes, while the owner keeps it | never | `int total(const int *list, int n)` |
+
+A parameter of the type `const int *` is a clear sign of a borrower: I only read.
+
+<Ask id="borrow" />
+
+### Handing a block over
+
+A function can create a block and give it to its caller. Then the **ownership travels with the address**: the function no longer owns it, the caller does. Since C cannot show this in the code, say it in a comment above the function:
+
+```c
+// The caller owns the result and must free it. NULL means: no memory.
+int *copy_list(const int *source, int n);
+```
+
+You will meet this sentence in the documentation of real libraries again and again. Read it every time.
+
+<Ask id="who-frees" />
+
+<Ask id="document" />
+
+### Two habits that make freeing safe
+
+- **`free(NULL)` does nothing.** The C standard promises this. So cleanup code can call free on a pointer that may still be NULL, without asking first.
+- **`p = NULL;` right after `free(p);`** turns a dangling address into a clear one. A second `free(p)` is now harmless, and a later `*p` usually stops the program at once, at the right line.
+
+<Ask id="free-null" />
+
+<Ask id="why-null" />
+
+=== inside | Following the owner
+
+<Trace name="example" />
+
+Watch the address. new_counters returns the address that calloc gave it. One step later, it is in counts in main, and new_counters has disappeared. The block has outlived the function that created it. That is exactly what a local array could never do.
+
+Then free gives it back, and line 17 sets counts to NULL. The second free receives NULL and does nothing.
+
+### Play with the heap
+
+Use the orders below to create blocks, to give a second name to a block, and to free. Then end the program with `return 0;` and see what is left.
+
+<HeapLab focus="ownership" />
+
+### What finds a leak
+
+The guard of our runner finds many memory errors, but here it is told **not** to look for leaks. So in this course, a leaking program ends normally, and nothing mentions the leak.
+
+<Ask id="runner-says" />
+
+On your own computer, with gcc or clang on Linux and the option `-fsanitize=address`, a part of the guard called **LeakSanitizer** looks at the end of the program for blocks that nothing leads to. For the first program of this lesson, it prints this (shortened):
+
+```text
+==688385==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 12000 byte(s) in 3 object(s) allocated from:
+    #0 ... in __interceptor_malloc
+    #1 ... in make_report main.c:5
+    #2 ... in main main.c:14
+
+SUMMARY: AddressSanitizer: 12000 byte(s) leaked in 3 allocation(s).
+```
+
+Read it from the top: three blocks of 4,000 bytes leaked. They were born in malloc (#0), called by make_report in line 5 (#1), called by main in line 14 (#2). The report can only tell you where a block was **born**. Where it should have been freed is a decision of its owner. A program with a leak also reports a failure at the end, as if main had returned 1, so that automatic tests notice it.
+
+<Deeper title="For the curious: languages that free for you">
+
+Many languages free memory on their own. Java, Python, JavaScript and Go use a **garbage collector**: a part of the system that looks for objects that nothing leads to any more, and frees them. John McCarthy invented it around 1959, for the language Lisp.
+
+Rust takes another way. Its compiler checks the rule of this lesson, one owner and borrowers, and refuses programs that break it. C++ lets an object free its memory when the object itself ends.
+
+C gives you none of this. In exchange, nothing runs behind your back, and you know exactly when memory comes and goes. That matters in a cash machine, which must react within a fixed time.
+
+</Deeper>
+
+=== read | A function that hands over a block
+
+<Read />
+
+<Code name="example" title="Counters for three machines" edit />
+
+Remove line 16 and run it again. Does anything tell you about the leak here? Then remove line 17 instead, and run it.
+
+=== predict | Who gives it back?
+
+For every block, point at its owner before you answer.
+
+<Ask id="bug-early" />
+
+<Ask id="bug-lost" />
+
+=== write | Your own handover
+
+<Code name="write-it" title="A function that makes a list" edit />
+
+<Try>
+
+- Change `repeat(2, 4)` to `repeat(7, 1000)`, and print `fees[999]`.
+- Call repeat twice, into two pointers, and free both.
+- Write the call twice into the same pointer, and free once. Which block leaked?
+- Free fees, and then print `fees[0]`. Read what the guard says. Then set fees to NULL after free, and try again.
+- Write a function `void show(const int *list, int n)` that prints the list. Does it need free?
+
+</Try>
+
+=== solve | Give every block an owner
+
+<Exercise id="with-fee" />
+
+<Exercise id="merge" />
+
+<Exercise id="split" />
+
+=== judge | Use it well
+
+### Rules that prevent most leaks
+
+- **Write free when you write malloc.** Decide at once where the block ends.
+- **One owner per block.** If two parts of the program could free it, one of them is wrong.
+- **Document every function that returns a block.** Who frees, and what NULL means.
+- **Every way out frees what exists.** An early `return` in the middle of a function is the most common place for a leak.
+- **Prefer a local variable** when the size is fixed and the data does not have to outlive the function. It cannot leak.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The borrower frees">
+
+<Code name="borrower-frees" title="A helpful function" edit />
+
+total frees a block that it only borrowed. main still owns it and frees it again. The guard reports a double free. The cure is in the parameter: `const int *list` says that total only reads.
+
+</Trap>
+
+<Trap title="The forgotten way out">
+
+```c
+int *a = malloc(n * sizeof *a);
+if (a == NULL) {
+    return 0;
+}
+int *b = malloc(n * sizeof *b);
+if (b == NULL) {
+    return 0;          // a leaks here
+}
+```
+
+Every `return` is a way out. Before each one, ask: which blocks exist at this moment? Here, `free(a);` belongs before the second `return 0;`.
+
+</Trap>
+
+<Trap title="Overwriting the only address">
+
+`list = malloc(...)` on a pointer that already holds a block loses that block. To make a block larger, use realloc with a second pointer. To replace it, free the old one first.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Library documentation** says it in nearly every function that returns memory: "The returned string must be freed by the caller."
+- **Restarts as a cure:** many devices are restarted every night. Sometimes that is pure caution, and sometimes it hides a leak that nobody found.
+- **Browsers and phones** show how much memory each tab or app uses. A number that only grows while nothing new happens is often a leak.
+
+### Interview questions
+
+<Interview q="What is a memory leak, and why does it matter if the operating system frees everything at exit?">
+Memory that was allocated and is never freed, often because the last pointer to it was lost. For short programs it is reclaimed at exit, but long-running programs such as servers or embedded systems accumulate leaks until they slow down or run out of memory.
+</Interview>
+
+<Interview q="Is it safe to call free(NULL)?">
+Yes. The C standard defines free(NULL) as doing nothing. That is why cleanup code can free pointers that may still be NULL, and why setting a pointer to NULL after free makes a second free harmless.
+</Interview>
+
+<Interview q="How do you document ownership in a C API?">
+In the function's comment: whether the caller must free the returned pointer, with which function, and what a NULL result means. Parameters that are only read are declared const, which marks them as borrowed.
+</Interview>
+
+### What this connects to
+
+**malloc and free** gave you the tools. **Pointers to pointers** let a function hand over a block through a parameter, as in split. And **const** from the last module now has a second meaning in practice: it marks a borrower. In the next lesson, you see what happens when these rules are broken in the other direction.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The report function now frees its block, and the machine at the station has run for two weeks without a restart. Every function that returns memory says who owns it.
+
+<Say who="Tomas" role="customer support">A customer was shown somebody else's fee yesterday. Just once. Nobody can make it happen again.</Say>
+
+Mira finds a pointer that is used one line after its block was freed. In most runs, nothing visible goes wrong. In one run, the place already belonged to a new block.
+
+<Say who="Mira" role="senior engineer">The worst bugs work almost every time.</Say>
+
+**Next time:** use after free, double free, writing past the end, and what the guard tells you about each of them.
+
+<Finish />

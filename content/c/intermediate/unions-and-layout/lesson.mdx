@@ -1,0 +1,206 @@
+=== open | Three bytes that nobody asked for
+
+The transaction log from the last lesson, measured:
+
+<Code name="thirteen" title="13 bytes of members, 16 bytes of struct" />
+
+<Say who="Tomas" role="customer support">Three bytes. Is that a lot?</Say>
+
+<Say who="Mira" role="senior engineer">Three bytes, a million times a day, every day. And that is before we notice that `amount` and `new_pin` are never used at the same time.</Say>
+
+<Ask id="open-guess" />
+
+Two questions, then. Why does the compiler add bytes, and can you control it? And can one place in memory hold **either** an amount **or** a PIN?
+
+=== understand | Where each member lies
+
+Every type has an **alignment**: its address should be a multiple of a certain number. On our machine, a `char` can lie anywhere, an `int` wants a multiple of 4, and a `double` a multiple of 8. The reason is the hardware: the processor reads memory in blocks, and a value that is split across two blocks is slower to read. Some processors cannot read it at all.
+
+So the compiler puts each member at the next address that suits it, and leaves the bytes in between unused. These bytes are called **padding**. With `offsetof` from `stddef.h`, you can see where each member begins:
+
+<Code name="offsets" title="Where each member begins" edit />
+
+| Byte | 0 | 1 | 2 | 3 | 4 to 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|
+| Holds | kind | pad | pad | pad | amount | done | pad | pad | pad |
+
+The padding at the end is there for arrays. In `struct record list[2]`, `list[1]` begins right after `list[0]`, at byte 12. Its `amount` lies at 16, a multiple of 4. With only 9 bytes per struct, it would lie at 13.
+
+Think of a car park with marked spaces. A motorbike in a space for a car wastes room, but every car can still park straight. The compiler does the same with memory.
+
+<Ask id="offsets-choice" />
+
+<Ask id="end-padding" />
+
+### The order is yours
+
+C keeps the members in the order you write them, and the first one always begins at byte 0. The compiler decides only where padding goes. So the order of the members decides how much is wasted:
+
+<Code name="reorder" title="The same members, 8 bytes apart" edit />
+
+Move the members, and watch the bytes:
+
+<LayoutLab />
+
+A simple rule that works on common machines: **largest members first**. Then each member lies at a good address without help, and only the end may need padding.
+
+<Ask id="order-choice" />
+
+<Ask id="write-offset" />
+
+=== inside | One place, several uses
+
+A **union** looks like a struct, but all its members begin at the **same** address. It is as large as its largest member, and it holds one of them at a time:
+
+<Code name="union" title="An amount, then a code, in the same 8 bytes" edit />
+
+The code E-JAM was written over the amount. Reading `amount` afterwards does not give 50, and it does not give an error either. It gives the first four bytes of the text, E, -, J and A, read as if they were an int. C allows this reading: it reinterprets the bytes. But the number means nothing as an amount, and no tool warns you. In C++, by the way, the same reading is undefined behaviour.
+
+<Ask id="union-size" />
+
+<Ask id="union-output" />
+
+### The tag
+
+The union itself does not know which member was written last. So it almost never stands alone. It stands in a struct next to an enum, the **tag**, which says which member is valid. This pair is called a **tagged union**:
+
+<Trace name="tagged" />
+
+Step through, and watch `t.data`. The step-by-step view shows both members, because both are names for the same bytes. After `t.data.amount = 50`, the code shows the letter 2, because 50 is the number of this letter. After `strcpy`, the amount shows a strange number. Only the tag tells the reader which of the two views is the true one.
+
+The rule for a tagged union has two halves: **whoever writes the union sets the tag**, and **whoever reads the union asks the tag first**.
+
+<Ask id="tag-choice" />
+
+<Ask id="nonsense-output" />
+
+<Deeper title="For the curious: what a padding byte holds">
+
+The values of padding bytes are unspecified: C promises nothing about them. When you assign a member, the padding next to it may change too. That has two practical results.
+
+First, comparing two structs byte by byte, for example with the library function `memcmp`, can say "different" for two structs whose members are all equal. This is one more reason why C has no `==` for structs.
+
+Second, if you write a struct to a file as raw bytes, the padding goes with it, and so do your choices of order and size. Another program, or the same program built by another compiler, may lay out the struct differently. The next module comes back to this.
+
+</Deeper>
+
+=== read | A log of different things
+
+<Read />
+
+<Code name="example" title="Withdrawals and errors in one log" edit />
+
+Press **Step through**, and watch the two transactions in `log`. Each one shows both members of its union, but `show` reads only the one that the tag allows. Then add a third kind, `KIND_DEPOSIT`, to the enum, and read the warning in `show`.
+
+=== predict | Bytes and tags
+
+<Ask id="tag-bug" />
+
+<Ask id="designated-union" />
+
+=== write | Measure your own structs
+
+<Code name="write-it" title="Size and offset" edit />
+
+<Try>
+
+- Move `char done;` directly after `char kind;`. How large is the struct now?
+- Add a member `double fee;` at the beginning, then at the end. Compare the sizes.
+- Print the offset of every member, and draw the bytes on paper.
+- Write a union of an `int` and a `char[3]`. How large is it, and why?
+- Write `struct customer` from this module, and measure it. Is there any padding?
+
+</Try>
+
+=== solve | Smaller and safer records
+
+<Exercise id="tighter" />
+
+<Exercise id="log" />
+
+<Exercise id="same-value" />
+
+=== judge | Use it well
+
+### When to care about layout
+
+- **Many records**: a million records in memory or in a file. Then the order of members is worth a minute of thought.
+- **Data that leaves the program**: files and network messages. Do not write raw structs to them without thinking. The next module shows the problem.
+- **A few structs**: do not reorder members for a few bytes. Put them in the order that is easiest to read.
+
+### When to use a union
+
+- One value can be **one of several kinds**, and you store many of them: transactions, settings, messages. Always with a tag.
+- When not: to save a few bytes in a single variable, or to "convert" one type into another by reading the other member. That last one is a trick that hides what the program does.
+
+C11 also allows a union without a member name inside a struct, so that you can write `t.amount` in place of `t.data.amount`. Many programs use it. Here, the name `data` makes it clear when you step into the union.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Reading the member that was not written">
+
+<Code name="wrong-member" title="Paid out today" edit />
+
+The tag says error, and the program adds the amount anyway. No warning, no crash, no sanitizer report: the bytes are there, they only mean something else. Ask the tag before every read.
+
+</Trap>
+
+<Trap title="Changing the union, but not the tag">
+
+Writing `t.data.code` and forgetting `t.kind = KIND_ERROR` leaves a tag that lies. Write a small function such as `set_error(struct transaction *t, const char *code)` that always does both, and use only that.
+
+</Trap>
+
+<Trap title="Adding up member sizes by hand">
+
+`sizeof(char) + sizeof(int)` is 5, but `sizeof(struct record)` with these two is 8. Always use `sizeof` on the struct itself, for `malloc`, for `qsort`, and for every calculation.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Network packets and file formats:** their layouts are fixed byte by byte. Programs describe them carefully, and often avoid raw structs for exactly the reasons in this lesson.
+- **Interpreters:** a value in a scripting language is often a tagged union inside: a tag says number, text or list, and a union holds the data.
+- **Other languages:** Rust's enum, Swift's enum with associated values, and std::variant in C++ are tagged unions in which the language itself checks the tag.
+
+### Interview questions
+
+<Interview q="What is padding in a struct, and why does it exist?">
+Unused bytes that the compiler inserts between members or at the end, so that each member is suitably aligned for its type, also in arrays of the struct. The amount is implementation-defined. Ordering members from the largest alignment to the smallest usually minimises it.
+</Interview>
+
+<Interview q="What is the difference between a struct and a union?">
+In a struct, every member has its own storage, and they lie one after another. In a union, all members start at the same address and overlap, so the size is that of the largest member, rounded up for alignment, and only one member holds a meaningful value at a time.
+</Interview>
+
+<Interview q="What is a tagged union, and why is it needed in C?">
+A struct that contains an enum tag and a union. The tag records which member of the union is currently valid. C does not track this itself, so reading the wrong member silently reinterprets the bytes. Every write sets the tag, and every read checks it, often with a switch over the tag.
+</Interview>
+
+### What this connects to
+
+This was the last piece of this module. A struct keeps one customer together, functions hand it over without copying, an array holds all of them, an enum names their states, and now you know exactly what lies in each byte.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The customers are records now, in an array that grows. Their states have names, the log is a tagged union of 12 bytes, and you know where every byte goes.
+
+That evening, the system is restarted for an update. The next morning, Tomas calls.
+
+<Say who="Tomas" role="customer support">The list is empty. Nora, Ben, Ada, everybody. The log too.</Say>
+
+<Say who="Mira" role="senior engineer">Of course it is. Everything lived in memory, and memory belongs to the program. When the program ends, the system takes it back, all of it.</Say>
+
+Every customer you have read, sorted and changed disappears when `main` returns. To keep them, the program must write them somewhere that outlives it, and read them back the next time it starts.
+
+**Next time:** files. Write customers to a file, read them back line by line, and deal with everything that can go wrong on the way.
+
+<Finish />

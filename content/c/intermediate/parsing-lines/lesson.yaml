@@ -1,0 +1,379 @@
+id: parsing-lines
+title: Reading records line by line
+tagline: Read one whole line, take it apart, check every field, and go on after a bad one.
+minutes: 35
+concepts: [line-then-parse, sscanf-return, split-strchr, strtok-traps, strtol-checks]
+requires: [file-errors, pointers-to-pointers, dynamic-strings]
+goals:
+  - Read a file line by line with fgets, and parse each line with sscanf and its return value
+  - Split a line at a separator with strchr, and remove the Enter that fgets keeps
+  - Explain the traps of strtok, changing the line, empty fields and its hidden place
+  - Convert a text into a number with strtol, and reject everything that is not a clean number
+example:
+  stdin: "Nora 240\nBen x\nAda 1200\n\nTom -5\n"
+  output: |
+    Nora has 240 cents
+    Line 2 skipped: Ben x
+    Ada has 1200 cents
+    Line 4 skipped:
+    Tom has -5 cents
+  lines:
+    "4": "Room for one whole line. The line is read first, and taken apart afterwards."
+    "5": "The name is copied out of the line by sscanf. `%19s` keeps one place for the end mark."
+    "6": "The balance, if the line has one."
+    "7": "Counts the lines, so that a bad line can be named."
+    "8": "Reads the next line from stdin. Any other `FILE *` would work the same way."
+    "9": "This is line number `number`, good or bad."
+    "10": "sscanf reads from the string `line`. Only if both seats are filled is the line good."
+    "11": "A good line: use it."
+    "12": "Otherwise the line is bad,"
+    "13": "and the program says which one. The next round starts cleanly with the next line."
+demos:
+  skip-bad: { output: "sscanf filled 2: Nora 240\nsscanf filled 1: Ben x\nsscanf filled 2: Ada 1200\n" }
+  split: { output: "Name: [Tom Rivers]\nBalance as text: [-5]\n" }
+  tokens: { output: "[Nora]\n[240]\n[Station]\nThe line is now: [Nora]\n" }
+  to-number: { output: "value 12, 2 signs used, rest [OO]\nSomething follows the number\n" }
+  checks: { output: "[240] -> 240\n[-5] -> -5\n[  7] -> 7\n[12OO] -> not a clean int\n[] -> not a clean int\n[abc] -> not a clean int\n[99999999999999999999] -> not a clean int\n" }
+  half-number: { output: "filled 2: Ada has 12 cents\n" }
+  shifted: { output: "name [Ben]\ncity [75]\nbalance [missing]\n" }
+  nested: { output: "First name: Tom\nFirst name: Rivers\n" }
+  atoi-zero: { output: "0\n0\n12\n" }
+  write-it: { output: "Nora has 240 cents\nLine 2 is bad\nLine 3 is bad\nTom Rivers has -5 cents\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: line-then-parse
+    prompt: "What should the program do with the line `Ada,12OO`?"
+    options:
+      - { text: "Stop loading, because the file is broken", why: "Should Nora and Tom suffer for Ada's line?", mistake: stop-at-bad-line }
+      - { text: "Store 12 for Ada, because that part is a number", why: "Is 12 what the head office meant?", mistake: half-number-ok }
+      - { text: "Skip it, and report its line number", correct: true }
+      - { text: "Store 0 for Ada, and go on", why: "Who would ever notice that Ada lost her money? Nobody is told.", mistake: silent-default }
+    explain: "A bad line is rejected loudly, and every good line still counts. Somebody can then fix line 3."
+  - id: sscanf-return
+    type: output
+    concept: sscanf-return
+    prompt: "What does this print? (EOF is -1 on our system.)"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          char name[20];
+          int balance = 0;
+          int a = sscanf("Ben x", "%19s %d", name, &balance);
+          int b = sscanf("", "%19s %d", name, &balance);
+          printf("%d %d", a, b);
+          return 0;
+      }
+    answer: "1 -1"
+    hint: "How many seats can each call fill? And what happens if the text ends before the first one?"
+    explain: "`Ben x` fills the name, then stops at x. The empty string ends before the first seat, so sscanf returns EOF, just like scanf at the end of the input."
+  - id: why-lines
+    type: choice
+    concept: line-then-parse
+    prompt: "Why is fgets followed by sscanf safer than fscanf, for a file with some bad lines?"
+    options:
+      - { text: "sscanf understands more formats than fscanf", why: "Both take the same format strings. What differs is where they read from.", mistake: sscanf-is-smarter }
+      - { text: "A bad line costs only that line, and the next fgets starts at a clean line", correct: true }
+      - { text: "fgets checks the numbers in the line before sscanf sees it", why: "Does fgets know anything about numbers?", mistake: sscanf-is-smarter }
+    explain: "fscanf can stop in the middle of a line, and the next call starts there. fgets always moves to the next line."
+  - id: strchr-output
+    type: output
+    concept: split-strchr
+    prompt: "One comma becomes an end mark. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int main(void) {
+          char line[] = "Ada,1200,Station";
+          char *comma = strchr(line, ',');
+          *comma = '\0';
+          printf("%s|%s", line, comma + 1);
+          return 0;
+      }
+    answer: "Ada|1200,Station"
+    hint: "strchr finds only the first comma. Where does each of the two strings begin and end?"
+    explain: "The end mark replaces the first comma. `line` is now Ada, and `comma + 1` starts at 1200 and runs to the end."
+  - id: strchr-null
+    type: choice
+    concept: split-strchr
+    prompt: "`char *comma = strchr(line, ',');` The line is `Nora 240`, with no comma. What happens at `*comma = '\\0';`?"
+    options:
+      - { text: "Nothing, because there is no comma to replace", why: "What is in comma, and what does * do with it?", mistake: null-is-place }
+      - { text: "The end mark goes to the end of the line", why: "Does strchr return the end of the line when it finds nothing?", mistake: strchr-returns-end }
+      - { text: "It writes through NULL: undefined behaviour", correct: true }
+    explain: "strchr returns NULL when the sign is not there. Check `comma == NULL` before you use it."
+  - id: lab-vanish
+    type: choice
+    concept: strtok-traps
+    prompt: "The line is `Ben,,75`. What does the **second** call `strtok(NULL, \",\")` return?"
+    options:
+      - { text: "An empty string, for the empty field", why: "Try it in the lab. What does strtok do with two commas in a row?", mistake: strtok-keeps-empty }
+      - { text: "\"75\"", correct: true }
+      - { text: "NULL, because the field is empty", why: "Is anything left in the line after the empty field?", mistake: strtok-keeps-empty }
+    explain: "strtok treats several separators in a row as one. The empty field vanishes, and nothing tells you."
+  - id: strtol-end
+    type: output
+    concept: strtol-checks
+    prompt: "Spaces, a sign, digits and a letter. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          const char *text = "  -7x";
+          char *end;
+          long value = strtol(text, &end, 10);
+          printf("%ld [%s]", value, end);
+          return 0;
+      }
+    answer: "-7 [x]"
+    hint: "strtol skips the spaces, reads the sign and the digits. Where does it stop?"
+    explain: "The value is -7, and end points to the x, the first sign that was not used."
+  - id: strtol-checks
+    type: choice
+    concept: strtol-checks
+    prompt: "Which check rejects the empty text `\"\"`?"
+    options:
+      - { text: "`*end != '\\0'`", why: "Where does end point when nothing was read, and which sign is there?", mistake: end-check-enough }
+      - { text: "`end == text`", correct: true }
+      - { text: "`errno == ERANGE`", why: "Is an empty text a number that is too large?", mistake: errno-as-status }
+    explain: "No digit was read, so end stays at the start. There it finds the end mark, so the second check alone would let it pass."
+  - id: predict-junk
+    type: output
+    concept: sscanf-return
+    prompt: "A number with two letters O in it. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int n = 0;
+          int filled = sscanf("12OO", "%d", &n);
+          printf("%d %d", filled, n);
+          return 0;
+      }
+    answer: "1 12"
+    hint: "Where does %d stop reading digits? Did it fill its seat?"
+    explain: "%d stops at the letter O, but it has read 12, so the seat counts as filled."
+  - id: predict-tokens
+    type: output
+    concept: strtok-traps
+    prompt: "How many fields does strtok find?"
+    code: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int main(void) {
+          char line[] = "a,,b,c,";
+          int count = 0;
+          char *field = strtok(line, ",");
+          while (field != NULL) {
+              count++;
+              field = strtok(NULL, ",");
+          }
+          printf("%d", count);
+          return 0;
+      }
+    answer: "3"
+    hint: "Commas in a row count as one separator, and a comma at the end starts nothing new."
+    explain: "a, b and c. The empty field between the two commas and the one after the last comma both vanish."
+  - id: predict-range
+    type: output
+    concept: strtol-checks
+    prompt: "The number has 20 digits. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <errno.h>
+      #include <limits.h>
+
+      int main(void) {
+          char *end;
+          errno = 0;
+          long value = strtol("99999999999999999999", &end, 10);
+          if (errno == ERANGE) {
+              printf("too large: %d", value == LONG_MAX);
+          } else {
+              printf("fits: %ld", value);
+          }
+          return 0;
+      }
+    answer: "too large: 1"
+    hint: "Does a number with 20 nines fit into a long of 8 bytes? What does strtol return then?"
+    explain: "strtol sets errno to ERANGE and returns the largest long, LONG_MAX. Without the errno check, you would use that number."
+  - id: bug-count
+    type: bug
+    concept: sscanf-return
+    prompt: "For the line `Ben x`, the total grows by the balance of the line before. Choose the line with the mistake."
+    code: |
+      while (fgets(line, sizeof line, in) != NULL) {
+          if (sscanf(line, "%19s %d", name, &balance) > 0) {
+              total = total + balance;
+          } else {
+              bad++;
+          }
+      }
+    line: 2
+    hint: "How many seats does Ben's line fill, and what does the condition ask for?"
+    explain: "One filled seat is more than 0, so the old balance is added again. The condition must be `== 2`."
+exercises:
+  - id: skip-bad
+    title: Do not stop at Ben
+    level: warm-up
+    concept: line-then-parse
+    story: The loader with fscanf stops at the first bad line. Every customer behind it is lost.
+    task: "Change the loop: read each line with fgets, then parse it with sscanf. A line with a name and a whole number is good: count it and add its balance. Every other line is bad: count it. Lines are shorter than 99 signs."
+    hints:
+      - "Which function reads exactly one line, whatever is in it?"
+      - "Loop with fgets into `char line[100]`. Inside, sscanf from line, and compare the result with 2."
+      - "`if (sscanf(line, \"%19s %d\", name, &balance) == 2) { good++; total = total + balance; } else { bad++; }`"
+    mustUse: [{ pattern: "\\bsscanf\\s*\\(", say: "The output is right. Now read each line with fgets, and take it apart with sscanf." }]
+    tests:
+      - { stdin: "Nora 240\nBen x\nAda 1200\n", expect: "Good: 2, bad: 1, total: 1440", about: "one bad line in the middle" }
+      - { stdin: "", expect: "Good: 0, bad: 0, total: 0", about: "an empty file" }
+      - { stdin: "x\n\nBen\n", expect: "Good: 0, bad: 3, total: 0", hidden: true, about: "only bad lines, one of them empty" }
+      - { stdin: "  Tom   -5  \nBo 0\n", expect: "Good: 2, bad: 0, total: -5", hidden: true, about: "extra spaces and a zero" }
+    solutionNotes: "sscanf skips spaces before %s and %d, so extra spaces do not matter. An empty line fills no seat, so it counts as bad."
+  - id: csv-line
+    title: One CSV line
+    level: core
+    concept: strtol-checks
+    story: The head office file has lines such as `Tom Rivers,-5`. The current parse_line crashes on a line without a comma, and believes that Ada has 12 cents.
+    task: "Rewrite `parse_line`. Remove the Enter at the end, if there is one. Split at the first comma. The line is bad if there is no comma, if the name is empty, if the name has 20 signs or more, or if the rest is not a clean int. Use strtol with every check. Only for a good line, fill c and return 1."
+    hints:
+      - "Make a list of every way the line can be bad. Each one needs its own check, before anything is copied."
+      - "strchr for the Enter and for the comma. Then `errno = 0;`, strtol on `comma + 1`, and the checks of end, errno and the int range."
+      - "`if (comma == NULL || comma == line || comma - line >= 20) { return 0; }` and later `if (end == comma + 1 || *end != '\\0') { return 0; }`"
+    mustUse: [{ pattern: "\\bstrtol\\s*\\(", say: "The output is right. Now convert the balance with strtol, so that every problem can be seen." }]
+    tests:
+      - { stdin: "Nora,240\nBen,,75\nAda,12OO\nTom Rivers,-5\n", expect: "Nora has 240 cents\nLine 2 is bad\nLine 3 is bad\nTom Rivers has -5 cents", about: "the file from the head office" }
+      - { stdin: "NoComma\n,15\nBo,\n", expect: "Line 1 is bad\nLine 2 is bad\nLine 3 is bad", about: "no comma, no name, no balance" }
+      - { stdin: "AlexandraWilhelmina1,5\nAlexandraWilhelmin,5\n", expect: "Line 1 is bad\nAlexandraWilhelmin has 5 cents", hidden: true, about: "names near the size limit" }
+      - { stdin: "Zed,99999999999\nLast,7", expect: "Line 1 is bad\nLast has 7 cents", hidden: true, about: "a number too large, and a last line without Enter" }
+    solutionNotes: "Nothing is copied into c until every check has passed, so a bad line never leaves half a customer behind. `comma - line` is the length of the name, thanks to pointer arithmetic."
+  - id: parse-int
+    title: A clean int, or nothing
+    level: stretch
+    required: false
+    concept: strtol-checks
+    story: Every number that comes from a file passes through one function. It must be impossible to fool.
+    task: "Complete `parse_int`. If text is a clean int, store it in *out and return 1. Otherwise return 0 and leave *out alone. Spaces before the number and a + or - sign are fine. Anything after the number is not. Numbers outside the range of int are not clean."
+    hints:
+      - "atoi cannot say no. Which function tells you where it stopped and whether the number was too large?"
+      - "Set errno to 0, call strtol with &end and base 10, then check end == text, *end, errno and the range from limits.h."
+      - "`if (errno == ERANGE || value < INT_MIN || value > INT_MAX) { return 0; }` and then `*out = (int)value; return 1;`"
+    mustUse: [{ pattern: "\\bstrtol\\s*\\(", say: "The output is right. Now use strtol, so that the function can be trusted with any text." }]
+    tests:
+      - { stdin: "240\n-5\n12OO\n", expect: "ok 240\nok -5\nbad [12OO]", about: "two numbers and one fake" }
+      - { stdin: "\nabc\n  7\n+7\n", expect: "bad []\nbad [abc]\nok 7\nok 7", about: "empty, letters, spaces and a plus" }
+      - { stdin: "2147483647\n2147483648\n-2147483648\n", expect: "ok 2147483647\nbad [2147483648]\nok -2147483648", hidden: true, about: "the edges of int" }
+      - { stdin: "7 \n0x10\n99999999999999999999\n", expect: "bad [7 ]\nbad [0x10]\nbad [99999999999999999999]", hidden: true, about: "tricky endings and a huge number" }
+    solutionNotes: "The range check is needed even where long has 8 bytes: 2147483648 fits into a long, but not into an int. Where long has 4 bytes, ERANGE catches it instead."
+ownWords:
+  prompt: "Explain to somebody who has never programmed why a program should read a file one whole line at a time, and check each part, instead of reading numbers one after the other."
+  model: "If a program reads value after value and one value is broken, it loses its place: it may stop, or read the next values into the wrong fields. If it reads a whole line first, a broken line stays inside that line. The program can check every part of it, reject it with its line number, and start the next line cleanly. Good lines are kept, and somebody knows exactly which line to fix."
+check:
+  - id: c-sscanf
+    type: output
+    concept: sscanf-return
+    prompt: "A word too many at the end. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          char name[20];
+          int balance = 0;
+          int filled = sscanf("Ada 1200 extra", "%19s %d", name, &balance);
+          printf("%d", filled);
+          return 0;
+      }
+    answer: "2"
+    hint: "Does sscanf care what comes after the last seat?"
+    explain: "Both seats are filled, and the rest is ignored. The return value cannot tell you that something followed."
+  - id: c-blank
+    type: blank
+    concept: split-strchr
+    prompt: "Fill the gap with a function name, so that the program prints `Nora`."
+    code: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int main(void) {
+          char line[] = "Nora,240";
+          char *comma = ____(line, ',');
+          if (comma != NULL) {
+              *comma = '\0';
+          }
+          printf("%s", line);
+          return 0;
+      }
+    accept: ["strchr", "strrchr"]
+    hint: "Which function from string.h finds one sign in a string?"
+    explain: "strchr returns a pointer to the comma, and the end mark there ends the name. (strrchr finds the last comma, which is the same one here.)"
+  - id: c-strtok
+    type: choice
+    concept: strtok-traps
+    prompt: "What does strtok do to the line that you hand it?"
+    options:
+      - { text: "Nothing: it reads the line and copies each field", why: "Look at the line after the loop in the demo. Is it still whole?", mistake: strtok-copies }
+      - { text: "It writes end marks over the separators", correct: true }
+      - { text: "It removes the separators and moves the rest to the left", why: "Did the places of the letters change in the lab?", mistake: strtok-copies }
+    explain: "That is why strtok can never be used on a string literal, and why the original line is lost."
+  - id: c-strtol
+    type: output
+    concept: strtol-checks
+    prompt: "A space before the sign. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          const char *text = " -5";
+          char *end;
+          long value = strtol(text, &end, 10);
+          if (end != text && *end == '\0') {
+              printf("%ld clean", value);
+          } else {
+              printf("not clean");
+          }
+          return 0;
+      }
+    answer: "-5 clean"
+    hint: "strtol skips spaces at the start. What is left after the digits?"
+    explain: "The space before the sign is allowed. After the 5, end points to the end mark."
+  - id: c-atoi
+    type: choice
+    concept: strtol-checks
+    prompt: "Why is atoi a poor choice for numbers from a file?"
+    options:
+      - { text: "It is slower than strtol", why: "Is speed the problem when the input is wrong?", mistake: atoi-speed }
+      - { text: "It cannot read negative numbers", why: "Try atoi(\"-5\"). What does it return?", mistake: atoi-speed }
+      - { text: "It has no way to report a bad or too large number", correct: true }
+    explain: "atoi(\"zero\") and atoi(\"0\") both give 0, and a number too large for int is undefined behaviour."
+  - id: c-bug
+    type: bug
+    concept: strtok-traps
+    prompt: "This program crashes in strtok. Choose the line with the mistake."
+    code: |
+      char *line = "Nora,240";
+      char *name = strtok(line, ",");
+      char *amount = strtok(NULL, ",");
+      printf("%s has %s cents\n", name, amount);
+    line: 1
+    hint: "strtok writes into the line. Where does this line live, and may it be changed?"
+    explain: "line points to a string literal, which must not be changed. It must be an array: `char line[] = \"Nora,240\";`"
+  - id: c-empty
+    type: choice
+    concept: split-strchr
+    prompt: "`Ben,,75` is cut with strchr at the first comma. What happens to the balance?"
+    options:
+      - { text: "strtol gets \"75\" and returns 75", why: "Where does `comma + 1` point, after the first comma?", mistake: strtok-keeps-empty }
+      - { text: "strtol gets \",75\", reads no digit, and the line is rejected", correct: true }
+      - { text: "The empty field is skipped, as with strtok", why: "strchr finds one sign. Does it skip anything?", mistake: strtok-keeps-empty }
+    explain: "With strchr, nothing vanishes. The strange line is caught by the check `end == text`."
+references:
+  - { title: "cppreference: strtol", url: "https://en.cppreference.com/w/c/string/byte/strtol" }
+  - { title: "cppreference: strtok", url: "https://en.cppreference.com/w/c/string/byte/strtok" }
+  - { title: "cppreference: sscanf", url: "https://en.cppreference.com/w/c/io/fscanf" }
+  - { title: "RFC 4180: Common Format and MIME Type for CSV Files", url: "https://www.rfc-editor.org/rfc/rfc4180" }

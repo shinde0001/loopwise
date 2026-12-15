@@ -1,0 +1,374 @@
+id: conditional-compilation
+title: Compiling only some parts
+tagline: Build a debug version and a customer version from one file, and stop a header from arriving twice.
+minutes: 35
+concepts: [ifdef, if-expression, command-line-define, include-guard, debug-build]
+requires: [macros]
+goals:
+  - Keep or remove lines with #ifdef, #ifndef, #if, #elif, #else and #endif, and say what the compiler receives
+  - Explain the difference between "a name is defined" and "a name has a value that is not 0"
+  - Read gcc -D options, and build a debug and a release version of the same file
+  - Write an include guard, and explain why a header needs one
+example:
+  output: |
+    [line 14] 3
+    3 notes of 50
+  lines:
+    "3": "The switch for this build. With `gcc -DDEBUG main.c`, the line would not be needed: -D defines DEBUG as 1 from the command line."
+    "5": "The preprocessor tests DEBUG. 1 is not 0, so the lines up to `#else` stay in the program."
+    "6": "In a debug build, SHOW prints. `__LINE__` is a macro that every compiler knows: the number of the line where it is used."
+    "7": "The lines between `#else` and `#endif` are kept only when the test was false."
+    "8": "In a customer build, SHOW becomes a statement that does nothing. The call `SHOW(notes);` stays valid C."
+    "9": "Every `#if` needs its `#endif`."
+    "12": "The amount that the customer wants."
+    "13": "How many notes of 50 fit."
+    "14": "Pasted, this becomes a printf with the number 14, because `__LINE__` is replaced where the macro is used, in this line."
+    "15": "The line for the customer. It is in both builds."
+demos:
+  debug-print: { output: "here: amount is 1100\nhere: fee is 20\nFee: 20\n" }
+  first-ifdef: { output: "here: amount is 1100\nhere: fee is 20\nFee: 20\n" }
+  levels: { output: "Short report\nDone\n" }
+  not-c: { output: "Only this line is compiled\n" }
+  trace-debug: { output: "Total: 300\n" }
+  known-names: { output: "This is line 4\nC standard: 201710\nBuilt with gcc, version 11\n" }
+  twice: { fails: type-twice }
+  guarded: { output: "7 240\n" }
+  empty-if: { fails: if-no-expression }
+  side-effect: { output: "withdrawal 1: 50\nwithdrawal 2: 20\nwithdrawal 3: 100\nWithdrawals: 3\n" }
+  setting-check: { fails: error-directive }
+  write-it: { output: "[line 9] amount = 230\n4 notes of 50, 30 left over\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: debug-build
+    prompt: "The printf lines for searching should be in your version of the program, and not in the customers' version. Which way keeps one file for both?"
+    options:
+      - { text: "Turn them into comments before each release, and back after it", why: "That works for two lines. What about two hundred, on a Friday evening, before a release?", mistake: comment-out }
+      - { text: "Let the preprocessor remove them, depending on a setting", correct: true }
+      - { text: "Keep two copies of the file, one with and one without them", why: "Somebody fixes a bug in one copy. Who fixes it in the other?", mistake: two-copies }
+    explain: "The preprocessor can keep or drop lines before the compiler sees them. One file, one setting, two programs."
+  - id: ifdef-output
+    type: output
+    concept: ifdef
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define RELEASE
+
+      int main(void) {
+      #ifdef DEBUG
+          printf("debug\n");
+      #else
+          printf("customer\n");
+      #endif
+      #ifndef RELEASE
+          printf("test machine\n");
+      #endif
+          printf("ready\n");
+          return 0;
+      }
+    answer: "customer\nready"
+    hint: "Which names are defined? Only RELEASE. Now go through the tests one by one."
+    explain: "DEBUG is not defined, so the `#else` part stays. RELEASE is defined, so `#ifndef RELEASE` is false and its line is removed."
+  - id: zero-defined
+    type: output
+    concept: ifdef
+    prompt: "Somebody wanted to switch the debug lines off. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define DEBUG 0
+
+      int main(void) {
+      #ifdef DEBUG
+          printf("A\n");
+      #endif
+      #if DEBUG
+          printf("B\n");
+      #endif
+          printf("C\n");
+          return 0;
+      }
+    answer: "A\nC"
+    hint: "`#ifdef` asks only one thing: does the name exist? `#if` asks another: is its value not 0?"
+    explain: "DEBUG exists, so `#ifdef DEBUG` keeps A, although its value is 0. `#if DEBUG` tests the value 0 and drops B."
+  - id: undefined-zero
+    type: output
+    concept: if-expression
+    prompt: "LEVEL is not defined anywhere in this file. What does it print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+      #if LEVEL >= 1
+          printf("report\n");
+      #elif LEVEL == 0
+          printf("zero\n");
+      #else
+          printf("unknown\n");
+      #endif
+          return 0;
+      }
+    answer: "zero"
+    hint: "In a #if test, what does a name become that nobody has defined?"
+    explain: "In `#if`, an unknown name counts as 0. There is no error and, with -Wall, not even a warning. gcc warns only with -Wundef."
+  - id: elif-output
+    type: output
+    concept: if-expression
+    prompt: "A level of 3, and a test with `defined`. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define LEVEL 3
+
+      int main(void) {
+      #if LEVEL >= 2
+          printf("details\n");
+      #elif LEVEL >= 1
+          printf("short\n");
+      #endif
+      #if LEVEL > 2 && defined(DEBUG)
+          printf("everything\n");
+      #endif
+          printf("end\n");
+          return 0;
+      }
+    answer: "details\nend"
+    hint: "Of #if and #elif, only the first true one is kept. And is DEBUG defined?"
+    explain: "LEVEL >= 2 is true, so the `#elif` is not even tested. `defined(DEBUG)` is 0, so the whole `&&` is false."
+  - id: dash-d
+    type: choice
+    concept: command-line-define
+    prompt: "The team builds with `gcc -DLEVEL=3 main.c`. Which line at the top of main.c has the same effect?"
+    options:
+      - { text: "`#define LEVEL 3`", correct: true }
+      - { text: "`int LEVEL = 3;`", why: "Can the preprocessor read a variable? Variables exist only when the program runs.", mistake: define-is-variable }
+      - { text: "`#define -DLEVEL 3`", why: "The -D belongs to gcc, like -Wall. What is the name of the macro?", mistake: dash-in-name }
+    explain: "`-DNAME=value` is `#define NAME value`, and `-DNAME` alone is `#define NAME 1`. So one file can be built in many ways without a single change."
+  - id: not-c-choice
+    type: choice
+    concept: ifdef
+    prompt: "Between `#if 0` and `#endif` stands a sentence in English, not C. What happens?"
+    options:
+      - { text: "The compiler stops, because the sentence is not C", why: "Who reads those lines first, and what does it hand on?", mistake: compiler-sees-all }
+      - { text: "The program compiles, because the compiler never receives those lines", correct: true }
+      - { text: "The program compiles, but the sentence is printed when it runs", why: "Is there a printf? And does anything between #if 0 and #endif reach the program?", mistake: removed-runs }
+    explain: "The preprocessor removes the lines before the compiler starts. It only has to recognise the # lines, and quotes must be closed. `#if 0` is a common way to switch off a block of code, also one that contains comments."
+  - id: guard-order
+    type: order
+    concept: include-guard
+    prompt: "Put the lines of `customer.h` in order, so that the struct arrives only once, however often the file is included."
+    lines:
+      - "#ifndef CUSTOMER_H"
+      - "#define CUSTOMER_H"
+      - "struct customer { int id; int balance; };"
+      - "#endif"
+    extra: ["#ifdef CUSTOMER_H"]
+    hint: "The first time, the name does not exist yet. What must happen at once, so that the second time is different?"
+    explain: "The first include finds CUSTOMER_H undefined, defines it, and keeps the struct. Every later include finds it defined and skips everything up to `#endif`."
+  - id: line-number
+    type: output
+    concept: debug-build
+    prompt: "`__LINE__` is the number of the line in which it stands. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define WHERE() printf("line %d\n", __LINE__)
+
+      int main(void) {
+          WHERE();
+          printf("line %d\n", __LINE__);
+          return 0;
+      }
+    answer: "line 6\nline 7"
+    hint: "Is `__LINE__` replaced where the #define stands, or where WHERE is used?"
+    explain: "The preprocessor first pastes the body of WHERE into line 6, and only then replaces `__LINE__`. So a debug macro can report the line of its caller. A function could not."
+  - id: bug-side-effect
+    type: bug
+    concept: debug-build
+    prompt: "In the debug build, the report says 3 withdrawals. In the customer build, without DEBUG, it says 0. Choose the line with the mistake."
+    code: |
+      int count = 0;
+      for (int i = 0; i < 3; i++) {
+      #ifdef DEBUG
+          printf("withdrawal %d: %d\n", ++count, amounts[i]);
+      #endif
+      }
+      printf("Withdrawals: %d\n", count);
+    line: 4
+    hint: "Which line changes count, and does it exist in both builds?"
+    explain: "The `++count` is part of a debug line, so it disappears in the customer build. Debug code may only look, never change. Count in a line of its own, outside the `#ifdef`."
+  - id: pragma-once
+    type: choice
+    concept: include-guard
+    prompt: "What is true about `#pragma once` at the top of a header?"
+    options:
+      - { text: "It is part of the C standard since C99", why: "Search the standard for it. Which part of C promises #pragma once?", mistake: pragma-standard }
+      - { text: "It is not in the standard, but gcc, clang and Microsoft's compiler support it", correct: true }
+      - { text: "It makes the program run its code only once", why: "Does a # line ever run? Who reads it?", mistake: removed-runs }
+    explain: "`#pragma once` asks the compiler to read the file only once. It is shorter than a guard and very common. A guard with #ifndef works with every compiler."
+  - id: error-line
+    type: choice
+    concept: if-expression
+    prompt: "`#if NOTE != 20 && NOTE != 50` is followed by `#error \"NOTE must be 20 or 50\"`. NOTE is 30. When does the team find out?"
+    options:
+      - { text: "When a customer asks for 60 and gets the wrong notes", why: "Is the program ever built?", mistake: runtime-check }
+      - { text: "When the program starts, with a message on the screen", why: "#error is read by the preprocessor. Does a program exist at that moment?", mistake: runtime-check }
+      - { text: "When they build it: the build stops with this message", correct: true }
+    explain: "`#error` stops the build, and its text appears among the compiler's messages. A wrong setting can never reach a machine."
+exercises:
+  - id: quiet-report
+    title: A report for both builds
+    level: warm-up
+    concept: ifdef
+    story: The report from the night shift still contains the lines that you used for searching. The customers' version must not print them, and you want to keep them for the next bug.
+    task: "The program reads a count and then that many amounts, and prints the total. Put both `here:` lines between `#ifdef DEBUG` and `#endif`, so that they are only in a debug build. Do not delete them. DEBUG is not defined in this file."
+    hints:
+      - "Which lines must disappear in the customer build? There are two of them, in two places."
+      - "Each of the two lines needs its own `#ifdef DEBUG` above it and `#endif` below it. The # lines may start at the beginning of the line."
+      - "`#ifdef DEBUG`, then `printf(\"here: amount %d is %d\\n\", i, amount);`, then `#endif`. The same around the second line."
+    mustUse: [{ pattern: "#\\s*if(?:def\\s+DEBUG|\\s+defined\\s*\\(?\\s*DEBUG)", say: "The output is right. But the task asks you to keep the debug lines, between `#ifdef DEBUG` and `#endif`." }]
+    tests:
+      - { stdin: "3\n50 20 100", expect: "Total: 170", about: "three amounts" }
+      - { stdin: "1\n40", expect: "Total: 40", about: "a single amount" }
+      - { stdin: "0", expect: "Total: 0", hidden: true, about: "a night without withdrawals" }
+    solutionNotes: "Put `#define DEBUG` at the top, and the lines come back. With gcc on your own computer, `gcc -DDEBUG report.c` does the same without changing the file."
+  - id: two-models
+    title: Two machines, one program
+    level: core
+    concept: if-expression
+    story: The bank has two models of cash machine. Model 1 holds notes of 50, model 2 holds notes of 20. The same program is built for both, and the setting MODEL decides.
+    task: "The program reads an amount and prints how many notes fit and what is left over. Use `#if`, `#elif`, `#else` and `#endif`, so that NOTE is 50 for MODEL 1 and 20 for MODEL 2. For any other MODEL, the build must stop with `#error`. This file is built for MODEL 2."
+    hints:
+      - "Where must the decision happen: when the program runs, or before the compiler sees it?"
+      - "Three cases, one `#if` chain: `#if MODEL == 1`, then `#elif MODEL == 2`, then `#else`. Each case defines NOTE, or stops."
+      - "`#if MODEL == 1` / `#define NOTE 50` / `#elif MODEL == 2` / `#define NOTE 20` / `#else` / `#error \"MODEL must be 1 or 2\"` / `#endif`, and delete the old `#define NOTE 50`."
+    mustUse:
+      - { pattern: "#\\s*elif\\b", say: "The output is right for model 2. Now make the same file work for model 1 as well, with `#if` and `#elif`." }
+      - { pattern: "#\\s*error\\b", say: "Both models work. What should happen when somebody builds with MODEL 3? Stop the build with `#error`." }
+    tests:
+      - { stdin: "130", expect: "Notes of 20: 6\nLeft over: 10", about: "an amount with a rest" }
+      - { stdin: "200", expect: "Notes of 20: 10\nLeft over: 0", about: "an amount without a rest" }
+      - { stdin: "15", expect: "Notes of 20: 0\nLeft over: 15", hidden: true, about: "less than one note" }
+    solutionNotes: "Change MODEL to 1 and run again: notes of 50. Change it to 3: the build stops with your message. In a real team, MODEL would come from the command line: `gcc -DMODEL=1 machine.c`."
+  - id: guard-twice
+    title: The struct that arrived twice
+    level: stretch
+    required: false
+    concept: include-guard
+    story: Both report.h and main.c include customer.h. This file shows what the compiler receives after the preprocessor has pasted both includes. It does not compile.
+    task: "Put an include guard with the name CUSTOMER_H around **both** copies, exactly as it would stand in customer.h. Do not delete either copy. The program reads an id and a balance, and prints them."
+    broken: true
+    hints:
+      - "Read the error. Which line is the second definition, and where did it come from?"
+      - "Each copy is the full text of customer.h. So each copy gets the same three lines: `#ifndef`, `#define` above, `#endif` below."
+      - "`#ifndef CUSTOMER_H`, `#define CUSTOMER_H`, the struct, `#endif`, and the very same around the second copy."
+    mustUse:
+      - { pattern: "#\\s*ifndef\\s+CUSTOMER_H\\s*\\n\\s*#\\s*define\\s+CUSTOMER_H[\\s\\S]*#\\s*ifndef\\s+CUSTOMER_H\\s*\\n\\s*#\\s*define\\s+CUSTOMER_H", say: "It compiles. But customer.h has one text, so both copies need the same guard: `#ifndef CUSTOMER_H` and `#define CUSTOMER_H`." }
+    tests:
+      - { stdin: "7 240", expect: "Customer 7 has 240", about: "a customer with a balance" }
+      - { stdin: "12 0", expect: "Customer 12 has 0", about: "an empty account" }
+      - { stdin: "3 -50", expect: "Customer 3 has -50", hidden: true, about: "an account below zero" }
+    solutionNotes: "The second copy is still in the file, but the preprocessor removes it, because CUSTOMER_H already exists. That is exactly what happens with a real header: it is pasted twice, and only the first copy survives."
+ownWords:
+  prompt: "Explain to Tomas how one file can become a debug version and a customer version of the program. Use the words preprocessor, #ifdef and -D."
+  model: "Before the compiler starts, the preprocessor reads the file and keeps or removes lines. Lines between #ifdef DEBUG and #endif stay only when the name DEBUG is defined. In my version, I build with gcc -DDEBUG, which defines DEBUG, so the extra printf lines are compiled in. The customer version is built without -DDEBUG, so the compiler never even sees those lines. It is one file, and the difference is a single option when building."
+check:
+  - id: c-ifndef
+    type: output
+    concept: ifdef
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define MODEL 2
+
+      int main(void) {
+      #ifndef MODEL
+          printf("no model\n");
+      #elif MODEL == 1
+          printf("notes of 50\n");
+      #else
+          printf("notes of 20\n");
+      #endif
+          return 0;
+      }
+    answer: "notes of 20"
+    hint: "MODEL is defined, so the first part is out. Then test the #elif."
+    explain: "An `#ifndef` can have `#elif` and `#else` parts, like any `#if`. MODEL is 2, so only the `#else` part stays."
+  - id: c-typo
+    type: output
+    concept: if-expression
+    prompt: "Look closely at the name in the test. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define DEBUG 1
+
+      int main(void) {
+      #if DEBGU
+          printf("debug\n");
+      #endif
+          printf("fee 20\n");
+          return 0;
+      }
+    answer: "fee 20"
+    hint: "DEBGU is not DEBUG. What does an unknown name count as in `#if`?"
+    explain: "The typo is not an error: DEBGU counts as 0. The debug line silently disappears. `gcc -Wundef` would warn about it."
+  - id: c-dflag
+    type: blank
+    concept: command-line-define
+    prompt: "Write the gcc option that has the same effect as the line `#define MODEL 1` at the top of main.c."
+    accept: ["-DMODEL=1", "-DMODEL", "-D MODEL=1", "-D MODEL"]
+    hint: "It starts with -D, followed by the name."
+    explain: "`-DMODEL=1` gives the value explicitly. `-DMODEL` alone also defines MODEL as 1."
+  - id: c-defined
+    type: choice
+    concept: ifdef
+    prompt: "`#define DEBUG 0` stands at the top. Which test keeps its lines?"
+    options:
+      - { text: "`#ifdef DEBUG`", correct: true }
+      - { text: "`#if DEBUG`", why: "This test looks at the value. What is the value of DEBUG?", mistake: defined-means-true }
+      - { text: "`#ifndef DEBUG`", why: "Is DEBUG defined, or not?", mistake: zero-means-undefined }
+    explain: "`#ifdef` asks only whether the name exists. A value of 0 does not make it disappear."
+  - id: c-guard
+    type: choice
+    concept: include-guard
+    prompt: "Why does a header need an include guard?"
+    options:
+      - { text: "Without it, the header cannot be found", why: "Finding the file is the job of the #include line. What happens when it is found twice?", mistake: guard-finds-file }
+      - { text: "A header may be included twice through other headers, and a struct may be defined only once", correct: true }
+      - { text: "It makes the compiled program smaller", why: "Do declarations of types produce any machine code at all?", mistake: guard-smaller }
+    explain: "#include pastes text. If two headers include customer.h, the struct arrives twice and the compiler refuses. The guard lets only the first copy through."
+  - id: c-bug
+    type: bug
+    concept: debug-build
+    prompt: "The team builds with `gcc -DDEBUG`, but the debug line never appears. Choose the line with the mistake."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int fee = 20;
+      #ifdef DEGUB
+          printf("fee is %d\n", fee);
+      #endif
+          printf("Fee: %d\n", fee);
+          return 0;
+      }
+    line: 5
+    hint: "Read every name letter by letter."
+    explain: "DEGUB is never defined, so the line is always removed. `#ifdef` cannot warn about a typo: an unknown name simply does not exist."
+  - id: c-when
+    type: choice
+    concept: debug-build
+    prompt: "What is a debug build?"
+    options:
+      - { text: "A version of the same program, built with settings that help to find bugs, such as extra checks and output", correct: true }
+      - { text: "A program that removes its own bugs while it runs", why: "Can a program know which of its lines are wrong?", mistake: debug-fixes }
+      - { text: "Any program that has the word DEBUG in its name", why: "Is DEBUG a special word for C, or a name that the team chose?", mistake: debug-keyword }
+    explain: "DEBUG is only a name that teams choose by tradition. The build options decide what the program contains: debug output, checks, `-g` for a debugger, and no optimisation."
+references:
+  - { title: "cppreference: Conditional inclusion (C)", url: "https://en.cppreference.com/w/c/preprocessor/conditional" }
+  - { title: "GCC manual: Once-Only Headers", url: "https://gcc.gnu.org/onlinedocs/cpp/Once-Only-Headers.html" }
+  - { title: "Wikipedia: pragma once", url: "https://en.wikipedia.org/wiki/Pragma_once" }

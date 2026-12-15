@@ -1,0 +1,259 @@
+=== open | Two functions called check
+
+The fee module works, and the team splits more code into modules. Then the build stops. fees.c has a helper `check` that tests an amount. cards.c, written by somebody else, has a helper `check` that tests a PIN.
+
+<Code name="clash" title="Each file is fine. Together they are not." />
+
+Neither file is wrong on its own. gcc compiled both without a complaint. The message comes from the linker, at the moment it joins them. Written without the sanitizers, it looks like this:
+
+```text
+/usr/bin/ld: cards.o: in function `check':
+cards.c:(.text+0x0): multiple definition of `check'; fees.o:fees.c:(.text+0x0): first defined here
+collect2: error: ld returned 1 exit status
+```
+
+<Say who="Tomas" role="customer support">So two people may not use the same word in a program? We have three people called Alex in support. We manage.</Say>
+
+<Say who="Mira" role="senior engineer">You add a surname when the whole building is listening. At their own desks, they are just Alex. C lets you choose which names the whole building hears.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Who can see a name
+
+Every name in C has a **linkage**. It answers one question: if the same name appears in two places, do both mean the same thing?
+
+| Linkage | What has it | Meaning |
+|---|---|---|
+| **External** | Functions and variables at file level, by default | One name for the whole program. The linker connects all files that use it. |
+| **Internal** | Functions and variables at file level with `static` | The name is known only in its own file. Other files cannot reach it, and cannot clash with it. |
+| **None** | Local variables and parameters | Known only in their block. |
+
+So `check` clashed because both functions had external linkage: both offered the name to the whole program.
+
+### static: keep it at home
+
+Write `static` in front of a function or a variable at file level, and its name stays inside its translation unit:
+
+<Code name="two-checks" title="Two private helpers, no clash" edit />
+
+Now fees.c and cards.c each have their own `check`. The linker does not even try to match them. The rule of thumb: **everything is static, unless another file needs it.** (main is the exception: the start-up code of the system must find it, so it is never static.) A function that is not static is a promise to the rest of the program.
+
+<Ask id="who-can-call" />
+
+### One word, two jobs
+
+You met `static` in C Beginner, inside a function. There it meant something else, and this confuses everybody once:
+
+| Where | Example | What static changes |
+|---|---|---|
+| Inside a function | `static int count = 0;` | **Lifetime**: the variable lives as long as the program, and keeps its value between calls. The name is still known only in its block. |
+| Outside every function | `static int total = 0;` | **Linkage**: the name is known only in this file. It already lived as long as the program. |
+
+<Code name="two-statics" title="Both kinds in one program" edit />
+
+<Ask id="static-meanings" />
+
+<Ask id="predict-statics" />
+
+### extern: it lives over there
+
+Sometimes another file really needs a variable. Then you need two different lines:
+
+```c
+/* in fees.h: a declaration, for every file that includes it */
+extern int fees_today;
+
+/* in fees.c: the definition, exactly once */
+int fees_today = 0;
+```
+
+`extern` turns the line into a **declaration**: it says that an int called fees_today exists somewhere, and creates no place in memory. The definition in fees.c creates the place. This is the same split as for functions: the header declares, one .c file defines.
+
+For functions, `extern` is the default, so nobody writes it. `int fee_for(int amount);` and `extern int fee_for(int amount);` mean the same.
+
+Think of a phone book. `extern int fees_today;` is an entry: the name, and the note that this person lives somewhere. It is not a second person. However many phone books there are, there is one house.
+
+<Ask id="extern-means" />
+
+<Ask id="fill-extern" />
+
+<Ask id="predict-shared" />
+
+=== inside | What the linker really sees
+
+When gcc compiles fees.c into fees.o, it writes a **symbol table** into the file: a list of the names inside, and of the names it needs from others. You can read it with the tool `nm`. For fees.o and main.o of today's example, made on this machine:
+
+```text
+$ nm fees.o
+000000000000003a T fee_charge
+0000000000000000 B fees_today
+0000000000000000 t rule
+
+$ nm main.o
+                 U fee_charge
+                 U fees_today
+0000000000000000 T main
+                 U printf
+```
+
+- A capital letter means **external**: `T` is a function (from the word text, which means machine code), `B` a variable that starts at 0.
+- A small letter means **internal**. `t rule` is the static function. The linker will never connect another file with it.
+- `U` means **undefined**: main.o uses this name, and some other file must offer it.
+
+The linker's whole job, for names, is to find exactly one capital letter for every `U`. None found: **undefined reference**. Two found: **multiple definition**. That is all.
+
+Now play with it. Each file has a variable called count. Choose its line in each file, and see what the linker makes of it.
+
+<LinkLab />
+
+<Ask id="predict-own" />
+
+<Deeper title="For the curious: int count; in two files, and the GCC 10 change">
+
+What about `int count;` without a value, in two files? The C standard calls this a **tentative definition**, and the program has two definitions, which is not allowed. For decades, however, many compilers on Unix quietly merged such variables into one. gcc did this too.
+
+The C standard even lists this merging as a common extension, so it was never wrong to do it, but never promised either. GCC 10, released in 2020, changed the default to `-fno-common`. Since then, gcc reports `multiple definition` for this case. Old projects that relied on the merging stopped building, and had to add the missing `extern`. If you ever see this message in old code after a compiler update, this is probably why.
+
+</Deeper>
+
+=== read | A module with a private part
+
+<Read />
+
+<Code name="example" title="A public count and a private rule" edit />
+
+Run it. Then try to call `rule(2000)` from main. Declare it in main.c first, so that the compiler is content. Which tool complains, and with which word?
+
+=== predict | Which name is which
+
+Before each answer, mark every name: shared by the whole program, or private to its file?
+
+<Ask id="bug-header-var" />
+
+<Ask id="which-error" />
+
+<Code name="hidden" title="Calling a private function from outside" edit />
+
+The explanation box says that rule is "used but never written". From the linker's point of view, that is exactly true: there is no rule that other files may use. The `t` in the symbol table is invisible to everyone outside fees.c.
+
+=== write | A card module with secrets
+
+<Code name="write-it" title="Three wrong PINs, and the card is blocked" edit />
+
+The PIN, the tries and the helper `is_right` are static. main.c can only call `card_try` and `card_blocked`.
+
+<Try>
+
+- In main.c, add `extern int wrong_tries;` and print it. Which tool refuses, and why?
+- Remove `static` from `wrong_tries`, and try again. What could main.c do now that it could not before?
+- Add a function `card_unblock` to the module. Which file gets its declaration?
+- Rename `is_right` to `check`, and add a static `check` to main.c too. Does it clash?
+- Make `card_blocked` static. Read the messages, and explain them.
+
+</Try>
+
+=== solve | Put every name in its place
+
+<Exercise id="hide-helper" />
+
+<Exercise id="share-count" />
+
+<Exercise id="guard-count" />
+
+=== judge | Use it well
+
+### When to use which
+
+- **static** for every helper function and every variable at file level that only its own file needs. This should be most of them.
+- **Public functions**, declared in the header, for what other files must call.
+- **extern variables** only with a very good reason, such as a large table that is read everywhere. Even then, a function that hands it out is usually better.
+
+### Why globals across files are dangerous
+
+A global variable with extern in a header can be changed by every line in every file that includes the header. When its value is wrong, the list of suspects is the whole program. Look at what happened here:
+
+<Code name="anyone" title="A report that resets somebody else's count" edit />
+
+The report module meant well. The count is still wrong. Compare it with the same module, where the count is static and only functions are public:
+
+<Code name="private" title="The count can be read, but only fees.c can change it" edit />
+
+<Ask id="global-danger" />
+
+<Ask id="predict-anyone" />
+
+<Ask id="getter-why" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="A variable defined in the header">
+
+<Code name="header-variable" title="One line, one definition per file" edit />
+
+`int fees_today = 0;` in a header is a definition, and every .c file that includes it gets one. The include guard does not help: it works per file. Write `extern int fees_today;` in the header and the definition in one .c file.
+
+</Trap>
+
+<Trap title="extern with a value">
+
+`extern int total = 0;` looks like a declaration, but the value makes it a definition. gcc even warns: "'total' initialized and declared 'extern'". A declaration with extern never has a value.
+
+</Trap>
+
+<Trap title="Using a name that the library already uses">
+
+Names such as `printf`, `exit` or `free` belong to the C library, which is linked into every program. The standard reserves them: if you define your own function or global variable with such a name, the behaviour is undefined. Static helpers with common names, such as `check`, are safe. Public names get a prefix: `fee_`, `card_`, `limit_`.
+
+</Trap>
+
+<Trap title="Thinking static means constant">
+
+`static int limit = 500;` can be changed as often as you like. static is about who can see a name, or how long a variable lives. If a value must not change, the word is `const`, and you can use both: `static const int right_pin = 4711;`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Libraries:** a good C library makes almost everything static and offers a few public names with one prefix, such as `sqlite3_` in SQLite or `png_` in libpng.
+- **Other languages:** `private` and `public` in Java, a leading underscore in Python, and `pub` in Rust are the same idea with other words.
+- **The linker's messages:** "undefined reference" and "multiple definition" are among the most searched build errors. Now you know what both mean.
+
+### Interview questions
+
+<Interview q="What does static mean at file scope, and inside a function?">
+At file scope, static gives a function or variable internal linkage, so its name is visible only within that translation unit. Inside a function, static gives a local variable static storage duration: it is initialised once and keeps its value between calls, while its name stays local to the block.
+</Interview>
+
+<Interview q="How do you share a global variable between several source files?">
+Declare it with extern in a header that every user includes, and define it, optionally with an initialiser, in exactly one source file that also includes the header. Often it is better to keep the variable static and provide access functions.
+</Interview>
+
+<Interview q="What is the difference between 'undefined reference' and 'multiple definition'?">
+Both are linker errors. Undefined reference means a name was used but no object file or library provides an external definition for it, for example because it was never written, is misspelled, or is static in another file. Multiple definition means two object files provide an external definition of the same name, for example because a definition was placed in a header.
+</Interview>
+
+### What this connects to
+
+The **static local variable** from C Beginner has a sibling now. The **const** that you know combines with static. And the **linker**, which joins your files, is the tool that the next lesson drives with a plan of its own.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+Every helper in the bank code is static now. The count of fees lives in fees.c, and the report asks for it politely. The two `check` functions live side by side without a word.
+
+<Say who="Tomas" role="customer support">So the files have private lives now. Good for them.</Say>
+
+The project has eleven .c files. To build it, somebody types a command with all eleven names. A full build takes four minutes on the build machine, and most of that time is spent compiling files that nobody changed. Yesterday, somebody forgot one file in the command, and the build failed at the linker.
+
+<Say who="Mira" role="senior engineer">The computer knows which files changed. It can see the time on each one. Let it decide what to compile.</Say>
+
+**Next time:** compiling each file on its own, and a tool called `make` that rebuilds only what has changed.
+
+<Finish />

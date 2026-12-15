@@ -1,0 +1,218 @@
+=== open | Cannot open, but why?
+
+The new machine at the railway station stops at once. Its whole message is:
+
+```text
+Cannot open customers.txt
+```
+
+<Say who="Tomas" role="customer support">I drove there. The file was there. I could open it myself.</Say>
+
+<Say who="Mira" role="senior engineer">So it is not missing. Perhaps the program may not read it. Perhaps it looks in the wrong folder. The system knew the reason the moment fopen failed. We just never asked.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | The reason is in errno
+
+When a library function fails, it often leaves a number that says why, in a variable called **`errno`** (error number), from `errno.h`. Each number has a name, such as `ENOENT` (no entry: no such file) or `EACCES` (no permission), and a text that people can read.
+
+Two functions turn the number into words:
+
+- **`perror(text)`** writes your text, a colon, and the reason. It writes to **`stderr`**, the output for error messages.
+- **`strerror(code)`**, from `string.h`, returns the reason as a string, so you can put it into your own message.
+
+<Code name="why" title="Ask the system why" edit />
+
+Look at `int code = errno;` right after the failure. errno is only a single variable, and the next library call may change it. So read it **at once**, before you call anything else.
+
+The numbers are not the same on every system: 2 for "no such file" is true on Linux, but write the names or the texts in your programs, never the numbers. By the way, the C standard itself only promises errno for a few functions. That `fopen` sets it is a promise of POSIX, the standard that Linux and macOS follow. Windows sets it, too.
+
+<Ask id="errno-when" />
+
+<Ask id="strerror-output" />
+
+### Two outputs
+
+`stdout` is for the results of the program, and `stderr` is for problems. On the screen you see both. But when somebody sends the results into a file, as in `./bank > report.txt`, the messages on stderr still appear on the screen, and the report is not mixed with error messages.
+
+`perror` uses stderr for you. For your own messages, write `fprintf(stderr, "...")`.
+
+<Ask id="stderr-why" />
+
+### What can go wrong
+
+<FailLab />
+
+<Ask id="lab-late" />
+
+=== inside | Every call can fail
+
+A file lives outside your program. Another program can fill the disk, a cable can come loose, a USB stick can be pulled out. So **every** call that touches a file can fail, and each one tells you in its own way:
+
+| Call | On failure it returns |
+|---|---|
+| `fopen` | `NULL` |
+| `fgets` | `NULL`, the same as at the end of the file |
+| `fgetc`, `fputs`, `fclose` | `EOF` |
+| `fprintf` | a negative number |
+| `fscanf` | `EOF`, or fewer seats than asked |
+
+### The end, or an error?
+
+`fgets` returns `NULL` at the end of the file and also after a read error. After the loop, **`ferror(f)`** tells them apart: it is true only if an error happened.
+
+<Code name="read-error" title="A folder that pretends to be a file" edit />
+
+On Linux, `fopen` can open a folder for reading. Only the first read fails. Change `"."` into `"customers.txt"`, and the same loop ends normally.
+
+<Ask id="ferror-choice" />
+
+### Why fclose can fail
+
+Remember the buffer from the last lesson. `fprintf` only puts the text into memory. The disk is asked when the buffer is written out, at the latest by `fclose`. So a full disk is often reported by **fclose**, after every `fprintf` has said yes.
+
+`/dev/full` is a special file on Linux that is always full. It is made for exactly this test:
+
+<Trace name="full" />
+
+Whether `fclose` worked or not, the handle is finished afterwards. You cannot try again with it. But you know that the save failed, and you can say so, instead of believing that the customers are safe.
+
+<Ask id="full-output" />
+
+<Deeper title="For the curious: why errno is a strange variable">
+
+errno looks like a global `int`, but the C standard only says that it is a macro for a place that can be changed. Programs today often do several things at the same time, in so-called threads. If they all shared one errno, one thread could overwrite the error of another. So on modern systems, every thread has its own errno, and the macro hides how the library finds it.
+
+The library never sets errno back to 0. A call that succeeds may even change it. That is why errno alone never tells you **whether** something failed. Only the return value of the call does. errno only tells you **why**.
+
+</Deeper>
+
+=== read | A save you can trust
+
+<Read />
+
+<Code name="example" title="Three saves, two failures" edit />
+
+Which of the two failures would you have missed with the code of the last lesson? Remove the check of `fclose`, and run it again.
+
+=== predict | Follow every path
+
+<Ask id="predict-codes" />
+
+<Ask id="predict-stale" />
+
+<Ask id="bug-early-return" />
+
+<Ask id="bug-close-null" />
+
+=== write | A log that does not lie
+
+<Code name="write-it" title="Append, and check all three calls" edit />
+
+<Try>
+
+- Change `"log.txt"` into `"/dev/full"`. Which call reports the problem?
+- Change it into `"old/log.txt"`, a folder that does not exist.
+- Call `log_line` with `"/dev/full"` and print what it returns.
+- Replace the three `printf` calls for errors with `fprintf(stderr, ...)`. What changes on the screen?
+- Change `fopen` to the mode `"r"`. Which call fails now, and with which message?
+
+</Try>
+
+=== solve | Say what went wrong
+
+In these exercises, print error messages with `printf`, because the tests read only stdout. In a real program, they would go to stderr.
+
+<Exercise id="first-line" />
+
+<Exercise id="safe-save" />
+
+<Exercise id="copy-file" />
+
+=== judge | Use it well
+
+### How much checking is enough?
+
+- **Always** check `fopen`. Using a NULL handle is undefined behaviour, and usually a crash.
+- Check **reads** with their return value. That also catches the end of the file.
+- For writes that matter, check every write, or at least `fclose`. If fclose fails, treat the whole save as failed.
+- Say **what** failed and **why**: the file name and the text from errno.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Asking errno whether something failed">
+
+<Code name="stale" title="An error that did not happen" edit />
+
+The first fopen failed and set errno. The second one worked, but nobody set errno back to 0, so the old reason is still there. On our system, this program complains about a file that it has just written. Ask the **return value** whether a call failed, and only then ask errno why.
+
+</Trap>
+
+<Trap title="The early return that forgets fclose">
+
+<Code name="too-many" title="Fine 61 times" edit />
+
+`return 1;` leaves the function before `fclose`. Each call leaves one handle open. A program may have only a limited number of open files. In our sandbox the limit is 64, and stdin, stdout and stderr already use three. Call 62 fails. On your computer the limit is usually higher, so the bug can hide for weeks. Close the file on **every** way out of the function.
+
+</Trap>
+
+<Trap title="fclose with NULL">
+
+<Code name="close-null" title="The cleanup that crashes" edit />
+
+`free(NULL)` does nothing, so it is easy to believe the same of `fclose`. It is not true: `fclose(NULL)` is undefined behaviour, and here it crashes. Only close what you have opened.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **"Permission denied":** the same text from the same strerror appears in many command line tools, because they report errno just like you do.
+- **Saving in an editor:** good editors write to a new file first, check every step including the close, and only then replace the old file. A failed save never destroys the last good one.
+- **Servers:** a full disk is one of the most common reasons why a server stops working. Logs that do not check their writes are the first to fail without a word.
+
+### Interview questions
+
+<Interview q="How do you find out why fopen failed?">
+Check the return value for NULL, then read errno immediately, before any other library call. Print it with perror or with strerror(errno), together with the file name. That fopen sets errno is guaranteed by POSIX, not by the C standard alone.
+</Interview>
+
+<Interview q="Why can fclose fail, and what should you do?">
+fclose flushes the buffered data, so write errors such as a full disk often appear only there. After fclose the stream is closed whether it succeeded or not. The program should treat the save as failed and report it, not retry with the same handle.
+</Interview>
+
+<Interview q="After a loop with fgets ends, how do you tell the end of the file from a read error?">
+fgets returns NULL in both cases. ferror(f) is true if a read error occurred; feof(f) is true if the end of the file was reached.
+</Interview>
+
+### What this connects to
+
+Every resource you get must be given back on every path: memory with `free`, files with `fclose`. The early return that forgets `fclose` is the same bug as the leak from the module about memory. And checking a return value is the habit you started with `scanf`.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The machine at the station now says `customers.txt: Permission denied`. Tomas reads it to Mira on the phone, she changes one setting, and the machine starts. Nobody had to drive anywhere.
+
+A week later, the head office sends a new file. It comes from their spreadsheet:
+
+```text
+Nora,240
+Ben,,75
+Ada,12OO
+Tom Rivers,-5
+```
+
+<Say who="Tomas" role="customer support">Commas instead of spaces, an empty field, and somebody typed the letter O instead of zero. And Tom's name has a space.</Say>
+
+<Say who="Mira" role="senior engineer">`fscanf` gives up at the first bad line, and it cannot read the space in a name. We need to read each line as a whole, take it apart ourselves, and decide line by line what is good.</Say>
+
+**Next time:** reading records line by line. Split a line at its commas, turn text into numbers safely, and report the bad lines instead of stopping.
+
+<Finish />

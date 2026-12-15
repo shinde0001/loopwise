@@ -1,0 +1,322 @@
+=== open | Four minutes for one line
+
+The bank code has eleven .c files now, each with a clear job. To build the program, the team types one long command:
+
+```text
+gcc -std=c17 -Wall -Wextra main.c fees.c report.c cards.c limits.c ... -o atm
+```
+
+It takes four minutes on the build machine. You change one line in fees.c, and wait four minutes. You fix a typo, and wait four minutes again. Yesterday, somebody left out limits.c, and the linker reported six undefined references.
+
+<Say who="Tomas" role="customer support">When I change one word in a letter, the printer does not print the whole book again.</Say>
+
+<Say who="Mira" role="senior engineer">gcc does, if you ask it to. So ask it something smaller.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Build in pieces
+
+### One object file per source file
+
+You know from C Beginner that `gcc -c` stops after the compiler and writes an **object file**: machine code, with gaps where calls to other files go. Now this becomes the way to build:
+
+```text
+$ gcc -std=c17 -Wall -Wextra -c main.c      -> main.o
+$ gcc -std=c17 -Wall -Wextra -c fees.c      -> fees.o
+$ gcc -std=c17 -Wall -Wextra -c report.c    -> report.o
+$ gcc main.o fees.o report.o -o atm          (only the linker)
+```
+
+Each `-c` command works on one translation unit, alone. The last command compiles nothing: it only links. Linking is usually fast. The compiling is what takes the time.
+
+So after a change in fees.c, two commands are enough: `gcc -c fees.c` and the link. The machine code in main.o and report.o is still right, because their source did not change.
+
+<Ask id="after-change" />
+
+<Ask id="order-stages" />
+
+### What depends on what
+
+But which files must be compiled again? Not only the file that you changed. An object file is made from its .c file **and every header that the .c file includes**. Look at the includes of the program in this lesson:
+
+| Object file | Made from | Because |
+|---|---|---|
+| main.o | main.c, fees.h, report.h | main.c includes both headers |
+| fees.o | fees.c, fees.h | fees.c includes its own header |
+| report.o | report.c, report.h | report.c includes its own header |
+| atm | main.o, fees.o, report.o | the linker joins them |
+
+A change in fees.h makes main.o **and** fees.o old. Keeping this table in your head for eleven files, every day, is exactly the work that a computer should do.
+
+### make
+
+**make** is a program that reads this table from a file called `Makefile`, and runs only the commands that are needed. Here is the Makefile for the program of this lesson:
+
+```text
+CC = gcc
+CFLAGS = -std=c17 -Wall -Wextra
+
+atm: main.o fees.o report.o
+	$(CC) main.o fees.o report.o -o atm
+
+main.o: main.c fees.h report.h
+	$(CC) $(CFLAGS) -c main.c
+
+fees.o: fees.c fees.h
+	$(CC) $(CFLAGS) -c fees.c
+
+report.o: report.c report.h
+	$(CC) $(CFLAGS) -c report.c
+
+.PHONY: clean
+clean:
+	rm -f atm *.o
+```
+
+Each **rule** has three parts:
+
+```text
+target: prerequisites
+	recipe
+```
+
+- The **target** is the file that the rule makes, such as `fees.o`.
+- The **prerequisites** are the files it is made from.
+- The **recipe** is the command that makes it. It stands on the next line and **must begin with a tab character**.
+
+`CC` and `CFLAGS` are **variables**: `$(CFLAGS)` is replaced by `-std=c17 -Wall -Wextra`. To change the flags, you change one line.
+
+<Ask id="read-rule" />
+
+<Ask id="fill-target" />
+
+### How make decides
+
+Every file on a disk carries the time when it was last changed. make uses only this, and one rule:
+
+> A target must be made again if it does not exist, or if one of its prerequisites is **newer** than the target.
+
+And before make looks at a target, it first brings each of its prerequisites up to date. When you type `make`, it starts with the **first** target in the file, `atm`. That leads it to the object files, which lead it to the .c and .h files. Then it works its way back up.
+
+<Ask id="when-runs" />
+
+### A real session
+
+This is a real session with that Makefile, on the machine that checks these lessons:
+
+```text
+$ make
+gcc -std=c17 -Wall -Wextra -c main.c
+gcc -std=c17 -Wall -Wextra -c fees.c
+gcc -std=c17 -Wall -Wextra -c report.c
+gcc main.o fees.o report.o -o atm
+$ ./atm
+Amount 2000, fee 50 cents
+$ make
+make: 'atm' is up to date.
+```
+
+Now one change to fees.c, and then one change to fees.h:
+
+```text
+$ make
+gcc -std=c17 -Wall -Wextra -c fees.c
+gcc main.o fees.o report.o -o atm
+$ make
+gcc -std=c17 -Wall -Wextra -c main.c
+gcc -std=c17 -Wall -Wextra -c fees.c
+gcc main.o fees.o report.o -o atm
+```
+
+`make` prints each command before it runs it. When nothing is out of date, it says so and does nothing. And the first build already shows the order: first everything that atm needs, then atm.
+
+<Ask id="header-change" />
+
+<Note>
+
+This platform cannot run make. When you press Run, it compiles every .c file and links them, like a first build with `make`. To try make itself, install gcc and make on your own computer: on most Linux systems they come in one package, and on a Mac with Apple's command line tools.
+
+</Note>
+
+=== inside | Change a file, run make
+
+Here is the Makefile from above, without the variables. Change a file, run make, and watch which commands run. Then remove `fees.h` from the rule of main.o, and see what make misses.
+
+<MakeLab />
+
+Look at what make does **not** know. It never opens main.c, so it does not see `#include "fees.h"`. It only trusts the Makefile. If the Makefile forgets a header, make rebuilds too little, and the program links old machine code with new. Such a program can fail in ways that nobody can explain, until somebody deletes all .o files and the bug disappears.
+
+<Ask id="forgot-dep" />
+
+<Deeper title="For the curious: the tab that stayed">
+
+Stuart Feldman wrote the first make at Bell Labs in 1976. Years later, he explained the tab in a note quoted in Eric Raymond's book *The Art of Unix Programming*: he wanted a good excuse to learn the new tools for reading text, got tangled in them, and took the simple pattern "newline, then tab". It worked, so it stayed. A few weeks later, about a dozen people used make, most of them friends, and he did not want to break their files. "The rest, sadly, is history."
+
+So for about fifty years, an invisible character has decided whether a Makefile works. GNU make at least helps a little: if a line begins with exactly eight spaces, its message asks "did you mean TAB instead of 8 spaces?".
+
+</Deeper>
+
+=== read | The program behind the Makefile
+
+The Makefile is built from the `#include` lines of the program. Read the program with this question: which line makes which object file depend on which header?
+
+<Read />
+
+<Code name="example" title="Three modules for make" edit />
+
+Change the fee rule in fees.c, and list the commands that make would run. Then add `#include "fees.h"` to report.c. Which rule in the Makefile must change now?
+
+=== predict | Think like make
+
+For each question, draw the table: which file is made from which. Then compare times.
+
+<Ask id="tab-message" />
+
+<Ask id="first-target" />
+
+<Ask id="fill-flags" />
+
+<Ask id="predict-example" />
+
+=== write | Grow the program, and its Makefile
+
+This version has a module for the daily limit in place of the report.
+
+<Code name="write-it" title="Fees and a daily limit" edit />
+
+<Try>
+
+- Write the Makefile for this program on paper: one rule for atm, and one rule for each object file. Which headers does main.o need?
+- Change `daily_limit` to 51000. Which commands would make run?
+- Change the declaration in limits.h. Which object files are out of date now?
+- Add a third module, report, from the example of this lesson. Which three lines of the Makefile change, and which rule is new?
+- If you have gcc and make on your own computer, build it with your Makefile. Then type `make` twice.
+
+</Try>
+
+=== solve | Teach a program to think like make
+
+<Exercise id="out-of-date" />
+
+<Exercise id="what-make-runs" />
+
+<Exercise id="tiny-make" />
+
+=== judge | Use it well
+
+### When make helps
+
+- A program with **more than a few .c files**, or one that takes noticeable time to compile.
+- A build with **flags** that everybody should use the same way, such as `-Wall -Wextra`.
+- **Other jobs with steps**, too: make can build documents, convert data, or run tests. It only compares times and runs commands.
+
+For a program of one file, a single `gcc` command is enough.
+
+<Ask id="phony" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Spaces in place of the tab">
+
+A recipe line that begins with spaces looks the same as one with a tab. make sees the difference. The real messages, for four and for eight spaces:
+
+```text
+Makefile:5: *** missing separator.  Stop.
+Makefile:5: *** missing separator (did you mean TAB instead of 8 spaces?).  Stop.
+```
+
+Many editors turn a tab into spaces by themselves. Set yours to keep tabs in files called Makefile, and to show them.
+
+</Trap>
+
+<Trap title="A header that the Makefile forgets">
+
+main.c includes fees.h, but the rule says only `main.o: main.c report.h`. After a change to fees.h, make keeps the old main.o. The build "works", and the program mixes two versions of the fee module. When something behaves impossibly after a header change, run `make clean`, then `make`. Real projects let gcc write the list of headers itself (see below).
+
+</Trap>
+
+<Trap title="Including a .c file">
+
+<Code name="include-c" title="A body pasted into main.c" edit />
+
+`#include "fees.c"` pastes the whole body into main.c. fees.c is also compiled on its own, so the linker finds fee_for twice. Include headers, compile .c files.
+
+</Trap>
+
+<Trap title="A file called clean">
+
+If a file named `clean` ever appears in the folder, the rule `clean:` has a target that exists and no prerequisites. So it is always up to date, and `make clean` does nothing. `.PHONY: clean` tells make that clean is the name of an action, not of a file.
+
+</Trap>
+
+### Less typing in a Makefile
+
+Real Makefiles do not repeat the same recipe for every object file. A **pattern rule** says it once, and two **automatic variables** fill in the names: `$@` is the target, and `$<` the first prerequisite. This Makefile does the same job as the one above, and produced the same commands on this machine:
+
+```text
+CC = gcc
+CFLAGS = -std=c17 -Wall -Wextra
+OBJECTS = main.o fees.o report.o
+
+atm: $(OBJECTS)
+	$(CC) $(OBJECTS) -o $@
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $<
+
+main.o: fees.h report.h
+fees.o: fees.h
+report.o: report.h
+```
+
+The last three lines only add prerequisites. gcc can even write them for you: with the flags `-MMD -MP`, it writes a small file next to each object file that lists every header of your own that it really included, and the Makefile includes these files with one more line. Then a forgotten header is impossible.
+
+### Where you meet it outside this lesson
+
+- **Open-source projects:** a `Makefile` in the top folder is still the most common way to build C programs. "Download, then type make" is a sentence in thousands of README files.
+- **Larger tools:** CMake and Meson write the build files for you, for many systems at once, and Ninja runs them very fast. They all rest on the same idea: a map of what depends on what, and the times of the files.
+- **Outside C:** data teams use make to rerun only the steps of an analysis whose input changed.
+
+### Interview questions
+
+<Interview q="Why do C projects compile each source file to an object file separately?">
+Each translation unit can be compiled independently, so after a change only the affected units need to be recompiled, followed by a fast link. It also allows compiling several files in parallel, and keeps each compilation small.
+</Interview>
+
+<Interview q="How does make decide whether to rebuild a target?">
+It first brings every prerequisite up to date, recursively. Then it rebuilds the target if the target does not exist or if any prerequisite has a newer modification time. Phony targets are always considered out of date.
+</Interview>
+
+<Interview q="Why must header files be listed as prerequisites, and how do real projects avoid listing them by hand?">
+An object file depends on every header its source file includes. If a header is missing from the rule, a change to it does not trigger recompilation, and stale object files get linked. Compilers can generate the dependency lists, for example gcc with -MMD -MP, and the Makefile includes the generated files.
+</Interview>
+
+### What this connects to
+
+The stations from **From text to running program** in your first week are now three separate commands that you can run one by one. **Headers** decide the dependencies, and **static** keeps helpers out of the way of other files. Together, they are how a team builds one program.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The build machine needs eleven seconds after a change to fees.c, not four minutes. Nobody types file names any more. And when fees.h changes, exactly the right files are compiled again.
+
+<Say who="Tomas" role="customer support">So the computer looks at the clock on each file and only redoes what is late. I would like that for my inbox.</Say>
+
+You can now split a program into modules with clean interfaces, decide which names each file may see, and build it with make. What belongs together now is the **project of this module: a fee library**, one module that the cash machine and the statement printer both use.
+
+Then a new message arrives from the hardware team. The card reader module talks to the cash machine with one single byte, after every card. Mira shows you the value on the screen: `0x2D`.
+
+<Say who="Mira" role="senior engineer">Eight bits in that byte, and each one says something different. Card inside, chip readable, magnetic stripe damaged. You will need to read them one by one.</Say>
+
+You know that a byte has eight bits. But how do you look at one bit of a number in C, and what is `0x2D` anyway?
+
+**Next time:** binary and hexadecimal, the way the machine itself writes numbers.
+
+<Finish />

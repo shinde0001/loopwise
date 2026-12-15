@@ -1,0 +1,253 @@
+=== open | Everybody is gone
+
+The update is done, and the cash machine program starts again. The customer list is empty. Nora, Ben, Ada: all the records you built in the last module lived in memory, and memory belongs to the program only while it runs.
+
+<Say who="Tomas" role="customer support">So every evening we type them all in again?</Say>
+
+<Say who="Mira" role="senior engineer">We could. Or the program writes them down before it ends, and reads them back when it starts. Like a shop that counts its stock at night and does not trust anybody's memory.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A file and a handle
+
+A **file** is a named row of bytes that the operating system keeps on a disk. It is still there when your program has ended, and even when the computer is switched off.
+
+Your program never touches the disk itself. It asks the C library, and the library asks the operating system. You get a **handle** for the file: a pointer of the type **`FILE *`**, from `stdio.h`. `FILE` is a struct that the library fills. It holds, for example, how far you have read. You never look inside it. You only hand the pointer to the functions that work with files.
+
+Think of a phone call. `fopen` dials, `fprintf` speaks, `fgets` listens, and `fclose` hangs up. Between dialling and hanging up, the line is yours.
+
+| Function | What it does |
+|---|---|
+| `fopen(name, mode)` | Opens the file and returns a `FILE *`. Returns `NULL` if it fails. |
+| `fprintf(f, ...)` | Like printf, but into the file f |
+| `fputs(text, f)` | Writes a text, with no seats |
+| `fgetc(f)` | Reads one sign, or returns `EOF` at the end |
+| `fgets(line, size, f)` | Reads one line, or returns `NULL` at the end |
+| `fclose(f)` | Finishes the work and hangs up |
+
+<Code name="save" title="Write two customers, then read the file sign by sign" edit />
+
+`fgetc` is `getchar` for a file. Like getchar, it returns an `int`, so that `EOF` (end of file) can differ from every real sign.
+
+Our programs run in a **sandbox**: each run gets its own empty folder, and the folder is thrown away when the run ends. So here, a file lives only as long as one run. That is why every example writes its file first and reads it back in the same run. On your own computer, `customers.txt` would still be there tomorrow.
+
+<Ask id="what-fopen" />
+
+### The mode: what you want to do
+
+The second argument of `fopen` is a short text, the **mode**:
+
+| Mode | Meaning | If the file does not exist |
+|---|---|---|
+| `"r"` | read | fopen returns NULL |
+| `"w"` | write. An existing file is **emptied first** | it is created |
+| `"a"` | append: every write goes to the end | it is created |
+| `"r+"` | read and write | fopen returns NULL |
+| `"w+"` | read and write, emptied first | it is created |
+| `"a+"` | read anywhere, write at the end | it is created |
+
+A `b` in the mode, as in `"rb"`, comes in the last lesson of this module.
+
+<Code name="modes" title="Write once, then append twice" edit />
+
+Change the second `"a"` into `"w"`, and run it again. Only the last line survives.
+
+<Ask id="mode-choice" />
+
+<Ask id="w-twice" />
+
+### Reading line by line
+
+`fgets(line, sizeof line, in)` reads **one line**, Enter included, and puts the end mark behind it. You know it from `stdin`. When nothing is left, it returns `NULL`. So the usual loop is:
+
+```c
+while (fgets(line, sizeof line, in) != NULL) {
+    /* work with one line */
+}
+```
+
+`fgets` never writes more than `sizeof line` places. If a line is longer, it stops early, and the rest of the line comes with the next call.
+
+<Ask id="fgets-length" />
+
+### Reading numbers: fscanf
+
+**`fscanf(f, ...)`** is scanf for a file. It returns how many seats it filled, just like scanf. If the file has ended before the first seat, it returns `EOF`. So you can read customers until a record is not complete:
+
+```c
+while (fscanf(in, "%19s %d", c.name, &c.balance) == 2) {
+    /* one complete customer */
+}
+```
+
+<Ask id="fscanf-stop" />
+
+=== inside | What the library does for you
+
+### The bookmark
+
+Every open file has a **position**: a bookmark that says where the next read or write happens. `fopen` with `"r"` or `"w"` puts it at the start. Each read moves it forward. That is why the same `fgets` call gives a new line each time.
+
+<FgetsLab />
+
+<Ask id="lab-pieces" />
+
+### A file of customers, step by step
+
+Press **Step through** and watch `c`. The program never sees the whole file at once. It sees one customer, adds the balance, and then the same variable takes the next customer.
+
+<Trace name="load" />
+
+Look at `out` after `fclose(out)`: it still holds the old address, and `in` may even get the same one, because the library reuses the place. A closed handle is like a dangling pointer. Never use it again.
+
+<Ask id="trace-total" />
+
+### The buffer: why fclose matters
+
+Writing to a disk is slow compared with writing to memory. So `fprintf` does not go to the disk at once. It puts the text into a **buffer**, a block of memory inside the `FILE`. The library writes the buffer out when it is full, when you call **`fflush(f)`**, and when you call **`fclose(f)`**.
+
+<Code name="not-yet" title="The line is written, but not yet in the file" edit />
+
+Before `fclose`, the line was still in the buffer, and another reader found an empty file. When `main` returns normally, C closes every open file for you. But if the program crashes first, whatever is still in the buffer is lost.
+
+<Ask id="crash-before-close" />
+
+### The end of a file
+
+A file has no end sign inside it. The operating system knows its length. When a read finds nothing left, the library sets the **end-of-file mark** of the `FILE`, and `feof(f)` returns true from then on. Note the order: `feof` tells you that a read **has already failed** because the file was over. It does not look ahead.
+
+<Deeper title="For the curious: three files that are always open">
+
+When `main` starts, three `FILE *` are already open: **`stdin`** for input, **`stdout`** for output, and **`stderr`** for error messages. `printf("Hi")` is the same as `fprintf(stdout, "Hi")`, and you have used `fgets(name, sizeof name, stdin)` since C Beginner.
+
+That is why a function that takes a `FILE *` can write to a file or to the screen, whichever you hand it. On systems such as Linux, the person who starts a program can even send its stdout into a file: `./bank > report.txt`. The program does not notice.
+
+C was written for Unix, around 1970, and Unix treated every file as a plain row of bytes. Many older systems, such as the large IBM computers of the 1960s, stored files as records instead, and the system knew where each one began. The file functions of C still think in bytes.
+
+</Deeper>
+
+=== read | Save and load
+
+<Read />
+
+<Code name="example" title="Two customers, there and back" edit />
+
+Press **Step through**, and watch `line` after each round of the loop. Why does `printf("Read: %s", line)` need no `\n` of its own?
+
+=== predict | Follow the bookmark
+
+<Ask id="predict-append" />
+
+<Ask id="predict-feof" />
+
+<Ask id="predict-small" />
+
+<Ask id="bug-mode" />
+
+=== write | A log that grows
+
+Every withdrawal should be added to `log.txt`, and nothing written before may get lost.
+
+<Code name="write-it" title="Append, then show" edit />
+
+<Try>
+
+- Change `"a"` into `"w"`. Which line is left, and why?
+- Remove `fclose(out);` from `log_withdrawal`. What does `show` find now? (Think of the buffer.)
+- Call `show("logs.txt")`, with one letter too many.
+- Add a third withdrawal, and print a line number in front of each line in `show`.
+- Give `show` a second parameter `FILE *to`, and use `fprintf(to, ...)`. Call it with `stdout`.
+
+</Try>
+
+=== solve | Keep the customers
+
+<Exercise id="count-lines" />
+
+<Exercise id="save-customers" />
+
+<Exercise id="richest" />
+
+=== judge | Use it well
+
+### When a text file is right
+
+- A person should be able to **read or change** the data with any editor.
+- Other programs should read it: a spreadsheet, a report, a colleague's tool.
+- The amount of data is moderate, and you read it from start to end.
+
+When you need to jump to customer number 50,000 without reading the 49,999 before, a text file is slow. The last lesson of this module shows another way.
+
+### Mistakes nearly everyone makes
+
+<Trap title="feof as the loop condition">
+
+<Code name="twice" title="Ben is read twice" edit />
+
+After the line with Ben, nothing has failed yet, so `feof` is still false. The loop runs once more. `fgets` finds nothing and returns `NULL`, but nobody checks that. `line` still holds Ben, and he is printed again. Let the read itself be the condition: `while (fgets(...) != NULL)`.
+
+</Trap>
+
+<Trap title="The Enter that fgets keeps">
+
+<Code name="enter-kept" title="Nora is not Nora" edit />
+
+`fgets` keeps the `\n`, so the line is `"Nora\n"`, 5 signs, and `strcmp` sees a difference. Remove the Enter first, as you did with input from the keyboard, and then compare.
+
+</Trap>
+
+<Trap title="&quot;w&quot; in a loop">
+
+<Code name="wiped" title="Three saved, one left" edit />
+
+Each call opens with `"w"`, and `"w"` empties the file. Only the last customer survives. Open the file once, write all customers, and close it once. Or open with `"a"`, if adding really is the plan.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Settings files:** many programs keep their settings in a text file that a person can open and change.
+- **Logs:** servers append one line per event to a text file, exactly with `"a"`. When something goes wrong at night, people read the log in the morning.
+- **CSV:** spreadsheets export rows as lines of text, with commas between the columns. A lesson soon reads them.
+
+### Interview questions
+
+<Interview q="What is the difference between the modes w and a?">
+Both create the file if it does not exist. "w" truncates an existing file to length zero, so earlier contents are lost. "a" keeps the contents, and every write goes to the current end of the file.
+</Interview>
+
+<Interview q="Why is while (!feof(f)) usually wrong?">
+feof only reports that an earlier read already hit the end of the file. The loop therefore runs one extra time after the last line. That last read fails, and if its result is not checked, old data is processed again. The correct loop tests the return value of the read function itself.
+</Interview>
+
+<Interview q="Why should you call fclose, and what does fflush do?">
+Output to a file is buffered. fflush hands the buffered data to the operating system, and fclose flushes and then releases the stream. If the program crashes or is killed before that, the buffered data is lost. Each open stream also uses a resource that is limited.
+</Interview>
+
+### What this connects to
+
+`FILE *` is a pointer to a struct that you never open: the library owns it. `fgets` with `sizeof line` is the safe copy you know from strings. And `stdin`, which you have used since C Beginner, was a file all along.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The program writes the customers to `customers.txt` before it ends, and reads them back when it starts. The next update goes through, and everybody is still there.
+
+Then Tomas calls from the new machine at the railway station.
+
+<Say who="Tomas" role="customer support">It starts, it says "Cannot open customers.txt", and then it stops. That is all it says.</Say>
+
+<Say who="Mira" role="senior engineer">Is the file missing? Is it there but we may not read it? Is the disk broken? "Cannot open" fits all three, and each needs a different fix.</Say>
+
+You checked for `NULL`. But you threw away the reason.
+
+**Next time:** when files fail. Ask the system why something went wrong, check every read and write, and close the file on every way out of a function.
+
+<Finish />

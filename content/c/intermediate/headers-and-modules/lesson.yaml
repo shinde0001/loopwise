@@ -1,0 +1,412 @@
+id: headers-and-modules
+title: Header files and modules
+tagline: One fee rule, written once, used by every program that needs it.
+minutes: 35
+concepts: [header, include, translation-unit, one-definition, interface]
+requires: [structs, conditional-compilation]
+goals:
+  - Say what belongs in a .h file and what belongs in a .c file
+  - Explain what #include really does, and why each .c file needs its headers
+  - Keep the rule that a function or variable is defined only once in a program
+  - Split a program into a module with a small, clear interface
+example:
+  output: |
+    Fee: 50 cents
+  lines:
+    "2": "The start of the include guard that you know from the preprocessor. If FEES_H is not defined yet, the lines up to `#endif` are used."
+    "3": "Defines FEES_H, so that a second paste of this file into the same .c file is skipped."
+    "4": "A declaration: there is a function fee_for that takes an int and gives back an int. No body, so it ends with `;`. This line is the whole interface of the module."
+    "5": "The end of the include guard."
+    "7": "fees.c includes its own header. Now the compiler can compare the declaration with the definition below and complain if they differ."
+    "9": "The definition: here the function really exists, with its body. In the whole program, there is exactly one."
+    "10": "The fee rule itself: 25 cents below 1000, otherwise one fortieth of the amount. Only this file knows how the fee is calculated."
+    "14": "Pastes the text of fees.h here. Quotes mean: look first in the folder of this file. After this line, main.c knows how to call fee_for."
+    "17": "A normal call. The compiler checks it against the declaration. The linker later connects it with the machine code from fees.c."
+demos:
+  copies: { output: "Statement: fee 40 cents\n" }
+  split: { output: "At home: 25 cents\nAbroad, 1000: 50 cents\nAbroad, 9000: 180 cents\n" }
+  forgot-header: { warns: true }
+  body-in-header: { fails: defined-twice }
+  own-header: { fails: conflicting-types }
+  no-guard: { fails: type-twice }
+  write-it: { output: "3 notes of 50, 30 left over\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: interface
+    prompt: "The cash machine and the statement printer each have their own copy of `fee_for`. Somebody changed one copy. What would stop this from happening again?"
+    options:
+      - { text: "A comment above each copy that says: change the other one too", why: "Comments do not compile. Who reads them on a busy day?", mistake: comment-as-rule }
+      - { text: "One copy of the fee code that both programs use", correct: true }
+      - { text: "Putting both programs into one very large file", why: "Can one file be two programs with two main functions?", mistake: one-big-file }
+    explain: "Code that exists twice will sooner or later differ. Write the rule once, and let every program that needs it use the same file."
+  - id: which-definition
+    type: choice
+    concept: one-definition
+    prompt: "Which of these lines is a **definition**, and not only a declaration?"
+    options:
+      - { text: "`int fee_for(int amount);`", why: "Where is the work of the function? This line only describes how to call it.", mistake: prototype-is-definition }
+      - { text: "`int fee_for(int amount) { return 25; }`", correct: true }
+      - { text: "`#include \"fees.h\"`", why: "This line pastes text. What does the pasted text contain?", mistake: include-is-code }
+    explain: "A declaration says that something exists and what its type is. A definition makes it exist: for a function, that is the body."
+  - id: include-means
+    type: choice
+    concept: include
+    prompt: "What does the preprocessor do with the line `#include \"fees.h\"`?"
+    options:
+      - { text: "It connects main.c with the machine code of fees.c", why: "Which tool joins machine code? The preprocessor only works with text.", mistake: include-links }
+      - { text: "It replaces the line with the text of fees.h", correct: true }
+      - { text: "It tells the compiler to compile fees.h as well", why: "Is fees.h ever handed to the compiler on its own?", mistake: header-compiled-alone }
+    explain: "#include is copy and paste. After the preprocessor, main.c contains the lines of fees.h, as if you had typed them."
+  - id: compile-alone
+    type: choice
+    concept: translation-unit
+    prompt: "gcc compiles main.c on its own. While it does, what does it know about `fee_for`?"
+    options:
+      - { text: "Only what the pasted fees.h says about it", correct: true }
+      - { text: "Everything, because fees.c is in the same folder", why: "Does the compiler open files that nobody names in main.c?", mistake: compiler-sees-all }
+      - { text: "Nothing, until the linker tells it", why: "The linker runs after the compiler. Can it help a compiler that has already finished?", mistake: linker-before-compiler }
+    explain: "Each .c file, with everything it includes, is compiled alone. This unit is called a translation unit. What is not in it does not exist for the compiler."
+  - id: predict-split
+    type: output
+    concept: header
+    prompt: "Three files, one program. What does it print?"
+    code: |
+      // file: fees.h
+      #ifndef FEES_H
+      #define FEES_H
+      int fee_for(int amount);
+      #endif
+      // file: fees.c
+      #include "fees.h"
+
+      int fee_for(int amount) {
+          return amount < 1000 ? 25 : amount / 40;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "fees.h"
+
+      int main(void) {
+          printf("%d %d", fee_for(400), fee_for(4000));
+          return 0;
+      }
+    answer: "25 100"
+    hint: "Find the body of fee_for. Which file it is in does not change what it calculates."
+    explain: "400 is below 1000, so the fee is 25. 4000 / 40 is 100. The files change how the program is built, not what it does."
+  - id: header-content
+    type: choice
+    concept: header
+    prompt: "Many .c files will include fees.h. Which line belongs in it?"
+    options:
+      - { text: "`int fee_total = 0;`", why: "Every .c file that includes this gets a variable fee_total. How many would the linker find?", mistake: definition-in-header }
+      - { text: "`int fee_for(int amount) { return 25; }`", why: "This body would be pasted into every file that includes the header. How many bodies would there be?", mistake: definition-in-header }
+      - { text: "`int fee_for(int amount);`", correct: true }
+    explain: "A header holds declarations, types and constants: things that may appear in many files. Definitions of functions and variables go into one .c file."
+  - id: fill-include
+    type: blank
+    concept: include
+    prompt: "main.c wants to use the fee module. Fill the gap with the file name, written the way it must stand there."
+    code: |
+      // file: fees.h
+      #ifndef FEES_H
+      #define FEES_H
+      int fee_for(int amount);
+      #endif
+      // file: fees.c
+      #include "fees.h"
+
+      int fee_for(int amount) {
+          return amount / 40;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include ____
+
+      int main(void) {
+          printf("%d", fee_for(800));
+          return 0;
+      }
+    accept: ["\"fees.h\""]
+    hint: "Angle brackets are for the system's headers. How do you write the name of a header of your own?"
+    explain: "`\"fees.h\"` makes gcc look in the folder of main.c first. With `<fees.h>`, gcc would skip that folder, search only the folders for system headers, and not find the file."
+  - id: guard-why
+    type: choice
+    concept: include
+    prompt: "main.c includes fees.h, and also account.h, which includes fees.h as well. fees.h defines `struct fee_rule` and has no include guard. What happens?"
+    options:
+      - { text: "Nothing bad: the second paste is ignored", why: "Who would ignore it? The preprocessor pastes whatever it is told to.", mistake: include-once-automatic }
+      - { text: "The linker reports the struct twice", why: "Does a struct type produce machine code that the linker could see?", mistake: types-are-linked }
+      - { text: "The compiler stops: the struct is defined twice in main.c", correct: true }
+    explain: "Both pastes land in the same translation unit, so the compiler meets the same struct twice. The include guard lets the text in only once per .c file."
+  - id: predict-define
+    type: output
+    concept: header
+    prompt: "A constant lives in the header. What does this print?"
+    code: |
+      // file: notes.h
+      #ifndef NOTES_H
+      #define NOTES_H
+      #define NOTE_VALUE 20
+      int notes_for(int amount);
+      #endif
+      // file: notes.c
+      #include "notes.h"
+
+      int notes_for(int amount) {
+          return amount / NOTE_VALUE;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "notes.h"
+
+      int main(void) {
+          printf("%d notes of %d", notes_for(130), NOTE_VALUE);
+          return 0;
+      }
+    answer: "6 notes of 20"
+    hint: "Both .c files include notes.h. Which value of NOTE_VALUE does each of them see?"
+    explain: "130 / 20 is 6 in whole numbers. Because the constant is in the header, both files use the same 20, and nobody can forget to change one of them."
+  - id: predict-struct
+    type: output
+    concept: header
+    prompt: "The type is shared through the header. What does this print?"
+    code: |
+      // file: fees.h
+      #ifndef FEES_H
+      #define FEES_H
+      struct fee_rule {
+          int percent;
+          int minimum;
+      };
+      int fee_with(const struct fee_rule *rule, int amount);
+      #endif
+      // file: fees.c
+      #include "fees.h"
+
+      int fee_with(const struct fee_rule *rule, int amount) {
+          int fee = amount * rule->percent / 100;
+          return fee < rule->minimum ? rule->minimum : fee;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "fees.h"
+
+      int main(void) {
+          struct fee_rule abroad = { 3, 50 };
+          printf("%d %d", fee_with(&abroad, 1000), fee_with(&abroad, 4000));
+          return 0;
+      }
+    answer: "50 120"
+    hint: "3 percent of 1000 is 30. Is that below the minimum?"
+    explain: "30 is below 50, so the minimum wins. 3 percent of 4000 is 120. Both files know the same struct, because both include fees.h."
+  - id: bug-body
+    type: bug
+    concept: one-definition
+    prompt: "fees.c and main.c both include this header. Each file compiles, but the linker reports `multiple definition of 'fee_for'`. Choose the line that causes it."
+    code: |
+      #ifndef FEES_H
+      #define FEES_H
+      #define FEE_FLAT 25
+      int fee_for(int amount) {
+          return amount < 1000 ? FEE_FLAT : amount / 40;
+      }
+      #endif
+    line: 4
+    hint: "The guard works once per .c file. How many .c files paste this text?"
+    explain: "The body is pasted into fees.c and into main.c, so there are two definitions. Keep only `int fee_for(int amount);` here, and move the body into fees.c."
+  - id: own-header-why
+    type: choice
+    concept: header
+    prompt: "fees.c works perfectly without `#include \"fees.h\"`. Why should it include its own header anyway?"
+    options:
+      - { text: "So that the compiler can compare the declaration with the definition", correct: true }
+      - { text: "Because the linker cannot find fee_for without it", why: "The linker looks at machine code. Does an #include line produce any?", mistake: include-links }
+      - { text: "Because every .c file must include a header to compile", why: "Many small programs include no header of their own. Is that an error?", mistake: header-required }
+    explain: "If the header promises `int fee_for(int amount)` and the body says something else, only a file that sees both can notice it. Then the compiler stops at once."
+  - id: name-prefix
+    type: choice
+    concept: interface
+    prompt: "The fee module calls its functions `fee_for`, `fee_with` and `fee_flat`, and not `get`, `calc` and `flat`. Why does this matter more in a program of many files?"
+    options:
+      - { text: "Shorter names would make the program slower", why: "Does the length of a name change the machine code?", mistake: names-cost-speed }
+      - { text: "The functions of all files share one set of names in the whole program", correct: true }
+      - { text: "The compiler demands that names begin with the file name", why: "Would main be allowed then?", mistake: prefix-required }
+    explain: "A function in fees.c and another one in report.c must not have the same name. A prefix such as fee_ prevents clashes and tells the reader where to look."
+exercises:
+  - id: announce
+    title: Announce the module
+    level: warm-up
+    concept: header
+    story: "Somebody moved the fee rules into fees.c, but forgot to tell anybody about them. main.c compiles with warnings, and the percent is nonsense."
+    task: "Write the declarations of both functions of fees.c into fees.h, between the guard lines. Change nothing else. The program reads an amount above 0 and prints the fee and the percent."
+    hints:
+      - "Read the warnings. What does the compiler not know when it reads main.c?"
+      - "Copy the first line of each function from fees.c into fees.h, and end it with `;` in place of the body."
+      - "`int fee_for(int amount);` and `double fee_percent(int amount);`"
+    mustUse: [{ pattern: "#define\\s+FEES_H[\\s\\S]*double\\s+fee_percent\\s*\\([^)]*\\)\\s*;[\\s\\S]*#endif", say: "The output is right. Now put the declarations into fees.h, so that every file can include them." }]
+    tests:
+      - { stdin: "2000", expect: "Fee: 50 cents\nThat is 2.50 percent", about: "a large amount" }
+      - { stdin: "500", expect: "Fee: 25 cents\nThat is 5.00 percent", about: "a small amount with the flat fee" }
+      - { stdin: "1000", expect: "Fee: 25 cents\nThat is 2.50 percent", hidden: true, about: "the amount on the border" }
+    solutionNotes: "Without a declaration, gcc guessed that fee_percent gives back an int. It really gives back a double, so the caller read the wrong bits. Since C99, the standard does not allow this guess; the gcc here still accepts it with a warning. A header makes sure that every caller sees the true types."
+  - id: own-module
+    title: A module for the daily limit
+    level: core
+    concept: interface
+    broken: true
+    story: "main.c is finished and already includes limits.h. The module itself is empty."
+    task: "Write the module. In limits.h: the constant `DAILY_LIMIT` with the value 50000 and the declarations of `int limit_left(int withdrawn)` and `int limit_allows(int withdrawn, int amount)`. In limits.c: their definitions. limit_left gives back how much is left today. limit_allows gives back 1 if the amount is above 0 and not more than what is left, otherwise 0."
+    hints:
+      - "Which lines must main.c see, and which lines may only exist once?"
+      - "The #define and the two declarations go between the guard lines of limits.h. The bodies go below the #include in limits.c."
+      - "`return DAILY_LIMIT - withdrawn;` and `return amount > 0 && amount <= limit_left(withdrawn);`"
+    mustUse:
+      - { pattern: "#define\\s+LIMITS_H[\\s\\S]*limit_allows\\s*\\([^)]*\\)\\s*;[\\s\\S]*#endif", say: "It works. Now declare both functions in limits.h, so that the header is the interface of the module." }
+      - { pattern: "#define\\s+DAILY_LIMIT\\b", say: "It works. Give the limit a name with #define DAILY_LIMIT in limits.h, so that nobody has to look for 50000 in the code." }
+    tests:
+      - { stdin: "10000 2000", expect: "Left today: 40000\nPaid 2000", about: "a normal withdrawal" }
+      - { stdin: "49000 2000", expect: "Left today: 1000\nRefused 2000", about: "more than is left today" }
+      - { stdin: "0 50000", expect: "Left today: 50000\nPaid 50000", hidden: true, about: "exactly the whole limit" }
+      - { stdin: "100 0", expect: "Left today: 49900\nRefused 0", hidden: true, about: "an amount of nothing" }
+    solutionNotes: "main.c knows only the three names in limits.h. How the limit is checked is hidden in limits.c, so you can change it without touching main.c."
+  - id: one-card
+    title: Two cards that do not agree
+    level: stretch
+    required: false
+    concept: one-definition
+    story: "There is no header yet. Two people each typed `struct card` into their own file, in a different order. Everything compiles without a warning, and the number of tries is absurd."
+    task: "Create the header cards.h with an include guard. Put `struct card` into it once, with the members in the order number, tries, and the declaration of card_tries_left. Include it in both .c files, and remove the copies. The program reads a card number and the tries so far."
+    hints:
+      - "Each .c file is compiled alone. Does gcc ever compare the two structs with each other?"
+      - "Start a new file with the line `// file: cards.h`. It needs #ifndef, #define, the struct, the declaration and #endif."
+      - "In cards.c and main.c, replace the struct and the declaration with `#include \"cards.h\"`."
+    mustUse:
+      - { pattern: "^(?![\\s\\S]*struct\\s+card\\s*\\{[\\s\\S]*struct\\s+card\\s*\\{)[\\s\\S]*struct\\s+card\\s*\\{", say: "The output is right. Now let struct card be defined only once, in cards.h." }
+      - { pattern: "#define\\s+CARDS_H", say: "The output is right. Give cards.h an include guard with CARDS_H." }
+    tests:
+      - { stdin: "4711 1", expect: "Tries left: 2", about: "one wrong PIN so far" }
+      - { stdin: "4711 3", expect: "Tries left: 0\nCard blocked", about: "three wrong PINs" }
+      - { stdin: "1 0", expect: "Tries left: 3", hidden: true, about: "a card that was never used" }
+    solutionNotes: "The compiler checks a type only inside one translation unit. Two different structs with the same name in two files are never compared, and using one as the other is undefined behaviour. One definition in a header makes this mistake impossible."
+ownWords:
+  prompt: "Explain to a new colleague who has only written programs of one file: what goes into a .h file, what goes into a .c file, and why the program needs both."
+  model: "The .h file is like the menu of a restaurant: it says which dishes exist and what they contain, but nothing is cooked there. The .c file is the kitchen, where each dish is really made, once. Every .c file that wants to use the module includes the header, so the compiler knows how to call the functions. The linker then connects all the calls with the one real body."
+check:
+  - id: c-decl
+    type: choice
+    concept: one-definition
+    prompt: "How often may `int fee_for(int amount);` appear in a program of five .c files?"
+    options:
+      - { text: "Exactly once in the whole program", why: "Is this line a declaration or a definition?", mistake: prototype-is-definition }
+      - { text: "As often as you like, if all copies agree", correct: true }
+      - { text: "Once in each .c file, and never in a header", why: "Where do the copies in each .c file usually come from?", mistake: header-required }
+    explain: "A declaration only describes. It may be repeated, for example in every file that includes the header. The definition with the body exists once."
+  - id: c-output
+    type: output
+    concept: translation-unit
+    prompt: "Two .c files share one header. What does this print?"
+    code: |
+      // file: notes.h
+      #ifndef NOTES_H
+      #define NOTES_H
+      int notes_for(int amount);
+      int notes_rest(int amount);
+      #endif
+      // file: notes.c
+      #include "notes.h"
+
+      int notes_for(int amount) {
+          return amount / 50;
+      }
+
+      int notes_rest(int amount) {
+          return amount - notes_for(amount) * 50;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "notes.h"
+
+      int main(void) {
+          printf("%d %d", notes_for(260), notes_rest(260));
+          return 0;
+      }
+    answer: "5 10"
+    hint: "260 / 50 in whole numbers, and then what remains."
+    explain: "notes_for gives 5, and 260 - 250 leaves 10. notes_rest can call notes_for, because both are in notes.c and declared in notes.h."
+  - id: c-blank
+    type: blank
+    concept: header
+    prompt: "Complete fees.h with the declaration of `fee_for`, so that main.c can call it. Write the whole line."
+    code: |
+      // file: fees.h
+      #ifndef FEES_H
+      #define FEES_H
+      ____
+      #endif
+      // file: fees.c
+      #include "fees.h"
+
+      int fee_for(int amount) {
+          return amount / 40;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "fees.h"
+
+      int main(void) {
+          printf("%d", fee_for(2000));
+          return 0;
+      }
+    accept: ["int fee_for(int amount);", "int fee_for(int);", "int fee_for(int a);", "int fee_for(int value);", "extern int fee_for(int amount);"]
+    hint: "Take the first line of the function in fees.c. What replaces the body?"
+    explain: "The first line of the definition with a `;` in place of the body. A parameter name is allowed, and it helps the reader."
+  - id: c-bug
+    type: bug
+    concept: one-definition
+    prompt: "This header is included by three .c files. The linker complains. Choose the line that must not be in a header."
+    code: |
+      #ifndef ACCOUNT_H
+      #define ACCOUNT_H
+      #define MAX_ACCOUNTS 500
+      struct account {
+          int number;
+          int balance;
+      };
+      int accounts_open = 0;
+      int account_find(int number);
+      #endif
+    line: 8
+    hint: "Which line makes a variable exist, with a place in memory?"
+    explain: "`int accounts_open = 0;` is a definition, and each of the three files gets one. Constants, types and declarations may appear in many files."
+  - id: c-where
+    type: choice
+    concept: header
+    prompt: "main.c and report.c both create variables of the type `struct fee_rule`. Where should the struct be defined?"
+    options:
+      - { text: "In main.c, because main runs first", why: "Can report.c see what is written in main.c?", mistake: compiler-sees-all }
+      - { text: "In a copy in each of the two .c files", why: "What happens when somebody changes one copy?", mistake: comment-as-rule }
+      - { text: "Once, in a header that both files include", correct: true }
+    explain: "Each .c file needs to see the type, and it must be the same type. A header gives both files the same text."
+  - id: c-error
+    type: choice
+    concept: translation-unit
+    prompt: "Every .c file compiles without errors. Then the build stops with `undefined reference to 'fee_for'`. Which tool reports this?"
+    options:
+      - { text: "The preprocessor, because an #include is missing", why: "A missing header gives a warning about a function the compiler does not know. Who searches for bodies?", mistake: include-links }
+      - { text: "The linker, because no file contains the body", correct: true }
+      - { text: "The compiler of main.c, because fees.c was not open", why: "The compiler of main.c already finished without errors.", mistake: compiler-sees-all }
+    explain: "The compiler accepted the call because of the declaration. The linker then looked for the body in all object files and found none."
+  - id: c-interface
+    type: choice
+    concept: interface
+    prompt: "What is the **interface** of the fee module?"
+    options:
+      - { text: "The declarations in fees.h", correct: true }
+      - { text: "Every line in fees.c", why: "Does main.c ever see the inside of fees.c?", mistake: compiler-sees-all }
+      - { text: "The object file fees.o", why: "That is the result of compiling. What does the reader of main.c look at?", mistake: interface-is-machine-code }
+    explain: "The interface is what other files may use, and it is written in the header. The .c file is the implementation: how it is done."
+references:
+  - { title: "cppreference: Source file inclusion (C)", url: "https://en.cppreference.com/w/c/preprocessor/include" }
+  - { title: "cppreference: Translation phases (C)", url: "https://en.cppreference.com/w/c/language/translation_phases" }
+  - { title: "Wikipedia: Include directive", url: "https://en.wikipedia.org/wiki/Include_directive" }

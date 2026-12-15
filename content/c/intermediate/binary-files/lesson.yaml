@@ -1,0 +1,436 @@
+id: binary-files
+title: Binary files
+tagline: Store records of a fixed size, jump straight to any of them, and know why the file belongs to one kind of machine.
+minutes: 35
+concepts: [raw-bytes, fread-fwrite, fseek-ftell, update-in-place, not-portable]
+requires: [parsing-lines, unions-and-layout]
+goals:
+  - Write and read numbers and structs as raw bytes with fwrite and fread, and check how many items they moved
+  - Jump to any record with fseek, and find the position and the size of a file with ftell
+  - Change one record in place with the mode r+b, and seek between reading and writing
+  - Explain why a binary file may not be readable on another machine, and why pointers never belong in it
+example:
+  output: |
+    Record 2: Ada, 1200 cents
+    Now at byte 72
+  lines:
+    "3": "The record type from the module about your own types. Each customer takes `sizeof(struct customer)` bytes: 24 here."
+    "4": "The name lives inside the struct, so its letters are written into the file."
+    "5": "4 bytes for the balance, whatever its value."
+    "6": "The end of the struct type."
+    "9": "Three customers in memory. The bytes of name behind each end mark are 0, because the list sets every member."
+    "10": "`\"wb\"`: write, binary. The file is emptied or created."
+    "11": "As always, check the handle."
+    "12": "Nothing to save into, so give up."
+    "14": "Copies 3 items of 24 bytes, starting at the address of the array. Returns how many items were written."
+    "15": "The save only counts if all 3 items were written and the close worked."
+    "16": "Otherwise, report the failure with the exit code."
+    "19": "Room for one customer, filled from the file."
+    "20": "`\"rb\"`: read, binary."
+    "21": "Check again."
+    "22": "Without a file, there is nothing to read."
+    "24": "Jumps to byte 2 × 24 = 48, the start of Ada, without reading Nora and Ben. Then reads one item into c. Both calls must work."
+    "25": "c holds Ada now, exactly as she was in memory."
+    "27": "After reading 24 bytes from byte 48, the bookmark stands at 72: the end of the file."
+    "28": "Closes the file."
+demos:
+  raw-int: { output: "balance.txt: 32 34 30  (3 bytes)\nbalance.dat: f0 00 00 00  (4 bytes)\n" }
+  records: { output: "3 records of 24 bytes written\n3 records read\nNora: 240\nBen: 75\nAda: 1200\n" }
+  jump: { output: "Nora: 240\nBen: 1075\nAda: 1200\nLast position: 48\n" }
+  size: { output: "72 bytes, so 3 records\n" }
+  pointer-inside: { output: "The file has 16 bytes.\nDoes it contain the letters Nora? no\n" }
+  leftovers: { output: "Checked a PIN of 16 signs.\nThe name field in the file: Ben.of Ada: 4711....\n" }
+  write-it: { output: "Nora: 240\nBen: 75\nAda: 1200\nTom: 95\nBo: 0\nLea: 310\nSam: 42\nIda: 990\nMax: 15\nZoe: 600\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: fseek-ftell
+    prompt: "What would let the program change Ben's balance without writing everybody else again?"
+    options:
+      - { text: "Shorter names, so that the file is smaller", why: "Would Ben's line still change its length when his balance grows?", mistake: smaller-is-enough }
+      - { text: "Every customer takes exactly the same number of bytes", correct: true }
+      - { text: "Saving more often, so that fewer balances change each time", why: "Each save would still write every line. What makes a line move?", mistake: smaller-is-enough }
+    explain: "If every record has the same size, record k always starts at byte k times that size. You can jump there and write over it."
+  - id: raw-size
+    type: output
+    concept: raw-bytes
+    prompt: "The balance is 75. How many bytes does each file get?"
+    code: |
+      #include <stdio.h>
+
+      int size_of(const char *path) {
+          int count = 0;
+          FILE *in = fopen(path, "rb");
+          if (in == NULL) {
+              return -1;
+          }
+          while (fgetc(in) != EOF) {
+              count++;
+          }
+          fclose(in);
+          return count;
+      }
+
+      int main(void) {
+          int balance = 75;
+          FILE *text = fopen("a.txt", "w");
+          FILE *raw = fopen("a.dat", "wb");
+          if (text == NULL || raw == NULL) {
+              return 1;
+          }
+          fprintf(text, "%d", balance);
+          fwrite(&balance, sizeof balance, 1, raw);
+          fclose(text);
+          fclose(raw);
+          printf("%d %d", size_of("a.txt"), size_of("a.dat"));
+          return 0;
+      }
+    answer: "2 4"
+    hint: "fprintf writes one sign per digit. fwrite writes sizeof(int) bytes."
+    explain: "Two digits make two bytes of text. The raw int has 4 bytes here, for 75 as for 2,000,000."
+  - id: fwrite-return
+    type: choice
+    concept: fread-fwrite
+    prompt: "`fwrite(list, sizeof list[0], 3, out)` with records of 24 bytes has worked completely. What does it return?"
+    options:
+      - { text: "72, the number of bytes", why: "Is fwrite counting bytes or items?", mistake: count-is-bytes }
+      - { text: "0, which means success", why: "That is the rule of fseek and fclose. Does fwrite work the same way?", mistake: zero-is-success }
+      - { text: "3, the number of items", correct: true }
+    explain: "fread and fwrite count whole items. A smaller number than you asked for means the end of the file or an error."
+  - id: b-mode
+    type: choice
+    concept: raw-bytes
+    prompt: "On Windows, a program writes the int 10 with fwrite into a file opened with `\"w\"`, without b. What can happen?"
+    options:
+      - { text: "Nothing, because fwrite never changes bytes", why: "fwrite does not, but the text stream underneath? What does it do with the byte 10, the newline?", mistake: b-does-nothing }
+      - { text: "The byte 10 is written as two bytes, 13 and 10", correct: true }
+      - { text: "fopen refuses, because \"w\" is for text only", why: "Does fopen know what you are going to write?", mistake: b-does-nothing }
+    explain: "A text stream on Windows turns every newline into \\r\\n. The int now takes 5 bytes, and every record behind it is shifted."
+  - id: lab-zero
+    type: choice
+    concept: fseek-ftell
+    prompt: "The file has 72 bytes, records of 24, and the bookmark is at byte 48. How many times in a row does `fread(&c, 24, 1, f)` return 1?"
+    options:
+      - { text: "Once", correct: true }
+      - { text: "Twice", why: "How many bytes are left after byte 48?", mistake: off-by-one }
+      - { text: "Never, because 48 is not the start", why: "Where does the third record begin?", mistake: off-by-one }
+      - { text: "Three times, once for each customer", why: "Does fread start at the beginning, or at the bookmark?", mistake: fread-from-start }
+    explain: "From 48 to 72 there is exactly one record: Ada. The next fread finds nothing and returns 0."
+  - id: trace-where
+    type: choice
+    concept: update-in-place
+    prompt: "In the trace, where does the bookmark stand right before the `fwrite`?"
+    options:
+      - { text: "At byte 48, after Ben", why: "Which call comes between the fread and the fwrite?", mistake: no-seek-back }
+      - { text: "At byte 24, at the start of Ben", correct: true }
+      - { text: "At byte 0, at the start of the file", why: "How far back does `-(long)sizeof c` move it?", mistake: off-by-one }
+    explain: "fread moved it to 48. The fseek with SEEK_CUR moved it back by 24, so Ben's bytes are overwritten, and nobody else's."
+  - id: size-output
+    type: output
+    concept: fseek-ftell
+    prompt: "`struct customer` has 24 bytes here. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      struct customer {
+          char name[20];
+          int balance;
+      };
+
+      int main(void) {
+          struct customer list[3] = {{"Nora", 240}, {"Ben", 75}, {"Ada", 1200}};
+          FILE *f = fopen("c.dat", "w+b");
+          if (f == NULL) {
+              return 1;
+          }
+          fwrite(list, sizeof list[0], 2, f);
+          fwrite(&list[2], sizeof list[0], 1, f);
+          fseek(f, 0, SEEK_END);
+          printf("%ld", ftell(f));
+          fclose(f);
+          return 0;
+      }
+    answer: "72"
+    hint: "Count the items of both calls, and multiply by the size of one."
+    explain: "Two items, then one more: three records of 24 bytes. ftell at the end gives the size."
+  - id: predict-update
+    type: output
+    concept: update-in-place
+    prompt: "Nora pays 40. What is the total of all balances afterwards?"
+    code: |
+      #include <stdio.h>
+
+      struct customer {
+          char name[20];
+          int balance;
+      };
+
+      int main(void) {
+          struct customer list[3] = {{"Nora", 240}, {"Ben", 75}, {"Ada", 1200}};
+          struct customer c;
+          FILE *f = fopen("c.dat", "w+b");
+          if (f == NULL) {
+              return 1;
+          }
+          fwrite(list, sizeof c, 3, f);
+          fseek(f, 0, SEEK_SET);
+          fread(&c, sizeof c, 1, f);
+          c.balance = c.balance - 40;
+          fseek(f, 0, SEEK_SET);
+          fwrite(&c, sizeof c, 1, f);
+
+          int total = 0;
+          rewind(f);
+          while (fread(&c, sizeof c, 1, f) == 1) {
+              total = total + c.balance;
+          }
+          fclose(f);
+          printf("%d", total);
+          return 0;
+      }
+    answer: "1475"
+    hint: "Which record is read and written back? Is any record lost or written twice?"
+    explain: "Nora's record is overwritten with 200. 200 + 75 + 1200 = 1475. The array in memory was never changed: only the file."
+  - id: predict-end
+    type: output
+    concept: fseek-ftell
+    prompt: "A jump backwards from the end. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      struct customer {
+          char name[20];
+          int balance;
+      };
+
+      int main(void) {
+          struct customer list[3] = {{"Nora", 240}, {"Ben", 75}, {"Ada", 1200}};
+          struct customer c = {"", 0};
+          FILE *f = fopen("c.dat", "w+b");
+          if (f == NULL) {
+              return 1;
+          }
+          fwrite(list, sizeof c, 3, f);
+          fseek(f, -2 * (long)sizeof c, SEEK_END);
+          fread(&c, sizeof c, 1, f);
+          printf("%s %ld", c.name, ftell(f));
+          fclose(f);
+          return 0;
+      }
+    answer: "Ben 48"
+    hint: "The end is at 72. Two records back is which byte, and who starts there?"
+    explain: "72 minus 48 is 24, the start of Ben. After reading him, the bookmark stands at 48."
+  - id: predict-pointer
+    type: choice
+    concept: not-portable
+    prompt: "`struct customer { char *name; int balance; };` is written with fwrite. What is in the file?"
+    options:
+      - { text: "The letters of the name and the balance", why: "What is stored inside the struct: the letters, or something that leads to them?", mistake: pointer-saves-data }
+      - { text: "An address, the balance, and perhaps some padding", correct: true }
+      - { text: "Nothing, because fwrite refuses structs with pointers", why: "Does fwrite know what the bytes mean?", mistake: pointer-saves-data }
+    explain: "fwrite copies the bytes of the struct. For a pointer, those bytes are an address, and it means nothing in the next run."
+  - id: seek-cur
+    type: output
+    concept: fseek-ftell
+    prompt: "Two reads, then a jump back with SEEK_CUR. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      struct customer {
+          char name[20];
+          int balance;
+      };
+
+      int main(void) {
+          struct customer list[3] = {{"Nora", 240}, {"Ben", 75}, {"Ada", 1200}};
+          struct customer c = {"", 0};
+          FILE *f = fopen("c.dat", "w+b");
+          if (f == NULL) {
+              return 1;
+          }
+          fwrite(list, sizeof c, 3, f);
+          rewind(f);
+          fread(&c, sizeof c, 1, f);
+          fread(&c, sizeof c, 1, f);
+          fseek(f, -(long)sizeof c, SEEK_CUR);
+          fread(&c, sizeof c, 1, f);
+          printf("%s", c.name);
+          fclose(f);
+          return 0;
+      }
+    answer: "Ben"
+    hint: "Follow the bookmark: 0, then after each read, then after the jump."
+    explain: "After two reads, the bookmark is at 48. One record back is 24, so Ben is read again."
+  - id: bug-compare
+    type: bug
+    concept: fread-fwrite
+    prompt: "This loop never prints anybody, although the file holds three customers. Choose the line with the mistake."
+    code: |
+      struct customer c;
+      FILE *in = fopen("customers.dat", "rb");
+      if (in == NULL) {
+          return 1;
+      }
+      while (fread(&c, sizeof c, 1, in) == sizeof c) {
+          printf("%s\n", c.name);
+      }
+      fclose(in);
+    line: 6
+    hint: "What does fread return when it has read one customer?"
+    explain: "fread returns 1, one item, and 1 is never equal to 24. Compare with the number of items you asked for."
+exercises:
+  - id: save-balances
+    title: Raw balances
+    level: warm-up
+    concept: fread-fwrite
+    story: The machine should keep its list of balances as raw ints, so that each one takes the same room.
+    task: "Rewrite `save_all`. Write all n values with one call of fwrite. Return 1 only if fwrite wrote all n items and fclose worked. main reads the file back and prints its size and the values."
+    hints:
+      - "One call can write a whole array. What are its four arguments?"
+      - "The address is values, the size is sizeof values[0], the count is n. Compare the result with n."
+      - "`size_t written = fwrite(values, sizeof values[0], (size_t)n, out);`, then check fclose, then `return written == (size_t)n;`"
+    mustUse: [{ pattern: "\\bfwrite\\s*\\(", say: "The output is right. Now write the values as raw bytes with fwrite." }]
+    tests:
+      - { stdin: "3\n240 75 1200", expect: "12 bytes: 240 75 1200", about: "three balances" }
+      - { stdin: "0", expect: "0 bytes:", about: "no balances" }
+      - { stdin: "2\n-5 2000000", expect: "8 bytes: -5 2000000", hidden: true, about: "a debt and a large number" }
+      - { stdin: "1\n0", expect: "4 bytes: 0", hidden: true, about: "a single zero" }
+    solutionNotes: "Each int takes 4 bytes here, whatever its value: 0 and 2,000,000 need the same room. The cast to size_t is needed because fwrite counts with an unsigned type."
+  - id: nth-customer
+    title: Straight to customer k
+    level: core
+    concept: fseek-ftell
+    story: Tomas needs one customer at a time, by number. Reading all customers before them is too slow.
+    task: "Rewrite `read_record`. Jump straight to record k (counted from 0) with fseek, and read one item. Return 1 only if both worked. A k that is negative or beyond the last record must return 0. Close the file in every case."
+    hints:
+      - "At which byte does record k begin? And which return values tell you that it is not there?"
+      - "fseek to `(long)k * (long)sizeof *c` from SEEK_SET. A negative position makes fseek fail. A position at or after the end makes fread return 0."
+      - "`int ok = fseek(in, (long)k * (long)sizeof *c, SEEK_SET) == 0 && fread(c, sizeof *c, 1, in) == 1;` then `fclose(in); return ok;`"
+    mustUse: [{ pattern: "\\bfseek\\s*\\(", say: "The output is right. Now jump to the record with fseek, instead of reading all before it." }]
+    tests:
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200\n2", expect: "Record 2: Ada, 1200 cents", about: "the last customer" }
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200\n3", expect: "No record 3", about: "one past the last customer" }
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200\n-1", expect: "No record -1", hidden: true, about: "a negative number" }
+      - { stdin: "1\nTom -5\n0", expect: "Record 0: Tom, -5 cents", hidden: true, about: "a file with one customer" }
+    solutionNotes: "fseek may move the bookmark past the end of the file without an error. It is fread that notices that nothing is there. A negative position, however, makes fseek itself fail."
+  - id: update-balance
+    title: Change one, keep the rest
+    level: stretch
+    required: false
+    concept: update-in-place
+    story: In the evening, only the customers whose balance changed should be written. The rest of the file stays as it is.
+    task: "Complete `add_to_balance`. Open the file with \"r+b\", read record k, add amount to its balance, and write it back to the same place. Return 1 only if every step worked, and 0 if record k does not exist. Close the file on every path."
+    hints:
+      - "After fread, where is the bookmark? Where must it be for fwrite?"
+      - "Compute the position once: `(long)k * (long)sizeof c`. Use it for the fseek before fread, and again for the fseek before fwrite."
+      - "`if (fseek(f, where, SEEK_SET) != 0 || fread(&c, sizeof c, 1, f) != 1) { fclose(f); return 0; }`, then change c, fseek to where again, fwrite, and check fclose."
+    mustUse: [{ pattern: "\\bfseek\\s*\\(", say: "The output is right. Now jump to the record with fseek, and write it back in place." }]
+    tests:
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200\n1 -50", expect: "Nora: 240\nBen: 25\nAda: 1200", about: "Ben pays 50" }
+      - { stdin: "2\nNora 240\nBen 75\n2 10", expect: "Record 2 not changed\nNora: 240\nBen: 75", about: "a record that does not exist" }
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200\n0 1000", expect: "Nora: 1240\nBen: 75\nAda: 1200", hidden: true, about: "the first record" }
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200\n2 5", expect: "Nora: 240\nBen: 75\nAda: 1205", hidden: true, about: "the last record" }
+    solutionNotes: "The second fseek does two jobs: it moves the bookmark back to the start of the record, and it is the positioning call that C demands between a read and a write on the same file."
+ownWords:
+  prompt: "Explain to somebody who has never programmed the difference between saving customers as lines of text and as records of a fixed size. Why is the second faster to change, and why can it be a problem on another computer?"
+  model: "In a text file, each customer is a line, and lines have different lengths. If one balance gets longer, everything behind it moves, so the whole file must be written again. With records of a fixed size, customer number 1000 always starts at the same byte, so the program can jump there and write over just that one. But the records are copies of the memory of this computer: another computer may use other sizes, other gaps between the fields, or the other order of bytes, and then it reads nonsense."
+check:
+  - id: c-mode
+    type: choice
+    concept: raw-bytes
+    prompt: "Linux treats `\"rb\"` exactly like `\"r\"`. Why write the b anyway?"
+    options:
+      - { text: "It makes reading faster", why: "On Linux it changes nothing at all. So what is it for?", mistake: b-does-nothing }
+      - { text: "So that the program also works where text streams change bytes", correct: true }
+      - { text: "fread refuses to work without it", why: "Did fread refuse in a stream opened with \"r\" on Linux?", mistake: b-does-nothing }
+    explain: "On Windows, a text stream changes newlines. The b keeps every byte as it is, on every system."
+  - id: c-fread
+    type: output
+    concept: fread-fwrite
+    prompt: "The file holds 3 records, and fread asks for 10. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int values[10] = {240, 75, 1200};
+          FILE *f = fopen("v.dat", "w+b");
+          if (f == NULL) {
+              return 1;
+          }
+          fwrite(values, sizeof values[0], 3, f);
+          rewind(f);
+          size_t got = fread(values, sizeof values[0], 10, f);
+          printf("%zu", got);
+          fclose(f);
+          return 0;
+      }
+    answer: "3"
+    hint: "fread returns the number of items it really read."
+    explain: "Only 3 complete items were there. The smaller number is how fread reports the end."
+  - id: c-blank
+    type: blank
+    concept: fseek-ftell
+    prompt: "Fill the gap, so that the program prints the size of the file in bytes."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int values[3] = {240, 75, 1200};
+          FILE *f = fopen("v.dat", "w+b");
+          if (f == NULL) {
+              return 1;
+          }
+          fwrite(values, sizeof values[0], 3, f);
+          fseek(f, 0, ____);
+          printf("%ld", ftell(f));
+          fclose(f);
+          return 0;
+      }
+    accept: ["SEEK_END"]
+    hint: "Where must the bookmark stand, so that its position is the size?"
+    explain: "At the end, the position in bytes is the size of the file: 12 here."
+  - id: c-portable
+    type: choice
+    concept: not-portable
+    prompt: "A program on another computer reads your file of `struct customer` records with the same code. What can make it read nonsense?"
+    options:
+      - { text: "Only a different size of int", why: "Is the size of int the only thing that depends on the machine?", mistake: one-cause-only }
+      - { text: "Only a different byte order", why: "What about the gaps between members?", mistake: one-cause-only }
+      - { text: "Sizes, padding and byte order can all differ", correct: true }
+    explain: "All three depend on the machine and the compiler. A portable format fixes each of them in writing."
+  - id: c-pointer
+    type: choice
+    concept: not-portable
+    prompt: "Which member is right for the name in a record that goes into a binary file?"
+    options:
+      - { text: "`char *name;`", why: "What would fwrite save for this member?", mistake: pointer-saves-data }
+      - { text: "`char name[20];`", correct: true }
+      - { text: "`const char *name;`", why: "Does const change what is stored in the struct?", mistake: pointer-saves-data }
+    explain: "The letters must be inside the record. A pointer only saves an address."
+  - id: c-bug
+    type: bug
+    concept: update-in-place
+    prompt: "The bonus should go to customer k. It lands in the record after it. Choose the line that writes to the wrong place."
+    code: |
+      long where = (long)k * (long)sizeof c;
+      fseek(f, where, SEEK_SET);
+      fread(&c, sizeof c, 1, f);
+      c.balance = c.balance + 100;
+      fwrite(&c, sizeof c, 1, f);
+    line: 5
+    hint: "Where is the bookmark after fread?"
+    explain: "fread moved the bookmark to the next record. `fseek(f, where, SEEK_SET);` must come before fwrite."
+  - id: c-zero
+    type: choice
+    concept: not-portable
+    prompt: "How do you make sure that no old memory ends up in a record in the file?"
+    options:
+      - { text: "Start the struct with `= {0}` or a full list of values", correct: true }
+      - { text: "Use strcpy for the name, because it adds an end mark", why: "And the bytes after the end mark?", mistake: strcpy-clears }
+      - { text: "Write with fprintf instead of fwrite", why: "That would be a text file. The question is about records.", mistake: strcpy-clears }
+    explain: "Every byte you do not set yourself is then 0, and nothing from earlier calls can leak into the file."
+references:
+  - { title: "cppreference: fwrite", url: "https://en.cppreference.com/w/c/io/fwrite" }
+  - { title: "cppreference: fseek", url: "https://en.cppreference.com/w/c/io/fseek" }
+  - { title: "SQLite: Most widely deployed database engine", url: "https://www.sqlite.org/mostdeployed.html" }
+  - { title: "SQLite: Database file format", url: "https://www.sqlite.org/fileformat.html" }

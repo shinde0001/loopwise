@@ -1,0 +1,357 @@
+id: assertions
+title: Assertions
+tagline: Write down what must be true, and let the program stop the moment it is not.
+minutes: 30
+concepts: [assert, ndebug, assert-side-effect, assert-or-check, static-assert]
+requires: [macros, conditional-compilation]
+goals:
+  - Use assert from assert.h, and read the message of an assert that failed
+  - Explain what NDEBUG does, and why the condition of an assert must not change anything
+  - Decide between assert for programming mistakes and if for input and other expected problems
+  - Check facts about types and settings while building, with static_assert
+example:
+  stdin: "150"
+  output: |
+    Notes: 3
+  lines:
+    "1": "The header for `assert`. It also brings `static_assert` in C11 and C17."
+    "4": "Checked while building. If an int had fewer than 4 bytes on some computer, the program would not even be built there."
+    "6": "This function pays only in notes of 50, and it says so."
+    "7": "The belief of the function, written as code: the amount is positive and a multiple of 50. If a caller breaks it, the program stops here with a message."
+    "8": "Here, the amount is known to be right. The function does not have to deal with any other case."
+    "12": "The customer's amount. It can be anything at all."
+    "13": "The input is checked with an ordinary if, in every build. A wrong amount from a customer is not a programming mistake."
+    "14": "Only checked amounts reach notes_for. So its assert can never fail, unless somebody changes this code."
+    "15": "The other path: the customer did something unexpected, so the program says what it wants."
+    "16": "A polite message, and no crash."
+demos:
+  minus-notes: { output: "Notes: 3\nNotes: -3\n" }
+  first-assert: { fails: assertion-failed }
+  ndebug: { output: "Notes: 3\nNotes: -3\nDone\n" }
+  too-late: { fails: assertion-failed }
+  own-check: { output: "Line 8: notes <= stock is false\nDone\n" }
+  side-effect: { output: "Stock: 40\n" }
+  static-ok: { output: "A record has 8 bytes\n" }
+  static-fail: { fails: static-assert-failed }
+  write-it: { output: "Stock: 37\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: assert
+    prompt: "`notes_for` was never meant to get a negative amount. The machine showed minus 3 notes. Where would it have been best to notice?"
+    options:
+      - { text: "At the very first line of notes_for, the moment the wrong amount arrives", correct: true }
+      - { text: "On the display, when a customer reads minus 3", why: "By then, the wrong number has gone through how many lines, and into which logs?", mistake: notice-late }
+      - { text: "In the monthly report, when the totals do not match", why: "How would you find the one line that caused it, a month later?", mistake: notice-late }
+    explain: "A mistake is cheapest where it first appears. Later, it looks like a different problem, in a different place."
+  - id: true-output
+    type: output
+    concept: assert
+    prompt: "Both conditions are true. What does this print?"
+    code: |
+      #include <assert.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int stock = 40;
+          int notes = 3;
+          assert(notes > 0);
+          assert(notes <= stock);
+          printf("Stock: %d\n", stock - notes);
+          return 0;
+      }
+    answer: "Stock: 37"
+    hint: "What does an assert do when its condition is true?"
+    explain: "A true assert does nothing at all. You only ever notice an assert when it fails."
+  - id: what-appears
+    type: choice
+    concept: assert
+    prompt: "In the first demo, the second call of notes_for gets -150. What do you see?"
+    options:
+      - { text: "Notes: 3, then Notes: -3, then Done", why: "The condition is `amount >= 0`, and -150 is the amount. Is the condition true?", mistake: assert-continues }
+      - { text: "Notes: 3, then a message with the line and the condition, and nothing more", correct: true }
+      - { text: "Only a message from the compiler, because the program is not built", why: "The compiler cannot know which amount will arrive. When is an assert tested?", mistake: assert-at-build }
+    explain: "assert tests while the program runs. The first call passes. The second fails, the message names the file, line, function and condition, and the program ends at once. Done is never printed."
+  - id: ndebug-output
+    type: output
+    concept: ndebug
+    prompt: "NDEBUG is defined above the include. What does this print?"
+    code: |
+      #define NDEBUG
+      #include <assert.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int notes = -3;
+          assert(notes >= 0);
+          printf("Notes: %d\n", notes);
+          return 0;
+      }
+    answer: "Notes: -3"
+    hint: "What does assert become when NDEBUG is defined before assert.h is read?"
+    explain: "With NDEBUG, every assert is replaced by a statement that does nothing. The condition is not even calculated."
+  - id: too-late-choice
+    type: choice
+    concept: ndebug
+    prompt: "A file starts with `#include <assert.h>`, and `#define NDEBUG` comes two lines later. A condition in an assert below is false. What happens?"
+    options:
+      - { text: "Nothing, because NDEBUG is defined before the assert", why: "When does the preprocessor decide what the word assert means?", mistake: ndebug-anywhere }
+      - { text: "The assert fails and stops the program", correct: true }
+      - { text: "The compiler reports that NDEBUG came too late", why: "Is defining a name after an include an error?", mistake: preprocessor-checks }
+    explain: "assert.h looks at NDEBUG at the moment it is included. Then it is too late. That is why release builds use `-DNDEBUG` on the command line: it is defined before the first line."
+  - id: side-effect-output
+    type: output
+    concept: assert-side-effect
+    prompt: "A release build. What does this print?"
+    code: |
+      #define NDEBUG
+      #include <assert.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int stock = 40;
+          int paid = 0;
+          assert(++paid == 1);
+          stock = stock - paid * 3;
+          printf("Stock: %d\n", stock);
+          return 0;
+      }
+    answer: "Stock: 40"
+    hint: "Does `++paid` happen at all, when the assert is removed?"
+    explain: "The whole condition disappears, and `++paid` with it. paid stays 0. In the debug build, the same file prints 37."
+  - id: input-or-assert
+    type: choice
+    concept: assert-or-check
+    prompt: "A customer types -50 as the amount. How should the program react?"
+    options:
+      - { text: "With `assert(amount > 0)`, so the program stops", why: "Is a customer who types something strange a mistake in your code? And what does the release build do?", mistake: assert-for-input }
+      - { text: "With an if that refuses the amount and says why", correct: true }
+      - { text: "It does not need to react, because amounts are never negative", why: "Who decides what a customer types?", mistake: trust-input }
+    explain: "Wrong input is expected. It needs an answer in every build, so it needs an if. An assert is for things that can only be false when the program itself is wrong."
+  - id: good-assert
+    type: choice
+    concept: assert-or-check
+    prompt: "Which of these is a good use of assert?"
+    options:
+      - { text: "`assert(fopen(\"log.txt\", \"r\") != NULL);`", why: "A missing file is a normal problem that happens on real machines. And what happens to the fopen in a release build?", mistake: assert-for-environment }
+      - { text: "`assert(count <= capacity);` in the function that adds to an array", correct: true }
+      - { text: "`assert(scanf(\"%d\", &amount) == 1);`", why: "Which line reads the input in a release build?", mistake: assert-side-effect }
+    explain: "count may never be larger than capacity. If it is, the code that changes them has a bug. The other two are problems from outside, and they hide work inside the assert."
+  - id: own-check-output
+    type: output
+    concept: assert
+    prompt: "`#c` turns the argument of a macro into a text in quotes. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define CHECK(c) do { if (!(c)) { printf("Line %d: %s\n", __LINE__, #c); } } while (0)
+
+      int main(void) {
+          int stock = 10;
+          CHECK(stock > 0);
+          CHECK(stock > 20);
+          return 0;
+      }
+    answer: "Line 8: stock > 20"
+    hint: "Only a false check prints. Which line is it in, and what is its text?"
+    explain: "`#c` gives `\"stock > 20\"`, and `__LINE__` gives the line of the call. assert uses exactly these two tricks for its message."
+  - id: static-when
+    type: choice
+    concept: static-assert
+    prompt: "When is `static_assert(sizeof(struct record) == 8, \"...\")` tested?"
+    options:
+      - { text: "Every time the program reaches this line", why: "A static_assert can stand outside every function. Does the program ever reach that place?", mistake: static-at-runtime }
+      - { text: "When the program is built", correct: true }
+      - { text: "Only in debug builds, without NDEBUG", why: "Does NDEBUG change anything for a test that is done before the program exists?", mistake: static-ndebug }
+    explain: "The compiler knows the size of every type, so it can test this while building. The program cannot start with a broken fact, and NDEBUG does not switch it off."
+  - id: static-what
+    type: choice
+    concept: static-assert
+    prompt: "Which condition can a `static_assert` test?"
+    options:
+      - { text: "`amount > 0`, where amount was read with scanf", why: "When is amount known, and when is static_assert tested?", mistake: static-at-runtime }
+      - { text: "`balance >= 0`, where balance is a const int variable", why: "In C, is a const variable a constant that the compiler must know? Think of the lesson on #define and const.", mistake: const-is-constant }
+      - { text: "`sizeof(struct record) <= 16`", correct: true }
+    explain: "static_assert needs a constant expression: numbers, sizeof, enum names and macros that become numbers. In C, a const variable is not enough."
+  - id: bug-input
+    type: bug
+    concept: assert-or-check
+    prompt: "The release build pays a customer who typed -50. The debug build crashes instead. Choose the line that uses the wrong tool."
+    code: |
+      #include <assert.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int amount = 0;
+          scanf("%d", &amount);
+          assert(amount > 0);
+          printf("Paying %d\n", amount);
+          return 0;
+      }
+    line: 7
+    hint: "Where does the amount come from? Is a strange value there a bug in the program?"
+    explain: "The amount comes from a customer, so it needs an if with a message, in every build. An assert would crash in one build and be gone in the other."
+exercises:
+  - id: release-pays
+    title: The release that paid nothing
+    level: warm-up
+    concept: assert-side-effect
+    story: In your debug build, the machine takes the notes from the stock. The customers get the release build, with NDEBUG. There, the stock never changes, and the machine believes it is always full.
+    task: "The program reads the stock and the number of notes, and refuses impossible requests. Repair it, so that `take` also runs in the release build. Keep `#define NDEBUG`, and keep an assert that checks that the stock is not negative."
+    hints:
+      - "What does `assert(take(&stock, notes) >= 0);` become when NDEBUG is defined?"
+      - "Do the work in a line of its own. Then check the result in the assert."
+      - "`take(&stock, notes);` and on the next line `assert(stock >= 0);`."
+    mustUse:
+      - { pattern: "#\\s*define\\s+NDEBUG", say: "It works without NDEBUG. But the customers get the release build: put `#define NDEBUG` back, and make it work there." }
+      - { pattern: "\\bassert\\s*\\(", say: "It works. But keep the check: an assert that the stock is not negative." }
+    tests:
+      - { stdin: "40 3", expect: "Stock: 37", about: "a normal withdrawal" }
+      - { stdin: "40 50", expect: "Refused\nStock: 40", about: "more notes than the machine holds" }
+      - { stdin: "5 5", expect: "Stock: 0", hidden: true, about: "taking the last notes" }
+      - { stdin: "10 0", expect: "Refused\nStock: 10", hidden: true, about: "a request for no notes" }
+    solutionNotes: "If you wrote `int left = take(&stock, notes); assert(left >= 0);`, gcc warns that left is unused in the release build, because the assert is gone. Checking stock itself avoids the extra variable."
+  - id: input-or-bug
+    title: Customer or bug?
+    level: core
+    concept: assert-or-check
+    story: This is the function that paid minus 3 notes. It needs two kinds of protection, and each belongs in a different place.
+    task: "The machine pays only in notes of 50. In main, refuse every amount that is not positive or not a multiple of 50, with `Refused` and the amount. In `notes_for`, add an assert that states what the function expects: a positive multiple of 50."
+    hints:
+      - "Which wrong amounts can come from the customer? And which check is the promise that main gives to notes_for?"
+      - "main needs an if with `amount <= 0 || amount % 50 != 0`. notes_for needs `assert(...)` with the opposite: what must be true."
+      - "`assert(amount > 0 && amount % 50 == 0);` as the first line of notes_for, and in main `if (amount <= 0 || amount % 50 != 0) { printf(\"Refused %d\\n\", amount); } else { ... }`."
+    mustUse: [{ pattern: "\\bassert\\s*\\(", say: "main refuses wrong amounts now. Also write down what notes_for expects, with an assert." }]
+    tests:
+      - { stdin: "150", expect: "Notes: 3", about: "a good amount" }
+      - { stdin: "-100", expect: "Refused -100", about: "a negative amount" }
+      - { stdin: "70", expect: "Refused 70", hidden: true, about: "an amount that is not a multiple of 50" }
+      - { stdin: "0", expect: "Refused 0", hidden: true, about: "zero" }
+    solutionNotes: "The if protects the customer, in every build. The assert protects notes_for from a future programmer who calls it without checking first. With correct code, it can never fail."
+  - id: record-size
+    title: Twelve bytes, no more
+    level: stretch
+    required: false
+    concept: static-assert
+    story: The transaction log on disk stores each record in exactly 12 bytes. Somebody added a member flag to the struct, and the static_assert stopped the build. Good.
+    task: "Change only the **order** of the members, so that the struct takes 12 bytes on our runner and the static_assert passes. Do not remove a member, and do not change the static_assert. The program reads an id and an amount, and prints the record and its size."
+    broken: true
+    hints:
+      - "Read the message. How large is the struct now, and where does the compiler put gaps?"
+      - "Each int must start at a multiple of 4 here. Two chars between ints each cost a gap of 3 bytes. Where can the two chars stand together?"
+      - "First `int id;` and `int amount;`, then `char kind;` and `char flag;`: 4 + 4 + 1 + 1, and 2 bytes of padding at the end make 12."
+    mustUse: [{ pattern: "static_assert\\s*\\(\\s*sizeof\\s*\\(\\s*struct\\s+record\\s*\\)\\s*==\\s*12", say: "Keep the static_assert exactly as it was. It is the reason why the file stays readable." }]
+    tests:
+      - { stdin: "7 240", expect: "W 7 Y 240\nBytes: 12", about: "a withdrawal record" }
+      - { stdin: "12 0", expect: "W 12 Y 0\nBytes: 12", about: "an amount of zero" }
+      - { stdin: "3 -50", expect: "W 3 Y -50\nBytes: 12", hidden: true, about: "a negative amount" }
+    solutionNotes: "Without the static_assert, the build would have worked, and the program would have written 16 bytes per record into a file that the old readers read in steps of 12. Every record after the first would have been read wrongly, and nobody would have seen an error."
+ownWords:
+  prompt: "Explain to Tomas when the team uses assert and when it uses an if, and what happens to an assert in the customers' build."
+  model: "An if is for things that can really happen, like a customer typing -50 or a missing file. The program must answer those politely in every build. An assert is for things that can only be false when our own code has a bug, like a function getting an amount that its caller promised to check. If it fails, the program stops at once and names the line. In the release build, NDEBUG is defined, and all asserts disappear, so the condition must never do any real work."
+check:
+  - id: c-ndebug
+    type: output
+    concept: ndebug
+    prompt: "What does this print?"
+    code: |
+      #define NDEBUG
+      #include <assert.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int count = 5;
+          int capacity = 4;
+          assert(count <= capacity);
+          printf("%d of %d\n", count, capacity);
+          return 0;
+      }
+    answer: "5 of 4"
+    hint: "Which line defines NDEBUG, and where does it stand?"
+    explain: "NDEBUG removes the assert, so the broken fact goes unnoticed. That is the price of a release build."
+  - id: c-side
+    type: bug
+    concept: assert-side-effect
+    prompt: "In the release build, the stock of the machine never goes down. Choose the line with the mistake."
+    code: |
+      int take_one(int *stock) {
+          *stock = *stock - 1;
+          return *stock;
+      }
+
+      void pay(int *stock, int notes) {
+          for (int i = 0; i < notes; i++) {
+              assert(take_one(stock) >= 0);
+          }
+      }
+    line: 8
+    hint: "What does an assert become with NDEBUG, and what is inside this one?"
+    explain: "The call of take_one is inside the assert, so it disappears with NDEBUG. Call it in a line of its own, and assert on the result."
+  - id: c-tool
+    type: choice
+    concept: assert-or-check
+    prompt: "The file with the transactions cannot be opened. What should the program do?"
+    options:
+      - { text: "`assert(f != NULL);`", why: "Is a missing file a bug in your code, or something that happens on real machines? And what does the release build do here?", mistake: assert-for-environment }
+      - { text: "Check with if, report it, and end or try another way", correct: true }
+      - { text: "`static_assert(f != NULL, \"no file\");`", why: "When is a static_assert tested, and is the file known then?", mistake: static-at-runtime }
+    explain: "A missing file is an expected problem. The program must handle it in every build."
+  - id: c-message
+    type: choice
+    concept: assert
+    prompt: "An assert fails. Which information is **not** in its message?"
+    options:
+      - { text: "The text of the condition", why: "Look at the message from the demo again. What stands between the quotes?", mistake: message-content }
+      - { text: "The number of the line", why: "Look at the message from the demo again. What follows main.c?", mistake: message-content }
+      - { text: "The values of the variables in the condition", correct: true }
+    explain: "assert shows the file, the line, the function and the condition as text. The values are not there, so you find them with a debugger or a printf."
+  - id: c-static-blank
+    type: blank
+    concept: static-assert
+    prompt: "Fill the gap with the name of the check that is tested while building, so that this compiles and prints `8`."
+    code: |
+      #include <assert.h>
+      #include <stdio.h>
+
+      struct record { int id; int amount; };
+      ____(sizeof(struct record) == 8, "a record must be 8 bytes");
+
+      int main(void) {
+          printf("%zu\n", sizeof(struct record));
+          return 0;
+      }
+    accept: ["static_assert", "_Static_assert"]
+    hint: "Its name has two words, joined by an underscore."
+    explain: "In C11 and C17, `static_assert` comes from assert.h and means `_Static_assert`. In C23, it is a keyword of its own."
+  - id: c-true
+    type: output
+    concept: assert
+    prompt: "No NDEBUG this time. What does this print?"
+    code: |
+      #include <assert.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int notes = 3;
+          assert(notes > 0 && notes <= 40);
+          printf("Paying %d notes\n", notes);
+          assert(notes * 50 == 150);
+          printf("Done\n");
+          return 0;
+      }
+    answer: "Paying 3 notes\nDone"
+    hint: "Test both conditions with notes = 3."
+    explain: "Both conditions are true, so the asserts do nothing, in this build as in every other."
+  - id: c-after
+    type: choice
+    concept: ndebug
+    prompt: "How does a team usually switch off all asserts in its release build?"
+    options:
+      - { text: "It deletes every assert line before the release", why: "And puts them all back for the next bug hunt?", mistake: comment-out }
+      - { text: "It builds with `-DNDEBUG`", correct: true }
+      - { text: "It writes `#define NDEBUG` at the end of every file", why: "Where must NDEBUG be defined, compared with the include of assert.h?", mistake: ndebug-anywhere }
+    explain: "`-DNDEBUG` defines NDEBUG before the first line of every file, so assert.h sees it in time. The files stay the same."
+references:
+  - { title: "cppreference: assert (C)", url: "https://en.cppreference.com/w/c/error/assert" }
+  - { title: "cppreference: Static assertion (C)", url: "https://en.cppreference.com/w/c/language/_Static_assert" }
+  - { title: "Wikipedia: Assertion (software development)", url: "https://en.wikipedia.org/wiki/Assertion_(software_development)" }

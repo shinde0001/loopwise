@@ -20,6 +20,27 @@ const compileRules: Rule[] = [
     why: "An #include line asks for a file by its exact name. One wrong letter is enough to miss it.",
     fix: m[1].includes("std") || m[1].includes("sti") ? "Check the spelling. The file for printf is called stdio.h, short for standard input and output." : "Check the spelling of the file name.",
   })],
+  // Module "Programs with many files": the runner splits one text at lines such as // file: fees.c
+  [new RegExp(`^redefinition of ${q}((?:struct|union|enum) \\w+)${q}`), (m) => ({
+    mistake: "type-twice", title: `"${m[1]}" is defined twice in the same file`,
+    why: "The same header was probably pasted into this file twice: once directly, and once through another header. A type may be defined only once in each .c file.",
+    fix: "Give the header an include guard: #ifndef, #define and #endif around all of its lines.",
+  })],
+  [new RegExp(`^multiple definition of ${q}([^'’]+)`), (m) => ({
+    mistake: "defined-twice", title: `"${m[1]}" is defined in more than one .c file`,
+    why: "Each .c file was compiled on its own, and each one was fine. Then the linker joined them and found two definitions of the same name. A whole program may have only one.",
+    fix: "Keep the definition in one .c file, and only declare it in the header (with extern for a variable). If each file should have its own, make both static.",
+  })],
+  [/^Step through follows a program of one file only/, () => ({
+    mistake: "trace-many-files", title: "Step through works for one file only",
+    why: "This program is split into several files. The step-by-step view can follow only a program that is one file.",
+    fix: "Press Run to build and run all the files. To watch the steps, try the same idea in a program of one file.",
+  })],
+  [/^The program cannot be built: (.*)/, (m) => ({
+    mistake: "file-marks", title: `The files do not fit together: ${m[1]}`,
+    why: "Each line // file: name.c starts a new file, and every .c file is compiled. Each name may appear only once.",
+    fix: "Check the // file: lines. Give every file its own name, and keep at least one .c file.",
+  })],
   // Functions
   [/^expected .=., .,., .;., .asm.* before .\{. token/, () => ({
     mistake: "prototype-semicolon", title: "A semicolon is missing above this line",
@@ -513,6 +534,32 @@ const compileRules: Rule[] = [
     why: "The names inside every enum share one space with all other names of the file. So each name may exist only once, even in different enums.",
     fix: "Give the names a prefix that says where they belong, such as CARD_ACTIVE and LIGHT_ACTIVE.",
   })],
+  /* The preprocessor */
+  [/^macro expands to multiple statements/, () => ({
+    mistake: "multi-statement-macro", title: "This macro is several statements, but the if guards only the first one",
+    why: "The preprocessor pastes the text. An if without braces takes only the next statement, so the rest of the macro always runs.",
+    fix: "Wrap the body of the macro in do { ... } while (0), so that it becomes one statement.",
+  })],
+  [/^macro "(\w+)" (?:requires|passed) (\d+) arguments?, but (?:only|takes just) (\d+)/, (m) => ({
+    mistake: "macro-arguments", title: `${m[1]} gets the wrong number of arguments`,
+    why: "A macro with parameters needs exactly as many arguments as its #define line names. The preprocessor counts the commas that are not inside parentheses.",
+    fix: `Compare the call with the line #define ${m[1]}(...).`,
+  })],
+  [/^#if with no expression/, () => ({
+    mistake: "if-no-expression", title: "#if has nothing to test",
+    why: "#if needs a number to test. The name after it was defined as empty text, for example with #define DEBUG and nothing after it.",
+    fix: "Ask with #ifdef DEBUG whether the name exists, or give it a value: #define DEBUG 1.",
+  })],
+  [/^#error/, () => ({
+    mistake: "error-directive", title: "The program stopped itself with #error",
+    why: "An #error line was kept by the preprocessor, so the build stops on purpose. The text after #error says why.",
+    fix: "Read the message, and change the setting that it names. Do not delete the #error line: it protects you.",
+  })],
+  [/^static assertion failed/, () => ({
+    mistake: "static-assert-failed", title: "A static_assert is false",
+    why: "static_assert tests a fact while the program is built. The fact is not true here, so the build stops.",
+    fix: "Read the message. Change the code so that the fact becomes true, or rethink the fact. Never just delete the line.",
+  })],
 ];
 
 export function explainDiagnostic(d: Diagnostic): Explanation | null {
@@ -577,6 +624,8 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
     const python = pythonRules.find(([p]) => p.test(r.stderr));
     const original = r.stderr.trim().split("\n").at(-1);
     if (python) add({ ...python[1], line, original });
+    // Module "The preprocessor": assert found a false condition and stopped the program on purpose.
+    else if (/Assertion .* failed\./.test(r.stderr)) add({ mistake: "assertion-failed", title: "An assert found a false condition", why: "assert checks a fact that must always be true at this point. It was false, so the program stopped itself, on purpose, before it could do damage.", fix: "Read the condition in the message. Find out which earlier line broke this fact, and fix that line. Do not delete the assert.", line, original });
     else if (/division by zero/.test(r.stderr) || r.signal === "SIGFPE") add({ mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing an integer by zero has no answer, so the program crashes.", fix: "Check that the number is not 0 before dividing.", line, original });
     else if (/(?:overflow:|runtime error: division of) .*cannot be represented/.test(r.stderr)) add({ mistake: "overflow", title: "A number became too big for its type", why: "An int has a largest value (usually 2147483647). Going past it is an error in C, so the result cannot be trusted.", fix: "Use a larger type such as long long, or check the size first.", line, original });
     else if (/buffer-overflow|out of bounds/.test(r.stderr)) add({ mistake: "out-of-bounds", title: "The program went past the end of an array", why: "An array with 3 items has the positions 0, 1 and 2. There is no position 3.", fix: "Check the loop condition. It is often < that is needed, not <=.", line, original });

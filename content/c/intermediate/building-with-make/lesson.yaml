@@ -1,0 +1,296 @@
+id: building-with-make
+title: Building with make
+tagline: Compile each file on its own, and let make rebuild only what has changed.
+minutes: 35
+concepts: [object-file, dependency, makefile, rebuild, tab]
+requires: [headers-and-modules, linkage]
+goals:
+  - Build a program of many files by hand, with gcc -c and one link
+  - Read and write a Makefile rule with target, prerequisites and recipe
+  - Predict which commands make runs after a change, and explain why
+  - Avoid the tab trap and the forgotten header in a Makefile
+example:
+  output: |
+    Amount 2000, fee 50 cents
+  lines:
+    "4": "The interface of the fee module. Every file that includes fees.h must be compiled again when this line changes."
+    "7": "fees.c includes fees.h. So in the Makefile, fees.o depends on fees.c **and** fees.h."
+    "9": "The body of fee_for. When only this file changes, make compiles fees.c alone and links again."
+    "10": "Change 40 to 50 here, and only fees.o is out of date."
+    "15": "The interface of the report module, which main.c uses."
+    "19": "report.c includes only report.h, so report.o does not depend on fees.h. A change of the fee rule never compiles report.c."
+    "21": "The body of report_fee. It knows nothing about fees."
+    "22": "It only prints. report.c is the only file that needs stdio.h, so only report.o depends on it. Makefiles usually leave out system headers, because they rarely change."
+    "25": "main.c includes fees.h: main.o depends on it."
+    "26": "And report.h: main.o depends on both headers. It is the object file that changes most often."
+    "29": "The only line of main. Its call to fee_for is connected with fees.o by the linker, its call to report_fee with report.o."
+demos:
+  include-c: { fails: defined-twice }
+  write-it: { output: "Paid 1500, fee 37\nRefused 3000\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: rebuild
+    prompt: "Eleven .c files take four minutes to build. You changed one line in fees.c. What would save the most time?"
+    options:
+      - { text: "Compile only fees.c again, and link the program again", correct: true }
+      - { text: "Join all eleven files into one, so gcc opens only one file", why: "Would one large file be faster to compile than the one small file you changed?", mistake: one-big-file }
+      - { text: "Leave out -Wall and -Wextra, because the warnings take the time", why: "Warnings cost very little. What takes the four minutes?", mistake: warnings-slow }
+    explain: "The other ten files have not changed, so their machine code would come out exactly the same. Keep it, and only link again."
+  - id: after-change
+    type: choice
+    concept: object-file
+    prompt: "You built main.o, fees.o and report.o with `gcc -c`. Then you changed one line in report.c. Which commands bring the program up to date?"
+    options:
+      - { text: "Only `gcc main.o fees.o report.o -o atm`", why: "report.o still holds the machine code of the old report.c. Who would translate the new line?", mistake: link-recompiles }
+      - { text: "`gcc -c report.c`, then `gcc main.o fees.o report.o -o atm`", correct: true }
+      - { text: "`gcc -c` for all three files, then the link", why: "Has anything changed for main.c and fees.c?", mistake: rebuild-everything }
+    explain: "report.c must be translated again, and the program must be linked again, because it contains the code of report.o."
+  - id: order-stages
+    type: order
+    concept: object-file
+    prompt: "You changed fees.c and rebuild the program. Put the steps in order."
+    lines: ["The preprocessor pastes fees.h into fees.c", "The compiler turns fees.c into fees.o", "The linker joins main.o, fees.o and report.o into atm", "You start atm"]
+    hint: "Which tool needs the finished object files, and which tool works only with text?"
+    explain: "Text first, machine code second, the finished program third. The old main.o and report.o join only in the third step."
+  - id: read-rule
+    type: choice
+    concept: makefile
+    prompt: "In this rule, what is `fees.h`?"
+    code: "fees.o: fees.c fees.h\n\tgcc -std=c17 -Wall -Wextra -c fees.c\n"
+    options:
+      - { text: "The target, the file that this rule makes", why: "The target stands on the left of the colon. Which file is that?", mistake: rule-parts-mixed }
+      - { text: "Part of the recipe, the command that runs", why: "The recipe is on the next line, after the tab. Is fees.h there?", mistake: rule-parts-mixed }
+      - { text: "A prerequisite: a file that fees.o depends on", correct: true }
+    explain: "Left of the colon is the target, right of it are the prerequisites, and below, after a tab, the recipe that makes the target from them."
+  - id: when-runs
+    type: choice
+    concept: rebuild
+    prompt: "When does make run the recipe of the rule `fees.o: fees.c fees.h`?"
+    options:
+      - { text: "Every time you type make, to be safe", why: "Then make would save no time at all. What does it compare?", mistake: rebuild-everything }
+      - { text: "When fees.o is missing, or older than fees.c or fees.h", correct: true }
+      - { text: "When fees.o is newer than fees.c", why: "If the object file is newer, it was made after the last change. Is it out of date?", mistake: newer-means-old }
+    explain: "make compares the times at which the files were last changed. A target that is newer than all its prerequisites is up to date."
+  - id: header-change
+    type: choice
+    concept: dependency
+    prompt: "With this Makefile, all files are built. Then you change fees.h. Which object files does make compile again?"
+    code: "atm: main.o fees.o report.o\n\tgcc main.o fees.o report.o -o atm\n\nmain.o: main.c fees.h report.h\n\tgcc -c main.c\n\nfees.o: fees.c fees.h\n\tgcc -c fees.c\n\nreport.o: report.c report.h\n\tgcc -c report.c\n"
+    options:
+      - { text: "Only fees.o, because fees.h belongs to fees.c", why: "Which other rule lists fees.h?", mistake: header-belongs-to-one }
+      - { text: "main.o and fees.o, and then atm is linked again", correct: true }
+      - { text: "All three, because a header changed", why: "Does report.o list fees.h among its prerequisites?", mistake: rebuild-everything }
+    explain: "Two rules list fees.h, so two object files are out of date. report.o is not, because report.c never includes fees.h."
+  - id: fill-target
+    type: blank
+    concept: makefile
+    prompt: "Complete the rule for the report module: `____: report.c report.h`, with the recipe `gcc -c report.c` below it. What stands left of the colon?"
+    accept: ["report.o"]
+    hint: "Which file does `gcc -c report.c` produce?"
+    explain: "The target is the file that the recipe makes. gcc -c report.c writes report.o."
+  - id: tab-message
+    type: choice
+    concept: tab
+    prompt: "make stops with `Makefile:5: *** missing separator.  Stop.` Line 5 looks perfectly right. What is the most likely cause?"
+    options:
+      - { text: "A colon is missing in the rule above line 5", why: "That would also be a problem, but the line above looks right too. What can you not see in an editor?", mistake: missing-colon }
+      - { text: "Line 5 begins with spaces in place of a tab", correct: true }
+      - { text: "gcc is not installed on this computer", why: "make complains before it runs any command. Does it even know yet that it needs gcc?", mistake: tool-missing }
+    explain: "A recipe line must begin with a tab character. Spaces look the same on the screen, but make does not accept them."
+  - id: first-target
+    type: choice
+    concept: makefile
+    prompt: "You type only `make`, without a name. Which target does it build?"
+    options:
+      - { text: "Every target in the Makefile, one after the other", why: "Would `make` then also run `clean`?", mistake: make-all-targets }
+      - { text: "The first target in the file, with everything it needs", correct: true }
+      - { text: "The target whose files changed most recently", why: "make reads the file from the top. Which rule does it meet first?", mistake: newest-first }
+    explain: "The first target is the default goal. That is why the rule for the finished program usually comes first."
+  - id: forgot-dep
+    type: choice
+    concept: dependency
+    prompt: "In the Makefile, the rule says `main.o: main.c report.h`, although main.c also includes fees.h. You change a declaration in fees.h. What happens?"
+    options:
+      - { text: "make sees the #include line in main.c and rebuilds main.o anyway", why: "Does make read C files? It reads only the Makefile.", mistake: make-reads-c }
+      - { text: "make stops with an error about the missing prerequisite", why: "Is the rule wrong in a way that make could notice?", mistake: make-checks-deps }
+      - { text: "main.o is not rebuilt, and the old machine code is linked with the new", correct: true }
+    explain: "make knows only what the Makefile says. main.o still holds code made from the old fees.h, so the program can behave wrongly in ways that are very hard to explain."
+  - id: fill-flags
+    type: blank
+    concept: makefile
+    prompt: "The flags are kept in one variable at the top: `CFLAGS = -std=c17 -Wall -Wextra`. Fill the gap in the recipe `$(CC) $(____) -c main.c`, so that it uses them."
+    accept: ["CFLAGS"]
+    hint: "In a Makefile, $(NAME) is replaced by the value of the variable NAME."
+    explain: "With $(CFLAGS) in every recipe, you change the flags in one place, and every file is compiled the same way."
+  - id: phony
+    type: choice
+    concept: makefile
+    prompt: "Why does a Makefile say `.PHONY: clean` above the rule `clean:`?"
+    options:
+      - { text: "So that clean runs even if a file called clean exists", correct: true }
+      - { text: "So that clean deletes the files without asking", why: "Does rm -f ask anything? What else could stop the recipe from running?", mistake: phony-is-force }
+      - { text: "So that clean runs before every build", why: "Which target does make build when you give no name?", mistake: make-all-targets }
+    explain: "clean is a name for an action, not a file. Without .PHONY, a file called clean with no prerequisites would always be up to date, and the recipe would never run."
+  - id: predict-example
+    type: output
+    concept: object-file
+    prompt: "make built this program from three object files. What does it print?"
+    code: |
+      // file: fees.h
+      #ifndef FEES_H
+      #define FEES_H
+      int fee_for(int amount);
+      #endif
+      // file: fees.c
+      #include "fees.h"
+
+      int fee_for(int amount) {
+          return amount < 1000 ? 25 : amount / 40;
+      }
+      // file: report.h
+      #ifndef REPORT_H
+      #define REPORT_H
+      void report_fee(int amount, int fee);
+      #endif
+      // file: report.c
+      #include <stdio.h>
+      #include "report.h"
+
+      void report_fee(int amount, int fee) {
+          printf("%d:%d ", amount, fee);
+      }
+      // file: main.c
+      #include "fees.h"
+      #include "report.h"
+
+      int main(void) {
+          report_fee(800, fee_for(800));
+          report_fee(4400, fee_for(4400));
+          return 0;
+      }
+    answer: "800:25 4400:110"
+    hint: "Which way of building it does not change what it does. Calculate both fees."
+    explain: "800 is below 1000, so 25. 4400 / 40 is 110. make decides only how fast the program is built, never what it does, as long as the Makefile is right."
+exercises:
+  - id: out-of-date
+    title: The question make asks
+    level: warm-up
+    concept: rebuild
+    story: "make decides with one simple rule. Before you trust it, write it yourself."
+    task: "Complete needs_rebuild. It gets the time of the target (0 if the file does not exist) and the times of its n prerequisites. It gives back 1 if the target must be rebuilt: if it does not exist, or if **any** prerequisite is newer. Otherwise 0. At the moment, it looks only at the first prerequisite."
+    hints:
+      - "Look at the test that fails. Which prerequisite is newer than the target there?"
+      - "Walk through all n prerequisites with a loop, and compare each one with the target."
+      - "`for (int i = 0; i < n; i++) { if (deps[i] > target) { return 1; } }`, after the test for 0."
+    mustUse: [{ pattern: "\\bfor\\s*\\(|\\bwhile\\s*\\(", say: "The output is right. Now look at every prerequisite with a loop, so that a rule with ten of them works too." }]
+    tests:
+      - { stdin: "50 2 10 20", expect: "up to date", about: "a target newer than both prerequisites" }
+      - { stdin: "50 3 10 20 60", expect: "rebuild", about: "the last prerequisite changed" }
+      - { stdin: "0 1 10", expect: "rebuild", hidden: true, about: "a target that does not exist yet" }
+      - { stdin: "50 1 50", expect: "up to date", hidden: true, about: "the same time on both" }
+      - { stdin: "50 0", expect: "up to date", hidden: true, about: "a target without prerequisites" }
+    solutionNotes: "Only newer counts, not the same time: that is also how GNU make decides. A target without prerequisites is never out of date once it exists. That is exactly why a file called clean would stop the rule clean, unless it is marked as .PHONY."
+  - id: what-make-runs
+    title: Which files are compiled again
+    level: core
+    concept: dependency
+    story: "Tomas wants to know why a change to fees.h takes longer than a change to fees.c. A small program should show him what make will do."
+    task: "Everything is built. The program reads the name of the one file that changed. Complete depends_on, so that it checks **all** prerequisites of a rule, not only its .c file. Then print the link command only if something was compiled. Otherwise print `make: 'atm' is up to date.`"
+    hints:
+      - "Which prerequisites are there besides the source? What does NULL in the list mean?"
+      - "Loop over the three places of r->deps. Skip NULL, and compare the others with strcmp."
+      - "`if (r->deps[i] != NULL && strcmp(r->deps[i], file) == 0) { return 1; }`, and in main `if (compiled > 0) { ... } else { ... }`"
+    mustUse: [{ pattern: "\\bstrcmp\\s*\\(\\s*r\\s*->\\s*deps\\s*\\[", say: "The output is right. Now let depends_on look through r->deps with strcmp, so that a new rule needs no new code." }]
+    tests:
+      - { stdin: "fees.c", expect: "gcc -c fees.c\ngcc main.o fees.o report.o -o atm", about: "a change in fees.c" }
+      - { stdin: "fees.h", expect: "gcc -c main.c\ngcc -c fees.c\ngcc main.o fees.o report.o -o atm", about: "a change in fees.h" }
+      - { stdin: "report.h", expect: "gcc -c main.c\ngcc -c report.c\ngcc main.o fees.o report.o -o atm", hidden: true, about: "a change in the other header" }
+      - { stdin: "notes.txt", expect: "make: 'atm' is up to date.", hidden: true, about: "a file that no rule mentions" }
+    solutionNotes: "A header that many files include is expensive to change: every object file that depends on it is compiled again. That is one more reason to keep headers small and to include only what a file needs."
+  - id: tiny-make
+    title: A tiny make
+    level: stretch
+    required: false
+    concept: rebuild
+    story: "Now the whole decision, with times, the way make really works it out."
+    task: "The program reads the times of nine files in the order of `enum file` (0 means missing). Complete update: run the command if the target is missing **or older than any of its prerequisites**. A target that is built gets a new time, newer than every file. Because the object files are updated first, the link sees their new times."
+    hints:
+      - "When is a target out of date? You wrote this rule in the warm-up."
+      - "Set `int old` to 1 if the target is missing, then loop over r->deps and set it to 1 if a prerequisite is newer."
+      - "`if (times[r->deps[i]] > times[r->target]) { old = 1; }`, and then run the command if old is 1."
+    mustUse: [{ pattern: "r\\s*->\\s*deps\\s*\\[", say: "The output is right. Now compare with the times of r->deps, so that every rule follows the same logic." }]
+    tests:
+      - { stdin: "1 2 3 4 5 6 7 8 9", expect: "make: 'atm' is up to date.", about: "everything is newer than what it needs" }
+      - { stdin: "1 10 3 4 5 6 7 8 9", expect: "gcc -c fees.c\ngcc main.o fees.o report.o -o atm", about: "fees.c changed" }
+      - { stdin: "1 2 3 4 5 6 7 8 0", expect: "gcc main.o fees.o report.o -o atm", about: "only the program was deleted" }
+      - { stdin: "1 2 3 4 5 0 0 0 0", expect: "gcc -c main.c\ngcc -c fees.c\ngcc -c report.c\ngcc main.o fees.o report.o -o atm", hidden: true, about: "a fresh build" }
+      - { stdin: "1 2 3 7 5 6 8 8 9", expect: "gcc -c main.c\ngcc main.o fees.o report.o -o atm", hidden: true, about: "a header that is newer than only one object file" }
+    solutionNotes: "This is the heart of make: compare times, rebuild in the order of the dependencies, and let every new file carry a new time. Real make also reads the rules from a file, finds the order by itself, and can run several commands at once."
+ownWords:
+  prompt: "Explain to Tomas how make decides what to compile after you change one file, and why a forgotten header in the Makefile is dangerous."
+  model: "The Makefile says for every file what it is made from. make looks at the time when each file was last changed. If a file it needs is newer than the file itself, it is out of date and make runs its command again; otherwise make leaves it alone. It does this from the bottom up, so the object files come first and the link comes last. make only knows what the Makefile says, so if I forget a header there, make will not rebuild a file that uses it, and the program mixes old and new code."
+check:
+  - id: c-what-o
+    type: choice
+    concept: object-file
+    prompt: "What is in fees.o after `gcc -c fees.c`?"
+    options:
+      - { text: "The machine code of fees.c, and a list of the names it offers and needs", correct: true }
+      - { text: "A finished program that only does the fee part", why: "Does fees.c have a main function?", mistake: object-is-program }
+      - { text: "The text of fees.c with fees.h pasted in", why: "That is what the preprocessor makes. What does the compiler add?", mistake: object-is-text }
+    explain: "An object file holds machine code with gaps: calls to names in other files. The linker fills these gaps."
+  - id: c-changed
+    type: choice
+    concept: dependency
+    prompt: "In the Makefile of this lesson, you change report.h. Which commands does make run?"
+    options:
+      - { text: "`gcc -c report.c` and the link", why: "Which other rule lists report.h?", mistake: header-belongs-to-one }
+      - { text: "`gcc -c main.c`, `gcc -c report.c` and the link", correct: true }
+      - { text: "All four commands", why: "Does fees.o depend on report.h?", mistake: rebuild-everything }
+    explain: "main.o and report.o list report.h. fees.o does not, so it stays. The program is linked again, because two object files are new."
+  - id: c-blank
+    type: blank
+    concept: makefile
+    prompt: "The rule `fees.o: fees.c fees.h` has the recipe `gcc -std=c17 -Wall -Wextra -c ____`. Which file name fills the gap?"
+    accept: ["fees.c"]
+    hint: "Headers are never compiled on their own. Which file includes fees.h?"
+    explain: "gcc compiles the .c file. fees.h is pasted into it by the preprocessor, which is why it is a prerequisite and not part of the command."
+  - id: c-tab
+    type: choice
+    concept: tab
+    prompt: "Which character must stand at the beginning of each recipe line in a Makefile?"
+    options:
+      - { text: "Four spaces", why: "On the screen it may look the same. What does make say?", mistake: tab-is-spaces }
+      - { text: "A tab", correct: true }
+      - { text: "A dollar sign", why: "$ starts a variable such as $(CC). Where does the line itself begin?", mistake: rule-parts-mixed }
+    explain: "make tells a recipe line from a rule line by the tab in front of it. Many editors can show tabs as a visible sign; switch it on in Makefiles."
+  - id: c-link-only
+    type: choice
+    concept: rebuild
+    prompt: "All object files are up to date, but somebody deleted the file atm. What does make do?"
+    options:
+      - { text: "It compiles all three .c files and links them", why: "Are the object files older than their prerequisites?", mistake: rebuild-everything }
+      - { text: "It says that atm is up to date", why: "Can a missing file be up to date?", mistake: newer-means-old }
+      - { text: "It only runs the link command", correct: true }
+    explain: "The target atm is missing, so its recipe runs. Its prerequisites are all up to date, so nothing else is compiled."
+  - id: c-order
+    type: order
+    concept: rebuild
+    prompt: "You type `make` after changing fees.c. Put what make does in order."
+    lines: ["It reads the Makefile and starts with the first target, atm", "It checks the prerequisites of atm, such as fees.o", "It finds fees.c newer than fees.o and runs gcc -c fees.c", "It finds fees.o newer than atm and links again"]
+    hint: "make wants to build atm, but first everything that atm needs must be up to date."
+    explain: "make starts at the goal, goes down to the prerequisites, and builds on the way back up. The link always comes last."
+  - id: c-include-c
+    type: choice
+    concept: object-file
+    prompt: "main.c says `#include \"fees.c\"`, and the Makefile also compiles fees.c into fees.o. What happens at the link?"
+    options:
+      - { text: "It works: the include is just a shorter way to link", why: "What does #include paste into main.c, and what is then in main.o?", mistake: include-links }
+      - { text: "multiple definition of fee_for: it is in main.o and in fees.o", correct: true }
+      - { text: "undefined reference to fee_for, because .c files cannot be included", why: "The preprocessor pastes any file. Is the body missing, or there too often?", mistake: include-c-forbidden }
+    explain: "#include pastes the whole body into main.c. Include headers, compile .c files, and never mix the two."
+references:
+  - { title: "GNU make manual: An Introduction to Makefiles", url: "https://www.gnu.org/software/make/manual/html_node/Introduction.html" }
+  - { title: "Wikipedia: Make (software)", url: "https://en.wikipedia.org/wiki/Make_(software)" }
+  - { title: "The Art of Unix Programming: make (with Stuart Feldman's note on the tab)", url: "http://www.catb.org/esr/writings/taoup/html/ch15s04.html" }

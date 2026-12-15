@@ -1,0 +1,463 @@
+id: linkage
+title: static and extern
+tagline: Decide which names the whole program may see, and keep the rest at home.
+minutes: 35
+concepts: [linkage, internal, extern, global-danger, link-clash]
+requires: [headers-and-modules]
+goals:
+  - Explain external, internal and no linkage with your own example
+  - Hide helper functions and variables inside their file with static
+  - Share a variable between files with extern, and define it exactly once
+  - Read the linker's messages about names that clash or cannot be found
+example:
+  output: |
+    Fees today: 75 cents
+  lines:
+    "4": "A declaration of a variable: fees_today exists, it is an int, and it is defined in some other file. `extern` creates no place in memory."
+    "5": "The declaration of the one function that other files may call."
+    "10": "The definition: here the place in memory is created, once for the whole program. Without static, every file may reach it."
+    "12": "`static` at file level: the name rule is known only in fees.c. No other file can call it, and no other file is disturbed by it."
+    "13": "The fee rule itself. It can be changed at any time, because nobody outside fees.c depends on it."
+    "16": "fee_charge is not static, so the linker connects calls from other files with it."
+    "17": "A function of fees.c may call the hidden rule, and it adds the fee to the shared count."
+    "24": "main.c calls the public function. It does not know that rule exists."
+    "25": "A second fee: 400 is below 1000, so it costs 25 cents."
+    "26": "main.c reads fees_today directly, through the extern declaration in fees.h. 50 and 25 make 75."
+demos:
+  clash: { fails: defined-twice }
+  two-checks: { output: "50 1\n" }
+  two-statics: { output: "3 calls, 100 cents\n" }
+  hidden: { fails: missing-definition }
+  header-variable: { fails: defined-twice }
+  anyone: { output: "Fees so far: 50 cents\nFees so far: 100 cents\n" }
+  private: { output: "Fees so far: 150 cents\n" }
+  write-it: { output: "1234: wrong\n4711: accepted\n1111: wrong\n2222: wrong\n3333: blocked\n4711: blocked\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: link-clash
+    prompt: "fees.c and cards.c each have a helper called `check`, and the linker refuses to join them. How could both files keep their `check`, with the same name?"
+    options:
+      - { text: "Declare both of them in one shared header", why: "Would one more declaration change how many bodies the linker finds?", mistake: header-fixes-clash }
+      - { text: "Make each check visible only inside its own file", correct: true }
+      - { text: "Write extern in front of both functions", why: "extern says: this name belongs to the whole program. Is that the problem or the cure?", mistake: extern-hides }
+    explain: "The clash happens because both names are offered to the whole program. A name that stays inside its file cannot clash with anything outside."
+  - id: who-can-call
+    type: choice
+    concept: internal
+    prompt: "fees.c contains `static int rule(int amount) { ... }`. Who can call `rule`?"
+    options:
+      - { text: "Every file that includes fees.h", why: "Does including a header bring in the names that fees.c keeps for itself?", mistake: static-is-shared }
+      - { text: "Only the functions in fees.c", correct: true }
+      - { text: "Only rule itself, because static means it remembers its values", why: "That is static inside a function. Here, static stands outside every function.", mistake: static-meanings-mixed }
+    explain: "static at file level gives the name internal linkage: it is known in this translation unit only."
+  - id: static-meanings
+    type: choice
+    concept: internal
+    prompt: "The word `static` has two jobs in C. Which description is right?"
+    options:
+      - { text: "Inside a function, it changes how long a variable lives. Outside, it changes who can see the name.", correct: true }
+      - { text: "Inside a function, it hides the variable from other files. Outside, it makes the value constant.", why: "Can a static variable at file level change its value?", mistake: static-is-const }
+      - { text: "Both mean the same: the variable is created once and shared by all files.", why: "What does static at file level do to other files?", mistake: static-is-shared }
+    explain: "A static local variable lives as long as the program, but its name is known only in its block. A static name at file level always lived that long; static hides it from other files."
+  - id: predict-statics
+    type: output
+    concept: internal
+    prompt: "One static outside, one static inside a function. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      static int paid = 0;
+
+      int pay(int amount) {
+          static int count = 0;
+          count = count + 1;
+          paid = paid + amount;
+          return count;
+      }
+
+      int main(void) {
+          pay(100);
+          pay(200);
+          int calls = pay(50);
+          printf("%d %d", calls, paid);
+          return 0;
+      }
+    answer: "3 350"
+    hint: "Neither variable starts again at 0 when pay is called. Count the calls."
+    explain: "count lives as long as the program, so it reaches 3 at the third call. paid collects 100, 200 and 50. Both keep their values between calls; only who can see them is different."
+  - id: extern-means
+    type: choice
+    concept: extern
+    prompt: "What does the line `extern int fees_today;` in fees.h do?"
+    options:
+      - { text: "It creates the variable fees_today with the value 0", why: "Where would the place in memory be created, and how many times, if many files include fees.h?", mistake: extern-defines }
+      - { text: "It says that an int called fees_today is defined in some file", correct: true }
+      - { text: "It makes a private copy of fees_today for each file", why: "If each file had a copy, could fees.c and main.c share a count?", mistake: extern-copies }
+    explain: "extern makes a declaration without a definition. The compiler knows the name and the type. The place in memory is created by exactly one line without extern, in one .c file."
+  - id: fill-extern
+    type: blank
+    concept: extern
+    prompt: "atm.c defines `int withdrawals = 0;`. Fill the gap in the header, so that report.c can read the same variable."
+    code: |
+      // file: counts.h
+      #ifndef COUNTS_H
+      #define COUNTS_H
+      ____ int withdrawals;
+      void atm_withdraw(void);
+      #endif
+      // file: atm.c
+      #include "counts.h"
+
+      int withdrawals = 0;
+
+      void atm_withdraw(void) {
+          withdrawals = withdrawals + 1;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "counts.h"
+
+      int main(void) {
+          atm_withdraw();
+          atm_withdraw();
+          printf("%d", withdrawals);
+          return 0;
+      }
+    accept: ["extern"]
+    hint: "Which word turns a definition of a variable into a pure declaration?"
+    explain: "With extern, the header only declares. The one definition stays in atm.c."
+  - id: predict-shared
+    type: output
+    concept: extern
+    prompt: "Both files reach the same count. What does this print?"
+    code: |
+      // file: counts.h
+      #ifndef COUNTS_H
+      #define COUNTS_H
+      extern int count;
+      void add_two(void);
+      #endif
+      // file: counts.c
+      #include "counts.h"
+
+      int count = 10;
+
+      void add_two(void) {
+          count = count + 2;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "counts.h"
+
+      int main(void) {
+          add_two();
+          count = count * 3;
+          add_two();
+          printf("%d", count);
+          return 0;
+      }
+    answer: "38"
+    hint: "There is only one count. Follow it: 10, then 12, then ..."
+    explain: "10 + 2 is 12, times 3 is 36, plus 2 is 38. main.c and counts.c change the same place."
+  - id: predict-own
+    type: output
+    concept: internal
+    prompt: "Now each file has its own static count. What does this print?"
+    code: |
+      // file: counts.c
+      static int count = 10;
+
+      void add_two(void) {
+          count = count + 2;
+      }
+
+      int counted(void) {
+          return count;
+      }
+      // file: main.c
+      #include <stdio.h>
+
+      void add_two(void);
+      int counted(void);
+
+      static int count = 1;
+
+      int main(void) {
+          add_two();
+          count = count * 3;
+          add_two();
+          printf("%d %d", count, counted());
+          return 0;
+      }
+    answer: "3 14"
+    hint: "Two places are called count. Which one does each line change?"
+    explain: "main.c changes its own count: 1 times 3 is 3. add_two changes the count of counts.c twice: 10, 12, 14. Neither file can see the other count."
+  - id: bug-header-var
+    type: bug
+    concept: link-clash
+    prompt: "Three .c files include this header. The linker reports `multiple definition of 'paid_total'`. Choose the line to fix."
+    code: |
+      #ifndef COUNTS_H
+      #define COUNTS_H
+      extern int withdrawals;
+      int paid_total = 0;
+      void atm_withdraw(int amount);
+      #endif
+    line: 4
+    hint: "Which line creates a place in memory, in every file that includes it?"
+    explain: "Line 4 is a definition, so each of the three files gets one. Write `extern int paid_total;` here, and `int paid_total = 0;` in one .c file."
+  - id: which-error
+    type: choice
+    concept: internal
+    prompt: "fees.c has `static int rule(int amount)`. main.c declares `int rule(int amount);` itself and calls it. What happens?"
+    options:
+      - { text: "The compiler stops at the call in main.c", why: "main.c has a declaration. Is anything wrong inside main.c alone?", mistake: compiler-sees-all }
+      - { text: "It works, because main.c declared it", why: "A declaration promises a body somewhere. Can the linker use a name that is kept inside fees.c?", mistake: static-is-shared }
+      - { text: "The linker reports an undefined reference to rule", correct: true }
+    explain: "main.c compiles. The linker then looks for a rule that other files may use and finds none, because the one in fees.c is internal."
+  - id: global-danger
+    type: choice
+    concept: global-danger
+    prompt: "fees_today is a global variable with extern in the header, used by six files. The total is wrong in the evening. Why is this hard to debug?"
+    options:
+      - { text: "Global variables are slower, so the numbers arrive late", why: "Does speed change the value?", mistake: globals-slow }
+      - { text: "Any line in any of the six files may have changed it", correct: true }
+      - { text: "extern variables lose their value between function calls", why: "Which variables lose their value when a function ends?", mistake: extern-forgets }
+    explain: "With a shared global, the list of suspects is every file that includes the header. With a static variable and two functions, it is one file."
+  - id: predict-anyone
+    type: output
+    concept: global-danger
+    prompt: "The report module was written by somebody else. What does this print?"
+    code: |
+      // file: fees.h
+      #ifndef FEES_H
+      #define FEES_H
+      extern int fees_today;
+      void fee_charge(int amount);
+      #endif
+      // file: fees.c
+      #include "fees.h"
+
+      int fees_today = 0;
+
+      void fee_charge(int amount) {
+          fees_today = fees_today + amount / 40;
+      }
+      // file: report.c
+      #include <stdio.h>
+      #include "fees.h"
+
+      void report_print(void) {
+          printf("%d ", fees_today);
+          fees_today = 0;
+      }
+      // file: main.c
+      #include "fees.h"
+
+      void report_print(void);
+
+      int main(void) {
+          fee_charge(800);
+          report_print();
+          fee_charge(1200);
+          report_print();
+          return 0;
+      }
+    answer: "20 30"
+    hint: "Look at the last line of report_print. Whose variable does it change?"
+    explain: "800 / 40 is 20. Then the report sets the shared count back to 0, so the second report shows only 1200 / 40, which is 30, and not 50."
+  - id: getter-why
+    type: choice
+    concept: global-danger
+    prompt: "fees.c now has `static int fees_today` and offers `int fee_total(void)`. What has the team gained?"
+    options:
+      - { text: "Only fees.c can change the count, and others can still read it", correct: true }
+      - { text: "The count can no longer change at all", why: "Does fee_charge still add to it?", mistake: static-is-const }
+      - { text: "Each file now gets its own count", why: "How many definitions of fees_today exist, and where?", mistake: static-is-shared }
+    explain: "The variable is in one file, and the header offers only functions. Every change goes through fees.c, so every bug about the count is there."
+exercises:
+  - id: hide-helper
+    title: Two helpers called check
+    level: warm-up
+    concept: internal
+    broken: true
+    story: "fees.c and cards.c were written by different people. Both called their helper check, and now the program does not build."
+    task: "Make the program build without renaming anything: each check should be known only inside its own file. The program reads an amount and a PIN, and says whether each one is acceptable."
+    hints:
+      - "Read the linker's message. Why does it see two functions called check?"
+      - "Neither main.c nor any other file calls check directly. So no file but its own needs to see it."
+      - "Write `static` in front of both definitions: `static int check(...)`."
+    mustUse: [{ pattern: "static\\s+int\\s+check[\\s\\S]*static\\s+int\\s+check", say: "It builds. But the task was to keep both names and hide each check in its own file with static." }]
+    tests:
+      - { stdin: "2000 4711", expect: "Amount ok\nPIN ok", about: "a good amount and a good PIN" }
+      - { stdin: "2005 123", expect: "Amount refused\nPIN refused", about: "an odd amount and a short PIN" }
+      - { stdin: "0 9999", expect: "Amount refused\nPIN ok", hidden: true, about: "the borders of both rules" }
+    solutionNotes: "A helper that only one file uses should always be static. It cannot clash with any other name, and you can change it without asking anybody."
+  - id: share-count
+    title: One count for the whole program
+    level: core
+    concept: extern
+    broken: true
+    story: "Two counters live in counts.h, and three .c files include it. The linker counts six definitions."
+    task: "Repair the program so that the counters exist once and every file can use them. counts.h should only declare them. Define both, with the value 0, in atm.c. The program reads how many withdrawals there are and then the amounts."
+    hints:
+      - "How many .c files include counts.h, and how many variables does each of them create?"
+      - "Write `extern` in front of both variables in the header, and remove the `= 0` there."
+      - "In atm.c, below the #include: `int withdrawals = 0;` and `int paid_total = 0;`"
+    mustUse:
+      - { pattern: "extern\\s+int\\s+withdrawals\\s*;", say: "It works. Now let the header declare withdrawals with extern." }
+      - { pattern: "extern\\s+int\\s+paid_total\\s*;", say: "It works. Now let the header declare paid_total with extern." }
+    tests:
+      - { stdin: "3\n100 200 50", expect: "Withdrawals: 3\nPaid: 350", about: "three withdrawals" }
+      - { stdin: "0", expect: "Withdrawals: 0\nPaid: 0", about: "a quiet day" }
+      - { stdin: "1\n5000", expect: "Withdrawals: 1\nPaid: 5000", hidden: true, about: "a single large withdrawal" }
+    solutionNotes: "The pattern is always the same: extern in the header, one definition in one .c file. The .c file that owns the variable should include the header too, so the compiler compares both."
+  - id: guard-count
+    title: Nobody touches the count
+    level: stretch
+    required: false
+    concept: global-danger
+    story: "After each fee, the report prints the fees so far. But somebody's report also sets the shared count back to 0."
+    task: "Make fees_today private to fees.c with static, and remove its extern from fees.h. Add the function `int fee_total(void)` to the module, which gives back the count. report.c should print it without changing it. The program reads how many amounts there are and then the amounts."
+    hints:
+      - "Once fees_today is static, which lines in other files stop compiling? Those are exactly the lines that must change."
+      - "fees.h declares `int fee_total(void);`, and fees.c defines it with `return fees_today;`."
+      - "In report.c, print `fee_total()` and delete the line that sets the count to 0."
+    mustUse:
+      - { pattern: "static\\s+int\\s+fees_today", say: "The output is right. Now make fees_today static, so that no other file can change it again." }
+      - { pattern: "\\bfee_total\\s*\\(\\s*\\)", say: "The output is right. Let report.c ask fees.c for the count with fee_total()." }
+    tests:
+      - { stdin: "2\n2000 4000", expect: "Fees so far: 50\nFees so far: 150", about: "two fees" }
+      - { stdin: "1\n400", expect: "Fees so far: 10", about: "one small fee" }
+      - { stdin: "3\n40 80 4000", expect: "Fees so far: 1\nFees so far: 3\nFees so far: 103", hidden: true, about: "three fees in a row" }
+    solutionNotes: "After the change, the compiler itself guards the count: a line in another file that tries to change it does not compile. That is much stronger than a comment that says please do not."
+ownWords:
+  prompt: "Explain to a colleague what static and extern mean in front of a name at file level, and when you would use each one."
+  model: "Without a word, a function or variable at file level belongs to the whole program, so its name can clash with the same name in another file. static keeps the name inside its file, like a note on my own desk that nobody else reads. extern says: this variable exists, but it is defined in another file; it is like an address in my phone book, not a second house. I make helpers and private variables static, and I use extern in a header only when other files really must reach a variable, which is rare."
+check:
+  - id: c-static-fn
+    type: choice
+    concept: internal
+    prompt: "Which function in cards.c should be `static`?"
+    options:
+      - { text: "`card_try`, which main.c calls", why: "What would happen to the call in main.c?", mistake: static-is-shared }
+      - { text: "`digits_ok`, which only card_try uses", correct: true }
+      - { text: "None of them: static is only for variables", why: "The fees.c example hid a function called rule.", mistake: static-only-variables }
+    explain: "A function that only its own file uses should be static. Public functions, declared in the header, must not be."
+  - id: c-output
+    type: output
+    concept: extern
+    prompt: "What does this print?"
+    code: |
+      // file: limits.h
+      #ifndef LIMITS_H
+      #define LIMITS_H
+      extern int left;
+      void take(int amount);
+      #endif
+      // file: limits.c
+      #include "limits.h"
+
+      int left = 500;
+
+      void take(int amount) {
+          if (amount <= left) {
+              left = left - amount;
+          }
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include "limits.h"
+
+      int main(void) {
+          take(200);
+          take(400);
+          left = left + 100;
+          take(400);
+          printf("%d", left);
+          return 0;
+      }
+    answer: "0"
+    hint: "The second take is refused. What changes after main adds 100?"
+    explain: "500 - 200 leaves 300. 400 is too much, so nothing happens. main adds 100, so 400 is left, and the last take uses all of it."
+  - id: c-blank
+    type: blank
+    concept: internal
+    prompt: "The limit should be visible only inside limits.c. Fill the gap with one word."
+    code: |
+      // file: limits.c
+      ____ int left = 500;
+
+      int limit_take(int amount) {
+          if (amount > left) {
+              return 0;
+          }
+          left = left - amount;
+          return 1;
+      }
+      // file: main.c
+      #include <stdio.h>
+
+      int limit_take(int amount);
+
+      int main(void) {
+          printf("%d", limit_take(300) + limit_take(300));
+          return 0;
+      }
+    accept: ["static"]
+    hint: "Which word gives a name at file level internal linkage?"
+    explain: "With static, no other file can reach left. main.c can only ask through limit_take, which allows the first 300 and refuses the second."
+  - id: c-bug
+    type: bug
+    concept: internal
+    prompt: "The linker reports `undefined reference to 'fee_line'`, from main.c. Choose the line with the mistake."
+    code: |
+      // file: fees.c
+      #include <stdio.h>
+
+      static void fee_line(int amount) {
+          printf("Fee: %d\n", amount / 40);
+      }
+      // file: main.c
+      void fee_line(int amount);
+
+      int main(void) {
+          fee_line(2000);
+          return 0;
+      }
+    line: 4
+    hint: "main.c declares and calls fee_line correctly. Why can the linker not offer it?"
+    explain: "static keeps fee_line inside fees.c. Another file needs it, so it must not be static. Its declaration belongs in a header."
+  - id: c-clash
+    type: choice
+    concept: link-clash
+    prompt: "The linker says `multiple definition of 'total'`: fees.c and cards.c both have `int total = 0;`, and each file means its own total. What is the right repair?"
+    options:
+      - { text: "`static int total = 0;` in both files", correct: true }
+      - { text: "`extern int total;` in both files", why: "Then where is total defined at all?", mistake: extern-hides }
+      - { text: "`extern int total = 0;` in one of the files", why: "With a value, extern still defines. How many definitions are left?", mistake: extern-defines }
+    explain: "Each file wants its own total, so each one hides it. If they wanted to share one, you would keep one definition and use extern in a header."
+  - id: c-none
+    type: choice
+    concept: linkage
+    prompt: "Which name has **no linkage** at all?"
+    options:
+      - { text: "A local variable inside a function", correct: true }
+      - { text: "A static function at file level", why: "Its name is still known in the whole file. That is internal linkage.", mistake: static-meanings-mixed }
+      - { text: "A function declared in a header", why: "The linker connects calls from all files with it. Which linkage is that?", mistake: static-is-shared }
+    explain: "A local variable is known only in its block, and no other declaration can ever refer to it. Functions and variables at file level have external or internal linkage."
+  - id: c-count
+    type: choice
+    concept: extern
+    prompt: "Four .c files include `extern int balance;`, and one of them also has `int balance = 0;`. How many variables called balance exist?"
+    options:
+      - { text: "Four, one for each file", why: "Does extern create a place in memory?", mistake: extern-copies }
+      - { text: "Five", why: "Count only the lines that create something.", mistake: extern-defines }
+      - { text: "One", correct: true }
+    explain: "Only the definition creates the variable. The four extern declarations all refer to it."
+references:
+  - { title: "cppreference: Storage-class specifiers (C)", url: "https://en.cppreference.com/w/c/language/storage_duration" }
+  - { title: "cppreference: Reserved identifiers (C)", url: "https://en.cppreference.com/w/c/language/identifier" }
+  - { title: "Wikipedia: Linker (computing)", url: "https://en.wikipedia.org/wiki/Linker_(computing)" }
+  - { title: "GCC 10 release notes: -fno-common is the default", url: "https://gcc.gnu.org/gcc-10/porting_to.html" }

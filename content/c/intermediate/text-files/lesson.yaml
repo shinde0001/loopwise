@@ -1,0 +1,480 @@
+id: text-files
+title: Reading and writing text files
+tagline: Write the customers down before the program ends, and read them back when it starts.
+minutes: 35
+concepts: [file-handle, open-mode, read-lines, end-of-file, file-buffer]
+requires: [structs-and-functions, arrays-of-structs]
+goals:
+  - Open a file with fopen in the right mode, check the result, and close it with fclose
+  - Write text into a file with fprintf and fputs
+  - Read a file line by line with fgets, and stop correctly at its end
+  - Explain why written text is only safe in the file after fflush or fclose
+example:
+  output: |
+    Read: Nora 240
+    Read: Ben 75
+  lines:
+    "4": "Opens `customers.txt` for writing. `\"w\"` creates the file, or empties it if it exists. `out` is the handle for it."
+    "5": "fopen returns `NULL` when it cannot open the file. Then there is nothing to write into."
+    "6": "Ends the program with 1. A number other than 0 tells the system that something went wrong."
+    "8": "Like printf, but the first argument says where the text goes: into the file."
+    "9": "`fputs` writes a text as it is, with no seats. Note the order: the text first, then the file."
+    "10": "Writes out what is still in the buffer, and gives the handle back. From now on, `out` must not be used."
+    "12": "Room for one line of up to 49 signs and the end mark."
+    "13": "Opens the same file again, this time for reading. The bookmark stands at the start."
+    "14": "The file could be missing, so check again."
+    "15": "Gives up, as above."
+    "17": "Reads the next line into `line`, Enter included. At the end of the file, fgets returns `NULL`, and the loop stops."
+    "18": "`line` already ends with `\\n`, so the format needs none."
+    "20": "Reading needs a close as well: the handle is a limited resource."
+demos:
+  save: { output: "Nora 240\nBen 75\n" }
+  modes: { output: "Nora took 50\nBen took 20\nAda took 100\n" }
+  load: { output: "Total: 1515 cents\n" }
+  not-yet: { output: "Lines before fclose: 0\nLines after fclose: 1\n" }
+  twice: { output: "Read: Nora 240\nRead: Ben 75\nRead: Ben 75\n" }
+  enter-kept: { output: "[Nora\n] has length 5\nNo Nora here\n" }
+  wiped: { output: "Ada 1200\n" }
+  write-it: { output: "Nora took 50\nBen took 20\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: file-handle
+    prompt: "Where must the customers be, so that they are still there after a restart?"
+    options:
+      - { text: "In an array that is large enough", why: "Where does an array live, and what happens to that place when the program ends?", mistake: memory-outlives-program }
+      - { text: "In memory from malloc that is never freed", why: "Not freeing it keeps it until the program ends. And then?", mistake: memory-outlives-program }
+      - { text: "In a file that the system keeps on its disk", correct: true }
+    explain: "All the memory of a program goes back to the system when it ends. A file belongs to the system, so it outlives the program."
+  - id: what-fopen
+    type: choice
+    concept: file-handle
+    prompt: "`FILE *in = fopen(\"prices.txt\", \"r\");` There is no file called prices.txt. What happens?"
+    options:
+      - { text: "fopen creates an empty prices.txt and returns a handle", why: "Look at the mode. Does reading need a file that is already there?", mistake: read-creates }
+      - { text: "fopen returns NULL, and the program goes on", correct: true }
+      - { text: "The program stops with an error message from fopen", why: "fopen reports the problem, but does it end your program?", mistake: fopen-stops }
+    explain: "fopen returns NULL, and it is your job to check it. Using that NULL with fgets would crash the program."
+  - id: mode-choice
+    type: choice
+    concept: open-mode
+    prompt: "Each evening, the machine adds the withdrawals of the day to `log.txt`. The days before must stay. Which mode?"
+    options:
+      - { text: "`\"w\"`", why: "What does w do with a file that already exists?", mistake: w-keeps }
+      - { text: "`\"r\"`", why: "Can you write with this mode?", mistake: wrong-mode }
+      - { text: "`\"a\"`", correct: true }
+      - { text: "`\"r+\"`", why: "Where does r+ put the bookmark, and what happens to the old lines there?", mistake: wrong-mode }
+    explain: "a for append: the file is created if needed, kept if it exists, and every write goes to its end."
+  - id: w-twice
+    type: output
+    concept: open-mode
+    prompt: "Two writes, then one read. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      void write_text(const char *text) {
+          FILE *out = fopen("note.txt", "w");
+          if (out == NULL) {
+              return;
+          }
+          fputs(text, out);
+          fclose(out);
+      }
+
+      int main(void) {
+          char line[50];
+          write_text("Nora 240\n");
+          write_text("Ben 75\n");
+          FILE *in = fopen("note.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (fgets(line, sizeof line, in) != NULL) {
+              printf("%s", line);
+          }
+          fclose(in);
+          return 0;
+      }
+    answer: "Ben 75"
+    hint: "What does w do with a file that already has a line in it?"
+    explain: "The second fopen with w emptied the file before Ben was written."
+  - id: fgets-length
+    type: output
+    concept: read-lines
+    prompt: "The file holds one line, `Nora 240`, with an Enter at its end. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int main(void) {
+          FILE *out = fopen("one.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora 240\n", out);
+          fclose(out);
+
+          char line[50] = "";
+          FILE *in = fopen("one.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          if (fgets(line, sizeof line, in) != NULL) {
+              printf("%zu", strlen(line));
+          }
+          fclose(in);
+          return 0;
+      }
+    answer: "9"
+    hint: "Count every sign of the line, the space and the Enter included."
+    explain: "Four letters, a space, three digits and the `\\n`: 9 signs. The end mark is not counted by strlen."
+  - id: fscanf-stop
+    type: output
+    concept: read-lines
+    prompt: "Somebody typed `x` in place of Ben's balance. How many customers does this count?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *out = fopen("customers.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora 240\nBen x\nAda 1200\n", out);
+          fclose(out);
+
+          char name[20];
+          int balance = 0;
+          int count = 0;
+          FILE *in = fopen("customers.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (fscanf(in, "%19s %d", name, &balance) == 2) {
+              count++;
+          }
+          fclose(in);
+          printf("%d", count);
+          return 0;
+      }
+    answer: "1"
+    hint: "What does fscanf return for Ben, and what does the loop ask for?"
+    explain: "For Ben, only the name fits, so fscanf returns 1 and the loop ends. Ada is never read. A later lesson in this module shows how to skip one bad line and go on."
+  - id: lab-pieces
+    type: choice
+    concept: read-lines
+    prompt: "`char line[8];` The next line in the file is `Alexandra 1200` with an Enter: 15 signs. How many calls of `fgets(line, sizeof line, in)` does this line take?"
+    options:
+      - { text: "1, because fgets always reads a whole line", why: "How many signs fit into line, with the end mark?", mistake: fgets-whole-line }
+      - { text: "2, because 15 signs need two blocks of 8", why: "Does each piece get all 8 places, or does something else need one?", mistake: forgot-end-mark }
+      - { text: "3: 7 signs, 7 signs, and the Enter", correct: true }
+      - { text: "15, one call for each sign", why: "fgetc reads one sign at a time. What does fgets do?", mistake: fgets-whole-line }
+    explain: "Each call copies at most 7 signs, because the 8th place is for the end mark. The Enter is left over for a third call."
+  - id: trace-total
+    type: choice
+    concept: read-lines
+    prompt: "In the trace above, the loop has run twice. What is `total` now?"
+    options:
+      - { text: "240", why: "How many customers have been added at this point?", mistake: off-by-one }
+      - { text: "315", correct: true }
+      - { text: "1515", why: "That is the end. Has Ada been read already?", mistake: off-by-one }
+      - { text: "75", why: "total adds up. Is Nora's balance forgotten?", mistake: total-resets }
+    explain: "Nora's 240 and Ben's 75. Ada comes in the third round."
+  - id: crash-before-close
+    type: choice
+    concept: file-buffer
+    prompt: "A program writes 20 lines with fprintf, and then crashes before fclose. What is in the file?"
+    options:
+      - { text: "All 20 lines, because fprintf returned without error", why: "Where does fprintf put the text first?", mistake: write-is-on-disk }
+      - { text: "Perhaps all, perhaps some or none: what the buffer had already written out", correct: true }
+      - { text: "Nothing, and there is no file, because fclose creates it", why: "Which function made the file appear?", mistake: fclose-creates }
+    explain: "fopen created the file. The lines reach it only when the buffer is written out: when it is full, at fflush, or at fclose."
+  - id: predict-append
+    type: output
+    concept: open-mode
+    prompt: "Four writes with two modes. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      void put(const char *mode, const char *text) {
+          FILE *out = fopen("log.txt", mode);
+          if (out == NULL) {
+              return;
+          }
+          fputs(text, out);
+          fclose(out);
+      }
+
+      int main(void) {
+          char line[50];
+          put("w", "Nora 240\n");
+          put("a", "Ben 75\n");
+          put("w", "Ada 1200\n");
+          put("a", "Tom 5\n");
+          FILE *in = fopen("log.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (fgets(line, sizeof line, in) != NULL) {
+              printf("%s", line);
+          }
+          fclose(in);
+          return 0;
+      }
+    answer: "Ada 1200\nTom 5"
+    hint: "Go through the four calls and write down the file after each one."
+    explain: "The third call empties the file, so Nora and Ben are lost. Tom is appended to Ada."
+  - id: predict-feof
+    type: output
+    concept: end-of-file
+    prompt: "The file has two lines, each with an Enter at its end. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *out = fopen("two.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora 240\nBen 75\n", out);
+          fclose(out);
+
+          char line[50];
+          int count = 0;
+          FILE *in = fopen("two.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (!feof(in)) {
+              if (fgets(line, sizeof line, in) == NULL) {
+                  printf("Nothing ");
+              }
+              count++;
+          }
+          fclose(in);
+          printf("%d", count);
+          return 0;
+      }
+    answer: "Nothing 3"
+    hint: "After Ben's line, has any read failed yet?"
+    explain: "feof becomes true only after a read has failed. So the loop runs a third time, and that fgets finds nothing."
+  - id: predict-small
+    type: output
+    concept: read-lines
+    prompt: "No space between the name and the number. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *out = fopen("c.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora", out);
+          fprintf(out, "%d\n", 240);
+          fclose(out);
+
+          char name[20] = "";
+          int balance = 0;
+          FILE *in = fopen("c.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          int filled = fscanf(in, "%19s %d", name, &balance);
+          fclose(in);
+          printf("%d %s", filled, name);
+          return 0;
+      }
+    answer: "1 Nora240"
+    hint: "What is in the file, sign by sign? Where does %s stop?"
+    explain: "The file holds `Nora240`. %s reads up to a space or an Enter, so it takes all of it, and nothing is left for %d. Whatever you write, you must be able to take apart again."
+  - id: bug-mode
+    type: bug
+    concept: open-mode
+    prompt: "This function should add one customer at the end of the file. After three calls, the file holds only the last customer. Choose the line with the mistake."
+    code: |
+      void add_customer(const char *name, int balance) {
+          FILE *out = fopen("customers.txt", "w");
+          if (out == NULL) {
+              return;
+          }
+          fprintf(out, "%s %d\n", name, balance);
+          fclose(out);
+      }
+    line: 2
+    hint: "Which line decides what happens to the customers already in the file?"
+    explain: "\"w\" empties the file at every call. It must be \"a\"."
+exercises:
+  - id: count-lines
+    title: How many customers?
+    level: warm-up
+    concept: read-lines
+    story: Before the program loads the customers, it wants to know how many lines the file has.
+    task: "Complete `count_lines`. It returns the number of lines in the file, or -1 if the file cannot be opened. No line is longer than 98 signs. The last line may or may not end with an Enter. `make_file` and main are finished."
+    hints:
+      - "Which function reads exactly one line, and how does it tell you that there are no more?"
+      - "Open with \"r\", check for NULL, then count the rounds of a loop with fgets. Close the file before you return."
+      - "`while (fgets(line, sizeof line, in) != NULL) { count++; }` with `char line[100];`, then `fclose(in); return count;`"
+    tests:
+      - { stdin: "Nora 240\nBen 75\nAda 1200\n", expect: "Lines: 3\nMissing file: -1", about: "three customers" }
+      - { stdin: "", expect: "Lines: 0\nMissing file: -1", about: "an empty file" }
+      - { stdin: "Nora 240\nBen 75", expect: "Lines: 2\nMissing file: -1", hidden: true, about: "a last line without Enter" }
+      - { stdin: "A 1\nB 2\nC 3\nD 4\nE 5\nF 6\n", expect: "Lines: 6\nMissing file: -1", hidden: true, about: "six short lines" }
+    solutionNotes: "Counting with fgets works because every line fits into the buffer. With longer lines, one line would arrive in several pieces. Then you would count only the pieces that end with an Enter, plus a last piece without one."
+  - id: save-customers
+    title: Write them down
+    level: core
+    concept: open-mode
+    story: In the evening, the program must write every customer into `customers.txt`, one per line.
+    task: "Complete `save`. It writes one line per customer: the name, one space, the balance. It returns 1 if it worked, and 0 if the file cannot be opened. main reads the customers and shows the file afterwards."
+    hints:
+      - "Which mode makes sure that yesterday's customers do not stay in the file?"
+      - "Open once with \"w\", write all n customers in a loop, close once, then return 1."
+      - "`fprintf(out, \"%s %d\\n\", list[i].name, list[i].balance);` inside `for (int i = 0; i < n; i++)`"
+    mustUse: [{ pattern: "\\bf(printf|puts)\\s*\\(\\s*\\w+\\s*,", say: "The output looks right. Now write the customers into the file with fprintf." }]
+    tests:
+      - { stdin: "3\nNora 240\nBen 75\nAda 1200", expect: "Saved 3 customers\nNora 240\nBen 75\nAda 1200", about: "three customers" }
+      - { stdin: "1\nTom -5", expect: "Saved 1 customers\nTom -5", about: "a customer in debt" }
+      - { stdin: "0", expect: "Saved 0 customers", hidden: true, about: "nobody to save" }
+      - { stdin: "2\nAlexandra 1200\nBo 0", expect: "Saved 2 customers\nAlexandra 1200\nBo 0", hidden: true, about: "a long name and a zero" }
+    solutionNotes: "`const struct customer *list` promises that save only reads. Opening once and closing once is also faster than opening the file for every customer."
+  - id: richest
+    title: The richest customer
+    level: stretch
+    required: false
+    concept: read-lines
+    story: The bank wants a small report from the file, without loading all customers into an array.
+    task: "Read the customers from `customers.txt` with fscanf, one at a time. Print `Customers: ` and the count. Then print `Richest: NAME with B cents` for the customer with the largest balance, or `No customers` if there are none. If two have the same largest balance, the first one wins."
+    hints:
+      - "One customer at a time is enough, if you keep a copy of the best one so far."
+      - "Loop while fscanf returns 2. The first customer is always the best so far; after that, only a larger balance replaces it."
+      - "`if (count == 0 || c.balance > best.balance) { best = c; }` and then `count++;`. A struct is copied with =."
+    tests:
+      - { stdin: "Nora 240\nBen 75\nAda 1200\n", expect: "Customers: 3\nRichest: Ada with 1200 cents", about: "three customers" }
+      - { stdin: "", expect: "Customers: 0\nNo customers", about: "an empty file" }
+      - { stdin: "Tom -5\nBo -20\n", expect: "Customers: 2\nRichest: Tom with -5 cents", hidden: true, about: "only customers in debt" }
+      - { stdin: "Nora 300\nBen 300\nAda 10\n", expect: "Customers: 3\nRichest: Nora with 300 cents", hidden: true, about: "two with the same balance" }
+    solutionNotes: "Starting `best` with a balance of 0 would fail for customers in debt. Taking the first customer as the best so far works for every case."
+ownWords:
+  prompt: "Explain to somebody who has never programmed why a program that writes to a file should close it, and what can happen if it crashes before that."
+  model: "Writing to the disk is slow, so the program first collects the text in a small piece of memory, a buffer. Only when the buffer is full, or when the program closes the file, does the text really go into the file. If the program crashes before that, the text that was still in the buffer is lost, although the program thought it had written it. Closing the file makes sure that everything is written out."
+check:
+  - id: c-mode
+    type: choice
+    concept: open-mode
+    prompt: "Which mode empties a file that already exists?"
+    options:
+      - { text: "`\"r\"`", why: "This mode only reads. Can reading change the file?", mistake: wrong-mode }
+      - { text: "`\"a\"`", why: "Where does a put new text, and what happens to the old text?", mistake: w-keeps }
+      - { text: "`\"w\"`", correct: true }
+      - { text: "`\"r+\"`", why: "r+ needs the file to exist. Does it throw away what is there?", mistake: wrong-mode }
+    explain: "w and w+ empty an existing file. Everything else keeps the contents."
+  - id: c-output
+    type: output
+    concept: read-lines
+    prompt: "This program counts the signs in the file with fgetc. What does it print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *out = fopen("s.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora 240\nBen 75\n", out);
+          fclose(out);
+
+          int count = 0;
+          FILE *in = fopen("s.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (fgetc(in) != EOF) {
+              count++;
+          }
+          fclose(in);
+          printf("%d", count);
+          return 0;
+      }
+    answer: "16"
+    hint: "The Enter is a sign in the file, too."
+    explain: "`Nora 240` and its Enter are 9 signs, `Ben 75` and its Enter are 7."
+  - id: c-blank
+    type: blank
+    concept: end-of-file
+    prompt: "Fill the condition, so that the loop shows every line and then stops."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *out = fopen("t.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora 240\nBen 75\n", out);
+          fclose(out);
+
+          char line[50];
+          FILE *in = fopen("t.txt", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (____) {
+              printf("%s", line);
+          }
+          fclose(in);
+          return 0;
+      }
+    accept: ["fgets(line, sizeof line, in) != NULL", "fgets(line, sizeof line, in)", "fgets(line, 50, in) != NULL", "fgets(line, 50, in)", "fgets(line, sizeof(line), in) != NULL", "fgets(line, sizeof(line), in)", "NULL != fgets(line, sizeof line, in)"]
+    hint: "Which call both reads the next line and tells you whether there was one?"
+    explain: "The read itself is the condition. When fgets returns NULL, there was no line, and nothing old is printed again."
+  - id: c-bug
+    type: bug
+    concept: open-mode
+    prompt: "This program should show all customers in the file. It shows nothing, and afterwards the file is empty. Choose the line with the mistake."
+    code: |
+      char line[50];
+      FILE *in = fopen("customers.txt", "w");
+      if (in == NULL) {
+          return 1;
+      }
+      while (fgets(line, sizeof line, in) != NULL) {
+          printf("%s", line);
+      }
+      fclose(in);
+    line: 2
+    hint: "Which line could change a file, although the program only reads?"
+    explain: "\"w\" empties the file before anything is read, and the file is not open for reading at all. It must be \"r\"."
+  - id: c-eof
+    type: choice
+    concept: end-of-file
+    prompt: "When does `feof(in)` return true?"
+    options:
+      - { text: "Just before the last line, so that you can stop in time", why: "Can feof look into the file ahead of you?", mistake: feof-looks-ahead }
+      - { text: "As soon as the file is opened, if it is empty", why: "Has anything tried to read yet?", mistake: feof-looks-ahead }
+      - { text: "After a read has found nothing because the file was over", correct: true }
+    explain: "feof reports what already happened. That is why the read itself must be the loop condition."
+  - id: c-buffer
+    type: choice
+    concept: file-buffer
+    prompt: "fprintf has returned without error, but another reader still finds the file empty. Why?"
+    options:
+      - { text: "The text is still in the buffer in memory", correct: true }
+      - { text: "fprintf writes only when the program ends", why: "Is the program's end the only moment when the buffer is written out?", mistake: write-is-on-disk }
+      - { text: "Two programs may never open the same file", why: "The second fopen worked. What was missing in the file?", mistake: fopen-stops }
+    explain: "fflush or fclose writes the buffer out. Before that, only your own FILE knows the text."
+  - id: c-std
+    type: choice
+    concept: file-handle
+    prompt: "Which call does exactly the same as `printf(\"%d\", n);`?"
+    options:
+      - { text: "`fprintf(stdout, \"%d\", n);`", correct: true }
+      - { text: "`fprintf(\"%d\", n, stdout);`", why: "Where does the FILE go in fprintf?", mistake: argument-order }
+      - { text: "`fputs(\"%d\", stdout);`", why: "Does fputs fill seats?", mistake: fputs-seats }
+      - { text: "`fprintf(stdin, \"%d\", n);`", why: "Is stdin for input or for output?", mistake: wrong-mode }
+    explain: "stdout is a FILE * that is open from the start, and printf writes to it."
+references:
+  - { title: "cppreference: fopen", url: "https://en.cppreference.com/w/c/io/fopen" }
+  - { title: "cppreference: fgets", url: "https://en.cppreference.com/w/c/io/fgets" }
+  - { title: "cppreference: feof", url: "https://en.cppreference.com/w/c/io/feof" }
+  - { title: "Wikipedia: Record-oriented file system", url: "https://en.wikipedia.org/wiki/Record-oriented_file_system" }

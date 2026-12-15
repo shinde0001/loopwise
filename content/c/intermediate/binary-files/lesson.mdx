@@ -1,0 +1,223 @@
+=== open | Four minutes for one balance
+
+The bank has 200,000 customers in a text file. In the evening, a few thousand balances change, and the save writes all 200,000 lines again. It takes four minutes, and during those minutes a crash would leave half a file.
+
+<Say who="Tomas" role="customer support">Why can we not just change Ben's line?</Say>
+
+<Say who="Mira" role="senior engineer">Because Ben's line is 7 bytes today and 9 bytes tomorrow. Everything behind it would have to move. Give every customer the same number of bytes, and Ben is always at the same place.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Bytes as they are in memory
+
+`fprintf(out, "%d", balance)` turns the number into signs: 240 becomes `'2'`, `'4'`, `'0'`. **`fwrite`** does not translate anything. It copies the bytes of a variable, exactly as they are in memory, into the file:
+
+```c
+fwrite(address, size of one item, number of items, file);
+```
+
+<Code name="raw-int" title="240 as text and as raw bytes" edit />
+
+The text needs one byte per digit, so 1,200,000 would need 7. The raw int always takes `sizeof(int)` bytes, here 4, whatever its value. That is what makes the size of a record fixed. A file like this is called a **binary file**: it is meant for programs, not for people. Open it in an editor, and you see strange signs.
+
+Why do the bytes of 240 appear as `f0 00 00 00`, with the small part first? That is the **byte order** of this machine. A module later in this course is about bits and bytes, and it explains it. For now, remember that it exists.
+
+<Ask id="raw-size" />
+
+### Whole structs at once
+
+`fwrite` and **`fread`** take an address and a size, so they work with any type, also with a struct, and also with a whole array of them:
+
+<Code name="records" title="Three customers in 72 bytes" edit />
+
+Both return the number of **items**, not bytes. `fread` asked for 10 customers, found only 3, and said so. That is how you notice the end of the file, or an error: the number is smaller than you asked for.
+
+The `b` in `"wb"` and `"rb"` means binary. On Linux and macOS it changes nothing. On Windows, a file opened without `b` is a **text stream**: every `\n` is written as two bytes, `\r\n`, and turned back when it is read. For an int that happens to contain the byte 10, that would be a disaster. So always open binary files with `b`.
+
+<Ask id="fwrite-return" />
+
+<Ask id="b-mode" />
+
+=== inside | The bookmark you can move
+
+In a text file you read from the start, because you cannot know where line 150,000 begins. With records of 24 bytes, customer number k begins at byte `k * 24`. **`fseek`** moves the bookmark there, without reading anything:
+
+| Call | Moves the bookmark to |
+|---|---|
+| `fseek(f, n, SEEK_SET)` | byte n, counted from the start |
+| `fseek(f, n, SEEK_CUR)` | n bytes from where it is now. n may be negative |
+| `fseek(f, n, SEEK_END)` | n bytes from the end, usually 0 |
+| `rewind(f)` | the start, like `fseek(f, 0, SEEK_SET)` |
+
+fseek returns 0 if it worked. **`ftell(f)`** returns where the bookmark is, as a `long`, or -1 on an error.
+
+<RecordLab />
+
+<Ask id="lab-zero" />
+
+### Change one customer in place
+
+Mode **`"r+b"`** opens an existing file for reading and writing, without emptying it. To give Ben 1000 cents more: jump to him, read him, change the balance, jump **back** by one record, and write him over his old bytes.
+
+<Trace name="jump" />
+
+Watch `where`. After the `fread`, it is 48, already past Ben. That is why the program jumps back by `-(long)sizeof c` before it writes. The cast is needed: `sizeof` gives an unsigned number, and the minus of an unsigned number is not negative.
+
+One rule of C applies here: between a read and a write on the same file, there must be an `fseek` (or `rewind`). Between a write and a read, an `fseek` or an `fflush`. Without it, the behaviour is undefined.
+
+<Ask id="trace-where" />
+
+### How many records?
+
+<Code name="size" title="Jump to the end and ask where you are" edit />
+
+`fseek` to the end, then `ftell`: the size in bytes. Divide by the size of a record, and you know how many customers there are. Strictly speaking, the C standard does not promise that `SEEK_END` works for binary files, but Linux, macOS and Windows all support it.
+
+<Ask id="size-output" />
+
+<Deeper title="For the curious: why databases look like this">
+
+Real databases store their data in blocks of a fixed size, often 4 or 8 kilobytes, and jump between them like fseek does. SQLite, a small database that lives inside a single file, is built into every Android phone and iPhone, and into the Firefox, Chrome and Safari web browsers. Its file format is described byte by byte in public documents, including the byte order, so that a file written on one machine can be read on any other.
+
+That is the price of a portable binary file: somebody must write down exactly which byte means what. The next section shows what happens when nobody does.
+
+</Deeper>
+
+=== read | Straight to Ada
+
+<Read />
+
+<Code name="example" title="Write three, read the third" edit />
+
+Change the 2 into a 0, then into a 3. What does each print, and why does the line with `Now at byte` still appear for the 3?
+
+=== predict | Count the bytes
+
+<Ask id="predict-update" />
+
+<Ask id="predict-end" />
+
+<Ask id="seek-cur" />
+
+<Ask id="predict-pointer" />
+
+<Ask id="bug-compare" />
+
+=== write | Ten customers, one file
+
+<Code name="write-it" title="Save, change one, load" edit />
+
+<Try>
+
+- Give customer 7 a bonus of 50, in the file, without reading customers 0 to 6.
+- Print the size of the file with fseek and ftell after the save.
+- Remove the second `fseek` in `add_bonus`. Which customer gets the bonus now?
+- Ask for customer 12. What do `fseek` and `fread` return?
+- Write the same ten customers into a text file with fprintf, and compare the two sizes.
+
+</Try>
+
+=== solve | Records on disk
+
+<Exercise id="save-balances" />
+
+<Exercise id="nth-customer" />
+
+<Exercise id="update-balance" />
+
+=== judge | Use it well
+
+### Binary or text?
+
+| | Text file | Binary file |
+|---|---|---|
+| A person can read it | yes | no |
+| Jump to record k | no, read from the start | yes, with fseek |
+| Change one record in place | only if its length stays the same | yes |
+| Size of a number | one byte per digit | always `sizeof` |
+| Another computer can read it | usually | only if the format is written down |
+
+Use a binary file for large data that only your own program reads, and that must be fast to search and change. Use text for data that people or other programs read, and for anything that must survive a change of computer.
+
+### Why a binary file is not portable
+
+**Portable** means: it works the same on other machines. The bytes of a struct depend on the machine and the compiler:
+
+- **Sizes:** an `int` has 4 bytes here. The C standard only demands at least 2, and some small devices use exactly 2.
+- **Padding:** you saw in the module about your own types that the compiler adds bytes between members. Another compiler may add others.
+- **Byte order:** 240 is `f0 00 00 00` here, and `00 00 00 f0` on a machine with the other order. The module about bits and bytes shows types with a fixed size and how to write bytes in a fixed order.
+
+### Mistakes nearly everyone makes
+
+<Trap title="A pointer in the record">
+
+<Code name="pointer-inside" title="Where is Nora?" edit />
+
+`name` is a pointer here, so `fwrite` saves the **address** of the text, 8 bytes, and not the letters. Tomorrow, that address means nothing. Records for a file must hold their data inside them: `char name[20]`, never `char *name`.
+
+</Trap>
+
+<Trap title="Bytes that you never set">
+
+<Code name="leftovers" title="Ben's record tells a secret" edit />
+
+strcpy wrote `Ben` and an end mark. The other 16 bytes of `name` were never set, so they hold whatever lay in that memory before: here, part of a PIN from another function. fwrite saves them all. Start each record with `= {0}` or with a list of values. Then every byte you do not set is 0.
+
+</Trap>
+
+<Trap title="Comparing with bytes">
+
+`fread(&c, sizeof c, 1, in) == sizeof c` is never true, because fread returns the number of **items**, here 1. Compare with the number of items you asked for.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Pictures and music:** a PNG or MP3 file is a binary file with a format that is described byte by byte, so that every program on every machine can read it.
+- **Save games:** many games write their state as a binary file. A new version of the game that changes a struct often cannot read the old saves.
+- **Databases:** as in the Deeper above, records and blocks of fixed size, reached with a jump.
+
+### Interview questions
+
+<Interview q="What do fread and fwrite return?">
+The number of complete items transferred, not the number of bytes. A value smaller than the count requested means end of file or an error, which feof and ferror tell apart.
+</Interview>
+
+<Interview q="Why is writing a struct with fwrite not portable?">
+The bytes depend on the implementation: the sizes of the types, the padding between members, and the byte order. Pointers inside the struct are meaningless in another run. A portable format defines every field's size and byte order and writes the fields one by one.
+</Interview>
+
+<Interview q="How do you update one record in a binary file?">
+Open it with "r+b", seek to index times record size, read the record, modify it, seek back to the same offset, and write it. Between a read and a write on an update stream, a positioning call such as fseek is required.
+</Interview>
+
+### What this connects to
+
+A record is a struct, and its layout is what you measured with `sizeof` and `offsetof`. `fseek` to `k * sizeof c` is the same arithmetic as `p + k` with a pointer, only on the disk. The portability problems lead straight into the module about bits and bytes.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The evening save changes only the customers that changed, and it takes less than a second. The customers survive every restart, every bad line from the head office is reported, and every failed save says why.
+
+Look back at this module. You can now:
+
+- write data into text files and read it back, line by line
+- ask the system why a file failed, and close every file on every path
+- take a line apart and turn text into numbers that you can trust
+- store records of a fixed size and jump straight to any of them
+
+The customers and the transaction log are safe in their files now. Mira has the next job ready: the report should show the fee of each withdrawal. In an old part of the program, a colleague left a small helper for that. Its name is in capital letters, it looks like a function, and its line starts with `#define`.
+
+<Say who="Mira" role="senior engineer">Read it carefully. It is not C, strictly speaking. It is an order to a program that runs before the compiler.</Say>
+
+**Next time:** the preprocessor. Macros, the traps they hide, and when a simple function is the better choice.
+
+<Finish />

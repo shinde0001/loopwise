@@ -1,0 +1,230 @@
+=== open | A file from the head office
+
+The head office sends its customers as a file from a spreadsheet. Each line holds a name, a comma and a balance:
+
+```text
+Nora,240
+Ben,,75
+Ada,12OO
+Tom Rivers,-5
+```
+
+Your loop with `fscanf(in, "%19s %d", ...)` reads `Nora,240` as one word, finds no number, and stops. Even with spaces in place of commas, it would read Ada's balance as 12, take the letters `OO` for the next name, and stop. And a name with a space, such as Tom Rivers, could never fit into `%19s`.
+
+<Say who="Tomas" role="customer support">Three bad lines out of four. Can we not just skip the bad ones?</Say>
+
+<Say who="Mira" role="senior engineer">We can, if we read one whole line at a time. Then a bad line costs us one line, and we can say which one.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | One line, then its parts
+
+The plan has two steps. First, `fgets` reads one whole line into an array. Second, you take the array apart. Whatever goes wrong in the second step, the next `fgets` starts cleanly at the next line.
+
+### sscanf: scanf for a string
+
+**`sscanf(line, format, ...)`** works like scanf, but it reads from a string. It returns how many seats it filled:
+
+<Code name="skip-bad" title="Every line gets its own chance" edit />
+
+Ben's line fills only one seat, and the loop simply goes on. With `fscanf`, the same file stopped at Ben.
+
+<Ask id="sscanf-return" />
+
+<Ask id="why-lines" />
+
+### strchr: find one sign
+
+sscanf is fine for fields separated by spaces. But a name can contain a space, so the head office uses commas. To cut at a comma, find it with **`strchr(text, sign)`** from `string.h`. It returns a pointer to the first place with that sign, or `NULL` if there is none.
+
+<Code name="split" title="Cut the line at the comma" edit />
+
+Two cuts, both with the same trick: write the end mark `'\0'` over a sign. The first cut removes the Enter that `fgets` keeps. The second ends the name at the comma, and `comma + 1` is the start of the balance. No letter was copied. `line` and `comma + 1` are two strings inside the same array.
+
+<Ask id="strchr-output" />
+
+<Ask id="strchr-null" />
+
+### strtok: cut at every separator
+
+**`strtok(line, ",")`** from `string.h` cuts a line into fields. The first call gets the line, and returns the first field. Each later call gets `NULL`, which means "go on where you stopped", and returns the next field, until it returns NULL.
+
+<Code name="tokens" title="Three fields" edit />
+
+Look at the last line of the output. strtok wrote end marks over the commas, so the line itself has changed. Now try it with an empty field:
+
+<SplitLab />
+
+<Ask id="lab-vanish" />
+
+=== inside | Text into numbers
+
+`"240"` in a line is three signs, not a number. You must convert it. **`strtol`** (string to long) from `stdlib.h` does it, and it tells you exactly how far it got:
+
+```c
+char *end;
+long value = strtol(text, &end, 10);
+```
+
+1. It skips spaces at the start.
+2. It reads a `+` or `-`, and then as many digits as it can. `10` says: digits of the decimal system.
+3. It stores the address of the first sign it did **not** use in `end`. That is why it needs `&end`: a pointer to your pointer, as in the lesson about pointers to pointers.
+
+<Trace name="to-number" />
+
+So the checks are:
+
+| Check | Means |
+|---|---|
+| `end == text` | not a single digit: `""` or `"abc"` |
+| `*end != '\0'` | something follows the number: `"12OO"` |
+| `errno == ERANGE` | the number does not fit into a long |
+
+For the last check, set `errno = 0;` before the call, because strtol only sets errno, it never clears it. And if you want an `int`, check the range with `INT_MIN` and `INT_MAX` from `limits.h` as well, because a long can hold more.
+
+<Code name="checks" title="Every check in one function" edit />
+
+<Ask id="strtol-end" />
+
+<Ask id="strtol-checks" />
+
+<Deeper title="For the curious: CSV is harder than it looks">
+
+CSV means comma-separated values. Spreadsheets have used it for decades, but for a long time there was no common rule for it. In 2005, a short document called RFC 4180 described the most common form.
+
+It also shows why a real CSV reader is more than strchr: a field that contains a comma is put in quotes, as in `"Rivers, Tom",-5`. A quote inside such a field is written twice. And a field in quotes may even contain an Enter, so one record can span two lines. The files from our head office have none of this, so strchr is enough. For files from outside, people use a tested CSV library.
+
+</Deeper>
+
+=== read | A loop that does not give up
+
+To keep it short, this program reads its lines from `stdin`. That is a `FILE *` like any other, so the same loop works with a file from fopen. The input is `Nora 240`, `Ben x`, `Ada 1200`, an empty line, and `Tom -5`.
+
+<Read />
+
+<Code name="example" title="Read, check, go on" edit />
+
+Why does `printf("Line %d skipped: %s", number, line)` need no `\n`, and what does it print for the empty line?
+
+=== predict | Take it apart in your head
+
+<Ask id="predict-junk" />
+
+<Ask id="predict-tokens" />
+
+<Ask id="predict-range" />
+
+<Ask id="bug-count" />
+
+=== write | The head office file
+
+All of it together: fgets for each line, strchr for the Enter and the comma, strtol with every check, and a struct customer for each good line.
+
+<Code name="write-it" title="Load the CSV file, and report the bad lines" edit />
+
+<Try>
+
+- Add the line `Zoe,99999999999` to the file. Which check rejects it?
+- Add `,15`, a line without a name. Which condition catches it?
+- Remove the `newline` part at the start of `parse_line`. Which lines are bad now, and why?
+- Print the reason for each bad line: no comma, no name, or no clean number. Let parse_line return a different number for each.
+- Replace strchr for the comma with strtok. What happens to `Ben,,75` now?
+
+</Try>
+
+=== solve | Line by line
+
+<Exercise id="skip-bad" />
+
+<Exercise id="csv-line" />
+
+<Exercise id="parse-int" />
+
+=== judge | Use it well
+
+### Which tool when
+
+- **sscanf** for simple lines with fields separated by spaces, when "12OO" counting as 12 does no harm, or when you check the rest of the line yourself.
+- **strchr** when you know the separator and want to see every field, empty ones included.
+- **strtok** only for separators that may repeat, such as several spaces between words, and only in code that splits one string at a time.
+- **strtol** for every number that must be exactly right.
+
+### Mistakes nearly everyone makes
+
+<Trap title="%d takes half a number">
+
+<Code name="half-number" title="Ada has 12 cents" edit />
+
+`%d` reads as many digits as it can, and stops at the letter O. It filled its seat, so sscanf reports success. If the rest of the line matters, use strtol and look at `end`.
+
+</Trap>
+
+<Trap title="strtok and the empty field">
+
+<Code name="shifted" title="The balance lands in the city" edit />
+
+The line has three fields: a name, an empty city and a balance. strtok skips the empty one, so every field after it moves one place to the left, and nothing reports it. For data with fixed columns, use strchr.
+
+</Trap>
+
+<Trap title="strtok inside strtok">
+
+<Code name="nested" title="Two people are lost" edit />
+
+strtok keeps its place in one hidden variable for the whole program. The inner call starts a new string and overwrites that place, so the outer loop goes on inside "Tom Rivers" and never finds Ada and Ben. POSIX systems offer `strtok_r`, which keeps the place in a variable that you hand over. It is not part of standard C17.
+
+</Trap>
+
+<Trap title="atoi cannot say no">
+
+<Code name="atoi-zero" title="Zero, zero, and twelve" edit />
+
+`atoi` from `stdlib.h` converts a text into an int, but it has no way to report a problem. "0" and "zero" give the same result. If the number is too large for an int, the behaviour is even undefined. Use strtol whenever the input is not your own.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Bank statements and exports:** almost every online bank offers a CSV download, and almost every one writes it a little differently.
+- **Settings files:** lines such as `timeout=30` are split at the `=` with exactly the strchr trick.
+- **Security:** many attacks begin with input that a program did not check, such as a number that is too long or a field that is missing. Reading line by line with every check is the first defence.
+
+### Interview questions
+
+<Interview q="Why read a file with fgets and sscanf instead of fscanf?">
+With fscanf, a malformed record leaves the stream in the middle of a line, and the loop either stops or reads the wrong fields. Reading a whole line first isolates each record: if parsing fails, the program can report the line number and continue with the next line.
+</Interview>
+
+<Interview q="What is wrong with strtok?">
+It modifies the input by writing null characters, so it cannot be used on string literals. It keeps hidden state between calls, so it is not reentrant: you cannot split two strings in an interleaved way, and it is unsafe with threads. It also treats consecutive delimiters as one, so empty fields disappear.
+</Interview>
+
+<Interview q="How do you convert a string to an int safely?">
+Use strtol with an end pointer. Set errno to 0 first. Reject the input if no digits were read (end equals the start), if anything other than the end of the string follows, if errno is ERANGE, or if the value is outside INT_MIN to INT_MAX.
+</Interview>
+
+### What this connects to
+
+Every cut in this lesson is the end mark from C Beginner, written in a new place. `comma + 1` is pointer arithmetic from the first module of C Intermediate, and `&end` is a pointer to a pointer. strtok's hidden place is the reason why functions with hidden state are dangerous.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The program loads the head office file, keeps the good lines, and prints a short list of the bad ones. The head office fixes them by the afternoon.
+
+Then the file grows. The bank now has 200,000 customers, and every evening Ben's balance changes, and Nora's, and a few thousand others.
+
+<Say who="Tomas" role="customer support">The evening save takes four minutes now. To change one balance, it writes all 200,000 lines again?</Say>
+
+<Say who="Mira" role="senior engineer">It must. In a text file, "Ben 75" is shorter than "Ben 1075", so a change can move every line behind it. If every customer took exactly the same number of bytes, we could jump straight to customer 150,000 and write over just that one.</Say>
+
+**Next time:** binary files. Write numbers and structs as raw bytes, jump to any record with fseek, and learn why such a file may not be readable on another computer.
+
+<Finish />

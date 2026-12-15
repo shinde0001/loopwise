@@ -6,6 +6,8 @@ export interface Diagnostic {
   message: string;
   line?: number;
   column?: number;
+  /** For a program of many files (see files.ts): the file, while `line` counts in the whole text. */
+  file?: string;
   /** gcc warning flag such as -Wuninitialized */
   option?: string;
 }

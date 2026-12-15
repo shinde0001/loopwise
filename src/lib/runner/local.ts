@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { filesProblem, FILE_MARK, splitFiles, wholeLine, type SourceFile } from "./files";
 import { runInSandbox, type SandboxResult } from "./sandbox";
 import type { Diagnostic, Language, Runner, RunRequest, RunResult, TraceResult, TraceStep } from "./types";
 
@@ -40,21 +41,36 @@ const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main
 
 interface Compiled { ok: boolean; diagnostics: Diagnostic[]; problem?: SandboxResult["killedBy"] }
 
+/** Many files in one text: only for C, and only when the first line is a `// file:` mark. */
+const filesOf = (language: Language, code: string) => (language === "c" ? splitFiles(code) : null);
+
 async function compile(dir: string, language: "c" | "cpp", code: string, mode: "run" | "trace"): Promise<Compiled> {
   await mkdir(path.join(/*turbopackIgnore: true*/ dir, "out"), { recursive: true });
   const file = fileName(language);
+  const files = filesOf(language, code);
+  let sources = [`/work/${file}`];
+  let work: Record<string, string> = { [path.join(/*turbopackIgnore: true*/ dir, file)]: `/work/${file}` };
+  if (files) {
+    const problem = filesProblem(files);
+    if (problem) return { ok: false, diagnostics: [{ severity: "error", message: `The program cannot be built: ${problem}` }] };
+    const src = path.join(/*turbopackIgnore: true*/ dir, "src");
+    await mkdir(src);
+    for (const f of files) await writeFile(path.join(/*turbopackIgnore: true*/ src, f.name), f.text);
+    sources = files.filter((f) => f.name.endsWith(".c")).map((f) => `/work/${f.name}`);
+    work = { [src]: "/work" };
+  }
   const r = await runInSandbox({
     argv: [
       language === "c" ? "gcc" : "g++", language === "c" ? "-std=c17" : "-std=c++20",
       "-O0", "-g", "-Wall", "-Wextra", "-fdiagnostics-format=json",
       ...(mode === "run" ? ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] : ["-no-pie"]),
-      `/work/${file}`, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", ...(language === "c" ? [] : ["-pthread"]),
+      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", ...(language === "c" ? [] : ["-pthread"]),
     ],
-    readOnly: { [path.join(/*turbopackIgnore: true*/ dir, file)]: `/work/${file}`, [PRELUDE]: "/lib-loopwise/prelude.c" },
+    readOnly: { ...work, [PRELUDE]: "/lib-loopwise/prelude.c" },
     writable: { [path.join(/*turbopackIgnore: true*/ dir, "out")]: "/out" },
     wallMs: 15_000, cpuSeconds: 12, memoryMb: 900, maxTasks: 32, maxOutputBytes: 512 * 1024,
   });
-  const diagnostics = pointAtUnfinishedLine(parseGcc(r.stderr), code);
+  const diagnostics = pointAtUnfinishedLine(parseGcc(r.stderr, files), code);
   if (r.killedBy || r.signal) {
     diagnostics.push({ severity: "error", message: "The compiler needed too much time or memory for this code." });
   }
@@ -66,25 +82,32 @@ interface GccItem {
   locations?: { caret?: { file: string; line: number; column: number } }[];
 }
 
-export function parseGcc(text: string): Diagnostic[] {
+/** With `files`, every line is counted in the whole text, and the report names its file. */
+export function parseGcc(text: string, files?: readonly SourceFile[] | null): Diagnostic[] {
   const found: Diagnostic[] = [];
   for (const line of text.split("\n")) {
     if (line.startsWith("[")) {
       try {
         for (const d of JSON.parse(line) as GccItem[]) {
           const at = d.locations?.[0]?.caret;
-          found.push({
-            severity: d.kind.includes("error") ? "error" : d.kind === "warning" ? "warning" : "note",
-            message: d.message, line: at?.line, column: at?.column, option: d.option,
-          });
+          const severity = d.kind.includes("error") ? "error" : d.kind === "warning" ? "warning" : "note";
+          if (!files) found.push({ severity, message: d.message, line: at?.line, column: at?.column, option: d.option });
+          else {
+            const line = wholeLine(files, at?.file, at?.line);
+            found.push({ severity, message: d.message, line, column: line ? at?.column : undefined, option: d.option, file: line ? at!.file.replace("/work/", "") : undefined });
+          }
         }
         continue;
       } catch { /* not JSON after all: fall through to linker text */ }
     }
     const missing = line.match(/undefined reference to [`']([^']+)'/);
     const twice = line.match(/multiple definition of [`']([^']+)'/);
+    if (twice?.[1].startsWith("__odr_asan")) continue; // AddressSanitizer's own echo of the same clash
     const m = missing ? `undefined reference to '${missing[1]}'` : twice ? `multiple definition of '${twice[1]}'` : null;
-    if (m && !found.some((d) => d.message === m)) found.push({ severity: "error", message: m });
+    if (!m || found.some((d) => d.message === m)) continue;
+    const where = files && line.match(/\/work\/([\w-]+\.[ch]):(\d+): (?:undefined reference|multiple definition)/);
+    const at = where ? wholeLine(files, where[1], Number(where[2])) : undefined;
+    found.push(at ? { severity: "error", message: m, line: at, file: where![1] } : { severity: "error", message: m });
   }
   return found;
 }
@@ -99,32 +122,40 @@ export function pointAtUnfinishedLine(diagnostics: Diagnostic[], code: string): 
     if (!d.line || !d.column || !/^expected .*;.* before /.test(d.message)) return d;
     if (lines[d.line - 1]?.slice(0, d.column - 1).trim()) return d;
     let i = d.line - 2;
-    while (i >= 0 && /^\s*(\/\/.*)?$/.test(lines[i])) i--;
-    return i < 0 ? d : { ...d, line: i + 1, column: lines[i].length + 1 };
+    while (i >= 0 && /^\s*(\/\/.*)?$/.test(lines[i]) && !FILE_MARK.test(lines[i])) i--;
+    return i < 0 || FILE_MARK.test(lines[i]) ? d : { ...d, line: i + 1, column: lines[i].length + 1 };
   });
 }
 
 /** Sanitizer reports are long and frightening. Keep the useful lines only. */
-export function tidyStderr(text: string): string {
+export function tidyStderr(text: string, files?: readonly SourceFile[] | null): string {
   const asan = text.match(/ERROR: AddressSanitizer: ([^\n]*)/);
-  if (!asan) return text.replaceAll("/work/", "").replaceAll("/app/", "");
-  const where = text.match(/\/work\/main\.c(?:pp)?:(\d+)/);
-  const variable = text.match(/'([^']+)' \(line (\d+)\)[^\n]*<==/);
+  if (!asan) {
+    const ub = files && text.match(/\/work\/([\w-]+\.[ch]):(\d+):\d+: runtime error/);
+    const at = ub && wholeLine(files, ub[1], Number(ub[2]));
+    return text.replaceAll("/work/", "").replaceAll("/app/", "") + (at ? `at line ${at} (${ub[1]}, line ${ub[2]})\n` : "");
+  }
+  const main = text.match(/\/work\/main\.c(?:pp)?:(\d+)/);
+  // With many files, the first line of the student's own code, counted in the whole text.
+  const own = files && text.match(/\/work\/([\w-]+\.[ch]):(\d+)/);
+  const where = !files ? main?.[1] : own && `${wholeLine(files, own[1], Number(own[2]))} (${own[1]}, line ${own[2]})`;
+  // The line of a variable is counted in its own file, which the report does not name.
+  const variable = files ? null : text.match(/'([^']+)' \(line (\d+)\)[^\n]*<==/);
   const before = text.slice(0, text.indexOf("=====")).replaceAll("/work/", "");
   const lines = [`Memory error: ${asan[1].split(" on ")[0].split(" (")[0]}`];
-  if (where) lines.push(`at line ${where[1]}`);
+  if (where) lines.push(`at line ${where}`);
   if (variable) lines.push(`near variable '${variable[1]}' (declared on line ${variable[2]})`);
   return before + lines.join("\n");
 }
 
-function toResult(r: SandboxResult, diagnostics: Diagnostic[]): RunResult {
+function toResult(r: SandboxResult, diagnostics: Diagnostic[], files: SourceFile[] | null): RunResult {
   let status: RunResult["status"] = "ok";
   if (r.killedBy === "output") status = "output_limit";
   else if (r.killedBy === "timeout" || r.signal === "SIGXCPU") status = "timeout";
   else if (r.signal === "SIGKILL" || /MemoryError|AddressSanitizer: (out of memory|.*failed to allocate)/i.test(r.stderr)) status = "memory_limit";
   else if (r.signal || /AddressSanitizer|Traceback \(most recent call last\)|^(Syntax|Indentation|Tab)Error:|runtime error:/m.test(r.stderr)) status = "runtime_error";
   return {
-    status, stdout: r.stdout, stderr: tidyStderr(r.stderr), exitCode: r.exitCode, signal: r.signal,
+    status, stdout: r.stdout, stderr: tidyStderr(r.stderr, files), exitCode: r.exitCode, signal: r.signal,
     durationMs: r.durationMs, diagnostics,
   };
 }
@@ -161,7 +192,7 @@ export class LocalRunner implements Runner {
             argv, stdin, readOnly,
             wallMs: 5_000, cpuSeconds: 3, memoryMb: 256, maxTasks: 24, maxOutputBytes: MAX_OUTPUT,
             env: { ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never" },
-          }), diagnostics));
+          }), diagnostics, filesOf(language, code)));
         }
         return results;
       }));
@@ -188,6 +219,7 @@ export class LocalRunner implements Runner {
           readOnly[path.join(SRC, "tracer", "trace_python.py")] = "/app/trace.py";
           argv = ["python3", "-B", "-s", "/app/trace.py"];
         } else {
+          if (filesOf(req.language, req.code)) return empty("compile_error", [{ severity: "error", message: "Step through follows a program of one file only" }]);
           const c = await compile(dir, req.language, req.code, "trace");
           diagnostics = c.diagnostics;
           if (!c.ok) return empty("compile_error", diagnostics);

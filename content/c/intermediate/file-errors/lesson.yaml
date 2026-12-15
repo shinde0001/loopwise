@@ -1,0 +1,383 @@
+id: file-errors
+title: When files fail
+tagline: Ask the system why a file failed, check every call, and close the file on every way out.
+minutes: 30
+concepts: [errno, error-message, check-every-call, close-fails, close-every-path]
+requires: [text-files, memory-ownership]
+goals:
+  - Find the reason for a failure with errno, and report it with perror or strerror
+  - Check the return value of every file call, and tell the end of a file from a read error with ferror
+  - Explain why fclose can fail after every write has worked, and what that means for a save
+  - Close a file on every path out of a function, and never close NULL
+example:
+  output: |
+    1
+    0
+    0
+  lines:
+    "3": "Returns 1 if the customer is safely in the file, and 0 if not. The caller can decide what to do."
+    "4": "Opens the file for writing. The name comes from the caller."
+    "5": "The first way to fail: no handle at all."
+    "6": "Writes the name of the file, a colon and the reason from errno to stderr."
+    "7": "Nothing was opened, so there is nothing to close. Leave at once."
+    "9": "From here on, the file is open. `ok` collects whether everything worked, so that there is only one way out below."
+    "10": "fprintf returns a negative number if it fails. Usually it does not fail here, because it only fills the buffer."
+    "11": "Reports the reason at once, while errno still holds it."
+    "12": "Remembers the failure, but goes on, because the file must be closed in any case."
+    "14": "`fclose` writes out the buffer. A full disk is often noticed only here."
+    "15": "Reports the reason for the failed close."
+    "16": "Even if every fprintf worked, the save has failed."
+    "18": "The only way out after fopen worked. The file has been closed on every path."
+    "22": "A normal folder: the save works, and 1 is printed."
+    "23": "The folder `old` does not exist. fopen fails, and perror explains it on stderr."
+    "24": "`/dev/full`: fopen and fprintf work, but fclose reports that the disk is full."
+demos:
+  why: { output: "errno was 2\nstrerror says: No such file or directory\n" }
+  read-error: { output: "Error after 0 lines: Is a directory\n" }
+  full: { output: "fprintf returned 9\nfclose failed: No space left on device\n" }
+  stale: { output: "Cannot open new.txt: No such file or directory\nBut new.txt was written\n" }
+  too-many: { output: "Call 62 failed: Too many open files\n" }
+  close-null: { fails: bad-memory }
+  write-it: { output: "Logged\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: error-message
+    prompt: "Which message helps Tomas most at the railway station?"
+    options:
+      - { text: "`Cannot open customers.txt`", why: "This is what the machine says now. Did it help Tomas?", mistake: reason-not-needed }
+      - { text: "`Error 1`", why: "What would Tomas do with a number that has no explanation?", mistake: reason-not-needed }
+      - { text: "`customers.txt: Permission denied`", correct: true }
+    explain: "The file name and the reason together. Tomas knows at once what to check."
+  - id: errno-when
+    type: choice
+    concept: errno
+    prompt: "When does `errno` tell you something useful?"
+    options:
+      - { text: "At any time: if it is 0, nothing has failed", why: "Who sets errno back to 0 after a failure?", mistake: errno-as-status }
+      - { text: "Right after a call has reported a failure with its return value", correct: true }
+      - { text: "Only before the first library call of the program", why: "At that moment, has anything happened that needs a reason?", mistake: errno-as-status }
+    explain: "The return value says that something failed. errno says why, and only until the next library call."
+  - id: strerror-output
+    type: output
+    concept: errno
+    prompt: "The folder `old` does not exist. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <errno.h>
+      #include <string.h>
+
+      int main(void) {
+          FILE *out = fopen("old/log.txt", "w");
+          if (out == NULL) {
+              printf("%s", strerror(errno));
+              return 1;
+          }
+          fclose(out);
+          return 0;
+      }
+    answer: "No such file or directory"
+    hint: "Mode w creates the file. Can it also create the folder?"
+    explain: "fopen creates files, but never folders. The path leads nowhere, so the reason is ENOENT."
+  - id: stderr-why
+    type: choice
+    concept: error-message
+    prompt: "Why do error messages belong on `stderr`, and not on `stdout`?"
+    options:
+      - { text: "stderr is faster than stdout", why: "Is speed the problem with an error message?", mistake: stderr-speed }
+      - { text: "When the results go into a file, the errors still reach the screen", correct: true }
+      - { text: "printf cannot write a text that contains a colon", why: "Has printf ever refused a colon?", mistake: stderr-speed }
+    explain: "Two separate outputs: the results can go to a file, and the person still sees what went wrong."
+  - id: lab-late
+    type: choice
+    concept: close-fails
+    prompt: "In which situation does `fopen` return a handle, although writing will fail?"
+    options:
+      - { text: "The folder of the file does not exist", why: "Can fopen create the file without its folder?", mistake: fopen-catches-all }
+      - { text: "The disk is full", correct: true }
+      - { text: "Too many files are open already", why: "Which call needs a new handle?", mistake: fopen-catches-all }
+    explain: "Creating an empty file needs almost no room. The problem appears when the buffer is written out."
+  - id: ferror-choice
+    type: choice
+    concept: check-every-call
+    prompt: "A loop with fgets has ended, because fgets returned NULL. How do you find out whether this was an error?"
+    options:
+      - { text: "Check whether line is empty", why: "What does fgets do with line when it returns NULL?", mistake: null-means-end }
+      - { text: "Check whether errno is 0", why: "Who sets errno back to 0?", mistake: errno-as-status }
+      - { text: "Check whether ferror(in) is true", correct: true }
+    explain: "ferror is true after a read error, and feof after the end of the file. fgets returns NULL in both cases."
+  - id: full-output
+    type: output
+    concept: close-fails
+    prompt: "`/dev/full` is always full. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *out = fopen("/dev/full", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          int written = fprintf(out, "Ben 75\n");
+          int closed = fclose(out) == EOF;
+          printf("%d %d", written, closed);
+          return 0;
+      }
+    answer: "7 1"
+    hint: "Where do the 7 signs go first? Which call needs the disk?"
+    explain: "fprintf filled the buffer and reported 7 signs. fclose had to write them, and failed."
+  - id: predict-codes
+    type: output
+    concept: check-every-call
+    prompt: "`.` is the current folder. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int count_lines(const char *path) {
+          char line[80];
+          int count = 0;
+          FILE *in = fopen(path, "r");
+          if (in == NULL) {
+              return -1;
+          }
+          while (fgets(line, sizeof line, in) != NULL) {
+              count++;
+          }
+          if (ferror(in)) {
+              count = -2;
+          }
+          fclose(in);
+          return count;
+      }
+
+      int main(void) {
+          FILE *out = fopen("customers.txt", "w");
+          if (out == NULL) {
+              return 1;
+          }
+          fputs("Nora 240\nBen 75\n", out);
+          fclose(out);
+          printf("%d ", count_lines("nothing.txt"));
+          printf("%d ", count_lines("."));
+          printf("%d", count_lines("customers.txt"));
+          return 0;
+      }
+    answer: "-1 -2 2"
+    hint: "Which call fails for each of the three names: fopen, fgets, or none?"
+    explain: "nothing.txt cannot be opened. The folder can be opened, but reading it fails. customers.txt has two lines."
+  - id: predict-stale
+    type: choice
+    concept: errno
+    prompt: "fopen has just returned a handle that is not NULL. What can you say about errno now?"
+    options:
+      - { text: "It is 0, because the call worked", why: "Does a successful call clean up after an earlier failure?", mistake: errno-as-status }
+      - { text: "Nothing useful: it may hold an old reason, or anything else", correct: true }
+      - { text: "It holds the number of the new handle", why: "What is errno for?", mistake: errno-as-status }
+    explain: "Only a failure makes errno meaningful. A call that works may leave an old value, or even change it."
+  - id: bug-early-return
+    type: bug
+    concept: close-every-path
+    prompt: "After many calls with broken files, fopen fails with `Too many open files`. Choose the line that causes it."
+    code: |
+      int first_balance(const char *path) {
+          char name[20];
+          int balance = 0;
+          FILE *in = fopen(path, "r");
+          if (in == NULL) {
+              return -1;
+          }
+          if (fscanf(in, "%19s %d", name, &balance) != 2) {
+              return -1;
+          }
+          fclose(in);
+          return balance;
+      }
+    line: 9
+    hint: "Which way out of the function leaves a file open?"
+    explain: "The second return leaves the file open. It needs `fclose(in);` before it."
+  - id: bug-close-null
+    type: bug
+    concept: close-every-path
+    prompt: "This works when the file exists, and crashes when it does not. Choose the line with the mistake."
+    code: |
+      void show(const char *path) {
+          char line[80];
+          FILE *in = fopen(path, "r");
+          if (in != NULL) {
+              while (fgets(line, sizeof line, in) != NULL) {
+                  printf("%s", line);
+              }
+          } else {
+              perror(path);
+          }
+          fclose(in);
+      }
+    line: 11
+    hint: "What is in `in` when the file does not exist, and who uses it then?"
+    explain: "fclose is also called with NULL. Move it into the block where the file is open."
+exercises:
+  - id: first-line
+    title: The first line, or why not
+    level: warm-up
+    concept: error-message
+    story: Tomas wants a small tool that shows the first line of any file, and says clearly why it cannot.
+    task: "Complete `first_line`. If the file cannot be opened, print `Cannot open PATH: REASON`. If the first read fails with an error, print `Cannot read PATH: REASON`. If the file is empty, print `PATH is empty`. Otherwise print the first line. REASON is the text from strerror. Always close what you opened."
+    hints:
+      - "There are four outcomes. Which return values tell them apart?"
+      - "First check fopen for NULL. Then, if fgets returns NULL, ask ferror(in) whether it was an error or only the end."
+      - "`printf(\"Cannot open %s: %s\\n\", path, strerror(errno));` and for an empty file `printf(\"%s is empty\\n\", path);`"
+    tests:
+      - { stdin: "customers.txt", expect: "Nora 240", about: "a file with customers" }
+      - { stdin: "nothing.txt", expect: "Cannot open nothing.txt: No such file or directory", about: "a file that does not exist" }
+      - { stdin: "empty.txt", expect: "empty.txt is empty", hidden: true, about: "an empty file" }
+      - { stdin: ".", expect: "Cannot read .: Is a directory", hidden: true, about: "something that is not a normal file" }
+    solutionNotes: "errno is saved in `code` before ferror is called, because any library call may change it. The file is closed in all three cases where fopen worked."
+  - id: safe-save
+    title: A save you can trust
+    level: core
+    concept: close-fails
+    story: The evening save says `Saved` even when the disk is full. Tomorrow, the customers would be gone.
+    task: "Make `save` honest. Check every `fprintf` and the `fclose`. If fprintf fails, print `Cannot write PATH: REASON`; if fclose fails, print `Cannot close PATH: REASON`. Return 1 only if everything worked. The file must be closed on every path."
+    hints:
+      - "Which call can report a full disk, although every fprintf said yes?"
+      - "fclose returns EOF when it fails. fprintf returns a negative number. Each failure prints one line and returns 0."
+      - "`if (fclose(out) == EOF) { printf(\"Cannot close %s: %s\\n\", path, strerror(errno)); return 0; }`"
+    mustUse: [{ pattern: "(if\\s*\\(\\s*!?\\s*|[=!]=\\s*|=\\s*)fclose\\s*\\(|fclose\\s*\\([^)]*\\)\\s*(==|!=|<)", say: "The output is right. Now check what fclose returns, too." }]
+    tests:
+      - { stdin: "customers.txt", expect: "Saved", about: "a normal file" }
+      - { stdin: "/dev/full", expect: "Cannot close /dev/full: No space left on device", about: "a disk that is full" }
+      - { stdin: "old/customers.txt", expect: "Cannot open old/customers.txt: No such file or directory", hidden: true, about: "a folder that does not exist" }
+      - { stdin: "backup.txt", expect: "Saved", hidden: true, about: "another normal file" }
+    solutionNotes: "When fprintf fails, the file must still be closed before return. Its result does not matter any more, because the save has already failed."
+  - id: copy-file
+    title: A safe copy
+    level: stretch
+    required: false
+    concept: close-every-path
+    story: Before every update, the program copies `customers.txt` into a backup. A backup that is half written is worse than none, so every step must be checked.
+    task: "Complete `copy_file`. It copies the file `from` into the file `to`, line by line, and returns the number of lines. On a problem, print one line and return -1: `Cannot open NAME: REASON` if a file cannot be opened, `Cannot read NAME: REASON` for a read error, and `Cannot write NAME: REASON` if writing or closing the copy fails. Close every file that you opened, on every path. Lines are shorter than 99 signs."
+    hints:
+      - "Two files, so there are more ways out. Write them down: which files are open at each one?"
+      - "Open `from` first. If `to` cannot be opened, close `from` before you return. Copy with fgets and fputs, then check ferror(in) and fclose(out)."
+      - "After the loop: `int code = errno; if (ferror(in)) { ... }`, then `fclose(in);` and `if (fclose(out) == EOF) { ... }`."
+    tests:
+      - { stdin: "customers.txt backup.txt", expect: "Copied 3 lines", about: "a normal copy" }
+      - { stdin: "nothing.txt backup.txt", expect: "Cannot open nothing.txt: No such file or directory", about: "the original is missing" }
+      - { stdin: "customers.txt /dev/full", expect: "Cannot write /dev/full: No space left on device", about: "a full disk for the copy" }
+      - { stdin: "customers.txt old/backup.txt", expect: "Cannot open old/backup.txt: No such file or directory", hidden: true, about: "the copy cannot be created" }
+      - { stdin: ". backup.txt", expect: "Cannot read .: Is a directory", hidden: true, about: "an original that cannot be read" }
+    solutionNotes: "With two files, every way out must close exactly the files that are open at that moment. Many C programmers use one place at the end of the function for all cleanup, so that no path can forget it."
+ownWords:
+  prompt: "Explain to somebody who has never programmed why a program can believe it has saved something, although nothing reached the disk. What should a careful program do about it?"
+  model: "When a program writes, the text first goes into a small piece of memory, and only later to the disk. So writing can look successful, while the real problem, for example a full disk, only appears when the program closes the file and the text is finally written. A careful program checks the result of every step, including the close. If any step fails, it reports which file failed and why, and it does not claim that the data is saved."
+check:
+  - id: c-null
+    type: choice
+    concept: errno
+    prompt: "fopen has returned NULL. Where do you find the reason?"
+    options:
+      - { text: "In errno, right away", correct: true }
+      - { text: "In the FILE that fopen returned", why: "Did fopen return a FILE?", mistake: reason-in-handle }
+      - { text: "In the return value of the next fopen", why: "Would a second try explain the first?", mistake: errno-as-status }
+    explain: "fopen leaves the reason in errno. perror or strerror turn it into words."
+  - id: c-blank
+    type: blank
+    concept: error-message
+    prompt: "Fill the gap with a function name, so that the reason appears as a text."
+    code: |
+      #include <stdio.h>
+      #include <errno.h>
+      #include <string.h>
+
+      int main(void) {
+          const char *path = "nothing.txt";
+          FILE *in = fopen(path, "r");
+          if (in == NULL) {
+              printf("Cannot open %s: %s", path, ____(errno));
+              return 1;
+          }
+          fclose(in);
+          return 0;
+      }
+    accept: ["strerror"]
+    hint: "Which function from string.h turns an error number into a string?"
+    explain: "strerror(errno) gives the text, here `No such file or directory`."
+  - id: c-late
+    type: choice
+    concept: close-fails
+    prompt: "fprintf returned 9, and then fclose returned EOF. Is the text in the file?"
+    options:
+      - { text: "Yes, fprintf said that 9 signs were written", why: "Written to where, at that moment?", mistake: write-is-on-disk }
+      - { text: "Perhaps not: treat the save as failed", correct: true }
+      - { text: "Yes, but the file is still open, so call fclose again", why: "What state is the handle in after fclose, even a failed one?", mistake: close-again }
+    explain: "fclose failed while writing out the buffer. The handle is finished, and the save must count as failed."
+  - id: c-ferror
+    type: output
+    concept: check-every-call
+    prompt: "`.` is a folder. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          char line[80];
+          FILE *in = fopen(".", "r");
+          if (in == NULL) {
+              return 1;
+          }
+          while (fgets(line, sizeof line, in) != NULL) {
+              printf("one more line\n");
+          }
+          printf("%d %d", ferror(in) != 0, feof(in) != 0);
+          fclose(in);
+          return 0;
+      }
+    answer: "1 0"
+    hint: "Did the loop stop because the file ended, or because reading failed?"
+    explain: "The first read fails. The error mark is set, and the end of the file was never reached."
+  - id: c-bug
+    type: bug
+    concept: close-every-path
+    prompt: "This function leaves a file open on one path. Choose the line where the fclose is missing."
+    code: |
+      int count_customers(const char *path) {
+          char line[80];
+          int count = 0;
+          FILE *in = fopen(path, "r");
+          if (in == NULL) {
+              return -1;
+          }
+          while (fgets(line, sizeof line, in) != NULL) {
+              count++;
+          }
+          if (ferror(in)) {
+              return -2;
+          }
+          fclose(in);
+          return count;
+      }
+    line: 12
+    hint: "Go through each return. Which files are open at each one?"
+    explain: "After a read error, the function returns -2 and leaves the file open. Close it before that return."
+  - id: c-null-close
+    type: choice
+    concept: close-every-path
+    prompt: "`free(NULL)` does nothing. What about `fclose(NULL)`?"
+    options:
+      - { text: "It also does nothing", why: "Is the rule of free written down for fclose, too?", mistake: fclose-null-safe }
+      - { text: "It returns EOF and sets errno", why: "Does C promise any result at all for it?", mistake: fclose-null-safe }
+      - { text: "It is undefined behaviour, and it often crashes", correct: true }
+    explain: "Only close a handle that fopen really returned."
+  - id: c-stderr
+    type: choice
+    concept: error-message
+    prompt: "`./bank > report.txt` sends stdout into a file. Where does a message from `perror` go?"
+    options:
+      - { text: "Into report.txt, after the results", why: "Which output does perror use?", mistake: stderr-is-stdout }
+      - { text: "To the screen, because it uses stderr", correct: true }
+      - { text: "Nowhere, because there is only one output", why: "How many FILE * are open when main starts?", mistake: stderr-is-stdout }
+    explain: "stderr is a separate output. The person sees the problem, and the report stays clean."
+references:
+  - { title: "cppreference: errno", url: "https://en.cppreference.com/w/c/error/errno" }
+  - { title: "cppreference: perror", url: "https://en.cppreference.com/w/c/io/perror" }
+  - { title: "cppreference: fclose", url: "https://en.cppreference.com/w/c/io/fclose" }
+  - { title: "Linux manual: errno(3)", url: "https://man7.org/linux/man-pages/man3/errno.3.html" }

@@ -1,0 +1,354 @@
+id: macros
+title: Macros and their traps
+tagline: Let the preprocessor write code for you, and know exactly where it pastes the wrong thing.
+minutes: 35
+concepts: [function-macro, parentheses, double-evaluation, statement-macro, macro-or-function]
+requires: [structs-and-functions, enums]
+goals:
+  - Write a macro with parameters, and say what text the preprocessor makes of a call
+  - Put parentheses around every parameter and around the whole body, and explain why both are needed
+  - Spot an argument that a macro evaluates twice, and replace the macro with a function
+  - Wrap a macro of several statements in do { } while (0), and choose const, enum or a function where they fit better
+example:
+  output: |
+    Fee: 20
+    Total: 1120
+  lines:
+    "3": "A macro without parameters, as you know it from C Beginner: a name for the number 100."
+    "4": "A macro **with** a parameter. No space between FEE and the `(`. Every `amount` in the body is replaced by the text of the argument, and the parentheses keep that text together."
+    "5": "A macro that is a whole statement. `do { ... } while (0)` runs the block exactly once, and the `;` after the call ends it, like after a function call."
+    "7": "A real function. It gets values, and each argument is evaluated exactly once before the call."
+    "8": "The `? :` operator from C Beginner: if a is larger, the result is a, otherwise b."
+    "12": "The amount of this withdrawal."
+    "13": "Two levels of help. The function decides on 1000, and then FEE pastes `((larger(amount - 100, 0)) * 2 / 100)`. The function is called once, because the parameter `amount` appears only once in the body of FEE."
+    "14": "Looks like a function call, but the preprocessor turns it into a do-while statement with a printf inside."
+    "15": "The argument `amount + fee` is pasted into `(value)`, so the addition happens first."
+demos:
+  fee-wrong: { output: "Fee: 1098\n" }
+  first-macro: { output: "10\n20\n100\n" }
+  ask-twice: { output: "Asked the card reader\nAsked the card reader\nAmount: 50\n" }
+  as-function: { output: "Asked the card reader\nAmount: 50\n" }
+  two-orders: { output: "Paid 0 in 1 withdrawals\n", warns: true }
+  braces-else: { fails: else-alone }
+  do-while: { output: "Refused\nPaid 0 in 0 withdrawals\n" }
+  space: { fails: undeclared-name }
+  write-it: { output: "Fee: 25\nFee above the limit: 17\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: parentheses
+    prompt: "`FEE(amount - 100)` should be 2 per 100 of 1000, so 20. The program prints 1098. What happened?"
+    options:
+      - { text: "Integer division cut off the part after the point", why: "1000 * 2 / 100 has no remainder at all. Where could 1098 come from?", mistake: blame-division }
+      - { text: "The macro worked with a copy of amount and lost the minus", why: "A function gets copies. Does a macro get anything at all, or does it only change text?", mistake: macro-is-function }
+      - { text: "The text was pasted, and then * went before -", correct: true }
+    explain: "The compiler received `amount - 100 * 2 / 100`. Multiplication and division come first, so it calculated 1100 - 2."
+  - id: twice-text
+    type: blank
+    concept: function-macro
+    prompt: "`#define TWICE(x) x + x` Write the text that the compiler receives for `TWICE(5) * 3`."
+    accept: ["5 + 5 * 3"]
+    hint: "Replace every x in the body with 5. Then write `* 3` behind it, exactly as it stands in the call."
+    explain: "The preprocessor does not calculate. It writes `5 + 5 * 3`, and the compiler later gets 20 and not 30."
+  - id: twice-output
+    type: output
+    concept: parentheses
+    prompt: "Now the same macro with parentheses around x only. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define TWICE(x) (x) + (x)
+
+      int main(void) {
+          printf("%d\n", TWICE(5) * 3);
+          printf("%d\n", TWICE(1 + 2));
+          return 0;
+      }
+    answer: "20\n6"
+    hint: "Paste the text for each call. `(5) + (5) * 3`: which operator goes first?"
+    explain: "The parentheses around x save the second call. The first one needs parentheses around the whole body: `((x) + (x))`."
+  - id: safe-form
+    type: choice
+    concept: parentheses
+    prompt: "Which definition of HALF is safe in every call?"
+    options:
+      - { text: "`#define HALF(x) x / 2`", why: "Paste `HALF(10 + 4)`. What does the / take?", mistake: no-parentheses }
+      - { text: "`#define HALF(x) (x) / 2`", why: "Paste `100 / HALF(10)`. Which part of the macro does the first / take?", mistake: inner-only }
+      - { text: "`#define HALF(x) ((x) / 2)`", correct: true }
+      - { text: "`#define HALF(x) (x / 2)`", why: "Paste `HALF(10 + 4)`. The outer pair is there, but what happens inside?", mistake: outer-only }
+    explain: "Two kinds of parentheses for two dangers: around every parameter for the argument, around the whole body for the place of the call."
+  - id: space-trap
+    type: choice
+    concept: function-macro
+    prompt: "`#define FEE (amount) ((amount) * 2 / 100)` has one space more than usual. What does `FEE(500)` become?"
+    options:
+      - { text: "`((500) * 2 / 100)`, the space changes nothing", why: "In `printf (...)` the space does not matter. Is that also true in a #define line?", mistake: space-harmless }
+      - { text: "`(amount) ((amount) * 2 / 100)(500)`, and the compiler stops", correct: true }
+      - { text: "A message from the preprocessor that the space is wrong", why: "Is a name for some text, with parentheses in that text, forbidden?", mistake: preprocessor-checks }
+    explain: "With a space, FEE has no parameters. It is a name for all the text after it, and `(500)` stays behind it. The compiler then asks what `amount` is."
+  - id: next-twice
+    type: output
+    concept: double-evaluation
+    prompt: "`#define MAX(a, b) ((a) > (b) ? (a) : (b))` What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+      int main(void) {
+          int next = 5;
+          int limit = 3;
+          int larger = MAX(next++, limit);
+          printf("%d %d\n", larger, next);
+          return 0;
+      }
+    answer: "6 7"
+    hint: "Paste the text: `((next++) > (limit) ? (next++) : (limit))`. How often does next++ run, and what does the second one give?"
+    explain: "The first next++ compares 5 with 3 and makes next 6. The second gives 6 and makes next 7. The maximum of 5 and 3 is 6, says the macro."
+  - id: count-calls
+    type: output
+    concept: double-evaluation
+    prompt: "`count` counts how often `fee_for` runs. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define SQUARE(x) ((x) * (x))
+
+      int count = 0;
+
+      int fee_for(int amount) {
+          count++;
+          return amount / 100;
+      }
+
+      int main(void) {
+          int a = SQUARE(fee_for(300));
+          int b = SQUARE(fee_for(300));
+          printf("%d %d %d\n", a, b, count);
+          return 0;
+      }
+    answer: "9 9 4"
+    hint: "How many times does x appear in the body of SQUARE? Each of them is a call."
+    explain: "Each SQUARE pastes the call twice. The result is right, but the function runs four times. If it printed something or read input, you would see it."
+  - id: which-statement
+    type: choice
+    concept: statement-macro
+    prompt: "`#define PAY(n) paid = paid + (n); count++` is used in `if (balance >= 50) PAY(50);` without braces. The balance is 30. What happens?"
+    options:
+      - { text: "Nothing, because the test is false", why: "Paste the text. Which statement does an if without braces guard?", mistake: macro-is-function }
+      - { text: "paid stays 0, but count becomes 1", correct: true }
+      - { text: "The compiler refuses the program", why: "Two statements after an if are allowed. Does the compiler stop, or only warn?", mistake: compiler-stops }
+    explain: "The if guards only `paid = paid + (50);`. `count++;` stands behind it and always runs. gcc warns: macro expands to multiple statements."
+  - id: why-do-while
+    type: choice
+    concept: statement-macro
+    prompt: "Why is a macro of several statements wrapped in `do { ... } while (0)`, and not only in `{ }`?"
+    options:
+      - { text: "With do-while, the block runs as often as needed", why: "How often does a loop with the condition 0 run?", mistake: do-while-loops }
+      - { text: "`{ }` followed by the `;` of the call breaks an if-else, and do-while needs that `;`", correct: true }
+      - { text: "Braces are not allowed inside a #define", why: "The demo with braces compiles until an else follows. What does the extra `;` do there?", mistake: braces-forbidden }
+    explain: "`if (...) { ... }; else` has an empty statement between the block and the else, so the else has no if. In `do { ... } while (0);` the `;` belongs to the statement."
+  - id: bug-parens
+    type: bug
+    concept: parentheses
+    prompt: "The fee for 600 is 12. This program should print how many such fees a budget of 96 pays: 8. It prints 0. Choose the line with the mistake."
+    code: |
+      #include <stdio.h>
+
+      #define FEE(amount) (amount) * 2 / 100
+
+      int main(void) {
+          int budget = 96;
+          int count = budget / FEE(600);
+          printf("%d\n", count);
+          return 0;
+      }
+    line: 3
+    hint: "Paste the text into line 7. What does the first / divide by?"
+    explain: "Without an outer pair, line 7 becomes `budget / (600) * 2 / 100`, and 96 / 600 is already 0. With `((amount) * 2 / 100)` it prints 8."
+  - id: prefer-what
+    type: choice
+    concept: macro-or-function
+    prompt: "The team needs a rounding rule for fees, with three if statements inside. What is the best choice?"
+    options:
+      - { text: "A function, because it checks the types and evaluates each argument once", correct: true }
+      - { text: "A macro, because macros are faster than functions", why: "The compiler can copy a small function into the call by itself. And what do three ifs in a macro cost you when there is a bug?", mistake: macros-faster }
+      - { text: "A const variable, because the rule does not change", why: "A const holds one value. Can it hold three decisions?", mistake: const-for-logic }
+    explain: "A function has types, its arguments are evaluated once, and you can step into it. A macro is the right tool only for what a function cannot do."
+  - id: fee-output
+    type: output
+    concept: parentheses
+    prompt: "The safe FEE, in four places. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define FEE(amount) ((amount) * 2 / 100)
+
+      int main(void) {
+          int a = 400;
+          printf("%d %d\n", FEE(a + 100), 1000 / FEE(a + 100));
+          printf("%d\n", FEE(a) - FEE(100));
+          return 0;
+      }
+    answer: "10 100\n6"
+    hint: "With all parentheses, each FEE behaves like a value. Calculate each one, then the rest."
+    explain: "FEE(500) is 10 and 1000 / 10 is 100. FEE(400) is 8 and FEE(100) is 2."
+exercises:
+  - id: fee-macro
+    title: The fee that took everything
+    level: warm-up
+    concept: parentheses
+    story: This is the program from the beginning of the lesson. A customer who withdraws 1100 pays a fee of 1098.
+    task: "The program reads an amount and prints the fee: 2 for each 100 above the first 100. Repair only the line with `#define FEE`, so that the macro gives the right fee here and in every other place where somebody might use it later."
+    hints:
+      - "Write out the text that the compiler receives for `FEE(amount - FREE_AMOUNT)`. Which operator goes first?"
+      - "The argument needs its own parentheses in the body. And the whole body needs a pair as well, for calls such as `1000 / FEE(x)`."
+      - "`#define FEE(amount) ((amount) * 2 / 100)`"
+    mustUse: [{ pattern: "#define\\s+FEE\\s*\\(\\s*\\w+\\s*\\)\\s*\\([^\\n]*\\)[ \\t]*\\n", say: "The fee is right now. Is the macro safe in `1000 / FEE(x)` as well? Put a pair of parentheses around the whole body." }]
+    tests:
+      - { stdin: "1100", expect: "Fee: 20", about: "the amount from the beginning of the lesson" }
+      - { stdin: "600", expect: "Fee: 10", about: "a smaller amount" }
+      - { stdin: "150", expect: "Fee: 1", hidden: true, about: "an amount that is just above the free part" }
+      - { stdin: "40", expect: "Fee: 0", hidden: true, about: "an amount below the free part" }
+    solutionNotes: "`(amount)` protects the argument, so `1100 - 100` stays together. The outer pair protects the fee from the operators around the call. Both cost nothing, because the compiler removes parentheses that change nothing."
+  - id: read-once
+    title: The amount that was read twice
+    level: core
+    concept: double-evaluation
+    story: The night report reads the withdrawals of the day. A refund is stored as a negative amount and should count as 0. The total is wrong, and some withdrawals seem to disappear.
+    task: "The input is a count, then that many amounts. The program should add them, and count every negative amount as 0. Replace the macro `AT_LEAST_ZERO` with a function `int at_least_zero(int x)`, and use it in the loop."
+    hints:
+      - "Paste the text of the macro for `AT_LEAST_ZERO(read_amount())`. How often is `read_amount()` called when the amount is positive?"
+      - "A function gets the value of its argument, and the call `read_amount()` happens once, before the function starts."
+      - "`int at_least_zero(int x) { return x > 0 ? x : 0; }`, delete the #define line, and call `at_least_zero(read_amount())`."
+    mustUse: [{ pattern: "\\bint\\s+at_least_zero\\s*\\(\\s*int\\b", say: "The output is right. Now write the function `int at_least_zero(int x)`, as the task asks." }]
+    tests:
+      - { stdin: "3\n50 -20 70", expect: "Total: 120", about: "a refund between two withdrawals" }
+      - { stdin: "1\n40", expect: "Total: 40", about: "a single withdrawal" }
+      - { stdin: "4\n-5 -6 -7 -8", expect: "Total: 0", hidden: true, about: "only refunds" }
+      - { stdin: "3\n0 30 30", expect: "Total: 60", hidden: true, about: "a zero and two equal amounts" }
+    solutionNotes: "The macro pasted `read_amount()` twice: once for the test, once for the result. So a positive amount was read and thrown away, and the next amount took its place. A function cannot do this, because its argument is evaluated once."
+  - id: pay-macro
+    title: A macro that behaves like one statement
+    level: stretch
+    required: false
+    concept: statement-macro
+    story: An old part of the cash machine uses a macro PAY. Since somebody added an else, the program does not even compile.
+    task: "The program reads a balance, then withdrawals until the input ends. It pays each one that is larger than 0 and not larger than the balance, and refuses the others. Repair the macro `PAY` with `do { } while (0)`. Do not change main."
+    broken: true
+    hints:
+      - "Read the error. Then paste the macro into the if. Which `;` stands between the block and the else?"
+      - "`do { ... } while (0)` is one statement that still needs a `;` at its end. The `;` of the call becomes exactly that."
+      - "`#define PAY(amount) do { balance = balance - (amount); count++; } while (0)`. A `\\` at the end of a line lets you spread it over several lines."
+    mustUse:
+      - { pattern: "\\bdo\\s*\\{", say: "It works now. But the task asks for the form that works in every place: `do { ... } while (0)`." }
+      - { pattern: "while\\s*\\(\\s*0\\s*\\)", say: "It works now. But the task asks for the form that works in every place: `do { ... } while (0)`." }
+    tests:
+      - { stdin: "240\n50 200 100", expect: "Refused 200\nWithdrawals: 2\nBalance: 90", about: "three customers in a row" }
+      - { stdin: "100\n-50", expect: "Refused -50\nWithdrawals: 0\nBalance: 100", about: "a negative amount" }
+      - { stdin: "80\n80 1", expect: "Refused 1\nWithdrawals: 1\nBalance: 0", hidden: true, about: "taking out everything" }
+      - { stdin: "30", expect: "Withdrawals: 0\nBalance: 30", hidden: true, about: "no withdrawal at all" }
+    solutionNotes: "The macro still changes `balance` and `count`, although they are not its parameters. It works only where variables with these names exist. A function `pay(int *balance, int *count, int amount)` would say this openly. In real code, prefer that function."
+ownWords:
+  prompt: "Explain to a new colleague why a macro needs parentheses around each parameter and around the whole body, and why `MAX(i++, j)` is a trap. Use the words text and value."
+  model: "A macro does not get values. The preprocessor copies the text of the argument into the body, and only then does the compiler calculate. So `FEE(a - 100)` without parentheses becomes `a - 100 * 2 / 100`, and the multiplication takes only the 100. Parentheses around the parameter keep the argument together, and parentheses around the body keep the result together when the call stands next to another operator. And when a parameter appears twice in the body, its text is pasted twice, so i++ runs twice. A function would get the value once."
+check:
+  - id: c-expand
+    type: output
+    concept: parentheses
+    prompt: "Parentheses around x, but not around the body. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define SQUARE(x) (x) * (x)
+
+      int main(void) {
+          printf("%d\n", SQUARE(1 + 2));
+          printf("%d\n", 100 / SQUARE(5));
+          return 0;
+      }
+    answer: "9\n100"
+    hint: "Paste the second call: `100 / (5) * (5)`. In which order do / and * go?"
+    explain: "/ and * have the same rank and go from left to right: 100 / 5 is 20, and 20 * 5 is 100. With an outer pair it would be 4."
+  - id: c-fill
+    type: blank
+    concept: parentheses
+    prompt: "Fill the gap with the body of the macro, so that it is safe in every call. The program should print `10 100`."
+    code: |
+      #include <stdio.h>
+
+      #define FEE(amount) ____
+
+      int main(void) {
+          printf("%d %d\n", FEE(400 + 100), 1000 / FEE(500));
+          return 0;
+      }
+    accept: ["((amount) * 2 / 100)", "(((amount) * 2) / 100)", "((amount) * 2 / (100))"]
+    hint: "Two kinds of parentheses: around each amount, and around everything."
+    explain: "`(amount)` keeps 400 + 100 together, and the outer pair keeps the fee together after `1000 /`."
+  - id: c-twice
+    type: output
+    concept: double-evaluation
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      #define MIN(a, b) ((a) < (b) ? (a) : (b))
+
+      int main(void) {
+          int tries = 1;
+          int limit = 3;
+          int left = MIN(tries++, limit);
+          printf("%d %d\n", left, tries);
+          return 0;
+      }
+    answer: "2 3"
+    hint: "`((tries++) < (limit) ? (tries++) : (limit))`. Count the tries++ that really run."
+    explain: "The test uses 1 and makes tries 2. The test is true, so the second tries++ gives 2 and makes tries 3."
+  - id: c-do
+    type: choice
+    concept: statement-macro
+    prompt: "A macro holds two statements. Which form keeps it safe after an if without braces, also when an else follows?"
+    options:
+      - { text: "`#define LOG(x) printf(\"%d\\n\", x); count++`", why: "Which of the two statements does the if guard?", mistake: two-statements }
+      - { text: "`#define LOG(x) { printf(\"%d\\n\", x); count++; }`", why: "Write `LOG(5);` before an else. What stands between the } and the else?", mistake: braces-enough }
+      - { text: "`#define LOG(x) do { printf(\"%d\\n\", x); count++; } while (0)`", correct: true }
+    explain: "do-while(0) is one statement that runs once and ends with the `;` of the call. It fits wherever a function call fits."
+  - id: c-choose
+    type: choice
+    concept: macro-or-function
+    prompt: "The states of a card (active, blocked, expired) need names. What is the best choice?"
+    options:
+      - { text: "Three #define lines with the numbers 0, 1 and 2", why: "It works. But which tool gives the compiler a type and can warn about a missing case in a switch?", mistake: define-for-names }
+      - { text: "An enum", correct: true }
+      - { text: "A macro with a parameter that returns the right number", why: "What would the parameter be? There is nothing to calculate.", mistake: macro-for-everything }
+    explain: "An enum names choices, and gcc warns when a switch forgets one. A single value fits a const or a #define. Calculations fit a function."
+  - id: c-bug
+    type: bug
+    concept: function-macro
+    prompt: "The compiler says that `amount` is undeclared in line 6. Choose the line with the mistake."
+    code: |
+      #include <stdio.h>
+
+      #define FEE (amount) ((amount) * 2 / 100)
+
+      int main(void) {
+          printf("%d\n", FEE(500));
+          return 0;
+      }
+    line: 3
+    hint: "Where does the name of a macro with parameters end?"
+    explain: "The space after FEE makes it a macro without parameters. Write `FEE(amount)` with no space."
+  - id: c-why-not
+    type: choice
+    concept: macro-or-function
+    prompt: "Which of these is a real advantage of a function over a macro with the same job?"
+    options:
+      - { text: "It never needs parentheses in the calculation", why: "A function body can need parentheses too. What is different about its arguments?", mistake: function-no-parens }
+      - { text: "It runs faster than every macro", why: "Pasted code has no call at all. Is speed the reason?", mistake: macros-faster }
+      - { text: "The compiler checks the types of its arguments, and evaluates each one once", correct: true }
+    explain: "With a function, the argument becomes a value of a known type before the call. A macro only receives text."
+references:
+  - { title: "cppreference: Replacing text macros (C)", url: "https://en.cppreference.com/w/c/preprocessor/replace" }
+  - { title: "GCC manual: Macro Pitfalls", url: "https://gcc.gnu.org/onlinedocs/cpp/Macro-Pitfalls.html" }
+  - { title: "Wikipedia: C preprocessor", url: "https://en.wikipedia.org/wiki/C_preprocessor" }

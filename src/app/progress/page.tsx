@@ -39,6 +39,7 @@ export default async function Progress() {
         <div className="stats">
           <div><b>{lessons.filter((x) => done(x.id)).length}</b><span>of {lessons.length} lessons complete</span></div>
           <div><b>{p.exercisesSolved}</b><span>exercises solved</span></div>
+          <div><b>{p.xp}</b><span>points, for answers and solutions that were right</span></div>
           <div><b>{p.streak}</b><span>{p.streak === 1 ? "day" : "days"} in a row</span></div>
           <div><b>{r.due.length}</b><span>{r.due.length ? <Link href="/review">reviews due now</Link> : "reviews due now"}</span></div>
         </div>

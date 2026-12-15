@@ -177,6 +177,7 @@ test("a project grows step by step, and a challenge ends with a debrief", async 
       for (const x of s.tests.filter((y) => y.hidden)) expect(html).not.toContain(x.about);
     }
     expect(html).not.toContain(t.debrief.spot.slice(0, 30));
+    if (t.kind === "challenge") await page.getByRole("button", { name: "Start the clock" }).click();
     const wrong = t.stages[0].wrong[0];
     await expect((await solve(t.stages[0], t.stages[0].solution.replace(wrong.find, wrong.put))).getByText(/of \d+ tests passed/)).toBeVisible({ timeout: 20_000 });
     for (const [i, s] of t.stages.entries()) {
@@ -188,6 +189,7 @@ test("a project grows step by step, and a challenge ends with a debrief", async 
       }
     }
     await expect(page.getByRole("region", { name: "Debrief" })).toBeVisible();
+    if (t.kind === "challenge") await expect(page.getByText(/^Solved in \d+ min \d+ s\.$/)).toBeVisible();
     for (const [name, width, theme] of [["light", 1280, "light"], ["dark", 1280, "dark"], ["phone", 360, "light"]] as const) {
       await page.setViewportSize({ width, height: 850 });
       await page.evaluate((x) => localStorage.setItem("theme", x), theme);

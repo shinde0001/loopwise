@@ -52,6 +52,16 @@ export function progress(userId: string, language = "c", level = "beginner", now
   }
   const concepts = [...byConcept.values()].map(({ w, s, ...c }) => ({ ...c, mastery: w ? s / w : 0 }));
   const days = new Set(rows.map((r) => Math.floor((r.createdAt.getTime() - r.createdAt.getTimezoneOffset() * 60_000) / DAY)));
+  // Points come from showing knowledge, never from clicking: each item counts once, the first time it is right.
+  let xp = 0;
+  const counted = new Set<string>();
+  for (const r of rows) {
+    const key = `${r.lessonId}#${r.itemId}#${r.kind === "review" ? Math.floor(r.createdAt.getTime() / DAY) : ""}`;
+    if (!r.correct || counted.has(key)) continue;
+    counted.add(key);
+    const item = items.get(`${r.lessonId}#${r.itemId}`);
+    xp += r.kind === "review" ? 5 : item?.weight === 2 ? (firstTry.get(`${r.lessonId}#${r.itemId}`) ? 30 : 20) : 2;
+  }
   const solvedAfterMistake = [...last].filter(([k, a]) => a.correct && firstTry.get(k) === false && items.get(k)?.weight === 2).length;
   return {
     strong: concepts.filter((c) => c.tries >= 3 && c.mastery >= 0.85).sort((a, b) => b.mastery - a.mastery),
@@ -59,6 +69,7 @@ export function progress(userId: string, language = "c", level = "beginner", now
     concepts,
     mistakes: [...mistakes].filter(([, m]) => m.count >= 2).sort((a, b) => b[1].count - a[1].count).slice(0, 8).map(([name, m]) => ({ name, ...m })),
     streak: streak(days, now),
+    xp,
     solvedAfterMistake,
     exercisesSolved: [...last].filter(([k, a]) => a.correct && items.get(k)?.weight === 2).length,
   };

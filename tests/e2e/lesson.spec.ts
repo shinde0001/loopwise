@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import Database from "better-sqlite3";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parse } from "yaml";
@@ -201,6 +202,56 @@ test("a project grows step by step, and a challenge ends with a debrief", async 
   await expect(page.locator("li.done", { hasText: "The night shift" })).toBeVisible();
   await page.screenshot({ path: "test-results/shots/task-map.png", fullPage: true });
   expect(errors).toEqual([]);
+});
+
+test("the AI teacher helps with the student's own key, and never sees answers", async ({ page }) => {
+  // A fake Gemini that records what it receives.
+  const seen: { key: string; body: string }[] = [];
+  let reply = 200;
+  const fake = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      seen.push({ key: String(req.headers["x-goog-api-key"]), body });
+      res.writeHead(reply, { "content-type": "application/json" });
+      res.end(JSON.stringify(reply === 200 ? { candidates: [{ content: { parts: [{ text: "What does `i <= n` do when n is 0?" }] } }] } : {}));
+    });
+  });
+  await new Promise<void>((r) => fake.listen(3199, "127.0.0.1", r));
+  try {
+    await signUp(page);
+    openLesson("for-loops");
+    await page.goto(URL);
+    await page.getByRole("button", { name: "Solve it" }).click();
+    const b = page.getByRole("region", { name: "Exercise: The ticket machine" });
+    await expect(b.getByRole("link", { name: /Add your free Gemini key/ })).toBeVisible();
+
+    const key = "AIzaFAKE_KEY_for_tests_0123456789";
+    await page.goto("/settings");
+    await page.getByLabel("Gemini key").fill(key);
+    await page.getByRole("button", { name: "Save and test" }).click();
+    await expect(page.getByText("It works.")).toBeVisible();
+
+    await page.goto(URL);
+    await page.getByRole("button", { name: "Solve it" }).click();
+    const t = b.getByRole("region", { name: "AI teacher" });
+    await t.getByRole("button", { name: "Hint 1 of 4" }).click();
+    await expect(t.getByText("What does")).toBeVisible();
+    await expect(t.getByRole("button", { name: "Hint 2 of 4" })).toBeVisible();
+    const sent = seen.at(-1)!;
+    expect(sent.key).toBe(key);
+    const e = data.exercises.find((x) => x.id === "tickets")!;
+    expect(sent.body).toContain("ticket");
+    expect(sent.body).not.toContain(e.solutionNotes.slice(0, 30));
+    for (const x of e.tests.filter((y) => y.hidden)) expect(sent.body).not.toContain(x.about);
+
+    reply = 429;
+    await t.getByRole("textbox", { name: "Your question to the teacher" }).fill("Why do I need a loop?");
+    await t.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(t.getByText(/free Gemini limit is used up/)).toBeVisible();
+  } finally {
+    fake.close();
+  }
 });
 
 test("mistakes get useful help", async ({ page }) => {

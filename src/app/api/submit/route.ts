@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { route } from "@/lib/api";
 import { lessonKey, readTask } from "@/lib/content/load";
-import { recordAttempt, updateCompletion } from "@/lib/mastery/progress";
+import { missesOn, recordAttempt, updateCompletion } from "@/lib/mastery/progress";
 import { lessonFrom, lessonRef } from "@/lib/requests";
 import { judge } from "@/lib/runner/judge";
 
@@ -21,8 +21,10 @@ export const POST = route(body, async ({ ref, id, code }, user) => {
     });
   }
   const passed = verdict.status === "passed";
+  // The full solution opens after real attempts: three submissions that ran and failed.
+  const open = passed || missesOn(user.id, lessonKey(owner), id) >= 3;
   return {
     ...verdict, ...(lesson ? updateCompletion(user.id, lesson) : { complete: false }),
-    solution: passed ? { code: lesson ? lesson.solutions[id] : task!.stages.find((s) => s.id === id)!.solution, notes: exercise.solutionNotes } : null,
+    solution: open ? { code: lesson ? lesson.solutions[id] : task!.stages.find((s) => s.id === id)!.solution, notes: exercise.solutionNotes } : null,
   };
 });

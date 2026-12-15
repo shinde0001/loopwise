@@ -7,7 +7,7 @@ export default defineConfig({
   webServer: [{
     // A separate throwaway database, so tests never touch real progress.
     command: `rm -rf data/e2e && npx next build && npx next start -H 127.0.0.1 -p ${port}`,
-    env: { PORT: port, LOOPWISE_DATA: "data/e2e", LOOPWISE_ACCOUNTS: "1" }, url: `http://127.0.0.1:${port}/login`, timeout: 240_000,
+    env: { PORT: port, LOOPWISE_DATA: "data/e2e", LOOPWISE_ACCOUNTS: "1", LOOPWISE_GEMINI_URL: "http://127.0.0.1:3199" }, url: `http://127.0.0.1:${port}/login`, timeout: 240_000,
   }, {
     // The normal local setup, without accounts. It starts after the build above.
     command: "npx next start -H 127.0.0.1 -p 3101",

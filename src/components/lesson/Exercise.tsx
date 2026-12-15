@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Verdict } from "@/lib/runner/judge";
 import { call } from "../call";
 import { CodeView } from "../CodeView";
 import { Inline } from "../Inline";
+import { TutorPanel } from "../TutorPanel";
 import { Tips, Workbench } from "../Workbench";
 import { useLesson } from "./context";
 
@@ -13,6 +14,7 @@ const LEVEL = { "warm-up": "Warm-up", core: "Core", stretch: "Bonus" };
 export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
   const { view, solved, markSolved, setComplete } = useLesson();
   const e = view.exercises.find((x) => x.id === id)!;
+  const code = useRef(e.starter);
   const [hints, setHints] = useState(0);
   const [reply, setReply] = useState<Reply | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +50,7 @@ export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
       <div style={{ borderTop: "1px solid var(--line)" }}>
         <Workbench title="Your solution" language={view.ref.language} start={e.starter} showInput={reads} stdin={e.samples[0]?.stdin}
           draftKey={`draft/${view.ref.language}/${view.ref.level}/${view.ref.lesson}/${draft}`}
-          actions={(code, setProblems) => <button type="button" className="btn main" disabled={busy} onClick={() => submit(code, setProblems)}>{busy ? "Testing…" : "Submit"}</button>} />
+          actions={(now, setProblems) => { code.current = now; return <button type="button" className="btn main" disabled={busy} onClick={() => submit(now, setProblems)}>{busy ? "Testing…" : "Submit"}</button>; }} />
       </div>
       <div className="pad" aria-live="polite" hidden={!reply && !error}>
         {error && <div className="tip error"><b>{error}</b></div>}
@@ -78,13 +80,20 @@ export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
             {reply.explanations.length > 0 && <div style={{ marginTop: "0.8rem" }}><Tips items={reply.explanations} /></div>}
             {reply.solution && (
               <details className="fold" style={{ marginTop: "1rem" }}>
-                <summary>Compare with our solution</summary>
+                <summary>{reply.status === "passed" ? "Compare with our solution" : "You have tried several times. Here is our solution"}</summary>
                 <CodeView code={reply.solution.code} language={view.ref.language} />
                 <p><Inline>{reply.solution.notes}</Inline></p>
               </details>
             )}
           </>
         )}
+      </div>
+      <div className="pad tutor-pad">
+        <TutorPanel context={{ ref: view.ref, exercise: id }} now={() => ({
+          code: code.current,
+          output: f && !f.hidden ? f.got : undefined,
+          problem: reply ? [reply.explanations[0]?.title, f && `The test about ${f.about} failed.`, reply.rule].filter(Boolean).join(" ") || undefined : undefined,
+        })} />
       </div>
     </section>
   );

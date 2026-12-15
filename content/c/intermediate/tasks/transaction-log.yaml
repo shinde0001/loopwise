@@ -1,0 +1,522 @@
+id: transaction-log
+kind: project
+title: Transaction log
+tagline: Read messy lines, keep a balance, write a file and read it back. Every call can fail.
+minutes: 90
+after: binary-files
+context:
+  - The cash machines write down every movement of money. Tomas in support gets the lines as text, and some of them are broken. Mira asks you for a small program that sorts the good from the bad, keeps the balance and writes a log file.
+  - "You will read lines such as `deposit 50` and `withdraw 20` from the input. The account of the day starts with `500`. The program writes its own log file and reads it back in the same run. The sandbox throws the file away afterwards, so nothing stays."
+rules:
+  - Every line is shorter than 70 characters.
+  - A file name has no spaces.
+starter: |
+  #include <stdio.h>
+  #include <string.h>
+
+  int main(void) {
+
+      return 0;
+  }
+stages:
+  - id: read-lines
+    title: Read the lines
+    level: warm-up
+    concept: line-parsing
+    story: "Tomas from support has a box of log lines from the cash machines. Some are fine, and some are rubbish. Mira says: first, teach the program to tell them apart."
+    task: "Read the input line by line. A good line is the word `deposit` or `withdraw`, a space and a whole number above 0, for example `withdraw 20`. For a good line print the movement with its sign: `+50` for a deposit, `-20` for a withdrawal. For any other line print `Line N: bad line`, where N counts all lines from 1. At the end print `Good lines: ` and `Bad lines: ` with the two counts, each on its own line."
+    hints:
+      - "Which function reads one whole line, and what does it return at the end of the input?"
+      - "`sscanf` works like `scanf`, but reads from a text in memory. It returns how many values it filled. What must that number be for a line like `deposit 50`?"
+      - "Write `int parse_line(const char *line, int *change)`. It returns 1 for a good line and stores `+amount` or `-amount` in `*change`. `printf(\"%+d\\n\", change)` always prints the sign."
+    tests:
+      - { stdin: "deposit 50\nwithdraw 20", expect: "+50\n-20\nGood lines: 2\nBad lines: 0", about: "two good lines" }
+      - { stdin: "deposit 50\nhello\nwithdraw x", expect: "+50\nLine 2: bad line\nLine 3: bad line\nGood lines: 1\nBad lines: 2", about: "words and letters that are not a movement" }
+      - { stdin: "deposit 0\nwithdraw -5\n\ndeposit 7", expect: "Line 1: bad line\nLine 2: bad line\nLine 3: bad line\n+7\nGood lines: 1\nBad lines: 3", hidden: true, about: "zero, negative and an empty line" }
+      - { stdin: "refund 10\ndeposit 5", expect: "Line 1: bad line\n+5\nGood lines: 1\nBad lines: 1", hidden: true, about: "a word that is not a kind of movement" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int parse_line(const char *line, int *change) {
+          char word[20] = "";
+          int amount = 0;
+          if (sscanf(line, "%19s %d", word, &amount) != 2 || amount <= 0) {
+              return 0;
+          }
+          if (strcmp(word, "deposit") == 0) {
+              *change = amount;
+              return 1;
+          }
+          if (strcmp(word, "withdraw") == 0) {
+              *change = -amount;
+              return 1;
+          }
+          return 0;
+      }
+
+      int main(void) {
+          char line[80];
+          int number = 0;
+          int good = 0;
+          int bad = 0;
+          while (fgets(line, sizeof line, stdin) != NULL) {
+              number++;
+              int change = 0;
+              if (parse_line(line, &change)) {
+                  printf("%+d\n", change);
+                  good++;
+              } else {
+                  printf("Line %d: bad line\n", number);
+                  bad++;
+              }
+          }
+          printf("Good lines: %d\n", good);
+          printf("Bad lines: %d\n", bad);
+
+          return 0;
+      }
+    wrong:
+      - { find: "amount <= 0", put: "amount < 0", why: "a movement of 0" }
+      - { find: "*change = -amount;", put: "*change = amount;", why: "a withdrawal without its minus sign" }
+      - { find: "if (strcmp(word, \"withdraw\") == 0) {", put: "if (1) {", why: "every word counts as a withdrawal" }
+    solutionNotes: "The test is in one place: sscanf must find two values, the number must be above 0, and the word must be one of the two. An empty line gives no values at all, so it is bad without any extra code. Reading with fgets means one bad line never confuses the lines after it."
+  - id: balance
+    title: The balance
+    level: core
+    concept: state-and-rules
+    story: "Mira: \"A log that only repeats lines is useless. The machine starts the day with 500 and it must never go below 0.\""
+    task: "Keep a balance that starts at 500. A good line that would take the balance below 0 is refused: print `Line N: refused` and change nothing. Taking out exactly the whole balance is allowed. A refused line is not counted as good or bad. After `Bad lines: ` print `Refused: ` with its count, and then `Balance: ` with the final balance."
+    hints:
+      - "Which tool lets a function change a variable of `main`? You used it in the cash machine."
+      - "Write `int apply(int *balance, int change)`. It returns 0 and changes nothing if the result would be below 0."
+      - "Is a balance of exactly 0 allowed? Then which comparison do you need: `< 0` or `<= 0`?"
+    tests:
+      - { stdin: "deposit 50\nwithdraw 20", expect: "+50\n-20\nGood lines: 2\nBad lines: 0\nRefused: 0\nBalance: 530", about: "two movements" }
+      - { stdin: "withdraw 600\ndeposit 100\nwithdraw 600", expect: "Line 1: refused\n+100\n-600\nGood lines: 2\nBad lines: 0\nRefused: 1\nBalance: 0", about: "a refusal, and then enough money" }
+      - { stdin: "withdraw 500\nwithdraw 1", expect: "-500\nLine 2: refused\nGood lines: 1\nBad lines: 0\nRefused: 1\nBalance: 0", hidden: true, about: "the whole balance, and then one more" }
+      - { stdin: "withdraw 300\nhello\nwithdraw 300\nwithdraw 200", expect: "-300\nLine 2: bad line\nLine 3: refused\n-200\nGood lines: 2\nBad lines: 1\nRefused: 1\nBalance: 0", hidden: true, about: "bad and refused lines mixed" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int parse_line(const char *line, int *change) {
+          char word[20] = "";
+          int amount = 0;
+          if (sscanf(line, "%19s %d", word, &amount) != 2 || amount <= 0) {
+              return 0;
+          }
+          if (strcmp(word, "deposit") == 0) {
+              *change = amount;
+              return 1;
+          }
+          if (strcmp(word, "withdraw") == 0) {
+              *change = -amount;
+              return 1;
+          }
+          return 0;
+      }
+
+      int apply(int *balance, int change) {
+          if (*balance + change < 0) {
+              return 0;
+          }
+          *balance += change;
+          return 1;
+      }
+
+      int main(void) {
+          char line[80];
+          int balance = 500;
+          int number = 0;
+          int good = 0;
+          int bad = 0;
+          int refused = 0;
+          while (fgets(line, sizeof line, stdin) != NULL) {
+              number++;
+              int change = 0;
+              if (parse_line(line, &change)) {
+                  if (apply(&balance, change)) {
+                      printf("%+d\n", change);
+                      good++;
+                  } else {
+                      printf("Line %d: refused\n", number);
+                      refused++;
+                  }
+              } else {
+                  printf("Line %d: bad line\n", number);
+                  bad++;
+              }
+          }
+          printf("Good lines: %d\n", good);
+          printf("Bad lines: %d\n", bad);
+          printf("Refused: %d\n", refused);
+          printf("Balance: %d\n", balance);
+
+          return 0;
+      }
+    wrong:
+      - { find: "*balance + change < 0", put: "*balance + change <= 0", why: "the last note cannot be taken" }
+      - { find: "refused++;", put: "bad++;", why: "a refusal counted as a bad line" }
+      - { find: "*balance += change;", put: "*balance += 0;", why: "the balance never changes" }
+    solutionNotes: "A line can be wrong in two different ways: it is not a movement at all (bad), or it is a fine movement that the rules do not allow (refused). Keeping the two apart is what makes the report useful to Tomas."
+  - id: write-log
+    title: Writing the log file
+    level: core
+    concept: file-output
+    story: "Tomas: \"The numbers on the screen are gone when the window closes. Please keep every movement in a file, and tell me when it cannot be done.\""
+    task: "The first input line is now the name of the log file, for example `log.txt`. It is not counted as a movement line, so `Line 1` is the first line after it. Open that file for writing. If that fails, or there is no name, print `Cannot open log` and stop. For every movement that was accepted, write `+50` or `-20` on a line of the file. After the loop close the file (if closing fails, print `Cannot save log` and stop). Then print the same report as before and one more line at the end: `Saved: ` and the number of movements written."
+    hints:
+      - "Which mode of `fopen` creates the file and throws away old content?"
+      - "`fopen` gives back `NULL` if it fails. Check that at once, before the file is used. Where would the program crash if you did not?"
+      - "`fprintf(out, \"%+d\\n\", change)` writes into the file in the same way `printf` writes to the screen. Write only when `apply` said yes."
+    mustUse: [{ pattern: "fopen\\s*\\(", say: "The output may be right, but this step is about a file: open it with `fopen` and write the movements into it." }]
+    tests:
+      - { stdin: "log.txt\ndeposit 50\nwithdraw 20", expect: "+50\n-20\nGood lines: 2\nBad lines: 0\nRefused: 0\nBalance: 530\nSaved: 2", about: "two movements saved" }
+      - { stdin: "log.txt\nwithdraw 600\nhello\ndeposit 100", expect: "Line 1: refused\nLine 2: bad line\n+100\nGood lines: 1\nBad lines: 1\nRefused: 1\nBalance: 600\nSaved: 1", about: "only accepted movements are saved" }
+      - { stdin: "no/such/folder/log.txt\ndeposit 50", expect: "Cannot open log", hidden: true, about: "a folder that does not exist" }
+      - { stdin: "\ndeposit 50", expect: "Cannot open log", hidden: true, about: "no file name at all" }
+      - { stdin: "log.txt", expect: "Good lines: 0\nBad lines: 0\nRefused: 0\nBalance: 500\nSaved: 0", hidden: true, about: "an empty input after the name" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int parse_line(const char *line, int *change) {
+          char word[20] = "";
+          int amount = 0;
+          if (sscanf(line, "%19s %d", word, &amount) != 2 || amount <= 0) {
+              return 0;
+          }
+          if (strcmp(word, "deposit") == 0) {
+              *change = amount;
+              return 1;
+          }
+          if (strcmp(word, "withdraw") == 0) {
+              *change = -amount;
+              return 1;
+          }
+          return 0;
+      }
+
+      int apply(int *balance, int change) {
+          if (*balance + change < 0) {
+              return 0;
+          }
+          *balance += change;
+          return 1;
+      }
+
+      int main(void) {
+          char line[80];
+          char name[80] = "";
+          FILE *out = NULL;
+          if (fgets(line, sizeof line, stdin) != NULL && sscanf(line, "%79s", name) == 1) {
+              out = fopen(name, "w");
+          }
+          if (out == NULL) {
+              printf("Cannot open log\n");
+              return 1;
+          }
+          int balance = 500;
+          int number = 0;
+          int good = 0;
+          int bad = 0;
+          int refused = 0;
+          while (fgets(line, sizeof line, stdin) != NULL) {
+              number++;
+              int change = 0;
+              if (parse_line(line, &change)) {
+                  if (apply(&balance, change)) {
+                      printf("%+d\n", change);
+                      fprintf(out, "%+d\n", change);
+                      good++;
+                  } else {
+                      printf("Line %d: refused\n", number);
+                      refused++;
+                  }
+              } else {
+                  printf("Line %d: bad line\n", number);
+                  bad++;
+              }
+          }
+          if (fclose(out) != 0) {
+              printf("Cannot save log\n");
+              return 1;
+          }
+          printf("Good lines: %d\n", good);
+          printf("Bad lines: %d\n", bad);
+          printf("Refused: %d\n", refused);
+          printf("Balance: %d\n", balance);
+          printf("Saved: %d\n", good);
+
+          return 0;
+      }
+    wrong:
+      - { find: "printf(\"Saved: %d\\n\", good);", put: "printf(\"Saved: %d\\n\", good + refused);", why: "refused lines counted as saved" }
+      - { find: "if (out == NULL) {", put: "if (0) {", why: "the failed fopen is not checked" }
+    solutionNotes: "Every call that can fail is checked at the place where it can fail, and the program says clearly what went wrong instead of crashing. The file lives only as long as this run: the sandbox throws it away afterwards."
+  - id: read-back
+    title: Read it back
+    level: core
+    concept: file-input
+    story: "Mira: \"Never trust that a file has what you think. Read it back and add it up. Then we know the log is complete.\""
+    task: "After closing the file, open it again for reading and add up all the numbers in it. If it cannot be opened, print `Cannot read log` and stop. At the end print `Log total: ` and the sum, after the `Saved:` line. Write the reading as a function `int read_total(const char *name, int *total)` that returns 1 if it worked."
+    hints:
+      - "What happens to text that is still waiting in the buffer if you open the file for reading before `fclose`?"
+      - "Read the file with `fgets`, as you read the input. `sscanf(line, \"%d\", &change)` also understands a leading `+`."
+      - "Do not forget to close the file again at the end of `read_total`."
+    tests:
+      - { stdin: "log.txt\ndeposit 50\nwithdraw 20", expect: "+50\n-20\nGood lines: 2\nBad lines: 0\nRefused: 0\nBalance: 530\nSaved: 2\nLog total: 30", about: "the sum of two movements" }
+      - { stdin: "log.txt\nwithdraw 600\nhello\ndeposit 100", expect: "Line 1: refused\nLine 2: bad line\n+100\nGood lines: 1\nBad lines: 1\nRefused: 1\nBalance: 600\nSaved: 1\nLog total: 100", about: "refused lines are not in the file" }
+      - { stdin: "log.txt\nwithdraw 500\ndeposit 70\nwithdraw 60\nwithdraw 1000", expect: "-500\n+70\n-60\nLine 4: refused\nGood lines: 3\nBad lines: 0\nRefused: 1\nBalance: 10\nSaved: 3\nLog total: -490", hidden: true, about: "a negative sum" }
+      - { stdin: "log.txt", expect: "Good lines: 0\nBad lines: 0\nRefused: 0\nBalance: 500\nSaved: 0\nLog total: 0", hidden: true, about: "an empty log" }
+      - { stdin: "no/such/folder/log.txt\ndeposit 50", expect: "Cannot open log", hidden: true, about: "still no file" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int parse_line(const char *line, int *change) {
+          char word[20] = "";
+          int amount = 0;
+          if (sscanf(line, "%19s %d", word, &amount) != 2 || amount <= 0) {
+              return 0;
+          }
+          if (strcmp(word, "deposit") == 0) {
+              *change = amount;
+              return 1;
+          }
+          if (strcmp(word, "withdraw") == 0) {
+              *change = -amount;
+              return 1;
+          }
+          return 0;
+      }
+
+      int apply(int *balance, int change) {
+          if (*balance + change < 0) {
+              return 0;
+          }
+          *balance += change;
+          return 1;
+      }
+
+      int read_total(const char *name, int *total) {
+          FILE *in = fopen(name, "r");
+          if (in == NULL) {
+              return 0;
+          }
+          char line[80];
+          int sum = 0;
+          while (fgets(line, sizeof line, in) != NULL) {
+              int change = 0;
+              if (sscanf(line, "%d", &change) == 1) {
+                  sum += change;
+              }
+          }
+          fclose(in);
+          *total = sum;
+          return 1;
+      }
+
+      int main(void) {
+          char line[80];
+          char name[80] = "";
+          FILE *out = NULL;
+          if (fgets(line, sizeof line, stdin) != NULL && sscanf(line, "%79s", name) == 1) {
+              out = fopen(name, "w");
+          }
+          if (out == NULL) {
+              printf("Cannot open log\n");
+              return 1;
+          }
+          int balance = 500;
+          int number = 0;
+          int good = 0;
+          int bad = 0;
+          int refused = 0;
+          while (fgets(line, sizeof line, stdin) != NULL) {
+              number++;
+              int change = 0;
+              if (parse_line(line, &change)) {
+                  if (apply(&balance, change)) {
+                      printf("%+d\n", change);
+                      fprintf(out, "%+d\n", change);
+                      good++;
+                  } else {
+                      printf("Line %d: refused\n", number);
+                      refused++;
+                  }
+              } else {
+                  printf("Line %d: bad line\n", number);
+                  bad++;
+              }
+          }
+          if (fclose(out) != 0) {
+              printf("Cannot save log\n");
+              return 1;
+          }
+          printf("Good lines: %d\n", good);
+          printf("Bad lines: %d\n", bad);
+          printf("Refused: %d\n", refused);
+          printf("Balance: %d\n", balance);
+          printf("Saved: %d\n", good);
+
+          int total = 0;
+          if (!read_total(name, &total)) {
+              printf("Cannot read log\n");
+              return 1;
+          }
+          printf("Log total: %d\n", total);
+
+          return 0;
+      }
+    wrong:
+      - { find: "if (fclose(out) != 0) {", put: "if (0) {", why: "reading back before the file is closed" }
+      - { find: "fopen(name, \"r\")", put: "fopen(name, \"w\")", why: "opening the log for writing again, which erases it" }
+      - { find: "sum += change;", put: "sum = change;", why: "only the last movement is counted" }
+    solutionNotes: "Data written with fprintf may wait in a buffer until fclose. Reading the file before closing it shows an incomplete file. Closing first, then opening again, is the safe order. Reading back what you wrote is a simple check that the file really holds what the program believes."
+  - id: biggest
+    title: The biggest movements
+    level: stretch
+    required: false
+    concept: file-statistics
+    story: "Tomas has one more wish: \"Which was the biggest deposit and the biggest withdrawal of the day? Take it from the file, because the file is what the bank keeps.\""
+    task: "Extend the reading function so that it also finds the biggest deposit and the biggest withdrawal in the file. After the `Log total:` line print `Biggest deposit: ` and `Biggest withdrawal: `. A withdrawal is printed as a positive number. If there was none of a kind, print 0."
+    hints:
+      - "Two more numbers must come out of the function. How do you give back more than one value?"
+      - "Start both maxima at 0. A withdrawal is a negative number in the file, so compare `-change`."
+      - "The function can be called `read_log(name, &total, &best_in, &best_out)`."
+    tests:
+      - { stdin: "log.txt\ndeposit 50\nwithdraw 20\ndeposit 80\nwithdraw 30", expect: "+50\n-20\n+80\n-30\nGood lines: 4\nBad lines: 0\nRefused: 0\nBalance: 580\nSaved: 4\nLog total: 80\nBiggest deposit: 80\nBiggest withdrawal: 30", about: "both kinds" }
+      - { stdin: "log.txt\ndeposit 5", expect: "+5\nGood lines: 1\nBad lines: 0\nRefused: 0\nBalance: 505\nSaved: 1\nLog total: 5\nBiggest deposit: 5\nBiggest withdrawal: 0", about: "no withdrawal at all" }
+      - { stdin: "log.txt\nwithdraw 40\nwithdraw 90\nwithdraw 10", expect: "-40\n-90\n-10\nGood lines: 3\nBad lines: 0\nRefused: 0\nBalance: 360\nSaved: 3\nLog total: -140\nBiggest deposit: 0\nBiggest withdrawal: 90", hidden: true, about: "only withdrawals" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+
+      int parse_line(const char *line, int *change) {
+          char word[20] = "";
+          int amount = 0;
+          if (sscanf(line, "%19s %d", word, &amount) != 2 || amount <= 0) {
+              return 0;
+          }
+          if (strcmp(word, "deposit") == 0) {
+              *change = amount;
+              return 1;
+          }
+          if (strcmp(word, "withdraw") == 0) {
+              *change = -amount;
+              return 1;
+          }
+          return 0;
+      }
+
+      int apply(int *balance, int change) {
+          if (*balance + change < 0) {
+              return 0;
+          }
+          *balance += change;
+          return 1;
+      }
+
+      int read_log(const char *name, int *total, int *best_in, int *best_out) {
+          FILE *in = fopen(name, "r");
+          if (in == NULL) {
+              return 0;
+          }
+          char line[80];
+          int sum = 0;
+          int big_in = 0;
+          int big_out = 0;
+          while (fgets(line, sizeof line, in) != NULL) {
+              int change = 0;
+              if (sscanf(line, "%d", &change) != 1) {
+                  continue;
+              }
+              sum += change;
+              if (change > big_in) {
+                  big_in = change;
+              }
+              if (-change > big_out) {
+                  big_out = -change;
+              }
+          }
+          fclose(in);
+          *total = sum;
+          *best_in = big_in;
+          *best_out = big_out;
+          return 1;
+      }
+
+      int main(void) {
+          char line[80];
+          char name[80] = "";
+          FILE *out = NULL;
+          if (fgets(line, sizeof line, stdin) != NULL && sscanf(line, "%79s", name) == 1) {
+              out = fopen(name, "w");
+          }
+          if (out == NULL) {
+              printf("Cannot open log\n");
+              return 1;
+          }
+          int balance = 500;
+          int number = 0;
+          int good = 0;
+          int bad = 0;
+          int refused = 0;
+          while (fgets(line, sizeof line, stdin) != NULL) {
+              number++;
+              int change = 0;
+              if (parse_line(line, &change)) {
+                  if (apply(&balance, change)) {
+                      printf("%+d\n", change);
+                      fprintf(out, "%+d\n", change);
+                      good++;
+                  } else {
+                      printf("Line %d: refused\n", number);
+                      refused++;
+                  }
+              } else {
+                  printf("Line %d: bad line\n", number);
+                  bad++;
+              }
+          }
+          if (fclose(out) != 0) {
+              printf("Cannot save log\n");
+              return 1;
+          }
+          printf("Good lines: %d\n", good);
+          printf("Bad lines: %d\n", bad);
+          printf("Refused: %d\n", refused);
+          printf("Balance: %d\n", balance);
+          printf("Saved: %d\n", good);
+
+          int total = 0;
+          int best_in = 0;
+          int best_out = 0;
+          if (!read_log(name, &total, &best_in, &best_out)) {
+              printf("Cannot read log\n");
+              return 1;
+          }
+          printf("Log total: %d\n", total);
+          printf("Biggest deposit: %d\n", best_in);
+          printf("Biggest withdrawal: %d\n", best_out);
+
+          return 0;
+      }
+    wrong:
+      - { find: "if (change > big_in) {", put: "if (change < big_in) {", why: "the smallest instead of the biggest" }
+      - { find: "big_out = -change;", put: "big_out = change;", why: "a withdrawal without turning it positive" }
+    solutionNotes: "A function that must report several results hands them back through pointers, as the balance did before. The starting value 0 is a decision: it means \"nothing of this kind yet\", and it is also what the report prints then."
+debrief:
+  idea: "You built a **pipeline**: read, check, decide, write, read back. Each step is its own small function or block, and each step that can fail says so. Bad input is not a crash: it is a line in the report."
+  cost: "Every line is read once, so the work grows in step with the number of lines. The file is written once and read once, and that is cheap. The real cost is attention: each `fopen`, `fclose` and `sscanf` has a result that you must look at."
+  other:
+    - { title: "Keep all movements in memory", text: "An array of movements would avoid the file, but it is gone when the program ends and its size must be guessed. A file survives, and its size does not matter." }
+    - { title: "Stop at the first bad line", text: "Simpler, but one broken line would hide a thousand good ones. For a log, the report of all problems is more useful." }
+  mistakes:
+    - "Using `sscanf` without looking at its return value. A bad line then keeps the numbers of the line before."
+    - "Not checking `fopen`. The first `fprintf` on a `NULL` file crashes the program."
+    - "Reading a file before it is closed. Buffered text is not yet in the file."
+    - "Opening a file for reading with the mode `\"w\"`. That empties it at once."
+  spot: "Every program that takes data from outside has this shape: do not trust the input, check every call, and report clearly what went wrong. Log processing, import tools and configuration readers all work like this."

@@ -1,0 +1,669 @@
+id: queue-at-the-counter
+kind: project
+title: Queue at the counter
+tagline: Customers arrive, wait and are served. A linked list keeps the order.
+minutes: 90
+after: stacks-and-queues
+context:
+  - "Mira and Tomas have a new job for the cash-machine team. The branch counter gets busy on Fridays, and Tomas wants a small program that keeps the queue of customers in order. People arrive at the back and are served from the front. Some give up and leave from the middle."
+  - "The program reads commands and writes one line for each. A name is one word. The queue lives in a linked list, one `malloc`ed node for each customer, with a `head` and a `tail`, exactly as in the lesson. It must never use more memory than the people who are waiting, and it must give back every node."
+  - "The commands: `arrive NAME`, `peek`, `count`, `serve`, `leave NAME`, `close`, `position NAME` and `quit`. You will add them stage by stage. The starter already reads commands until `quit` or the end of the input."
+starter: |
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+
+  int main(void) {
+      char command[20] = "";
+      while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+          printf("Unknown command\n");
+      }
+      printf("Goodbye\n");
+
+      return 0;
+  }
+stages:
+  - id: arrive
+    title: Arrive at the back
+    level: warm-up
+    concept: queue-append
+    story: "Friday, 10:00. The first customers walk in. Tomas wants to see who is waiting and who is next."
+    task: "Add `arrive NAME`: put the customer at the back of the queue and print `Arrived: NAME`. `count` prints `Waiting: N`. `peek` prints `Next: NAME` for the customer at the front, or `Nobody waiting` if the queue is empty."
+    hints:
+      - "Draw the boxes. Each node holds a name and a pointer to the next node. The queue itself needs two pointers, one to the first node and one to the last."
+      - "Adding at the back with only `head` would mean walking the whole list each time. That is why the queue keeps `tail`. Write `int enqueue(Queue *q, const char *name)`."
+      - "There are two cases when you add: the queue is empty (`head` and `tail` both become the new node), or it is not (`tail->next` points to the new node, then `tail` moves)."
+    tests:
+      - { stdin: "arrive Ana\narrive Ben\ncount\npeek\nquit", expect: "Arrived: Ana\nArrived: Ben\nWaiting: 2\nNext: Ana\nGoodbye", about: "two customers" }
+      - { stdin: "peek\ncount\nquit", expect: "Nobody waiting\nWaiting: 0\nGoodbye", about: "an empty queue" }
+      - { stdin: "arrive Cem\npeek\narrive Dia\narrive Eli\npeek\ncount", expect: "Arrived: Cem\nNext: Cem\nArrived: Dia\nArrived: Eli\nNext: Cem\nWaiting: 3\nGoodbye", hidden: true, about: "the front does not change when others arrive and the input ends without quit" }
+      - { stdin: "arrive Ana dance count quit", expect: "Arrived: Ana\nUnknown command\nWaiting: 1\nGoodbye", hidden: true, about: "a word that is not a command" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer *head;
+          Customer *tail;
+          int size;
+      } Queue;
+
+      int enqueue(Queue *q, const char *name) {
+          Customer *c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(c->name, name);
+          c->next = NULL;
+          if (q->tail == NULL) {
+              q->head = c;
+          } else {
+              q->tail->next = c;
+          }
+          q->tail = c;
+          q->size++;
+          return 1;
+      }
+
+      int main(void) {
+          Queue q = {NULL, NULL, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "arrive") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (enqueue(&q, name)) {
+                      printf("Arrived: %s\n", name);
+                  } else {
+                      printf("No memory\n");
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Waiting: %d\n", q.size);
+              } else if (strcmp(command, "peek") == 0) {
+                  if (q.head == NULL) {
+                      printf("Nobody waiting\n");
+                  } else {
+                      printf("Next: %s\n", q.head->name);
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "q->tail = c;", put: "q->tail = NULL;", why: "the tail is forgotten, so the next customer starts a new queue" }
+      - { find: "q->tail->next = c;", put: "c->next = q->head; q->head = c;", why: "new customers put in front" }
+    solutionNotes: "An empty queue and a queue with people are two different cases. In the first, the new node is both the head and the tail. After that, only `tail` moves. Because `Queue` holds `size`, `count` does not need to walk anything. The program does not free the nodes yet. It ends, and the system takes the memory back. Stage 4 will do it properly."
+  - id: serve
+    title: Serve the front
+    level: core
+    concept: queue-remove
+    story: "The first customer is finished. Somebody has to call the next one."
+    task: "Add `serve`: take the customer from the front. Print `Serving: NAME`, or `Nobody waiting` if the queue is empty. The node must be freed. Write `int dequeue(Queue *q, char *out)` which copies the name into `out` and returns 1, or returns 0 for an empty queue."
+    hints:
+      - "Save the name before you free the node. After `free(c)` the node is not yours any more."
+      - "Move `head` to the second node first: `q->head = c->next;`. Then free the old first node."
+      - "When the last customer is served, `head` becomes NULL. What must `tail` be then? If you forget, it points into freed memory."
+    tests:
+      - { stdin: "arrive Ana\narrive Ben\nserve\npeek\ncount\nquit", expect: "Arrived: Ana\nArrived: Ben\nServing: Ana\nNext: Ben\nWaiting: 1\nGoodbye", about: "the first in is the first out" }
+      - { stdin: "serve\narrive Ana\nserve\nserve\nquit", expect: "Nobody waiting\nArrived: Ana\nServing: Ana\nNobody waiting\nGoodbye", about: "serving an empty queue" }
+      - { stdin: "arrive Ana\nserve\narrive Ben\npeek\ncount\nserve\nquit", expect: "Arrived: Ana\nServing: Ana\nArrived: Ben\nNext: Ben\nWaiting: 1\nServing: Ben\nGoodbye", hidden: true, about: "the queue becomes empty and is used again" }
+      - { stdin: "arrive A arrive B arrive C serve serve serve serve", expect: "Arrived: A\nArrived: B\nArrived: C\nServing: A\nServing: B\nServing: C\nNobody waiting\nGoodbye", hidden: true, about: "customers leave in the order they came" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer *head;
+          Customer *tail;
+          int size;
+      } Queue;
+
+      int enqueue(Queue *q, const char *name) {
+          Customer *c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(c->name, name);
+          c->next = NULL;
+          if (q->tail == NULL) {
+              q->head = c;
+          } else {
+              q->tail->next = c;
+          }
+          q->tail = c;
+          q->size++;
+          return 1;
+      }
+
+      int dequeue(Queue *q, char *out) {
+          Customer *c = q->head;
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(out, c->name);
+          q->head = c->next;
+          if (q->head == NULL) {
+              q->tail = NULL;
+          }
+          free(c);
+          q->size--;
+          return 1;
+      }
+
+      int main(void) {
+          Queue q = {NULL, NULL, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "arrive") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (enqueue(&q, name)) {
+                      printf("Arrived: %s\n", name);
+                  } else {
+                      printf("No memory\n");
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Waiting: %d\n", q.size);
+              } else if (strcmp(command, "peek") == 0) {
+                  if (q.head == NULL) {
+                      printf("Nobody waiting\n");
+                  } else {
+                      printf("Next: %s\n", q.head->name);
+                  }
+              } else if (strcmp(command, "serve") == 0) {
+                  char name[20] = "";
+                  if (dequeue(&q, name)) {
+                      printf("Serving: %s\n", name);
+                  } else {
+                      printf("Nobody waiting\n");
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "q->tail = NULL;", put: "(void)0;", why: "the tail is lost when the last customer is served" }
+      - { find: "strcpy(out, c->name);\n", put: "", why: "the name is never given back to the caller" }
+      - { find: "    q->head = c->next;\n", put: "    q->head = c->next->next;\n", why: "head jumps over a customer" }
+      - { find: "strcpy(out, c->name);", put: "free(c);\n    strcpy(out, c->name);", why: "the node is freed before its name is read" }
+    solutionNotes: "The dangerous moment is serving the last customer. `head` becomes NULL by itself, but `tail` still points to the freed node unless you set it. The next `arrive` would then write through a dangling pointer. The tests show it twice: customers lost, and the sanitizer complaining about freed memory."
+  - id: leave
+    title: Giving up
+    level: core
+    concept: pointer-to-pointer
+    story: "A customer at the back gets a phone call and walks out. Then the next one arrives. Tomas has seen the queue forget people before."
+    task: "Add `leave NAME`: remove the first customer with this name, wherever they stand. Print `Left: NAME`, or `Not in queue` if nobody has that name. Write `int remove_named(Queue *q, const char *name)`. Take care of `head`, of `tail` and of `size`."
+    hints:
+      - "This is the delete from the lesson on list operations. A pointer to the pointer that points at the node (`Customer **link`) removes the first node and a middle node with the same code."
+      - "Remember the node in front of the one you remove (`prev`), because if you remove the last node, `tail` must move back to `prev`. If there is no node before it, `prev` is NULL, and that is right: the queue is empty."
+      - "Compare names with `strcmp`, and do not forget to free the removed node."
+    tests:
+      - { stdin: "arrive Ana\narrive Ben\narrive Cem\nleave Ben\ncount\nserve\nserve\nquit", expect: "Arrived: Ana\nArrived: Ben\nArrived: Cem\nLeft: Ben\nWaiting: 2\nServing: Ana\nServing: Cem\nGoodbye", about: "a customer leaves from the middle" }
+      - { stdin: "arrive Ana\nleave Zed\nleave Ana\nleave Ana\npeek\nquit", expect: "Arrived: Ana\nNot in queue\nLeft: Ana\nNot in queue\nNobody waiting\nGoodbye", about: "nobody there, and the only customer leaves" }
+      - { stdin: "arrive Ana\narrive Ben\narrive Cem\nleave Cem\narrive Dia\nserve\nserve\nserve\nserve\nquit", expect: "Arrived: Ana\nArrived: Ben\nArrived: Cem\nLeft: Cem\nArrived: Dia\nServing: Ana\nServing: Ben\nServing: Dia\nNobody waiting\nGoodbye", hidden: true, about: "the last customer leaves, then a new one arrives" }
+      - { stdin: "arrive Ana\narrive Ben\nleave Ana\npeek\narrive Cem\ncount\nleave Ben\nleave Cem\ncount", expect: "Arrived: Ana\nArrived: Ben\nLeft: Ana\nNext: Ben\nArrived: Cem\nWaiting: 2\nLeft: Ben\nLeft: Cem\nWaiting: 0\nGoodbye", hidden: true, about: "the first customer leaves and the queue empties out" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer *head;
+          Customer *tail;
+          int size;
+      } Queue;
+
+      int enqueue(Queue *q, const char *name) {
+          Customer *c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(c->name, name);
+          c->next = NULL;
+          if (q->tail == NULL) {
+              q->head = c;
+          } else {
+              q->tail->next = c;
+          }
+          q->tail = c;
+          q->size++;
+          return 1;
+      }
+
+      int dequeue(Queue *q, char *out) {
+          Customer *c = q->head;
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(out, c->name);
+          q->head = c->next;
+          if (q->head == NULL) {
+              q->tail = NULL;
+          }
+          free(c);
+          q->size--;
+          return 1;
+      }
+
+      int remove_named(Queue *q, const char *name) {
+          Customer **link = &q->head;
+          Customer *prev = NULL;
+          while (*link != NULL && strcmp((*link)->name, name) != 0) {
+              prev = *link;
+              link = &(*link)->next;
+          }
+          if (*link == NULL) {
+              return 0;
+          }
+          Customer *gone = *link;
+          *link = gone->next;
+          if (gone == q->tail) {
+              q->tail = prev;
+          }
+          free(gone);
+          q->size--;
+          return 1;
+      }
+
+      int main(void) {
+          Queue q = {NULL, NULL, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "arrive") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (enqueue(&q, name)) {
+                      printf("Arrived: %s\n", name);
+                  } else {
+                      printf("No memory\n");
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Waiting: %d\n", q.size);
+              } else if (strcmp(command, "peek") == 0) {
+                  if (q.head == NULL) {
+                      printf("Nobody waiting\n");
+                  } else {
+                      printf("Next: %s\n", q.head->name);
+                  }
+              } else if (strcmp(command, "serve") == 0) {
+                  char name[20] = "";
+                  if (dequeue(&q, name)) {
+                      printf("Serving: %s\n", name);
+                  } else {
+                      printf("Nobody waiting\n");
+                  }
+              } else if (strcmp(command, "leave") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (remove_named(&q, name)) {
+                      printf("Left: %s\n", name);
+                  } else {
+                      printf("Not in queue\n");
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "q->tail = prev;", put: "(void)0;", why: "the tail points to a freed node when the last customer leaves" }
+      - { find: "*link = gone->next;", put: "q->head = gone->next;", why: "always changes the head, also for a customer in the middle" }
+    solutionNotes: "With `Customer **link` the first node and a middle node are the same case: `*link` is whichever pointer points at the node. Only the tail needs its own check. `prev` is the node in front, and it is also what the new tail must be."
+  - id: close
+    title: Closing time
+    level: core
+    concept: memory-ownership
+    story: "It is 17:00 and the branch closes. Whoever is still waiting is sent home, and the program must not keep a single node."
+    task: "Add `close`: send everybody home. Print `Sent home: N` with the number of customers who were waiting, and leave the queue empty and usable. Write `int free_all(Queue *q)`. Also free every remaining node before the program ends, also when the input ends without `quit`."
+    hints:
+      - "Walk the list. The classic trap: after `free(c)` you cannot read `c->next` any more. Save the next pointer first."
+      - "After the loop, `head` and `tail` still hold addresses of freed nodes. Set both to NULL and `size` to 0."
+      - "Call `free_all` once more at the end of `main`, right before `Goodbye`."
+    mustUse: [{ pattern: "free\\s*\\(", say: "The output is right, but the nodes must be given back with `free`." }]
+    tests:
+      - { stdin: "arrive Ana\narrive Ben\narrive Cem\nclose\ncount\nquit", expect: "Arrived: Ana\nArrived: Ben\nArrived: Cem\nSent home: 3\nWaiting: 0\nGoodbye", about: "three customers sent home" }
+      - { stdin: "close\narrive Ana\nclose\npeek\nquit", expect: "Sent home: 0\nArrived: Ana\nSent home: 1\nNobody waiting\nGoodbye", about: "closing an empty queue, then once more" }
+      - { stdin: "arrive Ana\nclose\npeek\narrive Ben\nserve\nserve\nquit", expect: "Arrived: Ana\nSent home: 1\nNobody waiting\nArrived: Ben\nServing: Ben\nNobody waiting\nGoodbye", hidden: true, about: "the queue works again after close" }
+      - { stdin: "arrive A arrive B arrive C close close arrive D count", expect: "Arrived: A\nArrived: B\nArrived: C\nSent home: 3\nSent home: 0\nArrived: D\nWaiting: 1\nGoodbye", hidden: true, about: "closing twice, input without quit" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer *head;
+          Customer *tail;
+          int size;
+      } Queue;
+
+      int enqueue(Queue *q, const char *name) {
+          Customer *c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(c->name, name);
+          c->next = NULL;
+          if (q->tail == NULL) {
+              q->head = c;
+          } else {
+              q->tail->next = c;
+          }
+          q->tail = c;
+          q->size++;
+          return 1;
+      }
+
+      int dequeue(Queue *q, char *out) {
+          Customer *c = q->head;
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(out, c->name);
+          q->head = c->next;
+          if (q->head == NULL) {
+              q->tail = NULL;
+          }
+          free(c);
+          q->size--;
+          return 1;
+      }
+
+      int remove_named(Queue *q, const char *name) {
+          Customer **link = &q->head;
+          Customer *prev = NULL;
+          while (*link != NULL && strcmp((*link)->name, name) != 0) {
+              prev = *link;
+              link = &(*link)->next;
+          }
+          if (*link == NULL) {
+              return 0;
+          }
+          Customer *gone = *link;
+          *link = gone->next;
+          if (gone == q->tail) {
+              q->tail = prev;
+          }
+          free(gone);
+          q->size--;
+          return 1;
+      }
+
+      int free_all(Queue *q) {
+          int n = 0;
+          Customer *c = q->head;
+          while (c != NULL) {
+              Customer *next = c->next;
+              free(c);
+              c = next;
+              n++;
+          }
+          q->head = NULL;
+          q->tail = NULL;
+          q->size = 0;
+          return n;
+      }
+
+      int main(void) {
+          Queue q = {NULL, NULL, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "arrive") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (enqueue(&q, name)) {
+                      printf("Arrived: %s\n", name);
+                  } else {
+                      printf("No memory\n");
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Waiting: %d\n", q.size);
+              } else if (strcmp(command, "peek") == 0) {
+                  if (q.head == NULL) {
+                      printf("Nobody waiting\n");
+                  } else {
+                      printf("Next: %s\n", q.head->name);
+                  }
+              } else if (strcmp(command, "serve") == 0) {
+                  char name[20] = "";
+                  if (dequeue(&q, name)) {
+                      printf("Serving: %s\n", name);
+                  } else {
+                      printf("Nobody waiting\n");
+                  }
+              } else if (strcmp(command, "leave") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (remove_named(&q, name)) {
+                      printf("Left: %s\n", name);
+                  } else {
+                      printf("Not in queue\n");
+                  }
+              } else if (strcmp(command, "close") == 0) {
+                  printf("Sent home: %d\n", free_all(&q));
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          free_all(&q);
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "Customer *next = c->next;\n        free(c);\n        c = next;", put: "free(c);\n        c = c->next;", why: "reads the next pointer after the node was freed" }
+      - { find: "    q->head = NULL;\n    q->tail = NULL;\n    q->size = 0;", put: "    q->size = 0;", why: "head and tail still point to freed nodes" }
+      - { find: "    q->size = 0;\n    return n;", put: "    return n;", why: "size is not reset" }
+    solutionNotes: "Rule of ownership: the queue owns its nodes, so the queue frees them, and nobody else. Save `next` before `free`, then reset the queue to a valid empty state. The runner does not report leaks, so nothing will tell you if you forget the final `free_all`. On your own machine, `-fsanitize=address` would print a leak report at the end of the program."
+  - id: position
+    title: Where do I stand?
+    level: stretch
+    required: false
+    concept: list-walk
+    story: "Customers keep asking how long it will take. Tomas wants an answer for each name."
+    task: "Add `position NAME`: print `Position: N` where 1 is the front, or `Not in queue`. Write `int position_of(const Queue *q, const char *name)` which returns the place, or 0 if the name is not found. The function must not change the queue."
+    hints:
+      - "Walk the list from `head` and count as you go. The first node is place 1."
+      - "Why `const Queue *q`? Because the function only looks. The compiler will refuse any change you make by mistake."
+      - "If a name is in the queue twice, the answer is the first place."
+    tests:
+      - { stdin: "arrive Ana\narrive Ben\narrive Cem\nposition Ana\nposition Cem\nposition Zed\nquit", expect: "Arrived: Ana\nArrived: Ben\nArrived: Cem\nPosition: 1\nPosition: 3\nNot in queue\nGoodbye", about: "places in a queue of three" }
+      - { stdin: "position Ana\narrive Ana\nserve\nposition Ana\nquit", expect: "Not in queue\nArrived: Ana\nServing: Ana\nNot in queue\nGoodbye", about: "nobody there, and a customer who was served" }
+      - { stdin: "arrive Ana\narrive Ben\narrive Ana\nposition Ana\nleave Ana\nposition Ana\nposition Ben", expect: "Arrived: Ana\nArrived: Ben\nArrived: Ana\nPosition: 1\nLeft: Ana\nPosition: 2\nPosition: 1\nGoodbye", hidden: true, about: "the same name twice; the position changes after a leave" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer *head;
+          Customer *tail;
+          int size;
+      } Queue;
+
+      int enqueue(Queue *q, const char *name) {
+          Customer *c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(c->name, name);
+          c->next = NULL;
+          if (q->tail == NULL) {
+              q->head = c;
+          } else {
+              q->tail->next = c;
+          }
+          q->tail = c;
+          q->size++;
+          return 1;
+      }
+
+      int dequeue(Queue *q, char *out) {
+          Customer *c = q->head;
+          if (c == NULL) {
+              return 0;
+          }
+          strcpy(out, c->name);
+          q->head = c->next;
+          if (q->head == NULL) {
+              q->tail = NULL;
+          }
+          free(c);
+          q->size--;
+          return 1;
+      }
+
+      int remove_named(Queue *q, const char *name) {
+          Customer **link = &q->head;
+          Customer *prev = NULL;
+          while (*link != NULL && strcmp((*link)->name, name) != 0) {
+              prev = *link;
+              link = &(*link)->next;
+          }
+          if (*link == NULL) {
+              return 0;
+          }
+          Customer *gone = *link;
+          *link = gone->next;
+          if (gone == q->tail) {
+              q->tail = prev;
+          }
+          free(gone);
+          q->size--;
+          return 1;
+      }
+
+      int free_all(Queue *q) {
+          int n = 0;
+          Customer *c = q->head;
+          while (c != NULL) {
+              Customer *next = c->next;
+              free(c);
+              c = next;
+              n++;
+          }
+          q->head = NULL;
+          q->tail = NULL;
+          q->size = 0;
+          return n;
+      }
+
+      int position_of(const Queue *q, const char *name) {
+          int place = 1;
+          for (const Customer *c = q->head; c != NULL; c = c->next) {
+              if (strcmp(c->name, name) == 0) {
+                  return place;
+              }
+              place++;
+          }
+          return 0;
+      }
+
+      int main(void) {
+          Queue q = {NULL, NULL, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "arrive") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (enqueue(&q, name)) {
+                      printf("Arrived: %s\n", name);
+                  } else {
+                      printf("No memory\n");
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Waiting: %d\n", q.size);
+              } else if (strcmp(command, "peek") == 0) {
+                  if (q.head == NULL) {
+                      printf("Nobody waiting\n");
+                  } else {
+                      printf("Next: %s\n", q.head->name);
+                  }
+              } else if (strcmp(command, "serve") == 0) {
+                  char name[20] = "";
+                  if (dequeue(&q, name)) {
+                      printf("Serving: %s\n", name);
+                  } else {
+                      printf("Nobody waiting\n");
+                  }
+              } else if (strcmp(command, "leave") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  if (remove_named(&q, name)) {
+                      printf("Left: %s\n", name);
+                  } else {
+                      printf("Not in queue\n");
+                  }
+              } else if (strcmp(command, "close") == 0) {
+                  printf("Sent home: %d\n", free_all(&q));
+              } else if (strcmp(command, "position") == 0) {
+                  char name[20] = "";
+                  scanf("%19s", name);
+                  int place = position_of(&q, name);
+                  if (place > 0) {
+                      printf("Position: %d\n", place);
+                  } else {
+                      printf("Not in queue\n");
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          free_all(&q);
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "int place = 1;", put: "int place = 0;", why: "counts from 0" }
+      - { find: "        place++;\n", put: "", why: "always gives 1" }
+    solutionNotes: "A search is a walk with a counter. `const Queue *` tells every reader, and the compiler, that this function only looks."
+debrief:
+  idea: "You kept a queue in a linked list with `head` and `tail`, and every operation had to leave both pointers true. The important idea is the **invariant**: if the queue is empty, `head` and `tail` are both NULL; if not, `tail` is the last node and its `next` is NULL. Each function may break this rule in the middle, but must restore it before it returns."
+  cost: "`arrive` and `serve` take the same short time whether 3 or 3000 people wait, because they touch only the ends. `leave` and `position` must walk, so they take longer for a longer queue. Each customer costs one node, and `close` gives all of them back."
+  other:
+    - { title: "A ring buffer", text: "An array used as a circle needs no `malloc` and no pointers, but its size is fixed. A real counter that must never refuse a customer is better served by the list." }
+    - { title: "A dummy first node", text: "A node at the front that holds no customer removes the special case for the empty queue. Many programmers like it. The version here shows more clearly what happens." }
+  mistakes:
+    - "Forgetting `tail = NULL` when the last customer goes. The next arrival is then written through a dangling pointer, and the customer may vanish without any error message."
+    - "Reading `c->next` after `free(c)`. Save the pointer first."
+    - "Freeing the node before copying out its name."
+    - "Leaking at the end because the program ends, and the system takes memory back anyway. Library code that runs for days cannot count on that."
+  spot: "Whenever a program keeps a line of things, such as print jobs, messages or customers, ask the same questions: where do things enter, where do they leave, and what are head and tail when it is empty?"

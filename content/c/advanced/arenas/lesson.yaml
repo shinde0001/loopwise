@@ -1,0 +1,407 @@
+id: arenas
+title: Your own allocator
+tagline: One big block, one number that moves forward, and one order that frees everything at once.
+minutes: 30
+concepts: [arena, bump-alloc, alignment-offset, overflow-safe-check, group-lifetime]
+requires: [stack-and-heap]
+goals:
+  - Build an arena with an alloc function that aligns and checks for room
+  - Free thousands of objects with one order, and say when this is a good idea
+  - Write the room check so that a huge size cannot wrap around
+  - Name what a tool such as AddressSanitizer cannot see inside an arena
+example:
+  output: |
+    char at 0, int at 4, double at 8
+    used 16 of 64
+  lines:
+    "1": "stdalign.h brings `alignof` (C11): the alignment that a type needs, as a number."
+    "5": "The whole arena is three numbers. A new type, so that one variable carries everything."
+    "6": "The address of the big block. `unsigned char` so that `base + 5` means five bytes."
+    "7": "How many bytes the block has."
+    "8": "How many bytes are taken. Everything from `used` on is free."
+    "9": "The name of the type."
+    "11": "The function gets the arena, the size of the object and the alignment that it needs."
+    "12": "Moves `used` forward to the next multiple of `align`. This is the rounding up from the picture. It works for alignments that are a power of two."
+    "13": "Is there room? `at > a->size` first, so that the subtraction in the second test can never go below 0."
+    "14": "No room: return NULL, and change nothing."
+    "16": "Takes the bytes: `used` is now behind the new object."
+    "17": "The address of the object: the base plus its offset."
+    "21": "An arena with a block of 64 bytes. `used` starts at 0."
+    "22": "malloc may fail, as always."
+    "23": "Stop if there is no block."
+    "25": "One byte. The offset is 0."
+    "26": "An int needs an offset that is a multiple of 4, so offsets 1 to 3 are skipped and the int starts at 4."
+    "27": "A double needs a multiple of 8. `used` is 8 after the int, so no byte is skipped."
+    "28": "`(unsigned char *)c - a.base` is a difference of two pointers in the same block: the offset in bytes."
+    "29": "The offsets 0, 4 and 8 and the sizes 1, 4 and 8 leave `used` at 16. Three bytes were skipped."
+    "30": "One free for all three objects."
+    "3": "stdlib.h brings malloc and free."
+demos:
+  one-by-one: { output: "1000 blocks, sum 999000\n" }
+  one-block: { output: "1 block, sum 999000\n" }
+  scratch: { output: "Nora: used 24\nBen: used 20\nAlexandra: used 28\nafter the loop: used 0\n" }
+  write-it: { output: "10 ints fit, used 40\n" }
+  inside-silent: { output: "limit is 99\n" }
+  after-reset: { output: "balance shows 5\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: group-lifetime
+    prompt: "A report builds two million small records. All of them are needed until the report is finished, and then none is. Which way of managing the memory is the most natural?"
+    options:
+      - { text: "Two million calls of malloc, and later two million calls of free", why: "It works. But who must remember every single pointer, and what does the allocator do each time?", mistake: one-by-one }
+      - { text: "One big block, and an order to give back all of it at the end", correct: true }
+      - { text: "Local variables in main, because they are freed by themselves", why: "How large is the stack, and how large are two million records?", mistake: stack-for-all }
+    explain: "When objects are born together and die together, there is no reason to track each one. One block and one free does the work."
+  - id: arena-idea
+    type: choice
+    concept: bump-alloc
+    prompt: "What does `arena_alloc` do for most calls, apart from the alignment?"
+    options:
+      - { text: "It searches a list of free pieces for the best fit", why: "That is what the allocator behind malloc does. What is different in an arena?", mistake: arena-searches }
+      - { text: "It asks the operating system for a new block", why: "The block was asked for once, at the start. Where do the next objects come from?", mistake: arena-asks-system }
+      - { text: "It adds the size to a number and returns the address behind the old value", correct: true }
+    explain: "That is all. This is why it is called a bump allocator: a pointer that is bumped forward. Very little work happens in each call."
+  - id: used-output
+    type: output
+    concept: alignment-offset
+    prompt: "The arena has 64 bytes and `used` is 0. `arena_alloc(size, align)` is called three times, as in the code. What does the program print?"
+    code: |
+      #include <stdalign.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct { unsigned char *base; size_t size; size_t used; } Arena;
+
+      void *arena_alloc(Arena *a, size_t size, size_t align) {
+          size_t at = (a->used + align - 1) & ~(align - 1);
+          if (at > a->size || size > a->size - at) {
+              return NULL;
+          }
+          a->used = at + size;
+          return a->base + at;
+      }
+
+      int main(void) {
+          Arena a = { malloc(64), 64, 0 };
+          if (a.base == NULL) {
+              return 1;
+          }
+          arena_alloc(&a, 1, 1);
+          arena_alloc(&a, 4, 4);
+          arena_alloc(&a, 1, 1);
+          printf("%zu", a.used);
+          free(a.base);
+          return 0;
+      }
+    answer: "9"
+    hint: "The int cannot start at offset 1. Where does it start, and where does it end?"
+    explain: "The first byte ends at 1. The int starts at 4 (three bytes skipped) and ends at 8. The last byte starts at 8 and ends at 9."
+  - id: why-jump
+    type: choice
+    concept: alignment-offset
+    prompt: "`used` is 5, and an `int` is requested. Why does the int not start at offset 5?"
+    options:
+      - { text: "The processor wants an int at an address that is a multiple of its size", correct: true }
+      - { text: "Offset 5 is already taken by the object before", why: "`used` is the number of bytes that are taken. Is the byte at offset 5 one of them?", mistake: used-is-index }
+      - { text: "The C language forbids an int at an odd offset", why: "C allows the program to be compiled. Who has a problem with the odd address?", mistake: language-forbids }
+    explain: "A misaligned int is slow on some processors and impossible on others, and for C it is undefined behaviour. The arena skips the bytes."
+  - id: wrap-bug
+    type: bug
+    concept: overflow-safe-check
+    prompt: "A test sends the size 18446744073709551615 (the largest `size_t`) after a first small request. The function returns a pointer instead of NULL. Choose the line with the mistake."
+    code: |
+      void *arena_alloc(Arena *a, size_t size, size_t align) {
+          size_t at = (a->used + align - 1) & ~(align - 1);
+          if (at + size > a->size) {
+              return NULL;
+          }
+          a->used = at + size;
+          return a->base + at;
+      }
+    line: 3
+    hint: "What is the largest number plus 1 in an unsigned type?"
+    explain: "`at + size` wraps around to a small number, and the test passes. The safe test moves the addition to the other side: `size > a->size - at`, after `at <= a->size` is known."
+  - id: blank-check
+    type: blank
+    concept: overflow-safe-check
+    prompt: "Fill the gap with the second part of the test, so that a huge `size` cannot wrap around. Write it without spaces around `-`: `a->size - at` counts as one answer."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct { unsigned char *base; size_t size; size_t used; } Arena;
+
+      int fits(const Arena *a, size_t at, size_t size) {
+          return at <= a->size && size <= ____;
+      }
+
+      int main(void) {
+          Arena a = { NULL, 64, 0 };
+          printf("%d", fits(&a, 60, 8));
+          return 0;
+      }
+    accept: ["a->size - at", "a->size-at", "(a->size - at)", "(a->size-at)"]
+    hint: "How many bytes are left behind `at`?"
+    explain: "The room that is left is `a->size - at`, and it cannot go below 0 because `at <= a->size` was tested first. Nothing is added, so nothing wraps."
+  - id: after-reset
+    type: output
+    concept: group-lifetime
+    prompt: "Setting `used` back to 0 is the whole reset. What does this print?"
+    code: |
+      #include <stdalign.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct { unsigned char *base; size_t size; size_t used; } Arena;
+
+      void *arena_alloc(Arena *a, size_t size, size_t align) {
+          size_t at = (a->used + align - 1) & ~(align - 1);
+          if (at > a->size || size > a->size - at) {
+              return NULL;
+          }
+          a->used = at + size;
+          return a->base + at;
+      }
+
+      int main(void) {
+          Arena a = { malloc(64), 64, 0 };
+          if (a.base == NULL) {
+              return 1;
+          }
+          int *x = arena_alloc(&a, sizeof *x, alignof(int));
+          *x = 5;
+          a.used = 0;
+          int *y = arena_alloc(&a, sizeof *y, alignof(int));
+          *y = 9;
+          printf("%d %d", *x, *y);
+          free(a.base);
+          return 0;
+      }
+    answer: "9 9"
+    hint: "After the reset, where does the next int start?"
+    explain: "Both pointers lead to offset 0. The reset erased nothing, it only made the bytes free again. `x` is still a valid address, but it now shares its place with `y`."
+  - id: when-arena
+    type: choice
+    concept: group-lifetime
+    prompt: "Which of these jobs fits an arena best?"
+    options:
+      - { text: "A list of customers where single customers are added and deleted all day", why: "Can you give back the bytes of one customer in the middle of the arena?", mistake: single-free }
+      - { text: "The text and the numbers that one request needs, until the answer is sent", correct: true }
+      - { text: "One large array that must grow later with realloc", why: "The array would have to move. What happens to everything behind it in the arena?", mistake: grow-in-arena }
+    explain: "An arena frees everything together or nothing. It suits data with one shared lifetime: a request, a file that is being parsed, a frame of a game."
+  - id: asan-blind
+    type: choice
+    concept: group-lifetime
+    prompt: "A function writes one `int` past the end of an object that came from an arena. The bytes belong to the next object of the same arena. What does AddressSanitizer say?"
+    options:
+      - { text: "It reports a heap buffer overflow, as for every other block", why: "AddressSanitizer knows the blocks that malloc made. How many blocks does the arena have?", mistake: asan-sees-all }
+      - { text: "Nothing: all the bytes are inside the one block from malloc", correct: true }
+      - { text: "It stops the program when the arena is reset", why: "Reset only changes a number. Does the tool watch that number?", mistake: asan-sees-reset }
+    explain: "The tool puts guard bytes around blocks of malloc. Inside one block, it cannot know where your objects begin and end. An arena trades this safety for speed, and for this reason, you must be extra careful with the sizes."
+  - id: base-aligned
+    type: choice
+    concept: alignment-offset
+    prompt: "The arena aligns the offset `used`, and not the address `base + used`. Why is this enough?"
+    options:
+      - { text: "Because offsets are always even numbers", why: "Is an offset of 5 impossible? Where did we start counting?", mistake: offset-even }
+      - { text: "Because the block from malloc itself starts at a well-aligned address", correct: true }
+      - { text: "Because the compiler fixes the address later", why: "The compiler has no say at run time. Who chooses the address of the block?", mistake: compiler-fixes }
+    explain: "malloc promises an address that suits every ordinary type, so every multiple of an alignment from the start is aligned as well, up to the alignment of malloc itself."
+  - id: predict-mix
+    type: output
+    concept: alignment-offset
+    prompt: "A char, a double and another char are requested, in this order, from an empty arena. What is `used` at the end? (Use the rule: each object starts at a multiple of its alignment, and a double needs 8.)"
+    code: |
+      #include <stdalign.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct { unsigned char *base; size_t size; size_t used; } Arena;
+
+      void *arena_alloc(Arena *a, size_t size, size_t align) {
+          size_t at = (a->used + align - 1) & ~(align - 1);
+          if (at > a->size || size > a->size - at) {
+              return NULL;
+          }
+          a->used = at + size;
+          return a->base + at;
+      }
+
+      int main(void) {
+          Arena a = { malloc(64), 64, 0 };
+          if (a.base == NULL) {
+              return 1;
+          }
+          arena_alloc(&a, sizeof(char), alignof(char));
+          arena_alloc(&a, sizeof(double), alignof(double));
+          arena_alloc(&a, sizeof(char), alignof(char));
+          printf("%zu", a.used);
+          free(a.base);
+          return 0;
+      }
+    answer: "17"
+    hint: "The double cannot start before offset 8. What lies behind it?"
+    explain: "char at 0, double at 8 to 16, char at 16, so `used` is 17. Seven bytes were skipped. With the double first, the two chars would need only 10 bytes."
+  - id: full-null
+    type: choice
+    concept: bump-alloc
+    prompt: "`arena_alloc` returns NULL because the arena is full. What must the caller do?"
+    options:
+      - { text: "Nothing: the arena grows by itself", why: "Did the function ask for more memory anywhere?", mistake: arena-grows }
+      - { text: "Check for NULL like after malloc, and stop or report the problem", correct: true }
+      - { text: "Call arena_alloc again with the same size, until it works", why: "Does anything free bytes between the two calls?", mistake: retry-loop }
+    explain: "A full arena is a normal case, just like a failing malloc. Never use the result without the test."
+exercises:
+  - id: round-up
+    title: The next multiple
+    level: warm-up
+    concept: alignment-offset
+    story: Mira wants to be sure that the arithmetic of the allocator is right before the first object goes in.
+    task: "Complete `align_up`: it returns the smallest multiple of `align` that is not smaller than `n`. `align` is always a power of two. The program reads a count, and then that many pairs `n align`."
+    hints:
+      - "Which multiple of 4 comes at or after 5? And after 8?"
+      - "Add `align - 1`, then cut the lower bits. For a power of two, `& ~(align - 1)` does the cutting."
+      - "`return (n + align - 1) & ~(align - 1);`. An equal way: `(n + align - 1) / align * align`."
+    tests:
+      - { stdin: "3\n1 4\n4 4\n5 4", expect: "4\n4\n8", about: "three offsets for alignment 4" }
+      - { stdin: "2\n13 8\n16 8", expect: "16\n16", about: "alignment 8" }
+      - { stdin: "3\n0 8\n1 1\n17 16", expect: "0\n1\n32", hidden: true, about: "zero, alignment 1, alignment 16" }
+      - { stdin: "2\n7 2\n8 2", expect: "8\n8", hidden: true, about: "alignment 2" }
+    solutionNotes: "An offset that already fits stays where it is. That is why the function adds `align - 1` before cutting."
+  - id: bump
+    title: A request without wrap-around
+    level: core
+    concept: overflow-safe-check
+    story: The allocator is almost complete, but the function that does the work is empty. Every request must either get a place or get NULL.
+    task: "Complete `arena_alloc`. It aligns `used` upward, returns NULL without changing anything when the request does not fit in the 64 bytes, and otherwise moves `used` behind the object and returns its address. A size such as 18446744073709551615 must not trick it."
+    hints:
+      - "What are the two things to calculate before you decide: where the object would start, and how much room is left?"
+      - "Do not add the size to the offset before you have checked. Compare the size with the room that is left."
+      - "`size_t at = (a->used + align - 1) & ~(align - 1);`, `if (at > a->size || size > a->size - at) { return NULL; }`, `a->used = at + size;`, `return a->base + at;`"
+    mustUse: [{ pattern: "\\bsize\\s*-\\s*at\\b|\\bsize\\s*-\\s*a->used\\b|\\bsize\\s*>\\s*a->size\\b", say: "The output is right. Now check the room without an addition that can wrap around: compare the size with what is left." }]
+    tests:
+      - { stdin: "3\n1 1\n4 4\n8 8", expect: "at 0\nat 4\nat 8", about: "three objects with their alignment" }
+      - { stdin: "2\n40 8\n40 8", expect: "at 0\nfull", about: "the second one does not fit" }
+      - { stdin: "2\n1 1\n63 1", expect: "at 0\nat 1", hidden: true, about: "the last byte is used exactly" }
+      - { stdin: "2\n1 1\n18446744073709551615 1", expect: "at 0\nfull", hidden: true, about: "a size that wraps around when added" }
+      - { stdin: "3\n1 1\n8 8\n56 1", expect: "at 0\nat 8\nfull", hidden: true, about: "the alignment uses up the room" }
+    solutionNotes: "`at + size` can wrap around to a small number. `size > a->size - at` cannot, because `at <= a->size` was already tested. This kind of check is the difference between an allocator and a hole in a program."
+  - id: rollback
+    title: Take back the last part
+    level: stretch
+    required: false
+    concept: group-lifetime
+    story: A function needs some scratch space only for a while. Instead of resetting the whole arena, it should be possible to remember a point and go back to it.
+    task: "Complete `arena_mark` (it returns where the arena stands now) and `arena_rollback` (it goes back to a mark, but never forward). The program reads the commands `alloc N`, `mark` and `rollback`, and prints `used` after each command."
+    hints:
+      - "What number describes the state of the arena completely?"
+      - "A mark is just the value of `used` at that moment. A rollback writes it back."
+      - "`return a->used;` and `if (mark <= a->used) { a->used = mark; }`"
+    tests:
+      - { stdin: "alloc 10\nmark\nalloc 20\nrollback\nalloc 5", expect: "used 10\nused 10\nused 30\nused 10\nused 15", about: "one mark" }
+      - { stdin: "mark\nalloc 30\nalloc 80\nrollback", expect: "used 0\nused 30\nfull, used 30\nused 0", about: "a full arena" }
+      - { stdin: "alloc 5\nmark\nalloc 5\nmark\nalloc 5\nrollback\nrollback\nrollback", expect: "used 5\nused 5\nused 10\nused 10\nused 15\nused 10\nused 5\nused 5", hidden: true, about: "two marks, three rollbacks" }
+      - { stdin: "rollback\nalloc 100\nalloc 1", expect: "used 0\nused 100\nfull, used 100", hidden: true, about: "a rollback without a mark" }
+    solutionNotes: "A mark is one number, and a rollback is an assignment. This is cheap because the arena has no records of single objects. It is also dangerous: every pointer that was made after the mark is invalid now, and nothing warns you."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why is it faster, and why is it more dangerous, to give back the memory of two million records with one order, compared with freeing each record?"
+  model: "Imagine a hotel for a conference. Checking out each guest one by one means a conversation, a key and a bill for each of them, two million times. Closing the whole hotel at the end of the conference is one decision. It is faster, but nobody can leave early, and if one guest forgets something in a room, nobody looks for it, because the whole building is empty at once. An arena is the closed hotel: one order frees everything, and a pointer to something inside it is just as useless after that order as before."
+check:
+  - id: c-idea
+    type: choice
+    concept: group-lifetime
+    prompt: "What is the main idea of an arena?"
+    options:
+      - { text: "Every object has its own lifetime, and the arena tracks each one", why: "How many numbers does the arena keep? Does any of them belong to a single object?", mistake: arena-tracks }
+      - { text: "Many objects with the same lifetime share one block, that is given back together", correct: true }
+      - { text: "Objects are placed on the stack so that they are freed faster", why: "Where does the block of the arena come from in the example?", mistake: stack-for-all }
+    explain: "One block, one number that moves, one order to give everything back."
+  - id: c-offset
+    type: output
+    concept: alignment-offset
+    prompt: "What does this print? (An int needs an offset that is a multiple of 4.)"
+    code: |
+      #include <stdio.h>
+
+      size_t align_up(size_t n, size_t align) {
+          return (n + align - 1) & ~(align - 1);
+      }
+
+      int main(void) {
+          printf("%zu %zu %zu", align_up(0, 4), align_up(3, 4), align_up(9, 4));
+          return 0;
+      }
+    answer: "0 4 12"
+    hint: "Find the smallest multiple of 4 that is not smaller than each number."
+    explain: "0 is already a multiple, 3 goes up to 4, and 9 goes up to 12."
+  - id: c-bug
+    type: bug
+    concept: group-lifetime
+    prompt: "The function builds a text in the arena, and the program should keep working with this text after the next request has been handled. Choose the line that makes the text unsafe."
+    code: |
+      char *remember(Arena *a, const char *name) {
+          char *copy = arena_copy(a, name);
+          if (copy == NULL) {
+              return NULL;
+          }
+          arena_reset(a);
+          return copy;
+      }
+    line: 6
+    hint: "What does the reset do to the bytes of `copy`?"
+    explain: "After `arena_reset`, the bytes of `copy` are free, and the next `arena_alloc` can write over them. The pointer must not outlive the reset."
+  - id: c-blank
+    type: blank
+    concept: bump-alloc
+    prompt: "Fill the gap, so that the reset frees all objects of the arena."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct { unsigned char *base; size_t size; size_t used; } Arena;
+
+      void arena_reset(Arena *a) {
+          ____ = 0;
+      }
+
+      int main(void) {
+          Arena a = { NULL, 64, 30 };
+          arena_reset(&a);
+          printf("%zu", a.used);
+          return 0;
+      }
+    accept: ["a->used"]
+    hint: "Which of the three numbers tells how much is taken?"
+    explain: "`a->used = 0;` is the whole reset. The block stays, only the number moves back."
+  - id: c-sanitizer
+    type: choice
+    concept: group-lifetime
+    prompt: "Why can a bug in an arena stay hidden although all the tests run with AddressSanitizer?"
+    options:
+      - { text: "The tool only checks programs without structs", why: "Does the tool care what you call your types?", mistake: asan-structs }
+      - { text: "The tool sees one large block, and it cannot know where your objects begin", correct: true }
+      - { text: "Arenas switch the tool off while they run", why: "Is there any code in the arena that talks to the tool?", mistake: asan-switch }
+    explain: "The tool knows the borders of the blocks that malloc made. The borders between your objects are your own secret."
+  - id: c-null
+    type: choice
+    concept: overflow-safe-check
+    prompt: "Why is `size > a->size - at` better than `at + size > a->size`?"
+    options:
+      - { text: "It is shorter, and therefore faster", why: "Both have one operation. What does the second one do with a huge size?", mistake: shorter-better }
+      - { text: "The sum can wrap around for a huge size, and the subtraction cannot", correct: true }
+      - { text: "The first form also checks the alignment", why: "Where in the line is `align` used?", mistake: check-aligns }
+    explain: "Unsigned numbers wrap around at their maximum, so a sum may become small. The subtraction cannot go below 0 when `at <= a->size` holds."
+  - id: c-when
+    type: choice
+    concept: group-lifetime
+    prompt: "A program reads a file with 100,000 lines, makes a small record for each line, and needs them all until it has printed its summary. What is the best way to manage the records?"
+    options:
+      - { text: "An arena, reset or freed after the summary", correct: true }
+      - { text: "A static array of 100,000 records on the stack", why: "How many bytes is this, and how large is the stack? What if the file has more lines?", mistake: stack-for-all }
+      - { text: "malloc for each record, but never free, to keep it simple", why: "A leak is harmless in this one run, but what if the code is used in a loop later?", mistake: never-free }
+    explain: "All records are born during reading and die after the summary. This is the typical case for an arena."
+references:
+  - { title: "cppreference: alignof (C)", url: "https://en.cppreference.com/w/c/language/_Alignof" }
+  - { title: "Wikipedia: Region-based memory management", url: "https://en.wikipedia.org/wiki/Region-based_memory_management" }
+  - { title: "cppreference: aligned_alloc", url: "https://en.cppreference.com/w/c/memory/aligned_alloc" }

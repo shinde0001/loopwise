@@ -1,0 +1,245 @@
+=== open | The function that waits for a person
+
+Your tests for the fees are good. Mira now points at the part of the program that customers see first:
+
+```c
+int ask_amount(void) {
+    printf("How much? ");
+    int amount;
+    scanf("%d", &amount);
+    return amount;
+}
+```
+
+<Say who="Mira" role="senior engineer">Test it. And while you are at it, the function that says if a card is still valid. It looks at the date.</Say>
+
+<Say who="Tomas" role="customer support">Do I sit next to your computer and type numbers all day? I have a phone to answer.</Say>
+
+<Ask id="open-guess" />
+
+You also open the card function. This is what the team wrote first:
+
+<Code name="clock-flaky" title="A card that ends in December 2026" edit />
+
+It asks the real clock. Today, it answers one way. In January, it will answer the other way, and nobody has touched the code.
+
+=== understand | What the outside world does to a test
+
+A good unit test is **fast**, gives **the same result every time**, and needs **nothing but itself**. Code is hard to test when it reaches out into the world and takes what it finds there:
+
+| What the code takes | What goes wrong in a test |
+|---|---|
+| The keyboard (`scanf`) | The test would need a person |
+| The clock (`time`) | The result changes with the day |
+| A file | The test needs the file in the right place, and it may be changed |
+| Hardware (the note dispenser) | The test pays out real notes, or breaks |
+| Random numbers | A different answer on every run |
+
+<Ask id="why-hard" />
+
+### First step: keep the thinking apart from the doing
+
+Look at the function from the open. It does two jobs: it talks to the customer, and it decides if the text is a good amount. The deciding is pure thinking. Split it:
+
+```c
+int parse_amount(const char *line, int *out);   /* only thinking: easy to test */
+int ask_amount(void);                           /* only talking: very small */
+```
+
+The first function gets a text and gives an answer. A table of cases from the last lesson tests it. The second one is so small that there is little left to go wrong.
+
+<Ask id="easiest" />
+
+### Second step: hand in what is left
+
+Some code cannot be split that way. The clock is the real input of `card_valid`. Here the trick is to **hand in** the outside thing as a parameter. The function does not call the clock. It gets the clock, as a pointer to a function (you learned this in the module on pointers):
+
+```c
+int card_valid(int last_month, int (*now)(void));
+```
+
+The real program passes the real clock. The test passes a **fake** clock that says what the test wants. Programmers call this **dependency injection**: a long name for handing in what a function depends on.
+
+<Ask id="hand-in-word" />
+
+<ClockLab />
+
+=== inside | Three kinds of things you can hand in
+
+### A function: the clock and the dispenser
+
+A fake clock is a plain function that returns what the test has set. A fake dispenser is one that does not pay anything. Watch the test run with the fake clock:
+
+<Trace name="example" />
+
+When `card_valid` runs, look at its parameter `now`: it holds the address of `fake_now`. The call `now()` goes there, and the function returns `pretend`. In the real program, the same line would go to `real_now`.
+
+<Ask id="predict-fake" />
+
+A fake that only **records** what was asked of it is called a **spy**. It is the way to test an action that has no result, such as paying out notes:
+
+<Code name="spy" title="A spy that counts the notes" edit />
+
+The test asks two things: did the right number of notes come out, and (in the refused case) was the dispenser left alone? A function that returns 0 cannot show the second thing. The spy can.
+
+<Ask id="spy" />
+
+<Ask id="forgot-reset" />
+
+<Code name="forgot-reset" title="The spy remembers" edit />
+
+The spy keeps its count from one test to the next. A test must start by putting the spy in a clean state, just as it must start with its own data.
+
+### A stream: the keyboard and files
+
+`stdin` is a `FILE *`, like a file you open yourself. A function that reads from **any** `FILE *` works with both. The real program passes `stdin`. The test passes a file that holds the text of the test. The standard C library has `tmpfile()` for this: a file that exists only until you close it, and is not left behind.
+
+<Ask id="file-param" />
+
+<Ask id="tmpfile-output" />
+
+<Code name="read-from-text" title="Reading amounts from a text" edit />
+
+The helper `file_with` writes the text into a temporary file, and `rewind` puts the position back to the start. Then the function reads it as if somebody had typed it. Edge cases that are hard to make at a keyboard, such as an empty input, or a last line without a newline, are one line of text now.
+
+### The same idea for output
+
+The function that prints a receipt can print to any stream, too. Then a test can read back what was printed:
+
+<Code name="capture" title="A receipt into a file" edit />
+
+`printf(...)` is the same as `fprintf(stdout, ...)`. The program passes `stdout`, the test passes a temporary file.
+
+<Ask id="print-test" />
+
+<Deeper title="For the curious: fakes, stubs and spies">
+
+People use several words for the stand-ins in a test. A **stub** gives fixed answers (the fake clock). A **spy** also records the calls (the dispenser here). A **mock** is a spy that knows what calls to expect, and fails on its own if they do not come. All of them together are called **test doubles**, like the stunt person who stands in for an actor. In C, they are mostly function pointers, because C has no classes. Some projects replace the real function at link time instead, but handing in is simpler, and everything is visible in the code.
+
+</Deeper>
+
+=== read | Read the test with the fake clock
+
+<Read />
+
+<Code name="example" title="Three months, one fake clock" edit />
+
+Change `pretend` in one of the checks. Then change `<=` in `card_valid` to `<`, and find the check that notices it. Why can the test run on any day of the year?
+
+=== predict | What does the fake say?
+
+<Ask id="not-fake" />
+
+=== write | A fake of your own
+
+<Code name="spy" title="Add to the spy" edit />
+
+<Try>
+
+- Add a check for `withdraw(50, ...)`. How many notes should the spy see?
+- Add a check for an amount of 0. Should the dispenser be called?
+- Add a second spy that remembers the **last** number of notes, and check it.
+- Change `amount % 50 != 0` to `amount % 10 != 0`. Which check notices?
+- Write a fake clock that counts up by one every time it is called. What function could use it?
+
+</Try>
+
+=== solve | Tests without the real world
+
+<Exercise id="fake-clock" />
+
+<Exercise id="file-checks" />
+
+<Exercise id="jam" />
+
+=== judge | Use it well
+
+### When to hand things in, and when not
+
+- Hand in what the test cannot control: time, input, randomness, hardware, the network.
+- Do not hand in everything. A function that adds two numbers does not need an adder as a parameter.
+- A temporary file is a good fake: it is real, small and deleted afterwards. Take it when it is simple.
+- Keep **a few** tests with the real clock, the real file and the real hardware, because the fakes could be different from the real thing. They are slow and rare, and are called integration tests.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The spy that remembers">
+
+<Code name="forgot-reset" title="A counter from the test before" edit />
+
+Reset every fake at the start of each test. A test that passes alone and fails in company has almost always met a fake that remembered something.
+
+</Trap>
+
+<Trap title="A fake that always works">
+
+If the fake dispenser always says "OK", the code for a jam is never run, and nobody knows if it works. Write a second fake that fails, and test the error path as well. This is the best thing about fakes.
+
+<Ask id="fake-failure" />
+
+</Trap>
+
+<Trap title="Testing the fake">
+
+A test in which everything is fake, even the function that you want to test, tests nothing. Fake what is around the code. The code itself must be real.
+
+</Trap>
+
+<Trap title="Forgetting to rewind">
+
+After `fputs`, the position of a file is at its end, and the next `fgets` finds nothing. `rewind` before you read. Close the file when you are done: a test that runs 1000 times must not run out of files.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **A flight simulator:** pilots practise a jammed engine on a machine, and not on a real one.
+- **A dress rehearsal:** the play is tried with stand-ins, so that the real actors need not be there.
+- **Other languages:** Python has `unittest.mock`, Java has Mockito. They help to hand in fakes. In C you do it by hand, and see exactly what happens.
+
+### Interview questions
+
+<Interview q="What makes code hard to unit test, and what do you do about it?">
+Code that takes things from the outside world without being given them: input, time, files, hardware, randomness. I pass them in as parameters, so that a test can hand in a fake and the real program the real thing.
+</Interview>
+
+<Interview q="What is the difference between a stub and a spy?">
+A stub only gives fixed answers. A spy also records how it was called, so that a test can check actions that have no return value.
+</Interview>
+
+<Interview q="How would you test a function that reads from stdin?">
+I would let it read from any `FILE *`, pass `stdin` in the real program, and in the test pass a temporary file created with `tmpfile`, filled with `fputs` and rewound with `rewind`.
+</Interview>
+
+### What this connects to
+
+**Function pointers** from the module on pointers in depth, **`FILE *`** from the module on files, and the **tables and edges** of the last lesson all come together here. The same idea returns in the module on software design: an interface that hands things in is easier to test and easier to change.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The function for the cards no longer looks at the date, and the amount is read from any stream. Tomas can watch the team's checks run in a second, and no one types a number.
+
+<Say who="Tomas" role="customer support">So the machine now tests itself, at any hour, and I did not have to stay late. What else is hiding?</Say>
+
+You can now:
+
+- keep the thinking apart from the talking
+- hand in a clock, a stream or a dispenser as a parameter
+- write a fake, a spy and a failing fake
+- test a jam without breaking a machine
+
+<Say who="Mira" role="senior engineer">Now you know it works. The next question is a different one: is it fast enough? Several hundred customers an hour use this machine.</Say>
+
+You open the next task on the board. "The report takes two minutes." Nobody has measured it.
+
+**Next time:** where does the time go in a program? You learn to measure it, and to stop guessing.
+
+<Finish />

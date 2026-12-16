@@ -1,0 +1,226 @@
+=== open | Three branches, one minute each
+
+The bank has three branches. Every evening, the program checks the takings of each branch against the cash machines. For one branch, this takes about a minute. Your program does the branches one after the other, so it needs three minutes. The computer has cores that sit idle.
+
+<Say who="Tomas" role="customer support">Three minutes is nothing, but the night shift has forty branches. Can we do all of them at once?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">A running program is called a process. We cannot make a loop faster than itself, but we can make more processes. The simplest way is to copy the one we have.</Say>
+
+=== understand | A process, and its copy
+
+A **process** is a program that is running. The system gives it its own memory, its own variables, and a number that names it, the **process id** (pid). Two processes of the same program do not share any variable. This is the safe part: one cannot spoil the numbers of the other.
+
+The call **`fork()`** makes a new process that is a copy of the running one: same program, same place in the program, and a copy of all memory at that moment. The first process is the **parent**, the new one is the **child**.
+
+<Code name="who-am-i" title="One call, two answers" edit />
+
+`fork` is called once, but it **returns twice**: once in the parent, and once in the child. After the call, two programs run the same lines. The return value tells them apart:
+
+| Where | Value of `fork()` | Meaning |
+|---|---|---|
+| In the child | `0` | I am the new process. |
+| In the parent | a number above 0 | This is the pid of my child. |
+| In the parent | `-1` | There is no child. The system refused, and `errno` says why. |
+
+<Say who="Tomas" role="customer support">Like a photocopier for the whole office. And then one office works and the other waits?</Say>
+
+Nearly. The photocopy has all the papers of the original, but after the copying, the two offices are separate.
+
+<Ask id="fork-returns" />
+
+<ForkLab />
+
+<Ask id="two-forks" />
+
+### The copy is a copy
+
+<Code name="example" title="Two balances" edit />
+
+Press Run. The child adds 50 to its `balance` and sees 150. The parent still sees 100, because the child changed **its own copy**. The same is true for arrays, structs and the heap: a child cannot change the variables of its parent. (`fork` is not part of the C language itself. It belongs to POSIX, the standard of Linux, macOS and other systems of this family, and it is not on Windows.)
+
+<Ask id="copy-output" />
+
+### Waiting and the exit code
+
+The parent should not run away from its children. **`waitpid(child, &status, 0)`** waits until this child has ended. **`wait(&status)`** waits for any child. Both give you a `status`, and macros take it apart:
+
+- `WIFEXITED(status)`: true if the child ended by itself (a return from main, `exit`, or `_exit`).
+- `WEXITSTATUS(status)`: the exit code, the number that it gave to `exit` or `_exit`.
+
+The code is only 8 bits wide, so it is a number from 0 to 255. By habit, 0 means success.
+
+<Code name="exit-codes" title="Two children, two codes" edit />
+
+<Ask id="status-wrap" />
+
+<Ask id="blank-status" />
+
+A child that ended, but that nobody has waited for, stays in the system as a small entry with its exit code, a **zombie**. It is harmless for a moment and a leak for a long-running program.
+
+<Ask id="zombie" />
+
+<Say who="Mira" role="senior engineer">`wait` also gives you order. Without it, the output of two processes comes in any order, and it can change from run to run. In this course, we always wait before we print.</Say>
+
+=== inside | What fork really copies
+
+Copying all memory sounds slow. In fact, modern systems copy almost nothing at first. Parent and child share the same pieces of memory, marked as read-only. Only when one of them writes, the system makes a private copy of this one piece. The program cannot see the difference: it behaves as if everything had been copied at once.
+
+Other things come along with the copy:
+
+- **Open files and pipes**: the child holds the same channels. This is how a pipe works.
+- **Standard input and output**: both processes write to the same screen.
+- **The buffers of stdio**: this is a trap, and you will meet it below.
+
+What the child does **not** get the same: its pid (it has a new one), signals that were waiting for the parent, and the other threads of the parent (you will meet threads in the next lesson).
+
+<Deeper title="For the curious: copy on write">
+
+The trick is called **copy on write**. After `fork`, the system lets both processes use the same pieces of memory, called pages, usually 4096 bytes each. It marks them so that a write makes the processor stop and call the system. The system then copies this one page, gives it to the writer, and lets the program go on. A child that only reads a few values copies almost nothing. This is why `fork` is much cheaper than copying 500 megabytes, and why a child that does not change much starts so quickly.
+
+</Deeper>
+
+### A way back: the pipe
+
+The child has its own memory, so how does the result get to the parent? One way is the exit code, but it holds only 0 to 255. A better way is a **pipe**: a channel in the system. What one side writes, the other side reads, in the same order.
+
+`pipe(fd)` fills an array of two numbers: `fd[0]` is the end for **reading**, `fd[1]` the end for **writing**. A pipe must exist **before** the `fork`, so that both processes have the two ends.
+
+<Code name="pipe-sum" title="Three children add, the parent collects" edit />
+
+Every child writes its sum into **its own** pipe. The parent reads the pipes in the order 0, 1, 2, so the output is always the same. `read` waits until there is something to read, so it also makes the parent wait for the child.
+
+<Ask id="pipe-end" />
+
+=== read | A child with a job
+
+<Read />
+
+<Code name="example" title="The balance of the child" edit />
+
+Press **Step through**, and notice that the stepping follows the parent only. Then change the 3 in `_exit(3)` to 300, and read the number the parent prints. What happens, and why?
+
+=== predict | Who prints what?
+
+A fork is easiest if you draw two columns, one for the parent and one for the child, and write the value of every variable in each of them.
+
+<Ask id="bug-fall" />
+
+<Ask id="loop-count" />
+
+<Ask id="buffer-twice" />
+
+<Ask id="fork-fail" />
+
+=== write | One child for each branch
+
+<Code name="write-it" title="Three children, three codes" edit />
+
+<Try>
+
+- Run it. The program says only that a child returned something. Change it to print the exit code. Which codes do you see, and why do they come in this order?
+- Print the pid that `wait` returns. Can you say which child gave which code?
+- Make a fourth branch. Now make 100 branches, and read what happens.
+- Replace `wait` by `waitpid(pid, &status, 0)`, with the pids saved in an array. Is the order of the output fixed now?
+- Let each child send a number to the parent through a pipe, and print the sum.
+
+</Try>
+
+=== solve | Processes at work
+
+<Exercise id="two-lives" />
+
+<Exercise id="fee-pipe" />
+
+<Exercise id="check-all" />
+
+=== judge | Use it well
+
+### When to use processes, and when not
+
+Use **processes** when the jobs are independent and may fail on their own: a crash of a child does not kill the parent. This is why web browsers and servers often give each page or each connection its own process. They are also the right tool to start **another program** (the functions `exec...`, which replace the program of a process by another one).
+
+Do not use them when the jobs need to share a lot of data, or when there are thousands of small jobs. A process is heavy: it costs memory, and the data must travel through pipes or files. The next lesson shows a lighter way.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The child that does not stop">
+
+<Code name="fork-loop" title="Three turns, eight processes" edit />
+
+The loop calls `fork` three times, and nobody leaves. A child continues in the loop, and makes children of its own. In the end, there are 2 x 2 x 2 = 8 processes, and each of them prints an `x`. With 20 turns, there would be more than a million. Always end the child with `_exit` (or `exit`), and put the code of the child in a block of its own.
+
+</Trap>
+
+<Trap title="Output that is written twice">
+
+<Code name="buffered" title="The text that waited in the buffer" edit />
+
+Text from `printf` first goes into a buffer, and the system gets it later. On a screen, the buffer is emptied at every newline. If the output goes into a file or a pipe, the buffer is emptied only when it is full or when the program ends. A `fork` copies the waiting text, and both processes write it. The platform shows your output without this effect (it switches the buffer off), so this program sets a buffer by hand to show the problem on purpose.
+
+<Code name="buffered-fixed" title="Empty the buffer before the fork" edit />
+
+`fflush(stdout)` before `fork` fixes it. For the same reason: `_exit` does **not** empty the buffers. `exit` does. If a child prints and then ends with `_exit`, its text can be lost when the output goes into a file. Use `fflush` before `_exit`, or use `exit` in the child.
+
+</Trap>
+
+<Trap title="Not asking whether fork worked">
+
+<Code name="fork-refused" title="Forty children, and a limit" edit />
+
+The system limits the number of processes, and a program that makes children in a loop can reach this limit. The platform allows about twenty tasks at the same time, so `fork` fails here after some turns. A program that does not look at -1 goes on as if a child were working, and it waits for a result that never comes. Always test the result.
+
+(The children wait in this demo for a byte from a pipe that nobody writes, so they are all alive at the same time. They stop when the parent closes its end, because `read` then returns 0.)
+
+</Trap>
+
+<Trap title="Forgetting to wait">
+
+A child that ended stays as a zombie until the parent calls `wait` or `waitpid`. If the parent ends first, the system gives the child to another process, which collects it. A server that never waits fills the process table slowly, and finally `fork` fails. A loop `while (wait(NULL) > 0) { }` collects all children at the end of a program.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The shell:** every command that you type starts a new process. `fork` makes it, and a function of the `exec` family loads the program.
+- **Web servers and browsers:** many of them use one process for each task, so that a crash stays small.
+- **Make:** `make -j4` starts four compilations at the same time, each in its own process.
+
+### Interview questions
+
+<Interview q="What does fork return, and why?">
+It returns twice: 0 in the child, the pid of the child in the parent, and -1 in the parent if no child could be made. With this one number, the same code can find out which role it has.
+</Interview>
+
+<Interview q="Why can a child not change a variable of its parent?">
+After fork, the child has its own address space with a copy of the memory. The system usually shares the pages until somebody writes (copy on write), but the program cannot see this. A change in the child never reaches the parent. For results, use a pipe, a file, shared memory, or the exit code.
+</Interview>
+
+<Interview q="What is a zombie process?">
+A child that has ended, but whose parent has not yet collected its exit status with wait or waitpid. Only a small entry in the process table is left. It is removed when the parent waits, or when the parent ends.
+</Interview>
+
+### What this connects to
+
+Memory in the last module: a process is the owner of one address space, the stack and the heap that you know. In the next lesson, several threads will share one of them. In the module about networks, a server that handles each client in its own child uses exactly this lesson.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The branches are checked side by side. Tomas brings the time of the night shift down from forty minutes to a few, and for a while the phone is quiet.
+
+<Say who="Tomas" role="customer support">Great. But I have a question from the night team. The counters of the same branch must update one **shared** list of today's customers. Your children each have their own list. And when they send their results through pipes, it looks like a lot of postal work.</Say>
+
+<Say who="Mira" role="senior engineer">Right. Processes are walls. Sometimes we want several workers in the **same** room, looking at the same table. That is possible, and it is more dangerous.</Say>
+
+**Next time:** threads. Several lines of work in one process, in the same memory, with much less cost than a fork.
+
+<Finish />

@@ -1,0 +1,360 @@
+id: races-and-mutexes
+title: Data races and mutexes
+tagline: Two threads, one variable, and why 1 plus 1 sometimes gives 1.
+minutes: 35
+concepts: [data-race, interleaving, mutex, critical-section, deadlock]
+requires: [threads]
+goals:
+  - Explain with the steps load, add and store why two threads can lose an update
+  - Protect shared data with a mutex, and choose what belongs between lock and unlock
+  - Recognise a check-then-act bug and a lock that is never released
+  - Name the cause of a deadlock, and avoid it with one fixed order of locks
+example:
+  output: |
+    served 4000
+  lines:
+    "1": "`pthread.h` has the threads and the mutex."
+    "4": "Four counters, as in a branch."
+    "5": "Every counter serves 1000 customers."
+    "7": "The shared variable. All threads read and change it."
+    "8": "The lock that guards `served`. `PTHREAD_MUTEX_INITIALIZER` makes a ready lock, for a lock that is a global or `static` variable. A mutex (short for mutual exclusion) lets only one thread in at a time."
+    "10": "A thread function, as in the last lesson."
+    "11": "The argument is not used. This line says so, and stops a warning."
+    "12": "One turn for each customer."
+    "13": "Takes the lock. If another thread holds it, this thread waits here until it is free."
+    "14": "The critical section: while this thread holds the lock, no other thread can be at this line. The step is a whole, and cannot be cut."
+    "15": "Gives the lock back. The next waiting thread may go on."
+    "17": "The thread ends."
+    "21": "The four counters."
+    "22": "A loop that starts the counters."
+    "23": "Each counter runs `serve`."
+    "25": "A loop that collects them."
+    "26": "Main waits for each counter."
+    "28": "After the joins, no thread runs any more, so main needs no lock to read the result: always 4000."
+demos:
+  racy: {}
+  atomic: { output: "expected 800000, got 800000\n" }
+  check-then-act: { output: "paid 100, balance 0\n" }
+  two-accounts: { output: "a 500, b 500, total 1000\n" }
+  write-it: { output: "calls 300, total 1600\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: data-race
+    prompt: "Four threads each add 1 to the global `served`, a million times. The result is smaller than four million, and different at each run. What is the most likely reason?"
+    options:
+      - { text: "The compiler forgot some of the additions", why: "The same program, run with only one thread, is right. What changes with four?", mistake: compiler-blame }
+      - { text: "Threads read the same old value, and one of them overwrites the other's result", correct: true }
+      - { text: "The computer adds numbers wrongly when it is busy", why: "The processor does exactly what it is told. Which steps does `served = served + 1` really need?", mistake: compiler-blame }
+    explain: "Adding 1 to a variable is three steps: read, add, write. If two threads do their steps mixed, both read the same old value, and one result is lost."
+  - id: outcomes
+    type: choice
+    concept: interleaving
+    prompt: "`total` is 0. Two threads each run `total = total + 1;` once, with no lock. Which final values are possible?"
+    options:
+      - { text: "Only 2", why: "Think about two threads that both read 0 before one of them writes.", mistake: race-hidden }
+      - { text: "1 or 2", correct: true }
+      - { text: "0, 1 or 2", why: "Each thread writes a value that is at least 1. Can the total fall back to 0?", mistake: race-hidden }
+    explain: "If one thread finishes before the other starts, the result is 2. If both read 0 first, both write 1. A final 0 is not possible, because every write is at least 1."
+  - id: what-is-race
+    type: choice
+    concept: data-race
+    prompt: "Which situation is a **data race**?"
+    options:
+      - { text: "Two threads only read the same variable at the same time", why: "If nobody changes it, the value cannot differ. What must happen to make a conflict?", mistake: race-reading }
+      - { text: "Two threads use two different variables", why: "Different places cannot disturb each other.", mistake: race-reading }
+      - { text: "One thread writes a variable while another one reads or writes it, with nothing that orders them", correct: true }
+    explain: "A data race needs one shared place, at least one write, and no lock or other order between the accesses. In C, a data race is undefined behaviour."
+  - id: lock-output
+    type: output
+    concept: mutex
+    prompt: "What does this program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static int total = 0;
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+
+      static void *add_five(void *arg) {
+          (void)arg;
+          for (int i = 0; i < 100; i++) {
+              pthread_mutex_lock(&m);
+              total = total + 5;
+              pthread_mutex_unlock(&m);
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          pthread_t a;
+          pthread_t b;
+          pthread_create(&a, NULL, add_five, NULL);
+          pthread_create(&b, NULL, add_five, NULL);
+          pthread_join(a, NULL);
+          pthread_join(b, NULL);
+          printf("%d", total);
+          return 0;
+      }
+    answer: "1000"
+    hint: "Two threads, 100 turns each, 5 each time."
+    explain: "The lock makes every addition a whole. 2 x 100 x 5 = 1000, and this is the only possible result."
+  - id: critical
+    type: choice
+    concept: critical-section
+    prompt: "Which lines belong between `pthread_mutex_lock` and `pthread_mutex_unlock`?"
+    options:
+      - { text: "Every line of the thread function, to be safe", why: "What happens to the speed if only one thread at a time may run its whole function?", mistake: lock-everything }
+      - { text: "The lines that read and change the shared data, and nothing else", correct: true }
+      - { text: "Only the line that changes the data, never the lines that read it", why: "A thread that reads while another one writes sees half a change. Does a read need protection too?", mistake: lock-write-only }
+    explain: "Keep the critical section short, but include every access to the shared data, reads too."
+  - id: bug-unlock
+    type: bug
+    concept: critical-section
+    prompt: "After a refused withdrawal, all other threads wait forever. Choose the line with the mistake."
+    code: |
+      pthread_mutex_lock(&m);
+      if (balance < amount) {
+          return -1;
+      }
+      balance = balance - amount;
+      pthread_mutex_unlock(&m);
+      return 0;
+    line: 3
+    hint: "Which way out of the function does not give back the lock?"
+    explain: "The early `return` leaves the lock locked, so every other thread waits for ever. Unlock before each return."
+  - id: blank-unlock
+    type: blank
+    concept: mutex
+    prompt: "Fill the gap with the call that gives the lock back."
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+      static int n = 0;
+
+      int main(void) {
+          pthread_mutex_lock(&m);
+          n = n + 1;
+          ____(&m);
+          pthread_mutex_lock(&m);
+          printf("%d", n);
+          pthread_mutex_unlock(&m);
+          return 0;
+      }
+    accept: ["pthread_mutex_unlock"]
+    hint: "The name starts like the call above it, and the last word is the opposite of lock."
+    explain: "Without it, the second `pthread_mutex_lock` in the same thread would wait for ever: this lock does not allow the same thread to lock twice."
+  - id: read-unlocked
+    type: choice
+    concept: data-race
+    prompt: "A writer thread changes `balance` under a lock. A reader thread reads `balance` **without** the lock. Is it safe?"
+    options:
+      - { text: "Yes, because only the writer changes the value", why: "What can the reader see while the writer is in the middle of a change?", mistake: lock-write-only }
+      - { text: "No, a lock only works if every access takes it", correct: true }
+      - { text: "Yes, because the reader does not change anything", why: "The conflict is between the read and the write. Which of them does not wait?", mistake: lock-write-only }
+    explain: "A mutex has no power over a thread that does not ask it. Every access, read or write, must take the same lock."
+  - id: check-act
+    type: choice
+    concept: critical-section
+    prompt: "`if (balance >= 50) { lock; balance = balance - 50; unlock; }` What can go wrong with two threads and a balance of 60?"
+    options:
+      - { text: "Both can pass the test, and the balance becomes -40", correct: true }
+      - { text: "Nothing: the subtraction is protected", why: "When is the test done: inside the lock, or outside?", mistake: check-outside }
+      - { text: "The lock can never be released", why: "Both threads do release it. Look at what the test sees.", mistake: check-outside }
+    explain: "The test and the change must be one protected step: lock first, then test, then change, then unlock. Otherwise the answer of the test is old when the change happens."
+  - id: deadlock
+    type: choice
+    concept: deadlock
+    prompt: "Thread 1 locks A and then B. Thread 2 locks B and then A. What can happen?"
+    options:
+      - { text: "Each thread holds one lock and waits for the other, for ever", correct: true }
+      - { text: "The system picks one thread and stops the other", why: "The system does not look at your locks. What does each thread do when it does not get one?", mistake: deadlock-solved }
+      - { text: "Nothing, because the locks have different names", why: "Names do not matter. Think about who holds what.", mistake: deadlock-solved }
+    explain: "This is a deadlock. The usual cure: all threads take the locks in the same order, for example the one with the lower address or number first."
+  - id: atomic-when
+    type: choice
+    concept: mutex
+    prompt: "A counter only needs `+ 1` by many threads. Another piece of data needs **two** variables that always change together. What is the best choice?"
+    options:
+      - { text: "An atomic integer for the counter, and a mutex for the two variables", correct: true }
+      - { text: "An atomic integer for both", why: "Each atomic operation is whole on its own. Is a pair of them whole?", mistake: atomic-pair }
+      - { text: "No protection for the counter, because 1 is small", why: "The size of the change is not the problem. Which steps does it need?", mistake: atomic-pair }
+    explain: "`atomic_fetch_add` makes one change on one variable indivisible. For several variables that depend on each other, only a lock makes the whole change one step."
+  - id: lock-long
+    type: choice
+    concept: critical-section
+    prompt: "A thread holds the lock while it waits one second for a slow answer from the network. What is the effect?"
+    options:
+      - { text: "No effect, the other threads do their work meanwhile", why: "What do they need to do first? Who has the lock?", mistake: lock-everything }
+      - { text: "Every other thread that needs the lock waits too, so the program becomes nearly sequential", correct: true }
+      - { text: "The system takes the lock away after a short time", why: "A mutex stays locked until its owner unlocks it.", mistake: lock-everything }
+    explain: "Do slow work outside the critical section. Take the lock only for the short moments in which you touch the shared data."
+exercises:
+  - id: safe-counter
+    title: Count every customer
+    level: warm-up
+    concept: mutex
+    story: This is the counter that Tomas asked for. It has to be exactly right, always.
+    task: "Read k (from 1 to 8) and n (the number of customers for each counter). Start k threads. Each thread adds 1 to a global `served`, n times. Protect it with a mutex. After joining all threads, print `Served: ...`."
+    hints:
+      - "There are three steps in `served = served + 1`. What can another thread do between them?"
+      - "A global `static pthread_mutex_t served_lock = PTHREAD_MUTEX_INITIALIZER;`, and lock and unlock around the increment."
+      - "`pthread_mutex_lock(&served_lock); served = served + 1; pthread_mutex_unlock(&served_lock);` inside the loop of the thread function. Then create k threads in a loop, and join them in a second loop."
+    mustUse: [{ pattern: "\\bpthread_mutex_lock\\s*\\(", say: "The output may be right by luck. Protect the counter with a mutex." }, { pattern: "\\bpthread_create\\s*\\(", say: "The counters should run in threads." }]
+    tests:
+      - { stdin: "4 1000", expect: "Served: 4000", about: "four counters" }
+      - { stdin: "1 0", expect: "Served: 0", about: "nobody to serve" }
+      - { stdin: "8 5000", expect: "Served: 40000", hidden: true, about: "the most threads" }
+      - { stdin: "3 7", expect: "Served: 21", hidden: true, about: "small numbers" }
+    solutionNotes: "Without the lock, the result would often be smaller, and different on every run. Such a test passes by luck on some runs, so a passing test is no proof that there is no race."
+  - id: last-notes
+    title: The last notes
+    level: core
+    concept: critical-section
+    story: The cash machine has only a few notes left, and several counters want them at the same time. No note may be paid twice, and no refused customer may be forgotten.
+    task: "Read the number of notes, k (from 1 to 8) and n. Start k threads. Each thread tries n times to take one note: if one is left, it takes it and counts a payment, otherwise it counts a refusal. Checking and taking must be one protected step. Print `Paid: ...`, `Refused: ...` and `Notes left: ...`."
+    hints:
+      - "What if two threads see `notes == 1` at the same time?"
+      - "Lock first, then test `notes > 0`, then change `notes` and `paid` (or `refused`), then unlock. All in the same critical section."
+      - "`pthread_mutex_lock(&lock); if (notes > 0) { notes = notes - 1; paid = paid + 1; } else { refused = refused + 1; } pthread_mutex_unlock(&lock);`"
+    mustUse: [{ pattern: "\\bpthread_mutex_lock\\s*\\(", say: "Protect the check and the change with a mutex." }]
+    tests:
+      - { stdin: "10 4 5", expect: "Paid: 10\nRefused: 10\nNotes left: 0", about: "20 tries for 10 notes" }
+      - { stdin: "100 2 10", expect: "Paid: 20\nRefused: 0\nNotes left: 80", about: "enough notes for everybody" }
+      - { stdin: "0 3 4", expect: "Paid: 0\nRefused: 12\nNotes left: 0", hidden: true, about: "no notes at all" }
+      - { stdin: "5 1 5", expect: "Paid: 5\nRefused: 0\nNotes left: 0", hidden: true, about: "exactly enough" }
+    solutionNotes: "Paid plus refused is always the number of tries, and notes never fall below 0, whatever the order of the threads. The result does not depend on who was faster: only on the number of notes."
+  - id: two-way
+    title: Money in both directions
+    level: stretch
+    required: false
+    concept: deadlock
+    story: Money moves between two accounts, in both directions at the same time. Each move needs both accounts, and a wrong order of locks stops the whole program.
+    task: "Read a, b (the two balances), x, y (from 0 to 4) and m (moves, up to 1000). Start x threads that move 1 from account 0 to account 1, m times each, and y threads that move 1 from account 1 to account 0, m times each. A move changes both balances, so it must hold **both** locks. Always lock the account with the smaller index first. Print `A: ...`, `B: ...` and `Total: ...`."
+    hints:
+      - "If one thread locks 0 and then 1, and another locks 1 and then 0, they can wait for each other for ever. What order avoids it?"
+      - "Compute `first` and `second` as the smaller and the larger index. Lock `accounts[first]`, then `accounts[second]`, change both, and unlock in the opposite order."
+      - "`int first = route->from < route->to ? route->from : route->to;` and `int second = ...` the other one. Then `pthread_mutex_lock(&accounts[first].lock); pthread_mutex_lock(&accounts[second].lock);`."
+    mustUse: [{ pattern: "\\bpthread_mutex_lock\\s*\\(", say: "Both accounts must be protected by their mutex." }]
+    tests:
+      - { stdin: "100 50 3 2 500", expect: "A: -400\nB: 550\nTotal: 150", about: "more moves one way" }
+      - { stdin: "10 10 1 1 100", expect: "A: 10\nB: 10\nTotal: 20", about: "equal in both directions" }
+      - { stdin: "0 0 0 0 100", expect: "A: 0\nB: 0\nTotal: 0", hidden: true, about: "no thread at all" }
+      - { stdin: "5 5 4 0 100", expect: "A: -395\nB: 405\nTotal: 10", hidden: true, about: "one direction only" }
+    solutionNotes: "The total never changes. This is the invariant that the locks protect: while both locks are held, nobody sees one account changed and the other not yet."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: what is a data race, and what does a mutex do against it? Use an example from daily life."
+  model: "Two people share a notebook with a number on one page. Both read 'cash: 100', both add 10 in their heads, and both write 'cash: 110'. One addition is lost. A mutex is a key to a room that has the notebook: only the person with the key may read and write, and the next person comes in after the first one has left and given back the key."
+check:
+  - id: c-race
+    type: choice
+    concept: data-race
+    prompt: "Which program part has a data race?"
+    options:
+      - { text: "Two threads each add to their own variable, and main adds the two after joining", why: "Is any place used by two threads at once?", mistake: race-reading }
+      - { text: "Two threads add to the same global `n` with no lock", correct: true }
+      - { text: "Two threads read the same constant table", why: "Nobody writes there.", mistake: race-reading }
+    explain: "A race needs a shared place, one write at least, and no order between the accesses."
+  - id: c-output
+    type: output
+    concept: mutex
+    prompt: "What does this program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static long sum = 0;
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+
+      static void *add(void *arg) {
+          int amount = *(int *)arg;
+          for (int i = 0; i < 10; i++) {
+              pthread_mutex_lock(&m);
+              sum = sum + amount;
+              pthread_mutex_unlock(&m);
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          int amounts[3] = {1, 10, 100};
+          pthread_t t[3];
+          for (int i = 0; i < 3; i++) {
+              pthread_create(&t[i], NULL, add, &amounts[i]);
+          }
+          for (int i = 0; i < 3; i++) {
+              pthread_join(t[i], NULL);
+          }
+          printf("%ld", sum);
+          return 0;
+      }
+    answer: "1110"
+    hint: "Each thread adds its amount 10 times."
+    explain: "10 x 1 + 10 x 10 + 10 x 100 = 1110. The order of the threads does not matter for a sum."
+  - id: c-blank
+    type: blank
+    concept: mutex
+    prompt: "Fill the gap with the call that takes the lock."
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+      static int n = 0;
+
+      int main(void) {
+          ____(&m);
+          n = n + 1;
+          pthread_mutex_unlock(&m);
+          printf("%d", n);
+          return 0;
+      }
+    accept: ["pthread_mutex_lock"]
+    hint: "It is the opposite of the call at the end."
+    explain: "`pthread_mutex_lock` waits until the mutex is free, and takes it."
+  - id: c-bug
+    type: bug
+    concept: critical-section
+    prompt: "The test and the change are not one step, and the balance can become negative. Choose the line with the mistake."
+    code: |
+      if (balance >= amount) {
+          pthread_mutex_lock(&m);
+          balance = balance - amount;
+          pthread_mutex_unlock(&m);
+      }
+    line: 1
+    hint: "When is the balance read for the test?"
+    explain: "The test in line 1 reads `balance` outside the lock, so its answer can be old when the change happens. The lock must come before the test."
+  - id: c-lost
+    type: choice
+    concept: interleaving
+    prompt: "Ten threads each add 1 to a shared counter once, with no lock. Which result is **impossible**?"
+    options:
+      - { text: "1", why: "All ten threads can read 0 before one writes.", mistake: race-hidden }
+      - { text: "10", why: "If the threads happen to run one after the other, nothing is lost.", mistake: race-hidden }
+      - { text: "11", correct: true }
+    explain: "Updates can be lost, but none is added: the value is between 1 and 10 (in a program without other effects)."
+  - id: c-deadlock
+    type: choice
+    concept: deadlock
+    prompt: "What is the usual cure when two threads need the same two locks?"
+    options:
+      - { text: "Both take the locks in the same order", correct: true }
+      - { text: "Both take the second lock first", why: "If both do the same thing in the same order, can they block each other?", mistake: deadlock-solved }
+      - { text: "Take the locks only half of the time", why: "A lock that is sometimes missing protects nothing.", mistake: deadlock-solved }
+    explain: "With one fixed order, nobody can hold the second lock and wait for the first one."
+  - id: c-why
+    type: choice
+    concept: mutex
+    prompt: "A thread takes a mutex, changes data, and unlocks. What does the mutex **not** do?"
+    options:
+      - { text: "It does not say which thread comes first", correct: true }
+      - { text: "It does not stop other threads from the critical section", why: "That is exactly its job.", mistake: mutex-order }
+      - { text: "It does not make the steps in the critical section a whole", why: "As seen from the other threads that use the same lock, they are a whole.", mistake: mutex-order }
+    explain: "A mutex gives mutual exclusion, not an order. Which thread gets the lock first is not decided. If an order is needed, a program must also say who waits for whom (the next lesson)."
+references:
+  - { title: "Linux manual: pthread_mutex_lock(3p)", url: "https://man7.org/linux/man-pages/man3/pthread_mutex_lock.3p.html" }
+  - { title: "cppreference: Atomic operations library (C11)", url: "https://en.cppreference.com/w/c/atomic" }
+  - { title: "Wikipedia: Race condition", url: "https://en.wikipedia.org/wiki/Race_condition" }

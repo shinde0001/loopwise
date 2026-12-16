@@ -1,0 +1,211 @@
+=== open | One list, four counters
+
+Every branch has four counters. Tomas has a request from the branch managers: all counters of a branch must add each customer to **one** list of today's customers, and the manager wants to see it at any time.
+
+<Say who="Tomas" role="customer support">With your processes, each counter has its own list. I would need to send letters between them all day.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">We need workers that sit at the same table. Several lines of work in one process. They are called threads.</Say>
+
+=== understand | Workers at one table
+
+A **thread** is one line of work inside a process. Every process has at least one: the one that runs `main`. You can start more. All threads of a process share its **globals** and its **heap**, but each thread has its **own stack**, so its own local variables, parameters and place in the program.
+
+| | Process (fork) | Thread |
+|---|---|---|
+| Memory | a private copy | shared (globals, heap) |
+| Start | heavy | light |
+| Send a result | pipe, file, exit code | write it into memory |
+| A crash | the other processes live on | the whole process stops |
+
+<Code name="shared" title="No copy, no pipe" edit />
+
+Compare with the fork lesson: there, the answer would have been 100. A thread changes the **same** variable.
+
+<Ask id="shared-what" />
+
+### Starting and waiting
+
+The function that a thread runs has a fixed form: it gets one `void *` and returns one `void *`. You start it with `pthread_create(&handle, NULL, function, argument)` and wait for it with `pthread_join(handle, NULL)`. The `NULL` in the middle of `pthread_create` means "normal settings".
+
+<Ask id="signature" />
+
+<Code name="example" title="Four workers add up" edit />
+
+<Ask id="join-output" />
+
+Two rules keep this program safe, and you should follow them for now:
+
+1. **Every thread gets its own job**, and writes only there.
+2. **Main reads a result only after `pthread_join`**.
+
+Under these rules, threads never touch the same place at the same time. The next lesson shows what happens when they do.
+
+<Ask id="slots-output" />
+
+<Ask id="results-array" />
+
+### Sharing the work
+
+How do you cut 14 customers between 4 threads? `14 / 4` is 3 in whole numbers, and 4 times 3 is only 12. The rest, `14 % 4 = 2`, is given out one by one to the first threads.
+
+<ChunkLab />
+
+<Ask id="chunk-size" />
+
+=== inside | What a thread is
+
+The system keeps for each thread a small block of data: where it is in the program, a place for its registers, and **its stack** (usually some megabytes of address space; the system reserves it, and uses it as the thread needs it). The program text, the globals and the heap are not copied, because they are shared. This is why starting a thread is so much cheaper than `fork`.
+
+With several cores, threads really run at the same moment. With one core, the system switches between them very quickly. In both cases, the program must be correct for **any** order, because you cannot know it.
+
+<Code name="private-locals" title="A local variable for each thread" edit />
+
+All three threads run `count_up`, and each one has its own `mine`. The answer is 1000 three times.
+
+### What can be returned
+
+A thread function returns a `void *`. `pthread_join(t, &back)` stores it in `back`. To return a number, put it into a block from `malloc` and return the address. Whoever gets the block must free it.
+
+<Code name="return-value" title="A result through join" edit />
+
+The thread must never return the address of its own local variable: the stack of a finished thread is gone.
+
+<Deeper title="For the curious: why void *">
+
+C has no way to say "a function that takes any type". `void *` is the answer: a pointer without a type. `pthread_create` needs only to hand your address to your function, and it does not need to know what is behind it. The price is that the compiler cannot check that the type is right, so the check is your job.
+
+</Deeper>
+
+<Ask id="create-error" />
+
+=== read | Four workers, one total
+
+<Read />
+
+<Code name="example" title="Jobs and workers" edit />
+
+Press Run, then change `PER_WORKER` to 5 and the array to 20 numbers. Why must both numbers change together?
+
+=== predict | Shared or not?
+
+<Ask id="bug-address" />
+
+<Ask id="blank-join" />
+
+<Ask id="no-join" />
+
+<Ask id="wild-pointer" />
+
+=== write | One thread for each branch
+
+<Code name="write-it" title="Three branches, three threads" edit />
+
+<Try>
+
+- Add a fourth branch with its own row of numbers.
+- Print the total of all branches, after all joins.
+- Let each thread also count the numbers above 50 in its branch.
+- Move the printf from main into the thread function. Run it several times. Is the order always the same? Why not?
+- Remove the `pthread_join` loop, and read what happens.
+
+</Try>
+
+=== solve | Threads at work
+
+<Exercise id="two-halves" />
+
+<Exercise id="split-sum" />
+
+<Exercise id="best-per-thread" />
+
+=== judge | Use it well
+
+### When threads, when processes
+
+Use **threads** when workers need the same data and the jobs are not tiny: a server with a list of customers, a program that splits a large calculation between cores. Use **processes** when workers must be safe from each other, or are different programs.
+
+Threads are no free speed. If the work is small, or if the threads wait for each other, one thread can be faster.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The address of the loop variable">
+
+```c
+for (int i = 0; i < 3; i++) {
+    pthread_create(&workers[i], NULL, work, &i);   /* wrong */
+}
+```
+
+All threads receive the address of the same `i`. The loop changes `i` while they start, and after the loop `i` does not exist any more. A thread may read 0, 1, 2, or 3, and the result changes from run to run, so we do not run it here. Give each thread its own place, as in this demo:
+
+<Code name="pass-number" title="Each thread has its own task" edit />
+
+</Trap>
+
+<Trap title="No join">
+
+Main returns, and the process ends. All threads are stopped, wherever they are. A result that is not ready is lost. Join every thread that you start (or make it detached, a more advanced way that you do not need here).
+
+</Trap>
+
+<Trap title="Too many threads">
+
+<Code name="too-many" title="How many can you get?" edit />
+
+Every thread uses memory and a place in the system. `pthread_create` returns an error number when it cannot start more. On this platform, about twenty can run at once. Always check the result. In a real program, a few workers that take many jobs are better than one thread for each job. (The threads in this demo wait at a pipe that stays empty, and are released when main closes it.)
+
+</Trap>
+
+<Trap title="The result of a dead thread">
+
+A thread must not return, or hand over, the address of its own local variable. After the join, the stack is gone, and the address is a dangling pointer. Return a block from `malloc` (and free it where you receive it), or write into a place that belongs to main.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web browsers:** one thread draws the page while others load images.
+- **Spreadsheets and games:** the screen stays alive while a calculation runs in another thread.
+- **Servers:** a thread for each client, or a pool of workers for many.
+
+### Interview questions
+
+<Interview q="What do the threads of a process share, and what not?">
+They share the address space: code, globals and heap, and also open files. Each thread has its own stack, its own registers and its own place in the program.
+</Interview>
+
+<Interview q="What does pthread_join do?">
+It waits until a thread has ended, and it can give you the value that the thread function returned. Without it, main could end the process before the work is done, and the resources of the thread would stay in the system until the process ends.
+</Interview>
+
+<Interview q="Why is a thread cheaper than a process?">
+It needs no copy of the address space. The system only needs a stack and a small record. Switching between threads of one process is also cheaper, because the memory mapping does not change.
+</Interview>
+
+### What this connects to
+
+Pointers and `void *` from C Intermediate, structs for jobs, `malloc` and `free` for results, and the fork lesson for the comparison. The next lesson needs one more thing: what happens when two threads write to the same variable.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The counters now work in the same room. Four threads add up the takings, and the program is quick.
+
+Then Tomas asks the question that everybody asks: "I want a counter in the program for the number of customers served today. Every counter adds one when it serves somebody."
+
+<Say who="Mira" role="senior engineer">Easy. A global `served`, and `served = served + 1;` in every thread. Try it with a million customers.</Say>
+
+You try it. The result is not a million. It is a different number each time.
+
+**Next time:** data races, and the lock that protects one variable from two threads: the mutex.
+
+<Finish />

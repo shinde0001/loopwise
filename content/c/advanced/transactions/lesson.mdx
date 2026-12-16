@@ -1,0 +1,219 @@
+=== open | Money in the middle
+
+A customer wants to move 5000 from their account to the account of their daughter. For the program, it is two changes: take 5000 from one, and give 5000 to the other.
+
+<Say who="Tomas" role="customer support">The daughter's account has a limit, because it is a youth account. If the second step is refused, what happens to the first?</Say>
+
+You write the transfer as two statements, as you would write it in any program. Run it, and look at the numbers before and after:
+
+<Code name="without" title="Two statements, one refusal" edit />
+
+The debit worked: Nora has 19000. The credit was refused with code 19. Together, the two accounts have 5000 less than before.
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Nobody deleted that money. Each statement was complete, and the database kept both promises. The mistake is that the program never told it that these two steps are one thing.</Say>
+
+=== understand | All or nothing
+
+A **transaction** is a group of statements that the database treats as one. You open it with `BEGIN`. Then you send the statements. Then you end it in one of two ways:
+
+- **`COMMIT`**: make everything final.
+- **`ROLLBACK`**: take back everything since `BEGIN`, as if it had never happened.
+
+<Ask id="atomic-word" />
+
+Between `BEGIN` and the end, your changes are visible to your own connection, and they are only a proposal. If the program crashes, or closes the database, an open transaction is rolled back. Only `COMMIT` makes them stay.
+
+Without `BEGIN`, SQLite works in **autocommit** mode: each single statement is its own little transaction, saved at once. That is exactly what happened in the demo.
+
+<Ask id="autocommit" />
+
+### A refusal from the table
+
+The refusal in the demo came from a rule that the table carries: `CHECK (cents >= 0 AND cents <= max_cents)`. A **constraint** is a rule that the database enforces for every row, whatever program sends the data. When a statement breaks it, SQLite does not change anything for this statement, and it returns `SQLITE_CONSTRAINT` (19) with a message that names the rule. Rules in the database are a second line of defence: a bug in your C code cannot put a negative balance into the table.
+
+<Ask id="failing-step" />
+
+### Play with it
+
+Move money, with and without a transaction. Which amounts lose money?
+
+<TransferLab />
+
+=== inside | The transfer in C
+
+Here is the transfer with a transaction. Read the function `transfer`: every step is checked, and every way out of it ends the transaction.
+
+<Code name="example" title="BEGIN, two steps, COMMIT or ROLLBACK" edit />
+
+The structure is always the same:
+
+1. `BEGIN`. If it fails, stop.
+2. Each step, only if the earlier ones worked.
+3. If all worked: `COMMIT`. Otherwise: `ROLLBACK`.
+
+If `COMMIT` itself fails (it can: the disk may be full), you also roll back.
+
+<Ask id="rollback-output" />
+
+<Ask id="commit-then-rollback" />
+
+### What if the program never says COMMIT?
+
+<Code name="forgot-commit" title="Two rows in the transaction, one in the file" edit />
+
+The program opened a file, put one row in with autocommit, then began a transaction with another row, and closed. The second connection finds only one row. This is also what a **crash** does: the changes that were not committed are gone, and the file is whole. The same happens after a power failure, at the next start.
+
+<Ask id="forgot-commit" />
+
+### The traps inside a transaction
+
+A transaction does not nest:
+
+<Code name="double-begin" title="Two BEGINs" edit />
+
+<Ask id="double-begin" />
+
+And a step can succeed and do nothing:
+
+<Code name="zero-rows" title="A typing mistake in a name" edit />
+
+The `UPDATE` returned `SQLITE_OK` and changed **0 rows**: no row has the name `Nroa`, and that is not an error for SQL. In a transfer, this means that the money leaves the sender and goes nowhere, if you only look at the code. `sqlite3_changes(db)` tells how many rows the last statement changed.
+
+<Ask id="zero-rows" />
+
+<Ask id="missing-rollback" />
+
+<Deeper title="For the curious: ACID">
+
+Four properties are expected from a database that handles money. They are known as **ACID**: **A**tomicity (all or nothing, this lesson), **C**onsistency (the rules of the table, such as the CHECK, are never broken), **I**solation (other users do not see a half-finished transaction), and **D**urability (after COMMIT, the data survives a crash). SQLite keeps a small file next to the database (the journal) in which it writes what it is about to change, so that after a crash it can go back to the last whole state. You do not need to know how it works to use it, but you do need to know that `COMMIT` is the moment that matters.
+
+Durability depends on the disk, too. SQLite asks the system to write to the real disk before it says that the commit is done. A disk or system that says "written" when it is not can break the promise. Our runner keeps its files in a temporary place and throws them away, so you cannot test this here.
+
+</Deeper>
+
+<Ask id="durable" />
+
+=== read | The full transfer
+
+<Read />
+
+Run it once. Then change the second call to 950, and to 951. Omar has 9050 and may hold 10000. Which of the two works, and which does not? Where does the message `failed (19)` come from?
+
+=== predict | Where does the line go?
+
+<Ask id="what-inside" />
+
+Check your idea against the last demo before you change it:
+
+<Code name="write-it" title="A transfer of 950" edit />
+
+=== write | Make your own
+
+<Try>
+
+- Change the amount to 951. What do the two balances show after the rollback?
+- Remove the `BEGIN` and the two lines `COMMIT` and `ROLLBACK`. Run it with 951. Which balances do you get?
+- Add a third account, Pia, and move money from Pia to Nora in the same transaction as the transfer to Omar. What must happen if the second transfer fails?
+- Print `sqlite3_changes(db)` after each `UPDATE`.
+- Change the name `'Omar'` to `'Omr'`. What does the program do? Is it right?
+
+</Try>
+
+=== solve | Make it safe
+
+<Exercise id="safe-transfer" />
+
+<Exercise id="batch" />
+
+<Exercise id="transfer-to" />
+
+=== judge | Use it well
+
+### Rules for transactions
+
+- A transaction holds **steps that must succeed together**. As small as it can be, as large as it must be.
+- The program that begins it also ends it, in every path: success, failure and early `return`.
+- Check the code of `COMMIT` too, and roll back if it fails.
+- Do not wait for a person inside a transaction. Other users of the file may have to wait for you.
+
+Many inserts are also faster in one transaction, because the data is written to the disk once and not for every row. Measure it for your own case (you will learn how in the module about speed), and do not guess.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The early return">
+
+A function with `BEGIN` and several `return` lines needs a `ROLLBACK` before each of the failing ones. A habit that helps: one single place at the end of the function that decides between COMMIT and ROLLBACK, as in the example.
+
+</Trap>
+
+<Trap title="The step that does nothing">
+
+An `UPDATE` or `DELETE` with a `WHERE` that matches no row is a success for SQLite. If your program needs the row to exist, check `sqlite3_changes`, and roll back if it is not what you expect.
+
+</Trap>
+
+<Trap title="Rules only in C">
+
+If the rule "no negative balance" lives only in your C code, a second program, a quick repair by hand, or a bug in a rare path can break it. A `CHECK` in the table is cheap, and it holds for every program that writes.
+
+</Trap>
+
+<Trap title="Leaving a transaction open">
+
+A program that does `BEGIN` and then waits, or forgets, keeps the changes invisible for other connections, and may keep other writers waiting. The demo with the file showed the other side: at the close, all of it was thrown away. Keep transactions short.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Online shops:** "place order" must reserve the goods and charge the card together, or not at all.
+- **Spreadsheets:** nothing like it. Two cells that must change together are two edits, and a crash between them leaves the sheet half changed. This is a good reason to keep important numbers in a database.
+- **Other languages:** every database library has `commit()` and `rollback()`, and many have a block form (`with`, `try`) that rolls back when an error leaves the block.
+
+### Interview questions
+
+<Interview q="What does ACID stand for?">
+Atomicity (all or nothing), Consistency (the rules of the data are kept), Isolation (concurrent transactions do not see each other's half-finished work), Durability (committed data survives a crash).
+</Interview>
+
+<Interview q="What happens to an open transaction when the program crashes?">
+It is rolled back when the database is opened next time: SQLite uses its journal to go back to the last committed state. Committed data stays, uncommitted data is gone.
+</Interview>
+
+<Interview q="Why is an UPDATE that finds no row not an error, and how do you deal with it?">
+SQL describes a set of rows, and an empty set is a valid result. If the program needs exactly one row to change, it checks the number of changed rows (sqlite3_changes in SQLite) and rolls back otherwise.
+</Interview>
+
+### What this connects to
+
+**Return codes** (each step is checked), **ownership and cleanup in every path** (the same discipline as `free` and `fclose`), **assert and rules** (a CHECK is a rule that the data carries). **Prepared statements** (the exercises use them inside the transaction).
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+Transfers are safe. When a step fails, the accounts look as before. Mira runs the transfer 5000 times with a failure in every third one, and compares the sum of all accounts at the end. It has not changed.
+
+<Say who="Mira" role="senior engineer">That is what I wanted to see. Now you have the three tools for a real ledger: tables and questions, parameters that cannot be tricked, and transactions that cannot be cut in half.</Say>
+
+You can now:
+
+- open a SQLite database and ask it questions in SQL
+- prepare statements, bind values, and read rows with the right types
+- keep a customer's text out of the SQL, so that it is only ever a value
+- group changes into a transaction, and roll them back when one fails
+- read every return code, and the message behind it
+
+What is left is to put it together into a small program of its own.
+
+**Next:** the project **The ledger**: tables for accounts and entries, deposits, withdrawals and transfers, and a report.
+
+<Finish />

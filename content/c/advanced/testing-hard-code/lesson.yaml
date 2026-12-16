@@ -1,0 +1,323 @@
+id: testing-hard-code
+title: Testing code that is hard to test
+tagline: "Hand the clock, the keyboard and the hardware in from outside, and every test becomes easy."
+minutes: 35
+concepts: [hard-to-test, hand-in, fake, spy, temporary-file]
+requires: [test-design]
+goals:
+  - Say why code that reads input, time or files, or controls hardware, is hard to test
+  - Pass a function pointer or a FILE pointer in, so that a test can replace the outside world
+  - Write a fake clock, a fake dispenser that records calls (a spy) and a fake input file
+  - Test a failure that is hard to cause for real, such as a jammed dispenser
+example:
+  output: |
+    3 checks, 0 failed
+  lines:
+    "3": "How many checks have run."
+    "4": "How many of them have failed."
+    "6": "The check of the last lesson: a name, the expected value and the actual value."
+    "7": "Every check is counted."
+    "8": "The only question: do the values differ?"
+    "9": "Then it is a failure."
+    "10": "The message names the check."
+    "14": "The rule, written down. Months are counted from 0, so that the test needs no real date."
+    "15": "The function does not call the clock itself. It gets the clock as a parameter: a pointer to a function that takes nothing and gives the month. `int (*now)(void)` is the declaration."
+    "16": "It asks the clock that it was given, and compares with the last month of the card."
+    "19": "The month that the fake clock will say. A test can change it."
+    "21": "The fake clock. It looks like a real clock from the outside."
+    "22": "It says whatever the test has set."
+    "26": "The card ends in month 11, which is December."
+    "27": "The test sets the clock to month 5, which is June."
+    "28": "The function gets the fake clock as its second argument. The name `fake_now` without brackets is the address of the function."
+    "29": "Now it is December itself."
+    "30": "The last month: the card must still be valid."
+    "31": "And one month later."
+    "32": "Now the card must be expired."
+    "33": "The summary of the run."
+    "34": "The exit code: 0 for all well."
+demos:
+  clock-flaky: {}
+  read-from-text: { output: "6 checks, 0 failed\n" }
+  spy: { output: "4 checks, 0 failed\n" }
+  capture: { output: "receipt ok\nPaid 100, fee 2\n" }
+  forgot-reset: { output: "2 checks, 1 failed\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: hard-to-test
+    prompt: "A function `ask_amount()` prints a question, waits with `scanf` for a customer to type, and then checks the number. How can you test it automatically?"
+    options:
+      - { text: "Run it, and type the numbers yourself every time", why: "Who does it when the team changes the function at night? And how many numbers?", mistake: test-by-hand }
+      - { text: "Change the function, so that it gets its input from outside", correct: true }
+      - { text: "Do not test it: input cannot be tested", why: "Then the part that customers use most would have no test at all.", mistake: cannot-test }
+    explain: "The function should not decide where the characters come from. If it gets them as a parameter, the test hands in a text, and the real program hands in the keyboard."
+  - id: why-hard
+    type: choice
+    concept: hard-to-test
+    prompt: "`card_valid` calls `time()` inside. Why is this hard to test?"
+    options:
+      - { text: "`time()` is a very slow function", why: "It takes microseconds. Think of what the test cannot do with it.", mistake: time-is-slow }
+      - { text: "The test cannot choose what time it is, so the result changes with the day", correct: true }
+      - { text: "`time()` can only be called once in a program", why: "You can call it as often as you like. What changes between two calls on two days?", mistake: time-is-slow }
+    explain: "A test must give the same result every time. A function that looks at the real clock does not: a test that passes today fails next January."
+  - id: easiest
+    type: choice
+    concept: hard-to-test
+    prompt: "Which of these functions is the easiest to test?"
+    options:
+      - { text: "One that reads an amount with `scanf`, and prints the fee", why: "It needs a keyboard and a screen. What does the test do for both?", mistake: mixed-job }
+      - { text: "One that gets an amount, and gives back the fee", correct: true }
+      - { text: "One that looks at the clock, and prints if the card is valid", why: "The result depends on the day, and the answer goes to the screen.", mistake: mixed-job }
+    explain: "A function that only calculates is called pure when it also changes nothing outside. It needs nothing to be set up, and it is the easiest to test. So keep the calculating apart from the reading and the printing."
+  - id: predict-fake
+    type: output
+    concept: hand-in
+    prompt: "The same function runs with two different clocks. What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      int fixed_five(void) {
+          return 5;
+      }
+
+      int fixed_nine(void) {
+          return 9;
+      }
+
+      int months_left(int last, int (*now)(void)) {
+          return last - now();
+      }
+
+      int main(void) {
+          printf("%d %d", months_left(11, fixed_five), months_left(11, fixed_nine));
+          return 0;
+      }
+    answer: "6 2"
+    hint: "`now()` calls the function that was handed in. Which one is it in each call?"
+    explain: "The function does not know which clock it has. The caller decides, and in a test the caller is the test."
+  - id: file-param
+    type: choice
+    concept: hand-in
+    prompt: "`int read_amount(FILE *in, int *out)` reads one line from the stream `in`. What does the real program pass for `in`, and what does a test pass?"
+    options:
+      - { text: "Real program: `stdin`. Test: a file that holds the text of the test", correct: true }
+      - { text: "Real program: a file. Test: `stdin` with the numbers typed by hand", why: "That brings the person back into the test. Who types?", mistake: test-by-hand }
+      - { text: "Both pass `stdin`; the test redirects it by itself", why: "A function cannot redirect `stdin` without help. What is the simplest thing to hand in?", mistake: test-by-hand }
+    explain: "`stdin` is a `FILE *`, like every file. A function that works on any `FILE *` works on the keyboard and on a file with text."
+  - id: tmpfile-output
+    type: output
+    concept: temporary-file
+    prompt: "`tmpfile()` makes a temporary file that is deleted when it is closed. What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *f = tmpfile();
+          fputs("7 8\n", f);
+          rewind(f);
+          int a, b;
+          fscanf(f, "%d %d", &a, &b);
+          fclose(f);
+          printf("%d", a + b);
+          return 0;
+      }
+    answer: "15"
+    hint: "What does `rewind` do before the reading starts?"
+    explain: "The text is written, the position goes back to the beginning, and the same text is read back. No real file is left behind."
+  - id: spy
+    type: choice
+    concept: spy
+    prompt: "A fake dispenser counts how often it was called and with how many notes. What can a test check with it?"
+    options:
+      - { text: "That the real machine would pay out the right notes", why: "There is no real machine in a unit test. What does the fake know?", mistake: fake-is-real }
+      - { text: "Whether the function asked the dispenser at all, and for how many notes", correct: true }
+      - { text: "That the notes come out fast enough", why: "A fake has no speed. What did the function do to the fake?", mistake: fake-is-real }
+    explain: "A fake that records what was done to it is called a **spy**. It lets a test see an action that has no return value: money that left the machine."
+  - id: fake-failure
+    type: choice
+    concept: fake
+    prompt: "Why is a fake dispenser the best way to test what happens when the dispenser is jammed?"
+    options:
+      - { text: "It can jam on every call, whenever the test wants", correct: true }
+      - { text: "It is faster than a real jammed dispenser", why: "Speed is not the problem. How would you make a real one jam?", mistake: fake-is-real }
+      - { text: "It shows the compiler where the real dispenser is", why: "The compiler does not know about dispensers. What does a test need that a real machine cannot give?", mistake: fake-is-real }
+    explain: "Failures of hardware are rare and hard to cause. With a fake, they are one function that returns 0."
+  - id: forgot-reset
+    type: choice
+    concept: spy
+    prompt: "The spy counts calls in a `static` variable. The second check says `expected 1, got 2`, although `withdraw` was called once after the first check. What is missing?"
+    options:
+      - { text: "Setting the counter back to 0 before the second group of checks", correct: true }
+      - { text: "A second `fake_dispense` function", why: "The counter is not the problem of the function. Where does the 2 come from?", mistake: no-reset }
+      - { text: "The word `static` in front of the counter", why: "Without `static` there would be no shared variable at all. What does the first call leave behind?", mistake: no-reset }
+    explain: "The spy keeps its count from one test to the next, as you saw with shared state. Every test starts by setting the spy to a clean state."
+  - id: hand-in-word
+    type: choice
+    concept: hand-in
+    prompt: "Programmers call this idea **dependency injection**. What does it mean here?"
+    options:
+      - { text: "A function gets what it depends on (a clock, a stream, a dispenser) as a parameter", correct: true }
+      - { text: "A function includes extra header files for its tests", why: "Headers are text for the compiler. What does the function get at run time?", mistake: injection-is-header }
+      - { text: "A function copies the code of the library that it uses", why: "Nothing is copied. Which part is handed in at the call?", mistake: injection-is-header }
+    explain: "The name is bigger than the idea: instead of reaching out into the world, the function is handed what it needs. The test hands in a fake, and the real program the real thing."
+  - id: not-fake
+    type: choice
+    concept: fake
+    prompt: "Which of these should you **never** replace with a fake in a test?"
+    options:
+      - { text: "The function that you are testing", correct: true }
+      - { text: "The clock", why: "A fake clock is the example of this lesson. What is left out of a test of `card_valid`?", mistake: fake-the-subject }
+      - { text: "The dispenser", why: "The real dispenser cannot be used in a test. Which part is the test about?", mistake: fake-the-subject }
+    explain: "A test of a fake tests nothing. Fake what is **around** the code, and use the real code itself."
+  - id: print-test
+    type: choice
+    concept: hand-in
+    prompt: "A function prints a receipt with `printf`. How can a test read what it printed?"
+    options:
+      - { text: "Change it to `fprintf(out, ...)` with a `FILE *out` parameter, and hand in a temporary file", correct: true }
+      - { text: "Look at the screen while the test runs", why: "The test must decide pass or fail without a person. Who reads the screen?", mistake: test-by-hand }
+      - { text: "Make `printf` return the text", why: "`printf` returns the number of characters. What do you hand in to receive the text?", mistake: test-by-hand }
+    explain: "`printf(...)` is the same as `fprintf(stdout, ...)`. A function with a `FILE *out` parameter prints to the screen in the program and into a file in the test."
+check:
+  - id: c-hard
+    type: choice
+    concept: hard-to-test
+    prompt: "Which of these makes a function hard to test?"
+    options:
+      - { text: "It has a loop inside", why: "A loop is fine, if the result depends only on the input. What would the test not control?", mistake: wrong-reason }
+      - { text: "It reads the keyboard or the clock inside its body", correct: true }
+      - { text: "It has more than one parameter", why: "Parameters make it easier: the test can choose them.", mistake: wrong-reason }
+    explain: "What the function takes from outside, without being given it, is what the test cannot control."
+  - id: c-output
+    type: output
+    concept: hand-in
+    prompt: "The function does not know which counter it gets. What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      int one(void) {
+          return 1;
+      }
+
+      int two(void) {
+          return 2;
+      }
+
+      int total(int (*first)(void), int (*second)(void)) {
+          return first() * 10 + second();
+      }
+
+      int main(void) {
+          printf("%d %d", total(one, two), total(two, one));
+          return 0;
+      }
+    answer: "12 21"
+    hint: "`first()` is the function that was handed in as the first argument."
+    explain: "The caller chooses the functions, and the called function only calls them."
+  - id: c-blank
+    type: blank
+    concept: temporary-file
+    prompt: "After writing the text into the temporary file, which call goes back to the start so that it can be read?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          FILE *f = tmpfile();
+          fputs("12\n", f);
+          ____(f);
+          int value = 0;
+          fscanf(f, "%d", &value);
+          printf("%d", value);
+          fclose(f);
+          return 0;
+      }
+    accept: ["rewind"]
+    hint: "The position is at the end after writing. Which function sets it back to the start?"
+    explain: "`rewind(f)` sets the position to the beginning. Without it, the read finds nothing."
+  - id: c-bug
+    type: bug
+    concept: temporary-file
+    prompt: "The test expects `1`, but the function returns `-1`, which means that there is nothing to read. Choose the line that makes this happen."
+    code: |
+      FILE *f = tmpfile();
+      fputs("50\n", f);
+      int result = read_amount(f, &amount);
+      check_case("a good line", 1, result);
+    line: 3
+    hint: "Where is the reading position after `fputs`? Something is missing before this line."
+    explain: "The position is at the end of the text, so `fgets` finds nothing. A `rewind(f);` is missing before the call."
+  - id: c-spy
+    type: choice
+    concept: spy
+    prompt: "A refused withdrawal must not touch the dispenser. Which check shows this?"
+    options:
+      - { text: "The withdrawal returns 0", why: "The result says it was refused. Does it say the dispenser was left alone?", mistake: spy-is-result }
+      - { text: "The spy's counter is still 0", correct: true }
+      - { text: "The balance is not negative", why: "The balance is a different thing. What did the dispenser do?", mistake: spy-is-result }
+    explain: "An action that leaves no result is seen only through a spy: it records that something happened, or did not happen."
+  - id: c-real
+    type: choice
+    concept: hand-in
+    prompt: "`card_valid(last, now)` takes a clock. What does the **real** program pass for `now`?"
+    options:
+      - { text: "A function that asks the real clock, such as `real_now`", correct: true }
+      - { text: "The word `time`, to say that it needs the time", why: "The parameter is a pointer to a function with no parameters that gives the month. What would hold the real clock?", mistake: fake-is-real }
+      - { text: "Nothing: the function finds the clock by itself", why: "Then the test could not change it. What does the parameter do?", mistake: fake-is-real }
+    explain: "The real program passes the real clock, and the tests pass a fake. The function is the same in both."
+  - id: c-fail-test
+    type: choice
+    concept: fake
+    prompt: "The dispenser of the real machine has never jammed in the lab. Does the code that handles a jam need a test?"
+    options:
+      - { text: "Yes: with a fake dispenser, the jam can be tested at any time", correct: true }
+      - { text: "No: code for rare events cannot be tested", why: "The fake makes the rare event happen on demand.", mistake: cannot-test }
+      - { text: "No: the real dispenser will show it one day", why: "Then the first test is a customer without money. What would you rather have?", mistake: cannot-test }
+    explain: "Error paths are where bugs hide, because nobody runs them. A fake lets you run them every day."
+exercises:
+  - id: fake-clock
+    title: Set the clock yourself
+    level: warm-up
+    concept: fake
+    story: A copy of `card_valid` was changed, and it now refuses cards on the last day of their last month. Tomas wants a test that notices, and does not depend on the day.
+    task: "`run_tests` has one check, with a fake clock called `fake_now`. Add checks with the fake clock for the month in which the card ends. Your checks must pass for `card_good`, and fail for `card_bug`. The card ends in month 11."
+    hints:
+      - "The fake clock gives back `pretend`. A check sets it first."
+      - "The mistake is at the edge of the rule. Which month is the last one in which the card is valid?"
+      - "`pretend = 11;` and then `check_case(\"in the last month\", 1, valid(last, fake_now));`"
+    tests:
+      - { expect: "good version: all checks passed\nbuggy version: bug caught", about: "good version passes, wrong version is found" }
+    solutionNotes: "The wrong copy uses `<` and refuses the last month. Only a check with the clock set to exactly the last month sees it, and only a fake clock can set it."
+  - id: file-checks
+    title: Amounts from a text
+    level: core
+    concept: temporary-file
+    story: "`read_amount` reads a line from any stream. Two wrong copies exist: one accepts an amount of 0 or less, and one cannot tell a bad line from the end of the input."
+    task: "`file_with` makes a stream that holds a text. Use it to add checks, so that all of them pass for `read_good`, and at least one fails for each of `read_bug1` and `read_bug2`. Close each file after use."
+    hints:
+      - "Each check needs a stream with the right text. What line makes the first copy go wrong, and what input makes the second one go wrong?"
+      - "The first copy mishandles a negative number. The second one gives a wrong result when there is no line at all."
+      - "`FILE *negative = file_with(\"-5\\n\");` and the check expects 0. For the second one: `file_with(\"\")` and the check expects -1."
+    tests:
+      - { expect: "good version: all checks passed\nbug 1: caught\nbug 2: caught", about: "both wrong copies are found" }
+    solutionNotes: "An empty stream is an edge case that is hard to make with a keyboard, and easy with a text. A negative amount is a boundary of the rule."
+  - id: jam
+    title: The jammed dispenser
+    level: stretch
+    required: false
+    concept: spy
+    story: The team wants to know what happens to the customer's money when the dispenser jams. Nobody wants to break the real one.
+    task: "Write a fake dispenser `dispense_jam` that counts the call and returns 0, and add checks, so that all of them pass for `withdraw_good`, and at least one fails for each of the three wrong copies. The rules are in the comment. `calls` counts what the fakes were asked."
+    hints:
+      - "Each wrong copy breaks one sentence of the rule. Read the rule, and find the three things that must **not** happen."
+      - "A jam must not change the balance. Too much must not change the balance, and must not ask the dispenser at all."
+      - "`static int dispense_jam(int notes) { (void)notes; calls++; return 0; }` and checks for the balance and for `calls` after each case."
+    tests:
+      - { expect: "good version: all checks passed\nbug 1: caught\nbug 2: caught\nbug 3: caught", about: "all three wrong copies are found" }
+    solutionNotes: "Bug 1 takes the money before it knows that the notes came out, bug 2 does not look at the balance, and bug 3 asks the dispenser before it checks the balance. Only a spy sees the third one: the result and the balance are right."
+ownWords:
+  prompt: "Explain to a colleague why a function that calls `time()` inside is hard to test, and what you change to make it easy."
+  model: "A test must give the same answer every time, but a function that asks the real clock gives an answer that depends on the day. The test cannot choose the time. So I change the function: it gets the clock as a parameter, a pointer to a function that gives the month. The real program passes the real clock, and the test passes a fake that says what the test wants. The same works for the keyboard, for files and for hardware."
+references:
+  - { title: "Wikipedia: Dependency injection", url: "https://en.wikipedia.org/wiki/Dependency_injection" }
+  - { title: "cppreference: tmpfile", url: "https://en.cppreference.com/w/c/io/tmpfile" }
+  - { title: "Wikipedia: Test double", url: "https://en.wikipedia.org/wiki/Test_double" }

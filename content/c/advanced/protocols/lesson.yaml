@@ -1,0 +1,338 @@
+id: protocols
+title: Designing a small protocol
+tagline: Agree on what the bytes mean, where a message ends, and what the answer says.
+minutes: 35
+concepts: [protocol, framing, parse-request, reply-status, trust]
+requires: []
+goals:
+  - Say what a protocol is, and design a small one with requests and replies
+  - Cut a stream of bytes into messages, with a newline or with a length in front
+  - Read a request with sscanf, check every part, and answer with a clear error
+  - Explain why a server must not trust what a client sends
+example:
+  output: |
+    OK 240
+    OK 210
+    OK 210
+  lines:
+    "2": "Tools for `strcmp`."
+    "4": "The balance of the one account that this small bank has."
+    "6": "The bank's work for one complete request line, without the newline."
+    "7": "A place for the amount of a DEBIT request."
+    "8": "The request `BAL` asks for the balance. Only an exact match counts."
+    "9": "The reply begins with `OK`, and then comes the balance."
+    "10": "A `DEBIT` request has an amount. `sscanf` returns how many parts it could read: it must be 1. The amount must be larger than 0, and the account must have enough money."
+    "11": "The money leaves the account."
+    "12": "The new balance is the reply."
+    "13": "Everything else is a bad request."
+    "14": "The reply begins with `ERR`, and then comes the reason."
+    "18": "The program stands in for the network, so you can watch the cutting."
+    "19": "Three pieces, as they might arrive. Two requests are cut in the middle, and one piece holds the end of a request and the beginning of the next."
+    "20": "A place for the request that is being collected. One place stays free for the end mark."
+    "21": "How many characters are collected so far."
+    "22": "For each piece that arrives..."
+    "23": "...look at each character of it."
+    "24": "A newline is the border: the request is complete."
+    "25": "Makes the collected characters a C string."
+    "26": "Handles the complete request."
+    "27": "Starts to collect the next request."
+    "28": "Any other character belongs to the request. If the line is longer than the place, the extra characters are dropped."
+    "29": "Stores the character and counts it."
+demos:
+  reassemble: { output: "OK 240\nOK 210\nOK 210\n" }
+  write-it: { output: "OK 240\nOK 200\nERR bad request\n" }
+  lenient: { output: "DEBIT 30abc: result 1, amount 30\nDEBIT abc: result 0, amount -1\n" }
+  glued: { output: "sent 2 requests, got 1 answer\n" }
+  framed: { output: "frame of 10 bytes: DEBIT 7 30\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: protocol
+    prompt: "A socket delivers bytes in the right order. What is still missing, before the bank can understand a withdrawal?"
+    options:
+      - { text: "A faster network, because bytes are small", why: "Speed does not tell the bank what the bytes mean.", mistake: speed-not-meaning }
+      - { text: "An agreement about what the bytes mean and where a message ends", correct: true }
+      - { text: "A second socket for the answers", why: "A socket carries bytes in both directions. Would a second one explain the first?", mistake: second-socket }
+    explain: "The line gives bytes. The two programs must agree on the rest. That agreement is called a protocol."
+  - id: protocol-def
+    type: choice
+    concept: protocol
+    prompt: "Which sentence describes a protocol best?"
+    options:
+      - { text: "A C function that sends data", why: "A protocol exists on paper before any code. Different programs, even in different languages, can follow it.", mistake: protocol-is-code }
+      - { text: "The rules for requests and replies that both sides follow", correct: true }
+      - { text: "A kind of cable", why: "Think of the telephone: the cable is not the language that people speak.", mistake: protocol-is-cable }
+    explain: "A protocol says what a message looks like, in which order they come, and what each side does on an error."
+  - id: framing-why
+    type: choice
+    concept: framing
+    prompt: "The bank reads bytes and finds `DEBIT 5`. Why can it not simply handle them now?"
+    options:
+      - { text: "Because the message might continue: `DEBIT 50` or `DEBIT 500` is still possible", correct: true }
+      - { text: "Because DEBIT is not a C word", why: "The bank is free to use any words. What is unclear about the bytes themselves?", mistake: words-limited }
+      - { text: "Because bytes must be converted to text first", why: "The bytes are already letters. Think about whether the message is complete.", mistake: convert-first }
+    explain: "Without a border, the receiver cannot know whether more digits will come. The border says: this message is complete."
+  - id: frame-count
+    type: output
+    concept: framing
+    prompt: "Two pieces arrive. How many complete requests does this program find?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          const char *pieces[] = {"BAL\nBA", "L\nBAL"};
+          int complete = 0;
+          for (int i = 0; i < 2; i++) {
+              for (const char *p = pieces[i]; *p != '\0'; p++) {
+                  if (*p == '\n') {
+                      complete++;
+                  }
+              }
+          }
+          printf("%d", complete);
+          return 0;
+      }
+    answer: "2"
+    hint: "Count the newlines, and not the pieces. The last `BAL` has no border yet."
+    explain: "The two newlines complete `BAL` and `BAL`. The third request is still waiting for its newline."
+  - id: length-prefix
+    type: choice
+    concept: framing
+    prompt: "A protocol puts two digits with the length in front of each message. The stream is `05HELLO03BYE`. What is the second message?"
+    options:
+      - { text: "`03BYE`", why: "The digits are only the length. Do they belong to the message?", mistake: prefix-in-message }
+      - { text: "`BYE`", correct: true }
+      - { text: "`HELLO03`", why: "The first message is the five bytes after `05`. Where does the second one start?", mistake: wrong-cut }
+    explain: "Read the two digits, then exactly that many bytes. The next two digits start the next message."
+  - id: reply-status
+    type: choice
+    concept: reply-status
+    prompt: "Why does every reply of the small bank begin with `OK` or `ERR`?"
+    options:
+      - { text: "The client can see at once whether it worked, before it reads the rest", correct: true }
+      - { text: "Because C needs a word in front of a string", why: "C does not care what a string says. Who reads the reply?", mistake: reply-c-rule }
+      - { text: "To make the reply longer, so that it arrives in more pieces", why: "A longer reply costs time and helps nobody.", mistake: reply-longer }
+    explain: "A program reads the first word and decides. Humans read the rest. This is the idea behind the status codes of many protocols."
+  - id: parse-ret
+    type: output
+    concept: parse-request
+    prompt: "A client sends `DEBIT abc`. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int amount = 0;
+          int parts = sscanf("DEBIT abc", "DEBIT %d", &amount);
+          printf("%d", parts);
+          return 0;
+      }
+    answer: "0"
+    hint: "`sscanf` returns how many parts it could read. Can it read a number from `abc`?"
+    explain: "The result 0 says: no number was found. The server must check it and answer `ERR bad request`, and not use `amount`."
+  - id: parse-blank
+    type: blank
+    concept: parse-request
+    prompt: "Fill the gap, so that the program prints 40."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int amount = 0;
+          sscanf("DEBIT 40", "DEBIT ____", &amount);
+          printf("%d", amount);
+          return 0;
+      }
+    accept: ["%d"]
+    hint: "Which conversion reads a whole number?"
+    explain: "`%d` reads a whole number. Text outside the conversions, such as `DEBIT `, must match exactly."
+  - id: bug-trust
+    type: bug
+    concept: trust
+    prompt: "The bank reads a request line into a place of 16 characters. A client sends 100 characters without a newline. Choose the line with the mistake."
+    code: |
+      char request[16];
+      int n = 0;
+      char c;
+      while (read(fd, &c, 1) == 1 && c != '\n') {
+          request[n++] = c;
+      }
+    line: 5
+    hint: "What stops the loop? Is there anything that stops `n`?"
+    explain: "The loop ends only at a newline, so the client decides how far `n` grows. The line needs a check such as `if (n < 15)`. A server must never trust the length of what it gets."
+  - id: binary-text
+    type: choice
+    concept: framing
+    prompt: "A message may contain any bytes, also newlines, for example a small picture. Which way of marking its end works?"
+    options:
+      - { text: "A newline at the end", why: "What happens if the picture itself contains the byte for a newline?", mistake: newline-in-data }
+      - { text: "The length in front, as a number", correct: true }
+      - { text: "The letters `END` at the end", why: "Could the picture contain E, N and D in a row?", mistake: newline-in-data }
+    explain: "With a length in front, the receiver counts bytes, and the content can be anything."
+  - id: length-order
+    type: choice
+    concept: framing
+    prompt: "The client sends a length as a four-byte number. Why does it call `htonl` first?"
+    options:
+      - { text: "To make the number smaller", why: "The number keeps its value. What does the function change?", mistake: htonl-shrinks }
+      - { text: "Because both computers must read the four bytes in the same order", correct: true }
+      - { text: "Because `write` only accepts such numbers", why: "`write` takes any bytes. Who else reads the four bytes?", mistake: htonl-needed-by-write }
+    explain: "One computer might store the larger byte first, and the other one the smaller byte. The protocol fixes the order of the network."
+  - id: too-long
+    type: choice
+    concept: trust
+    prompt: "A client announces a message of 4 000 000 000 bytes, and the server calls `malloc` with this number. What is the right way?"
+    options:
+      - { text: "Trust the client: it must know what it sends", why: "Who protects the server if the client is wrong, or malicious?", mistake: trust-client }
+      - { text: "Set a maximum in the protocol, and refuse longer messages with an error", correct: true }
+      - { text: "Allocate it, and hope that there is enough memory", why: "Many clients could do this at the same time. What happens to the server?", mistake: trust-client }
+    explain: "Every number that comes from the outside needs a limit. This is true for lengths, counts and indexes."
+exercises:
+  - id: balance
+    title: The first words of the bank
+    level: warm-up
+    concept: parse-request
+    story: The server thread and the client are ready. The bank only understands `PING` so far.
+    task: "Complete `handle`. For the request `BAL` it writes `OK` and the balance into `reply`. For `PING` it writes `OK pong`. For everything else, `ERR unknown command`. Case matters: `bal` is not a command. The client sends each line of the input to the bank, and prints the reply."
+    hints:
+      - "`handle` has to choose by the text of the request. Which function compares two strings?"
+      - "Add a branch with `strcmp(line, \"BAL\") == 0`. The reply is made with `snprintf(reply, size, ...)`."
+      - "`snprintf(reply, size, \"OK %d\", balance);` in the branch for BAL."
+    tests:
+      - { stdin: "PING\nBAL", expect: "OK pong\nOK 240", about: "two requests" }
+      - { stdin: "HELP", expect: "ERR unknown command", about: "a word that the bank does not know" }
+      - { stdin: "bal\nBAL", expect: "ERR unknown command\nOK 240", hidden: true, about: "small letters are not a command" }
+      - { stdin: "BAL now\nPING", expect: "ERR unknown command\nOK pong", hidden: true, about: "extra words after a command" }
+    solutionNotes: "`strcmp` compares the whole text, so `BAL now` does not match. This is a decision of the protocol, and the next exercise has to make such decisions for the amount."
+  - id: debit
+    title: A withdrawal with rules
+    level: core
+    concept: reply-status
+    story: A withdrawal is the first request with a parameter. The bank must not believe the client.
+    task: "Complete `handle` for `DEBIT <amount>`. Bad format (no whole number): `ERR bad request`. Amount 0 or less: `ERR bad amount`. More than the balance: `ERR no money`. Otherwise take the money out and reply `OK` and the new balance. `BAL` and unknown commands work as before: `OK` and the balance, and `ERR unknown command`. At the moment, DEBIT takes whatever it gets."
+    hints:
+      - "The checks have an order. Which one needs no number at all?"
+      - "`sscanf(line, \"DEBIT %d\", &amount) != 1` is the first check. Then the amount against 0, and against `balance`."
+      - "`if (sscanf(...) != 1) { ERR bad request } else if (amount <= 0) { ERR bad amount } else if (amount > balance) { ERR no money } else { balance -= amount; OK }`"
+    mustUse: [{ pattern: "sscanf\\s*\\([^;]*\\)\\s*(!=|==|<)|=\\s*sscanf", say: "The output is right. Now check what sscanf returned." }]
+    tests:
+      - { stdin: "DEBIT 50\nBAL", expect: "OK 190\nOK 190", about: "a normal withdrawal" }
+      - { stdin: "DEBIT 300", expect: "ERR no money", about: "more than the balance" }
+      - { stdin: "DEBIT -5\nDEBIT 0", expect: "ERR bad amount\nERR bad amount", about: "a negative amount and a zero" }
+      - { stdin: "DEBIT abc\nDEBIT", expect: "ERR bad request\nERR bad request", hidden: true, about: "no number" }
+      - { stdin: "DEBIT 240\nDEBIT 1", expect: "OK 0\nERR no money", hidden: true, about: "the whole balance, then one more" }
+    solutionNotes: "`amount` is used only after `sscanf` has said that it was read. The check for `amount > balance` comes after the check for `amount <= 0`, so that the balance can never grow."
+  - id: read-line
+    title: Lines that arrive in pieces
+    level: stretch
+    required: false
+    concept: framing
+    story: Real networks cut and glue requests. The server needs a reader that does not care.
+    task: "Complete `read_line`. It gives the next line without its newline, and returns its length, or -1 when the line is closed and nothing is left. Bytes that were read but not used yet stay in `r->buf`. The client sends the input in pieces of 5 bytes (mode 0), or all in one write (mode 1). At the moment, `read_line` assumes that one read brings exactly one line."
+    hints:
+      - "What if there is no newline in the buffer yet? What if there are two newlines?"
+      - "First look in `r->buf` with `memchr` for a newline. If there is none, `read` more behind the bytes that you have. If there is one, cut the line out, and move the rest to the front with `memmove`."
+      - "Loop forever: find `\\n` in `r->buf` (length `r->len`). Found: copy the line to `out`, shift the rest down, `r->len -= used`, return the length. Not found: `read(r->fd, r->buf + r->len, sizeof r->buf - r->len)`, return -1 if it gives 0 or less, add to `r->len`."
+    mustUse: [{ pattern: "memchr|strchr", say: "The output is right. Now look for the newline in the bytes that you have collected." }]
+    tests:
+      - { stdin: "0\nBAL\nDEBIT 50\nBAL\n", expect: "OK 240\nOK 190\nOK 190", about: "small pieces" }
+      - { stdin: "1\nBAL\nDEBIT 50\nBAL\n", expect: "OK 240\nOK 190\nOK 190", about: "three requests in one write" }
+      - { stdin: "0\nDEBIT 500\nBAL\n", expect: "ERR bad request\nOK 240", hidden: true, about: "pieces, with an error in the middle" }
+      - { stdin: "1\nBAL\nBAL\nBAL\nBAL\n", expect: "OK 240\nOK 240\nOK 240\nOK 240", hidden: true, about: "four glued requests" }
+    solutionNotes: "The buffer is the memory of the reader: what has arrived but was not used yet. Every protocol reader with a newline or a length has such a buffer."
+ownWords:
+  prompt: "Explain to a friend why two programs need a protocol, although they have a socket. What belongs into it?"
+  model: "A socket is like a telephone line: it carries sounds, but it does not say which language to speak. A protocol is the agreement about the language. It says what a request looks like, where a message ends, since the bytes come as a stream without borders, and what the answer says, including how a mistake is reported. Both programs must follow the same rules, or they will not understand each other."
+check:
+  - id: c-end
+    type: choice
+    concept: framing
+    prompt: "The bank collects bytes until a newline. Which byte sequence is **one complete** request?"
+    options:
+      - { text: "`DEBIT 50`", why: "The border is missing. More digits might come.", mistake: no-border }
+      - { text: "`DEBIT 50` and then a newline", correct: true }
+      - { text: "`DEBIT 5`, the piece that the first read returned", why: "The size of a read says nothing about the border.", mistake: read-is-message }
+    explain: "The newline is the border. What the first read returned is an accident of the network."
+  - id: c-output
+    type: output
+    concept: framing
+    prompt: "A reader keeps a counter of the collected characters, and starts a new line at each newline. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          const char *stream = "OK 5\nERR\nOK 12\n";
+          int used = 0;
+          for (const char *p = stream; *p != '\0'; p++) {
+              if (*p == '\n') {
+                  printf("%d ", used);
+                  used = 0;
+              } else {
+                  used++;
+              }
+          }
+          return 0;
+      }
+    answer: "4 3 5"
+    hint: "Count the characters of each line, without the newline."
+    explain: "`OK 5` has four characters, `ERR` three and `OK 12` five."
+  - id: c-blank
+    type: blank
+    concept: parse-request
+    prompt: "Fill the gap with a comparison, so that the program prints `ERR bad request` when `sscanf` could not read the amount."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int amount = 0;
+          if (sscanf("DEBIT x", "DEBIT %d", &amount) ____ 1) {
+              printf("ERR bad request");
+          }
+          return 0;
+      }
+    accept: ["!=", "<"]
+    hint: "How many parts does a good request give back?"
+    explain: "One part was expected. Any other result, 0, or -1 for the end of the text, means a bad request."
+  - id: c-bug
+    type: bug
+    concept: trust
+    prompt: "This server takes the length from the first four bytes of the message and reads that many bytes into a place of 64. Choose the line with the mistake."
+    code: |
+      uint32_t len = ntohl(net_len);
+      char body[64];
+      read_exact(fd, body, len);
+      handle(body, len);
+    line: 3
+    hint: "Who decides the value of `len`? Which check is missing?"
+    explain: "The client chooses `len`. If it is larger than 64, `read_exact` writes beyond the array. Check `len < sizeof body` first, and answer with an error."
+  - id: c-err
+    type: choice
+    concept: reply-status
+    prompt: "A client sends `DEBIT 900`, but the account has 240. What is the best reply for a protocol?"
+    options:
+      - { text: "Close the connection without a word", why: "The client cannot tell a refusal from a broken line.", mistake: silent-close }
+      - { text: "`ERR no money`", correct: true }
+      - { text: "`OK 240`", why: "`OK` says that it worked. Did the withdrawal work?", mistake: ok-for-error }
+    explain: "A refusal is a normal answer, and the client needs to know it, and why."
+  - id: c-glue
+    type: choice
+    concept: framing
+    prompt: "A server reads once and treats the bytes as one request. Two requests arrive in one piece. What happens?"
+    options:
+      - { text: "Both are handled, as the network keeps them apart", why: "TCP has no borders. Who would know where the first one ends?", mistake: network-keeps-borders }
+      - { text: "The server sees one strange request, and the second request is lost or misread", correct: true }
+      - { text: "The operating system refuses the second one", why: "The system delivers the bytes. It does not read them as requests.", mistake: network-keeps-borders }
+    explain: "That was the demo `glued`. The protocol must say where a request ends, and the reader must follow it."
+  - id: c-version
+    type: choice
+    concept: protocol
+    prompt: "The first line of a connection is `HELLO 1`: the client names the version of the protocol that it speaks. What is that for?"
+    options:
+      - { text: "The server can support old and new clients, and refuse those it does not understand", correct: true }
+      - { text: "It makes the connection faster", why: "A longer exchange at the start cannot make it faster.", mistake: version-speed }
+      - { text: "It counts how many clients have connected", why: "The 1 is not a counter. Think about what changes in a year.", mistake: version-counter }
+    explain: "Protocols grow. A version number lets both sides know which rules apply."
+references:
+  - { title: "Wikipedia: Communication protocol", url: "https://en.wikipedia.org/wiki/Communication_protocol" }
+  - { title: "Linux man page: recv(2)", url: "https://man7.org/linux/man-pages/man2/recv.2.html" }
+  - { title: "RFC 9112: HTTP/1.1 message syntax and routing", url: "https://www.rfc-editor.org/rfc/rfc9112" }
+  - { title: "cppreference: sscanf", url: "https://en.cppreference.com/w/c/io/fscanf" }

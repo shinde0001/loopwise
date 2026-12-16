@@ -1,0 +1,236 @@
+=== open | One truth for all counters
+
+In the last module, the counters ran side by side inside one program. That works for one branch. But the bank has many branches, and each counter is a program of its own, on its own computer.
+
+<Say who="Mira" role="senior engineer">Today every counter keeps its own idea of a balance. A customer withdraws at counter 4, walks to counter 7, and withdraws again. Counter 7 has never heard of the first withdrawal.</Say>
+
+<Say who="Tomas" role="customer support">I get that phone call every week. Can the counters not just look at the same variable?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">They cannot, so they need a line to one place that knows the truth: the bank's server. Programs call each other through **sockets**.</Say>
+
+=== understand | A telephone line for programs
+
+A **socket** is one end of a line between two programs. You make one with a call, and you get a small number back. It is a **file descriptor**, like the ends of the pipe in the lesson about processes. So `read`, `write` and `close` work on it, as you know them.
+
+To find each other, the programs need an **address**. For the internet it has two parts:
+
+- the **IP address** leads to a computer. `127.0.0.1` is special: it means *this computer itself*. It is called the **loopback**.
+- the **port** is a number from 0 to 65535. It leads to one program on that computer. Think of a street number (the computer) and an apartment number (the program).
+
+<Ask id="address-parts" />
+
+<Note>
+
+**An honest word about this course.** On the real internet, a counter and the bank are two computers. Here, the sandbox of this course has no way out to the internet. So **one program plays both parts**: a thread is the bank, and the main program is the counter. They talk over `127.0.0.1`. The calls are exactly the same as for two real computers. But the network that you will see here is a very good one: fast, and it never loses anything. A real one is slower, can break halfway, and splits what you send into pieces. You will see these pieces in this lesson, because a program must be written for the real case.
+
+</Note>
+
+### The telephone comparison
+
+| Server (the bank) | Like | Client (the counter) |
+|---|---|---|
+| `socket` | buying a phone | `socket` |
+| `bind` | getting a phone number | |
+| `listen` | switching the ringer on | |
+| `accept` | picking up when it rings | `connect` (dialling) |
+
+The server waits at a known address. The client comes to it. After `accept` and `connect`, both sides hold a socket for **this one line**, and the server's door stays free for the next visitor.
+
+Try the order yourself. Press the calls in a wrong order too: the error texts are the real ones from Linux.
+
+<SocketLab />
+
+<Ask id="server-order" />
+
+<Ask id="accept-result" />
+
+### Writing the address
+
+The address goes into a `struct sockaddr_in`: a struct that you know from the module about your own types. It has a family (`AF_INET` is the internet with four-number addresses, IPv4), a port and an address. Network functions take a pointer to the general type `struct sockaddr`, so you write a cast: `(struct sockaddr *)&addr`. It is the same pointer, only seen as the general type.
+
+The numbers in it must be in the order that networks use: the larger byte first. You know this from the lesson about byte order: that is **big endian**. Four small functions turn a number around when the computer needs it:
+
+| Function | Reads as | Used for |
+|---|---|---|
+| `htons` | host to network, short | a port |
+| `htonl` | host to network, long | an IPv4 address |
+| `ntohs` | network to host, short | a port that you got |
+| `ntohl` | network to host, long | an address that you got |
+
+If you set the port to 0 for `bind`, the system chooses a free port. `getsockname` tells you which. That is what the programs in this lesson do, so that they work every time.
+
+=== inside | Bytes, and no messages
+
+The calls `read` and `write` move **bytes**. A TCP line, the usual kind, is a **stream**: the bytes arrive in the right order and none is lost or doubled, because the system numbers them, waits for a confirmation and sends a piece again if it was lost. But the stream has **no borders**. If the bank writes `WELCOME` in one call, it may arrive as `WEL` and `COME`.
+
+Watch `read` take a ten-byte stream with a place for four bytes. (A pipe stands in for the line here. It behaves the same, and the tracer can follow it. Look at `buf` after the last read: the 6 and 7 of the earlier read are still there.)
+
+<Trace name="read-loop" />
+
+Remember what `read` returns: the number of bytes that it really delivered. **0 means that the other side has closed the line.** -1 means an error.
+
+<Ask id="write-count" />
+
+<Ask id="two-reads-count" />
+
+Here it is with a real socket. The bank thread writes all ten bytes and closes. The counter reads with a place for four bytes:
+
+<Code name="two-reads" title="Ten bytes, three reads" edit />
+
+The sizes 4, 4 and 2 are only certain here, because the whole message has arrived before the first read. On a real network, the first read could return 1 byte, or 7. Nobody can tell. So a program that needs the whole message **must read in a loop** and collect the bytes.
+
+<Ask id="partial-why" />
+
+<Ask id="read-zero" />
+
+### What a real network adds
+
+| On the loopback | On a real network |
+|---|---|
+| Arrives within microseconds | Takes milliseconds to seconds, and the time changes |
+| Cannot be lost | A lost piece is sent again by the system: the program sees only a delay |
+| The other side is in the same computer | The other computer can be switched off, or the cable can be pulled: `read` may fail with an error, or wait for a long time |
+| Pieces mostly match the writes | Pieces can be cut anywhere |
+
+So a good network program does three things: it checks every result, it reads in a loop, and it decides what to do when the other side is gone.
+
+And the way out? In our sandbox, `connect` to a computer outside fails at once:
+
+<Code name="outside" title="No way to the internet in this course" />
+
+On a normal computer, this program would connect to a web server, or wait for a while, if the network does not answer.
+
+<Deeper title="For the curious: TCP and its small brother">
+
+TCP gives every byte a number. The receiver confirms what it has got, and the sender repeats what is not confirmed. This is why a lost piece costs only time. There is also **UDP** (`SOCK_DGRAM` in place of `SOCK_STREAM`). It sends single messages with borders, but it does not repeat anything, and messages may be lost or arrive in another order. Voice calls and games often prefer it. A bank needs every byte, so it uses TCP.
+
+</Deeper>
+
+=== read | The first call to the bank
+
+<Read />
+
+<Code name="example" title="A counter says hello" edit />
+
+Press **Run**, and then change the message. The bank's `write` sends seven bytes, `welcome`. Make the answer `welcome back` without changing the number 7. What does the counter print? Why?
+
+=== predict | What happens to the line
+
+<Ask id="backlog" />
+
+<Ask id="bug-check" />
+
+<Ask id="sigpipe" />
+
+<Ask id="outside-world" />
+
+=== write | Your own conversation
+
+<Code name="write-it" title="Say something else" edit />
+
+<Try>
+
+- Change the message of the counter to `counter 7`. Does the bank hear it?
+- Let the counter send two messages, one after the other, with two `write` calls, and read once on the bank's side. What does the bank hear? Run it several times.
+- Remove the `listen` call from the helper `open_door`. What does `connect` report?
+- Let the bank print the number that `read` returned.
+- Close the counter's socket before it reads. What does the bank's `write` do?
+
+</Try>
+
+=== solve | Counters that do not crash
+
+<Exercise id="say-hello" />
+
+<Exercise id="read-all" />
+
+<Exercise id="closed-door" />
+
+=== judge | Use it well
+
+### Rules for every network program
+
+- Check **every** result: `socket`, `bind`, `listen`, `accept`, `connect`, `read` and `write` can all fail. Print `strerror(errno)`, and decide what to do.
+- Never expect one `read` to return one message. Always collect.
+- Close every socket that you open, also on the error paths.
+- A program that talks to another one must not trust it. The other side may send nonsense, or nothing, or hang up.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Nobody listens">
+
+<Code name="refused" title="The door is closed again" edit />
+
+The port exists on paper, but nothing waits there. `connect` returns -1, and the reason is `Connection refused`. A counter that ignores this goes on to write into nothing. On a real network, the server may simply be down at night, and this is normal. Plan for it.
+
+</Trap>
+
+<Trap title="A door that is not switched on">
+
+<Code name="no-listen" title="bind is not listen" edit />
+
+`bind` gives the address, and `listen` switches the door on. Without `listen`, `accept` cannot work. The compiler does not know, and only the result tells you.
+
+</Trap>
+
+<Trap title="Writing to a line that is closed">
+
+<Code name="hung-up" title="The second send fails" edit />
+
+The first `send` is accepted, because the system does not yet know that the other side has gone. Its answer comes back, and the second `send` fails with `Broken pipe`. Without the flag `MSG_NOSIGNAL` (or without ignoring the signal), Linux sends the signal SIGPIPE, and by default it **ends the program**. A server that serves a hundred counters must not die because one of them hung up.
+
+</Trap>
+
+<Trap title="One write is not one read">
+
+<Code name="two-reads" title="The same stream, cut in other places" edit />
+
+Change the size of `buf` to 3, and to 16. The messages never change, only the cuts do. A reader that assumes the cuts must always be wrong on some day.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **A web page:** your browser opens a socket to a server (often on port 443), sends a request as text, and reads the answer in a loop, until the page is complete.
+- **`localhost`:** the name of the loopback. A program in development often talks to a database or a server on `127.0.0.1`.
+- **Every app with a login:** the app is a client of a server somewhere.
+
+### Interview questions
+
+<Interview q="What are the steps for a TCP server and a TCP client?">
+Server: `socket`, `bind`, `listen`, then `accept` for every client. Client: `socket`, `connect`. After that, both sides use `read` and `write` (or `recv` and `send`) and `close`.
+</Interview>
+
+<Interview q="Does one `send` of 100 bytes mean that one `recv` returns 100 bytes?">
+No. TCP is a stream without message borders. `recv` returns what has arrived, between 1 and the size of the buffer, and 0 when the other side has closed. The program must loop until it has a complete message, so the protocol on top of TCP must say where a message ends.
+</Interview>
+
+<Interview q="What does the return value 0 of `recv` mean, and what does -1 mean?">
+0: the peer has closed its side, so there are no more bytes. -1: an error, and `errno` tells which one. For a non-blocking socket, `EAGAIN` is not a real error, but a sign that nothing has arrived yet.
+</Interview>
+
+### What this connects to
+
+**Pipes and processes** (the same read and write on a number), **threads** (the bank is a thread), **byte order** (`htons`) and **error handling** (`errno`, `strerror`). The next lesson answers a question that you have probably asked already: if there are only bytes, how does the bank know what the counter wants?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+A counter can open a line to the bank, send bytes, and read the answer, even when it comes in pieces. And it does not crash when the bank is down.
+
+<Say who="Tomas" role="customer support">So the bank says `welcome`. But what does a withdrawal look like? Is it `withdraw 50`? `50 withdraw`? What if the amount is missing?</Say>
+
+<Say who="Mira" role="senior engineer">Right. A line only carries bytes, and the two programs must agree what the bytes mean. We need an agreement that both write down: a protocol.</Say>
+
+**Next time:** you design a small protocol for the bank, with a clear end of every message and replies that say what went wrong.
+
+<Finish />

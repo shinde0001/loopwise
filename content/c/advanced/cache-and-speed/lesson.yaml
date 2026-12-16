@@ -1,0 +1,330 @@
+id: cache-and-speed
+title: Why memory order matters for speed
+tagline: The same number of steps can cost very different amounts of time, and you can see the reason by counting.
+minutes: 30
+concepts: [cache-line, hit-miss, locality, memory-layout]
+requires: [stack-and-heap, arenas]
+goals:
+  - Explain what a cache line is, and what a hit and a miss are
+  - Count the lines that a loop touches, and predict which of two loops has more misses
+  - Say why rows are fast and columns are slow in a C table, and why an array of numbers beats an array of records for one field
+  - Say honestly what a simple cache model shows, and what it does not
+example:
+  output: " 4 lines: rows  16 misses, columns 256 misses\n 8 lines: rows  16 misses, columns 256 misses\n16 lines: rows  16 misses, columns  16 misses\n"
+  lines:
+    "3": "The table has 16 rows and 16 columns of ints."
+    "4": "A cache line has 64 bytes in this model. Many real processors use 64, not all."
+    "6": "A comment. It says the rule of this cache: a line can live in one slot only, the slot with its number modulo the number of slots."
+    "7": "The function counts the misses for one way of reading. `by_columns` is 0 or 1, and `slots` is how many lines fit in the cache."
+    "8": "The cache holds a line number in each slot. 16 is the largest size here."
+    "9": "At the start, no slot holds anything."
+    "10": "-1 means empty, because no line has this number."
+    "12": "The number of reads that had to fetch a line."
+    "13": "All 256 reads. `k` counts them."
+    "14": "The row of the k-th read. By rows, k / 16. By columns, k % 16: the row changes fastest."
+    "15": "The column of the k-th read. The other way around."
+    "16": "The byte where this int lies in the table: row after row, 4 bytes for each int. The printout of the layout demo shows the same rule."
+    "17": "The number of the line that holds this byte."
+    "18": "The slot of this line holds another line, or nothing: a miss."
+    "19": "Count the miss."
+    "20": "The new line replaces the old one in this slot."
+    "23": "The result of the counting."
+    "27": "The three sizes of the cache that we try."
+    "28": "A loop over the three sizes."
+    "29": "Prints the misses of both ways of reading, for this size. `%2d` and `%3d` only make the columns line up."
+demos:
+  same-work: { output: "rows:    256 additions, sum 3840\ncolumns: 256 additions, sum 3840\n" }
+  layout: { output: "table[0][0] at byte 0\ntable[0][1] at byte 4\ntable[1][0] at byte 64\ntable[2][5] at byte 148\none row has 64 bytes\n" }
+  lines-per-field: { output: "one record: 64 bytes\nsum of the balances in an array of records: 1000 lines\nsum of the balances in an array of balances: 63 lines\n" }
+  scattered: { output: "nodes side by side: 250 lines for 1000 nodes\nnodes far apart: 1000 lines for 1000 nodes\n" }
+  tiny-cache: { output: "rows: 4 misses in 16 reads\ncolumns: 16 misses in 16 reads\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: locality
+    prompt: "Two loops add up the same 16 by 16 table. Both do 256 additions, and both give the same sum. On a real computer with a large table, one of them can be several times slower. What could the reason be?"
+    options:
+      - { text: "The slower loop has more additions in the machine code", why: "The program counts 256 additions in both. What else could take time?", mistake: more-steps }
+      - { text: "The order of reading decides how often the processor must wait for memory", correct: true }
+      - { text: "Column numbers are bigger than row numbers, and bigger numbers take longer", why: "Does an addition take more time for a bigger number? And are the columns really bigger?", mistake: bigger-numbers }
+    explain: "The steps are equal, but the places that they read are not. Reading memory is slow, and reading it in a good order avoids most of the waiting."
+  - id: cache-idea
+    type: choice
+    concept: cache-line
+    prompt: "A program reads a single `int`, and the cache does not hold it yet. What does the cache fetch from the slow memory?"
+    options:
+      - { text: "Only the 4 bytes of the int", why: "If it fetched 4 bytes at a time, what would the read of the next int cost?", mistake: fetch-one }
+      - { text: "The whole variable table, as far as it fits", why: "The cache is small. Could it hold a table of millions of numbers?", mistake: fetch-all }
+      - { text: "A whole line of 64 bytes around the int, aligned to 64", correct: true }
+    explain: "The unit is the line. All the numbers that lie in the same line are free as soon as one of them was read. That is what rewards neighbours."
+  - id: line-numbers
+    type: output
+    concept: cache-line
+    prompt: "An array of ints starts at the beginning of a cache line of 64 bytes. The program prints the number of the line for the index 0, for the index 15 and for the index 16. What does it print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int first = 0 * 4 / 64;
+          int middle = 15 * 4 / 64;
+          int last = 16 * 4 / 64;
+          printf("%d %d %d", first, middle, last);
+          return 0;
+      }
+    answer: "0 0 1"
+    hint: "The byte of the index k is k * 4. A line holds the bytes 0 to 63, then 64 to 127."
+    explain: "Index 15 ends at byte 63, the last byte of line 0. Index 16 begins at byte 64: a new line. So 16 ints share a line."
+  - id: count-misses
+    type: output
+    concept: hit-miss
+    prompt: "A cache of ONE line. The loop reads 32 ints in order, from the start of a line. How many misses does it count?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int held = -1;
+          int misses = 0;
+          for (int k = 0; k < 32; k++) {
+              int line = k * 4 / 64;
+              if (line != held) {
+                  misses++;
+                  held = line;
+              }
+          }
+          printf("%d", misses);
+          return 0;
+      }
+    answer: "2"
+    hint: "How many different lines hold the first 32 ints?"
+    explain: "32 ints are 128 bytes, which are two lines. The first read of each line is a miss, and the other 30 are hits."
+  - id: stride-choice
+    type: choice
+    concept: locality
+    prompt: "Loop A reads every int of a big array. Loop B reads every 16th int of the same array. Which statement is true about the lines?"
+    options:
+      - { text: "B reads one sixteenth of the numbers and also touches one sixteenth of the lines", why: "How many ints share a line? What does B get from the other 15 of each line?", mistake: stride-sparse }
+      - { text: "Both touch every line, so B wastes nearly all of what it fetches", correct: true }
+      - { text: "A touches more lines, because it reads more numbers", why: "A reads 16 numbers in a line before it goes on. How many lines does it need in total?", mistake: more-reads-more-lines }
+    explain: "A line holds 16 ints. B takes one number from every line, and so it pays for a whole line to use 4 bytes of it."
+  - id: row-major
+    type: choice
+    concept: memory-layout
+    prompt: "`int m[100][100];` Which loop reads the numbers in the order in which they lie in memory?"
+    options:
+      - { text: "`for (j...) for (i...) total += m[i][j];`", why: "Here the inner loop changes the row i. How far apart are m[0][0] and m[1][0]?", mistake: column-major }
+      - { text: "`for (i...) for (j...) total += m[i][j];`", correct: true }
+      - { text: "`for (i...) for (j...) total += m[j][i];`", why: "The inner loop changes the first index, as in the first answer.", mistake: column-major }
+    explain: "C stores a table row after row. The last index changes fastest in memory, so it must be the inner loop."
+  - id: struct-field
+    type: choice
+    concept: memory-layout
+    prompt: "An array of 1000 records has 64 bytes in each record, and the program adds up only the field `cents` of each record. How many cache lines does it touch, compared with an array of 1000 plain ints?"
+    options:
+      - { text: "About 16 times as many, because each record fills a whole line", correct: true }
+      - { text: "The same number, because it reads the same 1000 numbers", why: "Count the bytes between two cents fields. Where are the other 60 bytes of each line?", mistake: same-numbers }
+      - { text: "Fewer, because a record keeps its fields together", why: "Together helps when you need all the fields. Does this loop need them?", mistake: records-better }
+    explain: "The cents fields lie 64 bytes apart: each one is in its own line, and 60 of the 64 bytes are fetched for nothing. 1000 ints lie in 63 lines."
+  - id: locality-kinds
+    type: choice
+    concept: locality
+    prompt: "A loop adds numbers to the variable `total` again and again. The processor keeps `total` in the cache. Which kind of locality is this?"
+    options:
+      - { text: "Spatial: it uses neighbours of what it read", why: "Is `total` next to something else that the loop reads?", mistake: locality-mixed }
+      - { text: "Temporal: it uses the same place again soon", correct: true }
+      - { text: "Neither: only arrays have locality", why: "A cache does not know about arrays, only about addresses. Is `total` used again?", mistake: locality-mixed }
+    explain: "Temporal locality means: what you used a moment ago, you will use again. Spatial locality means: what is next to it, you will use soon."
+  - id: bug-order
+    type: bug
+    concept: locality
+    prompt: "The table `m` has 4,000 rows and 4,000 columns. The result is right, but the report is very slow. Choose the line that reads memory in a bad order."
+    code: |
+      long long total = 0;
+      for (int j = 0; j < 4000; j++) {
+          for (int i = 0; i < 4000; i++) {
+              total += m[i][j];
+          }
+      }
+    line: 4
+    hint: "Which index changes in the inner loop, and which index is the last one?"
+    explain: "The inner loop changes the row. Every read lies 16,000 bytes after the last one, so every read needs a new line. Swap the two loops, or the two indexes."
+  - id: why-count
+    type: choice
+    concept: hit-miss
+    prompt: "This lesson counts hits and misses in a model and does not use a stopwatch. Why?"
+    options:
+      - { text: "A computer cannot measure time", why: "Every computer has a clock. What is wrong with its answers for tiny programs?", mistake: no-clock }
+      - { text: "Time depends on the machine and on other work, but counts are the same every run", correct: true }
+      - { text: "Counting is always more accurate than measuring", why: "A model is a simplified machine. Can it be more accurate than the real one?", mistake: model-exact }
+    explain: "A count is exact and can be tested. A real time is the thing that matters in the end, and the module about finding slow code measures it properly."
+  - id: list-array
+    type: choice
+    concept: memory-layout
+    prompt: "A linked list and an array hold the same 100,000 numbers, and a loop adds them up. Why is the array usually the faster of the two?"
+    options:
+      - { text: "Array elements are neighbours, so one line brings many of them", correct: true }
+      - { text: "A list needs a free call at every step", why: "Is `free` called while the list is walked? What is called in each step?", mistake: list-frees }
+      - { text: "A pointer is slower to read than an int", why: "Both are one read of a few bytes. Where do the nodes of a list lie in memory?", mistake: pointer-slow }
+    explain: "Nodes can lie far apart, and every step may need a new line. A list whose nodes come from an arena lies closer together and loses much of this disadvantage."
+  - id: conflict
+    type: choice
+    concept: hit-miss
+    prompt: "In our model, a line can live in only one slot: line number modulo the number of slots. The cache has 4 slots, and the program reads line 0, line 4, line 0, line 4, and so on. What happens?"
+    options:
+      - { text: "Every read after the first two is a hit", why: "In which slot does line 0 live, and in which slot line 4?", mistake: conflict-hit }
+      - { text: "Every read is a miss, although three slots stay empty", correct: true }
+      - { text: "The model refuses to read line 4", why: "A cache never refuses. It only decides what to throw out.", mistake: conflict-refuse }
+    explain: "Both lines belong to slot 0, so each of them throws out the other. Real caches have more freedom than this model, but they can also collide."
+exercises:
+  - id: lines-touched
+    title: How many lines?
+    level: warm-up
+    concept: cache-line
+    story: Mira wants a number for each loop before the code is changed. First, count the lines of a loop with a step.
+    task: "The program reads two numbers: how many reads, and the step in ints. The reads go to the indexes 0, step, 2 * step, and so on, in an int array that starts at the beginning of a line (64 bytes, 4 bytes for each int). Print how many different lines these reads touch."
+    hints:
+      - "Where does the read number k lie in bytes, and which line holds this byte?"
+      - "The line is the byte divided by 64. Count it as new when it differs from the line of the last read. The lines never go back."
+      - "`line = k * step * 4 / 64;`, and `if (line != last) { lines++; last = line; }`, with `last` starting at -1. Use `long long` for the numbers."
+    mustUse: [{ pattern: "/\\s*(64|16)\\b|>>\\s*[46]\\b", say: "The output is right. Now let the program really calculate the line of every read: the byte divided by 64." }]
+    tests:
+      - { stdin: "10 16", expect: "10", about: "every read in a line of its own" }
+      - { stdin: "100 1", expect: "7", about: "the whole array in order" }
+      - { stdin: "10 4", expect: "3", hidden: true, about: "four reads in one line" }
+      - { stdin: "5 20", expect: "5", hidden: true, about: "a step that is not a multiple of 16" }
+      - { stdin: "1 100", expect: "1", hidden: true, about: "a single read" }
+    solutionNotes: "Reads that go forward touch their lines in increasing order, so comparing with the last line is enough. For a step of 16 or more, each read is in a new line, and nothing is shared."
+  - id: one-line
+    title: Rows or columns
+    level: core
+    concept: hit-miss
+    story: The branch with the slow report has a table, and Tomas wants to know whether the order of the loops matters for it.
+    task: "The program reads rows, columns and a letter: `r` reads the table row by row, `c` reads it column by column. The table holds ints, row after row, from the start of a line (64 bytes). The cache holds exactly one line. Print how many reads need a line that is not the one held."
+    hints:
+      - "Which index changes in the inner loop for `r`, and which one for `c`?"
+      - "The int (i, j) is the number `i * cols + j` in memory. Its line is that number times 4, divided by 64."
+      - "Two loops with `a` and `b`; `i` and `j` are chosen by the letter. `line = (i * cols + j) * 4 / 64;` and a miss when `line != held`."
+    tests:
+      - { stdin: "4 16 r", expect: "4", about: "four rows of exactly one line each" }
+      - { stdin: "4 16 c", expect: "64", about: "every read changes the line" }
+      - { stdin: "2 8 c", expect: "1", hidden: true, about: "a table that fits into one line" }
+      - { stdin: "10 10 r", expect: "7", hidden: true, about: "rows that do not match the lines" }
+      - { stdin: "10 10 c", expect: "64", hidden: true, about: "columns of a table with 10 columns" }
+    solutionNotes: "The order of reading does not change the number of additions. It changes how often the next number is in the line that is already there. For a small table that fits into one line, there is no difference at all."
+  - id: direct-mapped
+    title: A cache with slots
+    level: stretch
+    required: false
+    concept: hit-miss
+    story: One line is a rough model. Now build the cache of the lab, in which a line can live in one slot only.
+    task: "Read the number of slots and the number of reads, then that many indexes of an int array (64-byte lines, 4 bytes for each int, the array starts at a line). The line L lives in the slot `L % slots`. Print the number of misses. At the start, all slots are empty."
+    hints:
+      - "What must you remember for each slot, and what is a miss?"
+      - "The array `held` is ready. A read is a miss when its slot does not hold its line. Then the slot holds the new line."
+      - "`int line = index * 4 / 64;`, `if (held[line % slots] != line) { misses++; held[line % slots] = line; }`"
+    tests:
+      - { stdin: "4 6\n0 16 32 48 64 0", expect: "6", about: "line 4 throws out line 0" }
+      - { stdin: "2 6\n0 16 0 16 0 16", expect: "2", about: "two lines, two slots" }
+      - { stdin: "4 5\n0 1 2 3 0", expect: "1", hidden: true, about: "all in one line" }
+      - { stdin: "8 4\n0 128 0 128", expect: "4", hidden: true, about: "two lines for the same slot" }
+      - { stdin: "5 0", expect: "0", hidden: true, about: "no reads" }
+    solutionNotes: "Real caches let a line choose among a few slots, and they throw out the one that has not been used for the longest time. The simple rule used here is easy to count, and it still shows the main effect, and the possibility of conflicts."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why can reading the same numbers in a different order take more time, although the number of steps is the same? Use an example from daily life."
+  model: "Imagine you need ten books from a library, and the librarian always brings a whole trolley with the books of one shelf. If your ten books stand together on one shelf, you wait once. If each stands on a different shelf, you wait ten times, and every time you get a trolley with 15 books you do not need. The order in which you ask decides how often you wait. A computer's memory is the library, the cache is your desk, and a line is the trolley."
+check:
+  - id: c-line
+    type: choice
+    concept: cache-line
+    prompt: "What does the processor bring from memory into the cache with one read?"
+    options:
+      - { text: "A whole line of neighbouring bytes", correct: true }
+      - { text: "Exactly the bytes that the program asked for", why: "Then reading the next int would cost the same again. What would that mean for an array?", mistake: fetch-one }
+      - { text: "The next variable of the same type", why: "The cache does not know about types. What does it know about?", mistake: fetch-type }
+    explain: "The cache works with lines of fixed size, and the program cannot choose the amount."
+  - id: c-count
+    type: output
+    concept: hit-miss
+    prompt: "A cache of ONE line (64 bytes). A loop reads the ints with the indexes 0, 16, 32 and 48 in this order, from the start of a line. How many misses are there?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int held = -1;
+          int misses = 0;
+          for (int index = 0; index < 64; index += 16) {
+              int line = index * 4 / 64;
+              if (line != held) {
+                  misses++;
+                  held = line;
+              }
+          }
+          printf("%d", misses);
+          return 0;
+      }
+    answer: "4"
+    hint: "Divide each byte offset (index * 4) by 64. Are the line numbers equal?"
+    explain: "The bytes are 0, 64, 128 and 192: four lines, four misses. Every read of this loop skips a whole line."
+  - id: c-order
+    type: choice
+    concept: memory-layout
+    prompt: "Which table is read in memory order by `for (i...) for (j...) total += t[i][j];`?"
+    options:
+      - { text: "Any table, because the order of the loops does not matter for memory", why: "Is t[0][1] next to t[0][0], or to t[1][0]?", mistake: order-irrelevant }
+      - { text: "A C table, because the last index changes fastest in memory", correct: true }
+      - { text: "Only tables of chars, because they are small", why: "Does the size of the elements change which index runs fast?", mistake: order-irrelevant }
+    explain: "C lays out tables row by row, for every element type."
+  - id: c-bug
+    type: bug
+    concept: cache-line
+    prompt: "The program should count the lines that 64 ints (4 bytes each) occupy in a cache with lines of 64 bytes. It prints 1, but the right answer is 4. Choose the line with the mistake."
+    code: |
+      int held = -1;
+      int lines = 0;
+      for (int k = 0; k < 64; k++) {
+          int line = k / 64;
+          if (line != held) {
+              lines++;
+              held = line;
+          }
+      }
+    line: 4
+    hint: "Which number must be divided by 64: the index of the int, or its place in bytes?"
+    explain: "The line comes from the byte, not from the index: `k * 4 / 64`. The ints 0 to 15 are in line 0, the ints 16 to 31 in line 1, and so on."
+  - id: c-blank
+    type: blank
+    concept: cache-line
+    prompt: "Fill the gap with the number of the line that holds the byte `byte`, when a line has 64 bytes."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int byte = 200;
+          int line = byte / ____;
+          printf("%d", line);
+          return 0;
+      }
+    accept: ["64"]
+    hint: "The lines are the bytes 0 to 63, 64 to 127, and so on."
+    explain: "200 / 64 is 3: the byte 200 lies in the fourth line, which holds the bytes 192 to 255."
+  - id: c-honest
+    type: choice
+    concept: hit-miss
+    prompt: "Our model says that columns cost 256 misses and rows only 16. What is the right way to understand this?"
+    options:
+      - { text: "A real computer will take exactly 16 times as long for columns", why: "The model has no timing, no prefetching and one level only. Can it give a factor?", mistake: model-exact }
+      - { text: "It shows the reason and the direction of the effect, and real computers must be measured", correct: true }
+      - { text: "It shows that real caches work with one slot for each line", why: "Real caches are built in a more flexible way than this model. What is the model for?", mistake: model-exact }
+    explain: "A model is a tool for thinking: it explains why the effect exists and what to look for. The size of the effect on a real machine must be measured."
+  - id: c-list
+    type: choice
+    concept: locality
+    prompt: "Which of these changes usually helps a loop that walks through millions of records?"
+    options:
+      - { text: "Keep the records in an array, and read them in order", correct: true }
+      - { text: "Give every record its own malloc, so that each is easy to free", why: "Where do the records lie after this? Are they neighbours?", mistake: list-frees }
+      - { text: "Read the records in a random order, so that the cache is used evenly", why: "A cache likes what was just used or what is next to it. Is a random record either?", mistake: random-order }
+    explain: "Neighbours share lines, and an order without jumps lets the processor read ahead. Arrays and arenas give you both."
+references:
+  - { title: "Wikipedia: CPU cache", url: "https://en.wikipedia.org/wiki/CPU_cache" }
+  - { title: "Wikipedia: Locality of reference", url: "https://en.wikipedia.org/wiki/Locality_of_reference" }
+  - { title: "Wikipedia: Row- and column-major order", url: "https://en.wikipedia.org/wiki/Row-_and_column-major_order" }

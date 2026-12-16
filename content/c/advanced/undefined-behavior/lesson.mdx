@@ -1,0 +1,284 @@
+=== open | The check that was not there
+
+The deposit function of the cash machine has a guard. It was written with care, and it passes every test on your computer:
+
+<Code name="guard-fails" title="Refuse a deposit that does not fit" edit />
+
+With the largest possible balance and a deposit of 1, the sum is too large for an `int`. The guard sees that the result became smaller than before, and refuses. It prints 0. Press Run: you get 0, and also a line of red text that you will learn to read in this lesson.
+
+Then Mira builds the same file for release, with optimisation. She builds it by hand in a terminal on this machine, the same compiler, and shows you the screen:
+
+```text
+$ gcc -std=c17 -O0 guard.c -o guard && ./guard
+0
+$ gcc -std=c17 -O2 guard.c -o guard && ./guard
+1
+```
+
+<Say who="Tomas" role="customer support">One, so the deposit is allowed. A machine that adds one cent to the largest balance, and says yes. Did the compiler break our program?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">The compiler did exactly what the rules allow. The rules are not the ones that you think. Today you learn them.</Say>
+
+=== understand | Three kinds of "the standard does not say"
+
+The C standard has to describe a language that runs on tiny chips and on supercomputers. For this reason it leaves some things open. It does so in three different ways, and you must not mix them up.
+
+| Kind | What the standard says | Example in C | What you may do |
+|---|---|---|---|
+| **Implementation-defined** | Each compiler chooses, and must write its choice down | The size of `int`, `-8 >> 1` | Rely on it for one compiler, and say so |
+| **Unspecified** | Several results are allowed, and the choice need not be written down | The order in which the arguments of a call are calculated | Never depend on it |
+| **Undefined** | No requirement at all | Signed overflow, an index outside an array, a null pointer that is followed | Avoid it completely |
+
+<Ask id="kind-order" />
+
+Two examples that run here:
+
+<Code name="argument-order" title="Which call comes first?" edit />
+
+The result shows the order of this compiler: the last call first, so `3 2 1`. Another compiler may print `1 2 3`, and both are right. The program is correct. Only the code that **depends** on the order is wrong.
+
+<Code name="implementation" title="Choices that a compiler documents" edit />
+
+<Ask id="kind-shift" />
+
+### Undefined is a different thing
+
+Unspecified and implementation-defined mean: the program does something sensible, and you do not know exactly what. **Undefined** means: if the program does this, the standard says **nothing** about the whole run. Not about the next line, and not about the lines that have been carried out before.
+
+Why does a language have such a rule? Because every check costs time, and C was made for programs that must be fast. If every addition tested for overflow, and every index for its limit, every program would pay for these tests all the time. C says: you promise not to do these things, and the compiler may use your promise.
+
+Here are the main rules that a program breaks, and what this runner shows for each of them. The reports are copied from a real run:
+
+| You do this | Real report from this platform |
+|---|---|
+| Add 1 to the largest `int` | `main.c:5:9: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'` |
+| Read `fees[5]` of `int fees[5]` | `main.c:7:22: runtime error: index 5 out of bounds for type 'int [5]'` |
+| Shift by 40 bits an unsigned int | `main.c:5:28: runtime error: shift exponent 40 is too large for 32-bit type 'unsigned int'` |
+| Divide by zero | `main.c:5:24: runtime error: division by zero` |
+| Follow a null pointer | `main.c:5:5: runtime error: load of null pointer of type 'int'` |
+| Use a block after `free` | `Memory error: heap-use-after-free at line 11` |
+
+The first five lines come from UBSan, the sixth one from AddressSanitizer. The platform shortens the long report of AddressSanitizer. In a terminal it begins like this (copied from a real run of the same program):
+
+```text
+==2900522==ERROR: AddressSanitizer: heap-use-after-free on address 0x502000000010 at pc ...
+READ of size 4 at 0x502000000010 thread T0
+    #0 0x5760dc74d367 in main uaf.c:11
+...
+freed by thread T0 here:
+    #0 0x72e9a84b4537 in __interceptor_free ...
+    #1 0x5760dc74d308 in main uaf.c:10
+```
+
+Run these demos and read their reports. Every one stops the program, or prints a line and goes on:
+
+<Code name="bounds" title="One place too far" edit />
+
+<Code name="shift" title="Shift by 40" edit />
+
+The shift program also prints a number: 256, because this kind of processor looks at the low five bits of the amount only (40 is 8 in five bits). On another processor it would print something else. It looks like a result, and that is the danger of undefined behaviour: it has no sign.
+
+<Code name="divzero" title="Divide by zero" edit />
+
+<Code name="null-load" title="Follow a null pointer" edit />
+
+<Code name="freed" title="Use after free" edit />
+
+<Ask id="allows-what" />
+
+=== inside | The compiler may assume
+
+The most important sentence of this lesson: **a compiler may assume that undefined behaviour never happens.** It does not look for it. It does not forbid it. It builds its decisions on the idea that no correct program does it.
+
+Back to the guard. The code says:
+
+```c
+int after = balance + deposit;
+if (after < balance) {
+    return 0;
+}
+```
+
+If the addition can never overflow, then `after` is smaller than `balance` exactly when `deposit` is negative. So the compiler replaces the whole function with that one question. This is the machine code of `gcc -O2`, copied from a real run:
+
+```text
+deposit_ok:
+        mov     eax, esi        ; esi holds deposit
+        not     eax
+        shr     eax, 31         ; the answer is 1 when deposit is 0 or more
+        ret
+```
+
+The function does not even add. The check was **removed**, and a compiler that does this does not break any rule. The break was in the source: the guard comes after the addition that it should have protected.
+
+<Ask id="trust-output" />
+
+### The same thing with a null pointer
+
+```c
+int first_fee(const int *fees) {
+    int fee = fees[0];
+    if (fees == NULL) {
+        return -1;
+    }
+    return fee;
+}
+```
+
+The programmer wanted a protection against NULL. But the pointer is followed in line 2, so the compiler may assume that it is not NULL from there on. With `-O2`, the real machine code is only this:
+
+```text
+first_fee:
+        mov     eax, DWORD PTR [rdi]
+        ret
+```
+
+The test is gone. Whoever passes NULL still crashes at the first line, as before. The lesson is not that the crash is new, but that **a test after the bug cannot protect you**. And sometimes the case is worse: it gives an answer, and no crash.
+
+### See it with your own eyes
+
+The lab shows two small functions, built by the real compiler of this machine in three ways. The first line of a result is the report of the sanitizer, if there is one. The last one is the number that the program printed.
+
+<UbLab />
+
+Two things to notice. With `x = 7`, every build agrees: no undefined behaviour, no problem. With the large value, the builds disagree: and the sanitizer is the only one that tells you.
+
+<Ask id="shift-kind" />
+
+<Deeper title="For the curious: does a flag make it defined?">
+
+GCC and Clang have a flag, `-fwrapv`, that makes the overflow of signed integers wrap around, like unsigned ones. A program that is built with it behaves in a stable way on these compilers. But the flag is not part of the C language: another compiler, or the same code in another project, does not have it. Many programmers prefer to write code that is correct under the rules, and use the sanitizers to find the places where they failed.
+
+The same applies to `__builtin_add_overflow` of GCC and Clang, which adds two numbers and tells you whether they overflowed. It is an extension, but a good one. The C23 standard adds `ckd_add` in `stdckdint.h` for the same job. Our compiler is C17, so this lesson uses the portable way: check before the calculation.
+
+</Deeper>
+
+=== read | A check that cannot overflow
+
+<Read />
+
+<Code name="example" title="Check first, then add" edit />
+
+Look at the two conditions: `balance > INT_MAX - deposit` does the same job as `balance + deposit > INT_MAX`, but without the addition that could overflow. Press **Step through** and watch the third call: which line is the last one that runs?
+
+=== predict | Think like the compiler
+
+<Ask id="unsigned-output" />
+
+<Ask id="bug-middle" />
+
+<Ask id="blank-check" />
+
+<Ask id="fix-choice" />
+
+<Ask id="tests-pass" />
+
+=== write | Break it and repair it
+
+<Code name="write-it" title="Deposits that fit and deposits that do not" edit />
+
+<Try>
+
+- Add a call `try_add(INT_MAX, 0)`. Is it refused? Is a deposit of 0 allowed?
+- Remove the second `if`. Does `try_add(INT_MIN, -1)` still print `refused`? Run it, and read the report.
+- Replace the check by `if (balance + deposit < balance)` and run it with the large balance. Which report appears? Which one would appear in a release build? (Hint: none.)
+- Change the function so that it returns the new balance in a `long long`, and calculate the sum in this type. Which values can still overflow?
+- Write a function `multiply_ok` for two ints, with the same idea.
+
+</Try>
+
+=== solve | Calculate without fear
+
+<Exercise id="will-fit" />
+
+<Exercise id="price" />
+
+<Exercise id="mask" />
+
+=== judge | Use it well
+
+### How to live with undefined behaviour
+
+1. **Know the usual suspects.** Signed overflow, indexes out of bounds, null pointers, freed blocks, shifts that are too large, uninitialised variables, and (in the module about threads) data races.
+2. **Check before you calculate.** A check that comes after the operation is a check for a case that the compiler has already excluded.
+3. **Build with the tools.** `-Wall -Wextra` for the compiler, and `-fsanitize=address,undefined` for every test run. This platform runs your programs with the sanitizers: that is why you see reports where a terminal would show a number.
+4. **Test with more than one build.** A test with `-O0` and one with `-O2` often tells different stories. When they disagree, the program is wrong, not the compiler.
+5. **Do not trust a program that "works".** Passing tests are good news, but they only tell you about the inputs that were tried.
+
+<Ask id="missed-bug" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Thinking that undefined means crash">
+
+Look at the shift demo again: no crash, a clean number, a program that goes on. Some undefined behaviour gives a wrong result, some gives the right one today, some gives a crash. The standard does not say which, and the machine that you test on may not show you the bad variant. A crash is the friendly case.
+
+</Trap>
+
+<Trap title="The overflow check after the fact">
+
+The guard of the first minutes is the most common example. `if (a + b < a)` and `if (a + b > INT_MAX)` look natural, and both calculate first. Check with a subtraction, or use a wider type and compare, or use a compiler function that reports the overflow.
+
+</Trap>
+
+<Trap title="Using unsigned to make it safe">
+
+Unsigned arithmetic wraps by definition, so it has no undefined behaviour. But the wrapped result is still a wrong number for most purposes: `unsigned int count = 0; count - 1` gives 4294967295. A loop `for (unsigned i = n - 1; i >= 0; i--)` never ends, because `i >= 0` is always true. Defined does not mean correct.
+
+</Trap>
+
+<Trap title="Silencing the report">
+
+When UBSan prints a line and the output looks right, it is tempting to ignore it. The line says that the program has left the rules. The right-looking output is what **this** build did with it, and the next compiler may do something else.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Security:** a large part of the serious vulnerabilities in C and C++ programs come from memory errors and from arithmetic that overflows. This is one of the reasons why newer languages check them by default.
+- **Compiler updates:** a program that worked for years can fail with a new compiler, because the new optimiser found one more thing that it may assume.
+- **Other languages:** Rust makes an overflow a panic in debug builds and a wrap in release builds, and Java defines it as a wrap. Both are decisions that C did not make.
+
+### Interview questions
+
+<Interview q="What is the difference between undefined, unspecified and implementation-defined behaviour?">
+Implementation-defined: the standard lets the compiler choose, and the choice is documented (the size of int). Unspecified: several results are allowed and need not be documented (the order of evaluating the arguments of a function). Undefined: the standard places no requirement on the program at all, so the compiler may assume that it never happens.
+</Interview>
+
+<Interview q="Why can a compiler remove the check `if (a + b < a)` for signed ints?">
+Signed overflow is undefined behaviour, so the compiler may assume that `a + b` does not overflow. Under this assumption, `a + b < a` is true only when `b` is negative. The check does not protect against overflow, because the overflow has already happened by the time that it is made.
+</Interview>
+
+<Interview q="How would you find undefined behaviour in a large program?">
+Compile with `-Wall -Wextra`, and run the tests with AddressSanitizer and UndefinedBehaviorSanitizer. Add tests for the extreme values: the largest and smallest numbers, empty input, null pointers. Compare debug and optimised builds. Add static analysis for the paths that tests do not cover.
+</Interview>
+
+### What this connects to
+
+**Sanitizers** (C Intermediate) are the tool, and this lesson is the reason for it. **Bitwise operators** (C Intermediate) explained the shifts that are undefined. **Stack and heap**, and **memory bugs**, explain why a freed block or a dead frame do not give a clear error. And in the module about threads, **data races** will be the next kind of undefined behaviour that no test finds reliably.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The deposit function now checks before it adds, and it refuses with a clear message. The release build and the debug build agree.
+
+<Say who="Tomas" role="customer support">I have started to read the red lines that the platform prints. They used to look like complaints. Now they look like a colleague who says: not like this.</Say>
+
+<Say who="Mira" role="senior engineer">They are the cheapest colleague that we have. Keep them on in every test.</Say>
+
+You can now say how a program uses memory: the stack for the calls, the heap for what you ask for, an arena for what lives together, the cache for what is read together, and a rulebook that says what you may never do. The machine is a quiet place as long as only **one** thing happens at a time.
+
+<Say who="Mira" role="senior engineer">Next month, the bank opens a hundred counters. They all want the same accounts, at the same moment. Everything that you learned about memory still holds, and one more rule appears: what happens when two of them use the same place at once.</Say>
+
+**Next module:** processes and threads, serving many customers at the same time.
+
+<Finish />

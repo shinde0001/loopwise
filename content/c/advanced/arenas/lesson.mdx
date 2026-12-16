@@ -1,0 +1,223 @@
+=== open | Two million records, two million promises
+
+The month report from the last lesson works. Now Mira wants to look at how it builds its records.
+
+<Say who="Mira" role="senior engineer">One record for each transaction, two million in a month. Each record comes from its own call of `malloc`, and at the end, there is a loop with two million calls of `free`. Look at the second loop. What does it have to know?</Say>
+
+You look at the code of the first loop. A smaller version has the same shape:
+
+<Code name="one-by-one" title="One block per record" edit />
+
+The counter says: 1000 blocks. For every one of them, the allocator had to find a free piece, and write down that it is taken. Later, `free` has to find the book entry again. And if the loop at the end stops one record too early, one block stays taken, and nobody sees it.
+
+<Say who="Tomas" role="customer support">So for each record, there is a little conversation with the allocator. I would also want to do it only once.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">You could use one array for the records, and in this program that is the right solution. But what if the report also needs texts of different lengths, and small tables, and they all die at the same time? Then you want an allocator that does only what you need.</Say>
+
+=== understand | One block and a number that moves
+
+An **arena** is one large block of memory, and a number that says how much of it is taken. To make room for a new object, you move the number forward. That is all.
+
+```c
+typedef struct {
+    unsigned char *base;   // start of the big block
+    size_t size;           // how many bytes it has
+    size_t used;           // how many bytes are taken
+} Arena;
+```
+
+The `unsigned char *` makes `base + 5` mean five bytes further. The three numbers are the whole book of the arena. There are no records of single objects, so there is nothing to look for and nothing to free per object. People call this a **bump allocator**, because a pointer is bumped forward. Other names for the same idea are **region**, **pool** or **zone**.
+
+To free everything, you do not touch the objects. You set `used` back to 0, and the whole block can be used again. The block itself goes back to the system with one `free` when you have finished with the arena.
+
+<Ask id="arena-idea" />
+
+### Why not just add the size?
+
+Memory is not a row of free-standing bytes. A processor reads an `int` best when its address is a multiple of 4, and a `double` when it is a multiple of 8. The number that a type needs is its **alignment**, and `alignof(type)` (from `stdalign.h`) gives it. An object at the wrong place is slow on some processors, impossible on others, and for C it is undefined behaviour.
+
+So before the arena hands out the bytes, it moves `used` forward to the next multiple of the alignment. The bytes that it skips are called **padding**. You know padding from structs: the compiler does the same inside them.
+
+Try it with the lab. Watch the grey bytes:
+
+<ArenaLab />
+
+<Ask id="why-jump" />
+
+### The function
+
+<Code name="example" title="A complete arena in 30 lines" edit />
+
+The line with `& ~(align - 1)` is the rounding. It works only when `align` is a power of two (1, 2, 4, 8, 16...), and all alignments in C are. For an `align` of 4, the number `~(align - 1)` has the lowest two bits cleared. Adding 3 first, and then clearing the lowest two bits, gives the next multiple of 4: 5 + 3 = 8, and 8 stays 8. The exercise lets you check this for yourself.
+
+=== inside | What happens, and what does not
+
+### What the arena does for you
+
+- **Few steps per request.** `arena_alloc` adds and compares a few numbers. It does not search a list, and it does not keep a record for the object. That is why it is simple, and why its work does not depend on what was allocated before.
+- **One free for everything.** The code that frees two million records is gone, and with it the chance to forget one.
+- **Objects lie side by side.** Objects that you made one after the other are neighbours in memory. The next lesson shows why this can matter for speed.
+
+Be careful about "faster". In this course we do not measure speed with a stopwatch yet: the timings of a machine change from run to run. The comparison that counts is the work: an arena does a few additions, and malloc has to maintain a book that depends on the history of the program.
+
+<Ask id="base-aligned" />
+
+### What the arena takes away
+
+<Code name="scratch" title="One arena for the work of each customer" edit />
+
+In this program, the same 256 bytes serve every customer in turn. After each customer, the reset makes all of it free again, and the loop never needs more than 28 bytes. This is the most useful way to use an arena: **scratch memory** for one job at a time.
+
+The prices are:
+
+1. **No single free.** You cannot give back one object from the middle.
+2. **No growth in place.** There is nothing like `realloc` for an object that is not the last one.
+3. **Pointers die together.** After a reset, every pointer into the arena leads to bytes that are free to use again.
+4. **A fixed size.** When the arena is full, `arena_alloc` returns NULL, and the caller must check it, just like after `malloc`.
+
+<Ask id="full-null" />
+
+<Deeper title="For the curious: the room check, step by step">
+
+The obvious test is `if (at + size > a->size)`. It looks right, and it works for every normal request. But `size_t` is unsigned and wraps around: if `at` is 1 and `size` is the largest number that `size_t` can hold, then `at + size` becomes 0, the test says "fits", and the function hands out a pointer to a block that is much too small. A request of this size can come from a size that was calculated from user input.
+
+The safe form tests the two numbers separately: first `at > a->size` (the object would start behind the end), and then `size > a->size - at`. The subtraction cannot go below 0, because the first test already excluded `at > a->size`. This is the usual way: **never add numbers that a stranger may choose, before you have checked that the sum is possible.**
+
+</Deeper>
+
+=== read | Read the arena
+
+<Read />
+
+<Code name="example" title="Three objects, three offsets" edit />
+
+Press **Step through**. In each call of `arena_alloc`, watch the variable `at`: it is 0, then 4, then 8. The value of `used` at the end is 16 (the printf shows it). Which bytes were skipped? Change the order of the three calls (double, int, char). What does `used` show at the end?
+
+=== predict | Offsets in your head
+
+Draw the 64 bytes as a row, and put each object into it.
+
+<Ask id="used-output" />
+
+<Ask id="predict-mix" />
+
+<Ask id="wrap-bug" />
+
+<Ask id="blank-check" />
+
+<Ask id="after-reset" />
+
+=== write | Fill an arena
+
+<Code name="write-it" title="How many ints fit?" edit />
+
+<Try>
+
+- Change the size of the arena to 41, then to 39. How many ints fit? Does `used` change?
+- Request a `char` first, then ints. What is the largest number of ints that fit in 40 bytes?
+- Add a second kind of request: after the loop, request one `char`. Does it fit? What happens with a `double`?
+- Count how many times `malloc` is called by this program, whatever the number of requests.
+- Add the function `arena_reset`, call it after the loop, and fill the arena a second time.
+
+</Try>
+
+=== solve | The allocator, piece by piece
+
+<Exercise id="round-up" />
+
+<Exercise id="bump" />
+
+<Exercise id="rollback" />
+
+=== judge | Use it well
+
+### When to use an arena
+
+- A group of objects is created together and thrown away together: the data of one request, one file that is parsed, one round of calculation.
+- You know a safe upper bound for the size, or you can start a new arena when one is full.
+- Objects are small and many, and you do not want a book entry for each of them.
+
+Do **not** use it for objects with different lifetimes: a list of customers that come and go all day belongs to malloc and free, or to a structure that manages its own nodes.
+
+<Ask id="when-arena" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="A bug that no tool can see">
+
+<Code name="inside-silent" title="Writing one number too far" edit />
+
+`fees` has room for two numbers, and the code writes the third. The place belongs to `limit`, and now it shows 99 instead of 500. AddressSanitizer says nothing, because everything lies inside the one block that `malloc` made. In a normal program, with one malloc per object, the tool would stop at the first wrong write.
+
+</Trap>
+
+<Ask id="asan-blind" />
+
+<Trap title="A pointer that outlives the reset">
+
+<Code name="after-reset" title="The balance changes by itself" edit />
+
+After the reset, `balance` and `fee` lead to the same place. Nothing reports this. The same bug exists with `free`, but there a tool can find it. When you use arenas, the lifetime of a pointer has to be clear from the structure of the program: "everything that came from this arena is dead after this line".
+
+</Trap>
+
+<Trap title="Forgetting the alignment">
+
+An arena that moves `used` forward by exactly the size gives an `int` an odd address after a `char`. On many computers the program will still run, only slower. On others, it stops. And for C, it is undefined behaviour on every computer. Always pass `alignof(type)`, and never a guess.
+
+</Trap>
+
+<Trap title="Using the memory before it is written">
+
+`malloc` does not clear the block. After a reset, the bytes still hold the old objects. An object from `arena_alloc` therefore contains leftovers, until you write to it. If you need zeros, clear the object when you hand it out, or use `calloc` for the block and `memset` after a reset.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Programs that serve requests:** a request gets an arena. When the answer is sent, one reset frees everything that the request needed. Several well-known web servers and libraries have such "pools".
+- **Compilers:** a compiler makes a very large number of small objects for the program it reads, and frees them all at the end of its work.
+- **Games:** the memory for one picture is often scratch memory that is reset 60 times a second.
+- **Other languages:** many languages offer an arena type of their own, for the same reason.
+
+### Interview questions
+
+<Interview q="What is an arena allocator, and when is it a good choice?">
+It takes one large block and hands out pieces by moving an offset forward. Everything is freed at once by resetting the offset. It is a good choice for many small objects with a shared lifetime, such as the data of one request. It is a bad choice when single objects must be freed or grown at different times.
+</Interview>
+
+<Interview q="Why must an allocator care about alignment?">
+Objects must start at addresses that suit their type. A misaligned access can be slow, can stop the program on some processors, and is undefined behaviour in C. The arena rounds the offset up to a multiple of the alignment, and the base of the block is already aligned for any ordinary type.
+</Interview>
+
+<Interview q="How do you check that a request fits without overflow?">
+Compare the size with the room that is left, `size > capacity - offset`, after making sure that `offset <= capacity`. The sum `offset + size` can wrap around for a huge size, and then a test with the sum would pass wrongly.
+</Interview>
+
+### What this connects to
+
+**Stack and heap** (the last lesson) is where the block comes from. **Structs and padding** (C Intermediate) explain why the compiler skips bytes inside a struct in the same way. And the next lessons show that placing objects side by side has a value of its own.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The report no longer makes two million calls of malloc. It uses one arena, resets it between jobs, and frees the block once at the end.
+
+<Say who="Tomas" role="customer support">Fine. So the report is tidy now. Is it also faster? I only know that one branch complains that it takes ages.</Say>
+
+<Say who="Mira" role="senior engineer">Two programs can do exactly the same number of steps, and still one of them is much slower than the other. It depends on the order in which they touch memory. I will show you a program that reads every number of a table twice, in two different orders.</Say>
+
+You have the first piece: objects that lie next to each other. The next question is why that matters, and the answer is inside the processor.
+
+**Next time:** the cache, and why the order of reading memory changes the speed of a program, shown with counted accesses and not with a stopwatch.
+
+<Finish />

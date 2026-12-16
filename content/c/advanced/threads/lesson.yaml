@@ -1,0 +1,384 @@
+id: threads
+title: Threads
+tagline: Several workers in one room, at one table, and not a single pipe between them.
+minutes: 35
+concepts: [thread, thread-function, join, shared-memory, thread-result]
+requires: [processes]
+goals:
+  - Start threads with pthread_create, wait for them with pthread_join, and check for errors
+  - Say what threads of one process share (globals, heap) and what each has alone (its stack)
+  - Give each thread its own piece of work and its own place for the result
+  - Split work between a number of threads with no item lost
+example:
+  output: |
+    worker 0: 60
+    worker 1: 150
+    worker 2: 240
+    worker 3: 330
+    total 780
+  lines:
+    "1": "`pthread.h` has the thread functions. The platform links the library for you. On your own computer you add `-pthread` to the gcc line."
+    "4": "Four workers (threads)."
+    "5": "Three numbers for each worker."
+    "7": "A job: where the numbers are, how many there are, and a place for the answer. Each thread gets its own job, so there is nothing to argue about."
+    "8": "The address of the first number of this job."
+    "9": "How many numbers."
+    "10": "The place for the answer. Only one thread writes here."
+    "11": "The name of the new type."
+    "13": "A thread function must look like this: it gets one `void *` and returns one `void *`. `void *` is an address of any type, and you give it its type back inside."
+    "14": "The `void *` becomes a `Job *`. In C, this needs no cast."
+    "15": "A local variable: every thread has its own."
+    "16": "Walks over the numbers of this job."
+    "17": "Adds one number."
+    "19": "The answer goes into the job of this thread. Main reads it later."
+    "20": "Nothing to return, so NULL. When the function returns, the thread ends."
+    "24": "Twelve numbers, three for each worker."
+    "25": "One job for each worker."
+    "26": "One `pthread_t` for each worker: the name of a running thread, like a pid."
+    "27": "A loop that starts the workers."
+    "28": "The job of worker i starts at number `i * 3`: `takings + i * PER_WORKER` is an address."
+    "29": "Three numbers for each."
+    "30": "The sum starts at 0."
+    "31": "Starts the thread. It runs `add_up(&jobs[i])`, and from now on it runs at the same time as main. The call returns 0 if it worked, and an error number if not (it does not use -1)."
+    "32": "A thread could not be started, for example because the system has no room for more."
+    "33": "`stderr` is the channel for error messages."
+    "34": "Stops the program, and the threads with it."
+    "37": "The total of all workers."
+    "38": "A second loop collects the results."
+    "39": "Waits until worker i has ended. After this line, its job is finished, and main may read it without any risk."
+    "40": "Printing in the order 0, 1, 2, 3 makes the output the same on every run, though the threads ran at the same time."
+    "41": "Adds this worker to the total."
+    "43": "Shows the total."
+demos:
+  shared: { output: "main sees 150\n" }
+  private-locals: { output: "1000 1000 1000\n" }
+  return-value: { output: "fee: 42\n" }
+  too-many: { output: "pthread_create was refused: 1\nat least ten threads started: 1\n" }
+  pass-number: { output: "1 squared is 1\n2 squared is 4\n3 squared is 9\n4 squared is 16\n" }
+  write-it: { output: "branch 0: 100\nbranch 1: 20\nbranch 2: 175\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: shared-memory
+    prompt: "Four counters of one branch must all add their customers to **one** list in memory. Which tool gives them that?"
+    options:
+      - { text: "Four processes made by fork", why: "After fork, who owns which copy of the list?", mistake: process-shares }
+      - { text: "Four workers that run inside one process", correct: true }
+      - { text: "Four calls to the same function, one after the other", why: "That is possible, but it has nothing to do with working at the same time.", mistake: faster-not-parallel }
+    explain: "Workers that live in one process use the same memory. They are called threads."
+  - id: shared-what
+    type: choice
+    concept: shared-memory
+    prompt: "Two threads of one process run the same function. Which of these places is **shared** between them?"
+    options:
+      - { text: "A local variable in the function", why: "Each running thread has its own stack. Where do local variables live?", mistake: locals-shared }
+      - { text: "The parameters of the function", why: "They also live on the stack of the thread. Is the stack shared?", mistake: locals-shared }
+      - { text: "A global variable", correct: true }
+    explain: "Globals and the heap belong to the process, so every thread sees them. Each thread has its own stack, with its own locals and parameters."
+  - id: signature
+    type: choice
+    concept: thread-function
+    prompt: "What must the function look like that a thread runs?"
+    options:
+      - { text: "`void *work(void *arg)`", correct: true }
+      - { text: "`int work(int arg)`", why: "pthread_create must be able to call functions with any kind of job. Which type fits any kind of address?", mistake: thread-signature }
+      - { text: "`void work(void)`", why: "How would the thread get its job, and how would it give back an answer?", mistake: thread-signature }
+    explain: "The argument is an address of anything (`void *`), and the result is an address of anything. In practice, you often give an address of a struct with a job."
+  - id: join-output
+    type: output
+    concept: join
+    prompt: "What does this program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static int total = 5;
+
+      static void *add(void *arg) {
+          (void)arg;
+          total = total + 10;
+          return NULL;
+      }
+
+      int main(void) {
+          pthread_t t;
+          pthread_create(&t, NULL, add, NULL);
+          pthread_join(t, NULL);
+          printf("%d", total);
+          return 0;
+      }
+    answer: "15"
+    hint: "Compare with fork: is `total` a copy?"
+    explain: "A thread works on the same variable, so main sees the change. With fork, the answer would have been 5."
+  - id: slots-output
+    type: output
+    concept: shared-memory
+    prompt: "Every thread writes only into its own place in the array. What does this program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static void *work(void *arg) {
+          int *slot = arg;
+          *slot = *slot * *slot + 1;
+          return NULL;
+      }
+
+      int main(void) {
+          int out[3] = {0, 1, 2};
+          pthread_t t[3];
+          for (int i = 0; i < 3; i++) {
+              pthread_create(&t[i], NULL, work, &out[i]);
+          }
+          for (int i = 0; i < 3; i++) {
+              pthread_join(t[i], NULL);
+          }
+          printf("%d %d %d", out[0], out[1], out[2]);
+          return 0;
+      }
+    answer: "1 2 5"
+    hint: "Each thread squares the number in its place and adds 1. Start with 0, 1, 2."
+    explain: "0 gives 1, 1 gives 2, 2 gives 5. The threads run at the same time, but they never touch the same place, so the result is always this."
+  - id: bug-address
+    type: bug
+    concept: thread-function
+    prompt: "Every thread should work for its own branch number i. But sometimes a thread works for the wrong branch. Choose the line with the mistake."
+    code: |
+      for (int i = 0; i < 3; i++) {
+          branch_ids[i] = i;
+          pthread_create(&workers[i], NULL, work, &i);
+      }
+    line: 3
+    hint: "What does `&i` point to, and what happens to i while the thread starts?"
+    explain: "All threads get the address of the **same** variable i, and the loop changes it (and ends it) while they run. Give each thread its own place: `&branch_ids[i]`."
+  - id: blank-join
+    type: blank
+    concept: join
+    prompt: "Fill the gap with the call that waits until the thread `worker` has ended."
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static int answer = 0;
+
+      static void *work(void *arg) {
+          (void)arg;
+          answer = 42;
+          return NULL;
+      }
+
+      int main(void) {
+          pthread_t worker;
+          pthread_create(&worker, NULL, work, NULL);
+          ____(worker, NULL);
+          printf("%d", answer);
+          return 0;
+      }
+    accept: ["pthread_join"]
+    hint: "It has a name that is also used for waiting for a child process, in a way."
+    explain: "`pthread_join` waits for the end of the thread, and gives you the value that it returned (here ignored with NULL)."
+  - id: no-join
+    type: choice
+    concept: join
+    prompt: "main starts a thread that needs a while, and then returns at once, without `pthread_join`. What happens?"
+    options:
+      - { text: "The program stays alive until the thread has finished", why: "Which function ends a program: the return of main, or the end of every thread?", mistake: main-waits }
+      - { text: "The thread is stopped when main returns, and its work may be lost", correct: true }
+      - { text: "The compiler refuses the program", why: "The compiler does not know how long a thread needs.", mistake: main-waits }
+    explain: "When main returns, the process ends, and all its threads end with it. `pthread_join` is how you wait for the result."
+  - id: create-error
+    type: choice
+    concept: thread-function
+    prompt: "`int err = pthread_create(...);` What does `err` hold when there are too many threads?"
+    options:
+      - { text: "-1, and the reason is in `errno`", why: "That is what fork does. The pthread functions work differently.", mistake: fork-style-error }
+      - { text: "0, because the thread was only postponed", why: "Zero is the answer for success. Did anything start?", mistake: fork-style-error }
+      - { text: "A number above 0 that names the error", correct: true }
+    explain: "The pthread functions return the error number itself (for example `EAGAIN`) and 0 for success. `strerror(err)` turns it into words."
+  - id: chunk-size
+    type: choice
+    concept: shared-memory
+    prompt: "14 customers are shared between 4 threads in the fair way: every thread gets `14 / 4`, and the first `14 % 4` threads get one more. How many does thread 0 get?"
+    options:
+      - { text: "3", why: "14 / 4 is 3 in whole numbers, but there is a rest of 2. Who gets it?", mistake: chunk-rest }
+      - { text: "4", correct: true }
+      - { text: "5", why: "Only the rest is shared out, one by one.", mistake: chunk-rest }
+    explain: "14 / 4 = 3, rest 2. So the first two threads get 4 customers, and the other two get 3: 4 + 4 + 3 + 3 = 14."
+  - id: wild-pointer
+    type: choice
+    concept: shared-memory
+    prompt: "One thread writes through a wrong pointer, outside its own array. What can be damaged?"
+    options:
+      - { text: "Only the thread that made the mistake", why: "Threads of one process live in one memory. Does the pointer know whose data it hits?", mistake: thread-isolated }
+      - { text: "The memory of the whole process, so other threads too", correct: true }
+      - { text: "Nothing: each thread has its own copy of the memory", why: "That would be a process after fork. What do threads share?", mistake: thread-isolated }
+    explain: "This is the price of sharing. There is no wall between threads, so a bug in one of them can spoil the data of another, or stop the whole process."
+  - id: results-array
+    type: choice
+    concept: thread-result
+    prompt: "Why does the example let each worker write into its **own** job, and main prints the results in a loop after the joins?"
+    options:
+      - { text: "Because only then can main see the results at all", why: "A global variable would be visible as well. What goes wrong when all threads write to one number?", mistake: results-reason }
+      - { text: "Then no two threads touch the same data, and the order of the output is fixed", correct: true }
+      - { text: "Because pthread_create returns the result of the function", why: "What does pthread_create return?", mistake: results-reason }
+    explain: "Separate places mean no conflicts. Printing after the joins, in a fixed order, means the output does not depend on which thread was faster."
+exercises:
+  - id: two-halves
+    title: Two halves
+    level: warm-up
+    concept: thread
+    story: Mira wants to try the cheapest form of teamwork. Two threads add up the takings of one day, each one a half.
+    task: "The program reads n (from 2 to 20) and then n whole numbers. The first thread adds the first `n / 2` numbers, the second one adds the rest. Complete `add_up` and start and join both threads. The program prints `Left: ...`, `Right: ...` and `Total: ...`."
+    hints:
+      - "Each thread gets its own `Half`. Which function of the code starts a thread?"
+      - "`pthread_create(&a, NULL, add_up, &left);` and the same for b. Then `pthread_join(a, NULL);` for both. In `add_up`, loop over `half->count` items."
+      - "`sum = sum + half->items[i];` in the loop, then `half->sum = sum;`. Join before you print: the numbers are only right after the join."
+    mustUse: [{ pattern: "\\bpthread_create\\s*\\(", say: "The output may be right, but the work should run in threads." }, { pattern: "\\bpthread_join\\s*\\(", say: "Wait for the threads before you read their results." }]
+    tests:
+      - { stdin: "5\n1 2 3 4 5", expect: "Left: 3\nRight: 12\nTotal: 15", about: "an odd number of values" }
+      - { stdin: "2\n10 20", expect: "Left: 10\nRight: 20\nTotal: 30", about: "the smallest allowed list" }
+      - { stdin: "4\n-5 5 -10 10", expect: "Left: 0\nRight: 0\nTotal: 0", hidden: true, about: "negative numbers" }
+      - { stdin: "3\n7 7 7", expect: "Left: 7\nRight: 14\nTotal: 21", hidden: true, about: "the larger half is on the right" }
+    solutionNotes: "Both threads read the same array, but each one writes only into its own Half, so they do not disturb each other. The next lesson shows what happens when two threads write to the same variable."
+  - id: split-sum
+    title: A fair share
+    level: core
+    concept: shared-memory
+    story: The night job has more items than one thread should carry. Mira wants a number of threads that you choose, and every item must be counted exactly once.
+    task: "The program reads n (from 1 to 50), t (from 1 to 8) and then n whole numbers. Share the numbers between t threads: every thread gets `n / t` numbers, and the first `n % t` threads get one more. Each thread adds its numbers. After joining, print `Thread 0: ...` and so on in order, and then `Total: ...`. A thread without numbers has the sum 0."
+    hints:
+      - "Write down the first index and the count for each thread. The first index of a thread is the first index of the one before, plus its count."
+      - "`parts[i].count = n / t + (i < n % t ? 1 : 0);` and `parts[i].items = values + at;`, then `at = at + parts[i].count;`. Start every thread in the same loop."
+      - "After the loop that starts the threads, a second loop: `pthread_join(workers[i], NULL); printf(\"Thread %d: %ld\\n\", i, parts[i].sum);` and add the sum to a total."
+    mustUse: [{ pattern: "\\bpthread_create\\s*\\(", say: "The output may be right, but the work should run in threads." }]
+    tests:
+      - { stdin: "7 3\n5 1 4 9 2 8 3", expect: "Thread 0: 10\nThread 1: 11\nThread 2: 11\nTotal: 32", about: "7 numbers for 3 threads" }
+      - { stdin: "1 1\n42", expect: "Thread 0: 42\nTotal: 42", about: "one number, one thread" }
+      - { stdin: "2 5\n3 4", expect: "Thread 0: 3\nThread 1: 4\nThread 2: 0\nThread 3: 0\nThread 4: 0\nTotal: 7", hidden: true, about: "more threads than numbers" }
+      - { stdin: "8 4\n1 1 1 1 1 1 1 1", expect: "Thread 0: 2\nThread 1: 2\nThread 2: 2\nThread 3: 2\nTotal: 8", hidden: true, about: "an even share" }
+    solutionNotes: "With only `n / t`, the last items would belong to nobody: for 7 numbers and 3 threads, 6 would be counted. The rest `n % t` is given out one by one to the first threads."
+  - id: best-per-thread
+    title: The answer comes back
+    level: stretch
+    required: false
+    concept: thread-result
+    story: Instead of writing into a job, a thread can hand back its result. This is how you make a small function that "returns" a value from a thread.
+    task: "Read n (1 to 50), t (1 to 8) and n whole numbers, and share them as in the last exercise. Each thread finds the largest number of its part and **returns** it: the address of a block that it got from `malloc` (and `NULL` for an empty part). In main, take the value from `pthread_join`, print `Thread 0: ...` (or `Thread 4: none`), free the block, and print `Largest: ...` at the end."
+    hints:
+      - "The second argument of `pthread_join` is the place where the returned `void *` is stored. A `void *` variable needs its address there."
+      - "In the thread: `int *best = malloc(sizeof *best);`, fill it, `return best;`. In main: `void *back = NULL; pthread_join(workers[i], &back); int *best = back;`."
+      - "If `best` is NULL, print `none` and go to the next thread. Otherwise print the number, compare it with the largest so far (use a flag, because every number can be negative) and `free(best);`."
+    mustUse: [{ pattern: "\\bpthread_join\\s*\\(\\s*[^,]+,\\s*&", say: "The result should come from pthread_join, with the address of a variable as second argument." }, { pattern: "\\bfree\\s*\\(", say: "The block of every thread must be freed." }]
+    tests:
+      - { stdin: "7 3\n5 1 4 9 2 8 3", expect: "Thread 0: 5\nThread 1: 9\nThread 2: 8\nLargest: 9", about: "three parts" }
+      - { stdin: "2 4\n-5 -9", expect: "Thread 0: -5\nThread 1: -9\nThread 2: none\nThread 3: none\nLargest: -5", about: "negative numbers and empty parts" }
+      - { stdin: "1 1\n-7", expect: "Thread 0: -7\nLargest: -7", hidden: true, about: "one negative number" }
+      - { stdin: "6 2\n1 2 3 4 5 6", expect: "Thread 0: 3\nThread 1: 6\nLargest: 6", hidden: true, about: "numbers in order" }
+    solutionNotes: "Who frees a returned block? The one who gets it: here, main. A thread must not return the address of its own local variable, because its stack is gone after the end."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: what is the difference between running a job in a second process and in a second thread? Use an example from daily life."
+  model: "Two processes are like two separate offices, each with its own papers. They are safe from each other, but to share something they have to send letters. Two threads are two people in the same office who work at the same desk. They can use the same papers at once, which is fast, but they must take care not to write on the same page at the same moment."
+check:
+  - id: c-shared
+    type: choice
+    concept: shared-memory
+    prompt: "Which pair is correct for two threads of one process?"
+    options:
+      - { text: "They share the heap, and each has its own stack", correct: true }
+      - { text: "They share the stack, and each has its own heap", why: "Where would you get a heap of your own from? And what happens to local variables?", mistake: stack-heap-mixed }
+      - { text: "They share nothing at all", why: "Then why would you need no pipe?", mistake: thread-isolated }
+    explain: "The stack holds the local variables of a running function, so each thread needs its own. The heap and the globals belong to the process."
+  - id: c-output
+    type: output
+    concept: join
+    prompt: "What does this program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static void *double_it(void *arg) {
+          int *n = arg;
+          *n = *n * 2;
+          return NULL;
+      }
+
+      int main(void) {
+          int a = 4;
+          int b = 10;
+          pthread_t x;
+          pthread_t y;
+          pthread_create(&x, NULL, double_it, &a);
+          pthread_create(&y, NULL, double_it, &b);
+          pthread_join(x, NULL);
+          pthread_join(y, NULL);
+          printf("%d %d", a, b);
+          return 0;
+      }
+    answer: "8 20"
+    hint: "Each thread gets the address of a different variable."
+    explain: "The threads change a and b, which belong to main. They are different places, so there is no conflict."
+  - id: c-blank
+    type: blank
+    concept: thread-function
+    prompt: "Fill the gap with the name of the function that the new thread should run."
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static void *greet(void *arg) {
+          (void)arg;
+          printf("hello from a thread");
+          return NULL;
+      }
+
+      int main(void) {
+          pthread_t t;
+          pthread_create(&t, NULL, ____, NULL);
+          pthread_join(t, NULL);
+          return 0;
+      }
+    accept: ["greet"]
+    hint: "Give only the name of the function, without brackets: it is not called here."
+    explain: "pthread_create gets the address of the function. The new thread calls it."
+  - id: c-bug
+    type: bug
+    concept: join
+    prompt: "main prints a total that is often 0. Choose the line with the mistake."
+    code: |
+      pthread_create(&worker, NULL, add_up, &job);
+      printf("total %d\n", job.sum);
+      pthread_join(worker, NULL);
+    line: 2
+    hint: "When is the result of the thread ready?"
+    explain: "main reads the result before the thread has finished. The join must come first, and the printf after it."
+  - id: c-error
+    type: choice
+    concept: thread-function
+    prompt: "How do you find out that `pthread_create` could not start a thread?"
+    options:
+      - { text: "Its return value is not 0", correct: true }
+      - { text: "It returns NULL", why: "NULL is an address. Is the return type of pthread_create an address?", mistake: fork-style-error }
+      - { text: "The next printf shows an error", why: "Nothing is printed automatically. What must the program do itself?", mistake: fork-style-error }
+    explain: "The result is an int: 0 for success, otherwise the error number."
+  - id: c-pointer
+    type: choice
+    concept: thread-function
+    prompt: "A thread function returns the address of one of its own local variables, and main reads it after `pthread_join`. What is wrong?"
+    options:
+      - { text: "Nothing, a local variable lives as long as the program", why: "A local variable lives on the stack of the thread. What happens with this stack when the thread has ended?", mistake: dangling-thread }
+      - { text: "The stack of the thread is gone, so the address is dangling", correct: true }
+      - { text: "Only threads with the type void * may return addresses", why: "The type of the return value is `void *` for every thread function.", mistake: dangling-thread }
+    explain: "It is the same bug as a pointer to a local variable of a function that has returned. Return an address from `malloc`, or write into a place that main owns."
+  - id: c-why
+    type: choice
+    concept: thread
+    prompt: "A program must process 200 small jobs, each in about a microsecond. Why is a new process for each job a bad idea, and a new thread for each job only a little better?"
+    options:
+      - { text: "Starting each one costs more than the job itself", correct: true }
+      - { text: "A process cannot read an array", why: "Processes read their copy of the array. Look at the amount of work, not at the type of work.", mistake: cost-reason }
+      - { text: "Threads and processes run only one at a time", why: "Several cores can run them side by side. What costs time here?", mistake: cost-reason }
+    explain: "Creating a process or a thread costs time and memory. For tiny jobs, a few workers that take many jobs each are better than one worker for each job."
+references:
+  - { title: "Linux manual: pthread_create(3)", url: "https://man7.org/linux/man-pages/man3/pthread_create.3.html" }
+  - { title: "Linux manual: pthread_join(3)", url: "https://man7.org/linux/man-pages/man3/pthread_join.3.html" }
+  - { title: "cppreference: Thread support library (C11, optional)", url: "https://en.cppreference.com/w/c/thread" }

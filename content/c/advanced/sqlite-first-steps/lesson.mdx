@@ -1,0 +1,235 @@
+=== open | Three million lines
+
+The counters now talk to the bank. Every deposit and every withdrawal arrives at the bank's server, and the server writes one line into a text file, `ledger.txt`. It works. After a few months, the file has three million lines.
+
+<Say who="Tomas" role="customer support">A customer says that something is wrong with their account. I need the total of all their entries, and the ones from last Tuesday. Can you tell me, while they are still on the phone?</Say>
+
+You know how to read a file line by line. You could do it for this question. And for the next one, you would read the three million lines again.
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">People had this problem long before cash machines existed. The answer is a database. We do not build one. We use one that is small, free and very well tested: SQLite.</Say>
+
+=== understand | Tables and questions
+
+A **database** is a program (or a file with a program around it) that stores data in an organised way, and answers questions about it. The most common kind keeps its data in **tables**.
+
+A table looks like a sheet in a spreadsheet, with strict rules. It has a name, for example `ledger`. It has **columns**: each one has a name and a type, such as `account` (text) or `cents` (a whole number). And it has **rows**: each row is one record, one entry of the ledger.
+
+| id | account | cents |
+|---|---|---|
+| 1 | Nora | 24000 |
+| 2 | Omar | 9050 |
+| 3 | Nora | -5000 |
+
+<Ask id="what-is-row" />
+
+### SQL, the language of questions
+
+You do not tell a database how to search. You tell it what you want, in a language called **SQL**. Most people say the letters one by one, S-Q-L. It reads almost like an English sentence:
+
+```sql
+SELECT account, cents FROM ledger WHERE cents < 0;
+```
+
+*Give me the columns account and cents, from the table ledger, but only for the rows in which cents is less than 0.* A SQL text is called a **statement**. It ends with a semicolon. The words in capitals are keywords (SQL does not care about capitals, but people write them this way). Text values are put in **single** quotes: `'Nora'`.
+
+<Ask id="read-sql" />
+
+These statements are enough for a long time:
+
+| Statement | What it does |
+|---|---|
+| `CREATE TABLE ledger (id INTEGER PRIMARY KEY, account TEXT, cents INTEGER);` | makes a table. `INTEGER` is a whole number, `TEXT` a text. `PRIMARY KEY` means: no two rows have the same id, and SQLite fills it in if you do not |
+| `INSERT INTO ledger (account, cents) VALUES ('Pia', 700);` | adds a row |
+| `SELECT ... FROM ledger WHERE ... ORDER BY ...;` | asks a question |
+| `UPDATE ledger SET cents = 0 WHERE id = 4;` | changes values of the rows that fit |
+| `DELETE FROM ledger WHERE id = 4;` | removes the rows that fit |
+
+`WHERE` and `ORDER BY` can be left out. `ORDER BY cents DESC` sorts from large to small (descending), and `ASC` from small to large. Instead of columns, a question can ask for a calculation over many rows: `COUNT(*)` counts rows, `SUM(cents)` adds, `MAX(cents)` finds the largest. With `GROUP BY account`, there is one answer for each account.
+
+<Ask id="sum-nora" />
+
+<Ask id="count-star" />
+
+<Ask id="which-order" />
+
+### Try the questions yourself
+
+<QueryLab />
+
+### What is SQLite?
+
+Most databases are a **server**: a separate program that runs all the time, and your program talks to it over the network. **SQLite** is different. It is a **library**: its code is part of your program, and your program calls its functions. The database is a **file** (or it lives only in memory). There is nothing to install, to start or to stop.
+
+For C, this is the whole setup: `#include <sqlite3.h>`, and a flag for the linker, `-lsqlite3`. Our runner adds the flag when it sees the include. You write SQL, and you send it to SQLite as a C text.
+
+=== inside | Talking to SQLite
+
+Every call of SQLite works the same way. You hold a **handle**: a pointer to a structure that SQLite made for you. You never look into it, and you only give it back to the functions. The first one makes it:
+
+<Code name="open-close" title="Open and close" edit />
+
+Look at the return code. Almost every function of SQLite returns an `int`, and `SQLITE_OK` (the number 0) means that it worked. Any other number is an error code. The full list has names such as `SQLITE_ERROR` (1), `SQLITE_BUSY` (5) and `SQLITE_CONSTRAINT` (19). **You check the code of every call.** SQLite does not stop your program, and it does not print anything. If you ignore the code, nobody tells you that something failed.
+
+After a failed `sqlite3_open`, you still hold a handle (in the rare case of no memory at all, it is NULL). The text that says why is in the handle: `sqlite3_errmsg(db)`. Then you close it with `sqlite3_close`, which also accepts NULL.
+
+<Ask id="close-after-fail" />
+
+### Sending SQL: sqlite3_exec
+
+The easy way to run SQL is `sqlite3_exec(db, sql, callback, data, &message)`. The text `sql` may hold many statements. SQLite runs them one after the other, and stops at the first error. For every row of an answer, it calls your **callback**. This is a function pointer, as you know it from `qsort`:
+
+```c
+int callback(void *data, int columns, char **values, char **names);
+```
+
+`columns` is the number of columns of this row. `values[i]` is the value of column `i` as a **text**, and `names[i]` is the name of the column. A missing value (SQL calls it NULL) arrives as a null pointer, and you must test for it before you print. The callback returns 0 to go on. Another number stops the run, and `exec` then returns `SQLITE_ABORT`.
+
+<Ask id="callback-times" />
+
+<Ask id="callback-text" />
+
+If something goes wrong, `exec` returns a code and, when you give it the address of a `char *`, a text that says why. SQLite allocated the text, so you give it back with `sqlite3_free` (and not with `free`).
+
+<Code name="bad-sql" title="Two mistakes, two codes" edit />
+
+Read the messages. They are written for you: they name the word that SQLite did not understand, and the table that is missing.
+
+<Ask id="free-message" />
+
+### A database in a file
+
+With `:memory:` the data is gone at the end. With a file name, the database is a file, and the next run (or the next connection) finds the data again. In our runner, files live in `/work`, and the system throws the folder away after each run. So this demo opens the same file twice in one run:
+
+<Code name="file-db" title="Close, and open again" edit />
+
+<Deeper title="For the curious: how exec is built">
+
+`sqlite3_exec` is a short wrapper. For each statement of your text, it does three things that you can also do yourself: it **prepares** the text (compiles it into a small program for SQLite), it **steps** through the rows, and it **finalizes** (throws the small program away). The next lesson uses these three directly. You then get the values with their real types, and you can put data into a statement in a safe way.
+
+SQLite was begun in 2000 by D. Richard Hipp, who worked at that time on software for a damage control system on US Navy ships. The authors of SQLite say that it is likely the most widely deployed database engine in the world: it is inside phones, browsers and many programs.
+
+</Deeper>
+
+=== read | A first ledger in SQL
+
+The same ideas in one program. Read it from the top:
+
+<Read />
+
+<Code name="example" title="Open, ask, close" edit />
+
+Change the `10000` in the question. Which rows do you get for `0`? And what happens to the program if you write `SELECT id, nam FROM ledger`? Look at the message, and at the return code.
+
+=== predict | Say what comes out
+
+<Ask id="return-code" />
+
+<Ask id="no-order" />
+
+Open the demo with seven questions, and **say** each answer before you run it:
+
+<Code name="questions" title="Seven questions" edit />
+
+=== write | Your own questions
+
+<Code name="write-it" title="Questions about the ledger" edit />
+
+<Try>
+
+- Add a row for `'Quentin'` with 12500 cents, and ask for the rows with `cents >= 1000`, sorted by `account`.
+- Ask for `SELECT account, SUM(cents) FROM ledger GROUP BY account;`.
+- Write `UPDATE ledger SET cents = 0 WHERE account = 'Pia';` before the question. Does the answer change?
+- Make a typing mistake in `SELECT`. What does the program print? What is the code?
+- Change `show_row` so that it prints a row on one line as `Nora: 24000`.
+
+</Try>
+
+=== solve | The reports of the week
+
+<Exercise id="total-of-day" />
+
+<Exercise id="count-and-max" />
+
+<Exercise id="mini-shell" />
+
+=== judge | Use it well
+
+### When SQLite, and when not
+
+- **Yes:** a program that needs its own storage, on one machine: a cash machine, a phone app, a tool for settings, a log that you want to search. The data survives, and questions are short.
+- **Think twice:** many programs on **different** machines that write at the same time. SQLite is a file, and one writer at a time is allowed. A database server is built for this.
+- **Not for:** huge files of video or sound. Keep them as files, and store only their names.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The silent failure">
+
+<Code name="unchecked" title="A typing mistake in the table name" edit />
+
+The second statement has a typo, `ledgr`. SQLite returned an error code, and the program did not look at it. The ledger has no row, and nothing printed a warning. Every call that can fail gets an `if`.
+
+</Trap>
+
+<Trap title="The message that nobody gives back">
+
+`char *message` is memory that SQLite allocated for you. Print it, and then call `sqlite3_free(message)`, also in the loop of a long-running server. A leak of a few bytes for every failed statement is a slow disaster. Do not use `free` for it: SQLite may have its own memory functions.
+
+</Trap>
+
+<Trap title="NULL in the callback">
+
+`values[i]` is a null pointer for a missing value. `printf("%s", values[i])` with a null pointer is undefined behaviour in C. Some libraries print `(null)`, and others crash. Always test: `values[i] ? values[i] : "NULL"`. The exercises of this lesson showed it: `SUM` of no rows is NULL.
+
+</Trap>
+
+<Trap title="The order that was never promised">
+
+A question without `ORDER BY` has no promised order. It looks sorted today, because rows come in the order of their ids. A new index, a new version or a bigger table can change that. If a report must be sorted, say so in the SQL.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Phones and browsers:** contacts, messages, history and bookmarks are often stored in SQLite files.
+- **Spreadsheets with filters:** sorting, filtering and a sum of a column are `ORDER BY`, `WHERE` and `SUM` in disguise.
+- **Other languages:** Python has `sqlite3` in its standard library, and its calls are the same few steps that you used here.
+
+### Interview questions
+
+<Interview q="What is the difference between SQLite and a database server such as PostgreSQL?">
+SQLite is a library that runs inside your program and keeps the database in a single file. A server is a separate program that many clients connect to over a network. SQLite needs no setup and is ideal for local storage. A server is better when many machines write at the same time.
+</Interview>
+
+<Interview q="What does sqlite3_exec return, and where do you get the rows of an answer?">
+It returns a result code, SQLITE_OK on success. The rows arrive one by one through the callback function that you pass in. If a statement fails, the code is not SQLITE_OK, and a message can be stored in the error pointer, which you free with sqlite3_free.
+</Interview>
+
+<Interview q="Why must the order of rows be requested with ORDER BY?">
+SQL describes what you want and not how it is found. Without ORDER BY, the order of rows is whatever the database finds convenient. It may look stable and still change with a new version or a new index.
+</Interview>
+
+### What this connects to
+
+**Function pointers** (the callback), **text files** (the ledger before), **return codes and `errno`** (the same discipline as for `fopen`). The next lesson replaces the callback with something finer, and fixes a danger that you could already feel in this lesson: building SQL by gluing text.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can open a database, create a table, add rows and ask questions, and every call is checked. When Tomas's customer calls again, a SELECT answers in a moment, and nobody reads three million lines.
+
+<Say who="Tomas" role="customer support">I tried your small shell. Can the customer search by their own name? I mean: they type it, and you show their entries.</Say>
+
+In your lessons so far, SQL was a C text that you wrote. The names in a real ledger come from people, from a form, from a card, from a socket. To put a person's text into SQL, you could glue the pieces together with `snprintf`, as you did for the numbers in the exercises. For numbers this is fine. For text, it is one of the most expensive mistakes in the history of software.
+
+**Next time:** prepared statements, typed values, and why the customer's name must never become part of the SQL.
+
+<Finish />

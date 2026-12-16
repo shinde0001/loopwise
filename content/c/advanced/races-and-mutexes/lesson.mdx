@@ -1,0 +1,207 @@
+=== open | A million customers, and fewer served
+
+Tomas asked for a counter of the customers served today. You wrote what Mira suggested: a global `served`, and `served = served + 1;` in every counter thread. Four threads, each serving 200000 customers. The result should be 800000.
+
+<Code name="racy" title="Four threads, one variable, no lock" edit />
+
+Run it several times. The number is smaller than 800000, and it is different almost every time.
+
+<Say who="Tomas" role="customer support">So the machine forgets customers? That is the one thing a bank must never do.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Nothing is broken. The program does exactly what you wrote, in an order that you did not think about.</Say>
+
+=== understand | Three steps that can be cut
+
+`served = served + 1;` looks like one thing. For the processor, it is three steps:
+
+1. **load**: copy the value of `served` into a register (a tiny place inside the processor)
+2. **add**: add 1 in the register
+3. **store**: copy the register back to `served`
+
+A thread can be stopped between two steps, and another thread can run its steps meanwhile. Two threads can both load 0, both add 1, and both store 1. Two customers were served, and the counter says one.
+
+<RaceLab />
+
+<Ask id="outcomes" />
+
+A situation like this is a **data race**: two or more threads use the same place, at least one of them writes, and nothing puts the accesses in an order. In C, a data race is not only a wrong result. It is **undefined behaviour**: the language makes no promise about the whole program. The usual symptom is a result that is wrong only sometimes, and that changes when you add a `printf`.
+
+<Ask id="what-is-race" />
+
+### The mutex
+
+A **mutex** (from mutual exclusion) is a lock for a piece of code. A thread **locks** it, works, and **unlocks** it. If a thread tries to lock a mutex that another thread holds, it **waits** (the system puts it to sleep) until the mutex is free.
+
+The piece of code between lock and unlock is the **critical section**. The threads that use this lock go through it one at a time, so the three steps of the counter cannot be mixed.
+
+<Code name="example" title="The same counter, with a lock" edit />
+
+<Ask id="lock-output" />
+
+The mutex belongs to the **data**, and not to a place in the code. Every thread that touches `served` must take the same lock, also those that only read it.
+
+<Ask id="read-unlocked" />
+
+<Ask id="critical" />
+
+=== inside | What waiting costs, and what else exists
+
+A locked mutex is a small variable in memory, and the system has a clever way to change it that cannot be cut (the processor offers special steps for this). A thread that finds it locked is put to sleep by the system and woken when the lock is free. This is cheap if the critical section is short, and expensive if many threads wait for one long section.
+
+So threads give you speed only for the **work outside** the lock. If every thread spends all its time inside the critical section, it is a queue with extra steps.
+
+<Ask id="lock-long" />
+
+### An atomic counter
+
+For one counter, there is a lighter tool. C11 has **atomic** types in `stdatomic.h`. An atomic operation is a single step that cannot be cut, and the processor does it for you.
+
+<Code name="atomic" title="atomic_fetch_add" edit />
+
+An atomic integer is right for one variable. Two variables that must change together (a balance and a counter of payments) need a mutex, because two atomic steps in a row are still two steps.
+
+<Ask id="atomic-when" />
+
+<Deeper title="For the curious: why the race is so rare in small tests">
+
+A thread normally runs for a few milliseconds before the system switches. A loop of 1000 additions takes a few microseconds. So in a small test, a thread often finishes before the next one starts, and the race hides. With more work, more threads or less lucky timing, it appears. This is why "it passed ten times" says nothing about a program with a race. Tools exist that watch the accesses to find races (for example ThreadSanitizer). They are not part of this platform.
+
+</Deeper>
+
+=== read | A check and a change as one step
+
+A mutex must also keep the **test** and the **change** together. Here is a cash machine with 100 notes and four threads, each trying 50 times to take one:
+
+<Code name="check-then-act" title="Test and change in one step" edit />
+
+<Read />
+
+<Code name="example" title="The counter with a lock" edit />
+
+Press **Step through**. The steps jump between main and the threads, and the order can differ from one run to the next: this is the order that you cannot know. Find the lines of the lock (13 and 15) in the steps of the threads.
+
+=== predict | Find the lock mistake
+
+<Ask id="bug-unlock" />
+
+<Ask id="blank-unlock" />
+
+<Ask id="check-act" />
+
+<Ask id="deadlock" />
+
+=== write | Two variables, one lock
+
+<Code name="write-it" title="Total and number of calls" edit />
+
+<Try>
+
+- Run it. Why are `calls` and `total` both right?
+- Remove the lock and the unlock. Run it several times, and say what you see.
+- Use two mutexes, one for each variable. Does it still work? Is it better?
+- Make the deposit loop 100000 times, and compare the time with and without the lock (only the idea: the platform shows the time).
+- Add a fourth thread that reads `total` every time through the loop, without the lock. Which rule from this lesson does it break?
+
+</Try>
+
+=== solve | Locks at work
+
+<Exercise id="safe-counter" />
+
+<Exercise id="last-notes" />
+
+<Exercise id="two-way" />
+
+=== judge | Use it well
+
+### How to use locks
+
+- **One lock for each group of data that belongs together.** Write next to the lock what it protects.
+- **Keep the critical section short**, but with every access to the data. Do slow things (files, network, waiting) outside.
+- **Unlock on every way out**, also on an early `return`.
+- **Several locks: always the same order.** Better: avoid needing two at once.
+- **Share less.** The safest shared variable is the one that is not shared. The last lesson used it: each thread writes into its own job, and the results are put together after the joins, with no lock.
+
+### Mistakes nearly everyone makes
+
+<Trap title="A race that passes the test">
+
+A program that loses one update in a million runs is still wrong. The demo at the start prints a different number each time, but you cannot be sure that a smaller test shows anything. Design for the rule: **every access to shared data is either read-only, or protected, or atomic**.
+
+</Trap>
+
+<Trap title="Locking only a part">
+
+```c
+if (balance >= amount) {         /* the test: no lock */
+    pthread_mutex_lock(&m);
+    balance = balance - amount;
+    pthread_mutex_unlock(&m);
+}
+```
+
+The test reads `balance` without the lock, so its answer may be old at the moment of the change. Lock before the test, and unlock after the change. The demo above (`check-then-act`) does it right.
+
+</Trap>
+
+<Trap title="The lock that is never released">
+
+A `return`, `break` or `continue` between lock and unlock leaves the mutex locked, and every other thread waits for ever. The same happens when a thread locks a mutex that it holds already (with a normal mutex, the result is a wait for ever, or undefined behaviour). One way: one exit at the end, with the unlock before it.
+
+</Trap>
+
+<Trap title="Deadlock">
+
+Two threads and two locks: one takes A and wants B, the other one takes B and wants A. Both wait for ever. The program does not crash and does not print an error: it just stops. We do not run it here, because the platform would stop it only after its time limit. The cure is one fixed order for all threads:
+
+<Code name="two-accounts" title="Always the lower address first" edit />
+
+Both transfers go in opposite directions, but both take the lock with the smaller address first, so they cannot wait for each other.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **A shared document:** two people edit the same paragraph, and one saves over the other. Editors lock the part, or merge the changes.
+- **A bank itself:** a transfer needs two accounts, and databases take locks in a fixed order, or notice a deadlock and cancel one of the two.
+- **A bathroom with one key:** the person with the key goes in, and the next one waits in front of the door. If the key is lost, nobody gets in.
+
+### Interview questions
+
+<Interview q="What is a data race?">
+Two threads access the same memory location, at least one access is a write, and nothing orders them (no lock, no atomic operation). In C and C++, it is undefined behaviour.
+</Interview>
+
+<Interview q="Mutex or atomic?">
+An atomic type is a good choice for one variable that is changed by single operations, such as a counter or a flag. A mutex is needed when several variables must stay consistent with each other, or when a longer piece of code must be one step.
+</Interview>
+
+<Interview q="What is a deadlock, and how do you avoid it?">
+Threads wait for each other in a circle, each one holding a lock that another one needs. Avoid it by taking locks in one fixed global order, by holding as few locks as possible, and by never waiting for something slow while holding a lock.
+</Interview>
+
+### What this connects to
+
+Undefined behaviour from the module before, and `volatile` is not a cure (it does not make anything atomic). Structs for the data with its lock. The next lesson adds the missing part: how a thread waits **for something**, such as a customer in the queue, without wasting the processor.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The counters are right now. A million customers are a million, on every run. Mira reads the code twice, and says that she cannot find a race. From Mira, this is a big compliment.
+
+<Say who="Tomas" role="customer support">One more thing. Counters at quiet times sit in a loop and ask "any customer? any customer?" all day. The processor gets warm, and the cleaning team is not happy about the noise of the fans.</Say>
+
+A thread that asks again and again wastes a core. What it needs is a way to **sleep** until somebody tells it: "there is work".
+
+**Next time:** condition variables, and signals that processes send to each other.
+
+<Finish />

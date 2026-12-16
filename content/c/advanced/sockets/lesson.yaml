@@ -1,0 +1,352 @@
+id: sockets
+title: Sockets
+tagline: Open a line from a counter to the bank's server, and find out what really arrives.
+minutes: 35
+concepts: [socket, address, server-steps, stream, partial-read, net-error]
+requires: []
+goals:
+  - Name the calls that a server and a client make, and put them in the right order
+  - Write a client that connects, sends bytes and reads the answer
+  - Explain why one read may return only a part of what was sent, and read in a loop
+  - Check every network call, and read the error that it reports
+example:
+  output: |
+    port is above 1023: 1
+    bank heard: counter 4
+    counter heard: welcome
+  lines:
+    "2": "Tools for `read`, `write` and `close`."
+    "3": "Tools for threads. The bank will run in a thread of its own."
+    "4": "Tools for network addresses, such as `htonl` and `ntohs`."
+    "5": "The socket functions themselves: `socket`, `bind`, `listen`, `accept`, `connect`."
+    "7": "The bank's door: a socket that waits for visitors. Both threads need it, so it is global."
+    "9": "The bank's work, in a thread of its own."
+    "10": "The function does not need its argument. This line tells the compiler that this is on purpose."
+    "11": "Waits until a counter has connected. The result is a new socket for this one visitor."
+    "12": "A place for the message."
+    "13": "Reads what the counter sent. One place stays free for the end mark. `n` is the number of bytes that really arrived."
+    "14": "Makes the bytes a C string."
+    "15": "Shows what the bank heard."
+    "16": "Sends seven bytes back through the same line."
+    "17": "Ends the conversation."
+    "18": "The thread is finished."
+    "21": "The counter's program. It is the client, and it starts the server thread, too."
+    "22": "Creates a socket for the internet, as a stream of bytes. It is the bank's door. The result is a small number, like a file."
+    "23": "The address of the door. `{0}` sets every member to zero first."
+    "24": "`AF_INET` means: an internet address with four numbers."
+    "25": "This computer itself, `127.0.0.1`. `htonl` writes the number in the order that networks use. The port stays 0: the system picks a free one."
+    "26": "Fixes the address to the door. Now it has a number."
+    "27": "Switches the door on. Up to 5 visitors may wait. Without this call, nobody can connect."
+    "28": "`getsockname` needs the size of the address, and it writes the real size back."
+    "29": "Asks which port the system has chosen, and writes it into `addr`."
+    "30": "The port is a number from 0 to 65535. `ntohs` turns it back into a normal number. Ports below 1024 are reserved on many systems, so ours is higher."
+    "32": "A place for the thread."
+    "33": "Starts the bank. It waits at `accept` now."
+    "35": "The counter makes a socket of its own."
+    "36": "Dials the address of the door. When this call returns, the line stands."
+    "37": "Sends nine bytes."
+    "38": "A place for the answer."
+    "39": "Waits until the bank has answered, and reads it."
+    "40": "Makes the bytes a C string."
+    "41": "Shows what the counter heard."
+    "42": "The counter hangs up."
+    "43": "Waits until the bank's thread has finished."
+    "44": "Closes the door."
+demos:
+  read-loop: { output: "read gave 4 bytes: 0123\nread gave 4 bytes: 4567\nread gave 2 bytes: 89\nread gave 0: the end\n" }
+  refused: { output: "connect failed: Connection refused\n" }
+  outside: { output: "connect failed: Network is unreachable\n" }
+  two-reads: { output: "read gave 4 bytes: 0123\nread gave 4 bytes: 4567\nread gave 2 bytes: 89\nread gave 0: the bank hung up\n" }
+  write-it: { output: "bank heard: counter 4\ncounter heard: welcome\n" }
+  no-listen: { output: "accept failed: Invalid argument\n", warns: true }
+  hung-up: { output: "send 1 gave 5 \nsend 2 gave -1 Broken pipe\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: socket
+    prompt: "A counter and the bank's server are two different programs. What do they need, to exchange a message?"
+    options:
+      - { text: "A shared variable, with the same name in both programs", why: "Each program has its own memory. Can one program see a variable of another one?", mistake: shared-variable }
+      - { text: "A connection that the operating system builds, with an address on each side", correct: true }
+      - { text: "A copy of the source code of the other program", why: "Source code is not running. What would the copy do while the bank is working?", mistake: share-source }
+    explain: "The operating system owns the line. Each program asks for its end of it, and then reads and writes bytes."
+  - id: address-parts
+    type: choice
+    concept: address
+    prompt: "The bank's server listens on `127.0.0.1`, port 5000. What is the port?"
+    options:
+      - { text: "The number of the computer", why: "That is the job of the address before it. One computer can run many servers.", mistake: port-is-computer }
+      - { text: "The number of a door on that computer, so that many servers can share it", correct: true }
+      - { text: "The speed of the connection", why: "A port is only a number. Where do you find a speed?", mistake: port-is-speed }
+    explain: "The IP address leads to a computer, and the port leads to one program on it. Like a street number and an apartment number."
+  - id: server-order
+    type: choice
+    concept: server-steps
+    prompt: "Which order must a server use?"
+    options:
+      - { text: "`socket`, `listen`, `bind`, `accept`", why: "The door needs its number before it is switched on. What does `bind` give it?", mistake: wrong-order }
+      - { text: "`socket`, `bind`, `listen`, `accept`", correct: true }
+      - { text: "`bind`, `socket`, `accept`, `listen`", why: "What would `bind` fix an address to, before a socket exists?", mistake: wrong-order }
+    explain: "Create the socket, give it an address, switch it on, then wait for visitors. On Linux a `listen` without `bind` even works, but the system picks a port that nobody knows."
+  - id: accept-result
+    type: choice
+    concept: server-steps
+    prompt: "`accept` gives back a number. What is it?"
+    options:
+      - { text: "The port of the visitor", why: "The result is a socket, and not a port. What do you do with it afterwards?", mistake: accept-is-port }
+      - { text: "The number of visitors that wait", why: "It does not count. Does `accept` give back something that you can read from?", mistake: accept-is-count }
+      - { text: "A new socket for this one visitor, while the door stays open", correct: true }
+    explain: "The door (the listening socket) stays as it is, and every visitor gets a line of their own."
+  - id: write-count
+    type: output
+    concept: stream
+    prompt: "A pipe carries bytes like a socket does. All nine bytes of `counter 4` have been written into it. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <unistd.h>
+
+      int main(void) {
+          int ends[2];
+          pipe(ends);
+          write(ends[1], "counter 4", 9);
+          char buf[32];
+          ssize_t n = read(ends[0], buf, sizeof buf - 1);
+          printf("%zd", n);
+          return 0;
+      }
+    answer: "9"
+    hint: "read returns how many bytes it really put into the place, and not the size of the place."
+    explain: "The size says how many bytes may be taken at most. The result says how many arrived."
+  - id: two-reads-count
+    type: output
+    concept: partial-read
+    prompt: "Ten bytes wait in a pipe, and its writing end is closed. The reader takes at most 4 bytes at a time. How many times does `read` return more than 0?"
+    code: |
+      #include <stdio.h>
+      #include <unistd.h>
+
+      int main(void) {
+          int ends[2];
+          pipe(ends);
+          write(ends[1], "0123456789", 10);
+          close(ends[1]);
+          char buf[4];
+          ssize_t n;
+          int times = 0;
+          while ((n = read(ends[0], buf, sizeof buf)) > 0) {
+              times++;
+          }
+          printf("%d", times);
+          return 0;
+      }
+    answer: "3"
+    hint: "The pieces are 4, 4 and then what is left."
+    explain: "4 + 4 + 2 bytes: three reads. The fourth gives 0, because the bank hung up."
+  - id: partial-why
+    type: choice
+    concept: partial-read
+    prompt: "The bank sends `BALANCE 240` in one `write`. On a real network, the counter's first `read` returns only `BALA`. Why is that allowed?"
+    options:
+      - { text: "It is a mistake of the network card, and a good one repairs it", why: "Is something broken here? Think about what TCP promises, and what it does not.", mistake: partial-is-bug }
+      - { text: "TCP promises the right bytes in the right order, but not how they are cut into reads", correct: true }
+      - { text: "`read` always returns four bytes on the first call", why: "The number of bytes depends on what has arrived. Is there any fixed number in the call?", mistake: fixed-size-read }
+    explain: "A stream has no borders. The program must collect bytes until it has what it needs."
+  - id: read-zero
+    type: choice
+    concept: stream
+    prompt: "`read` on a socket returns 0. What does that mean?"
+    options:
+      - { text: "Nothing has arrived yet, so try again in a moment", why: "In that case a blocking read simply waits. When does it come back with 0?", mistake: zero-is-wait }
+      - { text: "The other side has closed the line, and no more bytes will come", correct: true }
+      - { text: "An error happened", why: "Errors are reported by -1. What do you read in `errno`?", mistake: zero-is-error }
+    explain: "0 is the end of the stream, as the end of a file. -1 is an error."
+  - id: bug-check
+    type: bug
+    concept: net-error
+    prompt: "The counter's program sometimes crashes, when the bank is not running. Choose the line with the mistake."
+    code: |
+      int fd = socket(AF_INET, SOCK_STREAM, 0);
+      connect(fd, (struct sockaddr *)&addr, sizeof addr);
+      write(fd, "counter 4", 9);
+      char reply[32];
+      read(fd, reply, sizeof reply);
+    line: 2
+    hint: "Which call can fail when nobody listens, and who looks at its result?"
+    explain: "`connect` returns -1 and `errno` says why. Without the check, the program goes on as if a line existed."
+  - id: sigpipe
+    type: choice
+    concept: net-error
+    prompt: "The other side has closed the line. Your program calls `write` on the socket once more, with no special care. What may happen on Linux?"
+    options:
+      - { text: "`write` returns -1 and the program goes on", why: "That is what you get with the flag `MSG_NOSIGNAL`. What happens without it?", mistake: sigpipe-quiet }
+      - { text: "The system sends the signal SIGPIPE, and by default it ends the program", correct: true }
+      - { text: "The bytes are saved until the other side opens a new line", why: "Does the system keep a line that has been closed? Who would receive the bytes?", mistake: bytes-kept }
+    explain: "Servers either ignore the signal or use `send` with `MSG_NOSIGNAL`. Then they see the error `Broken pipe` and can react."
+  - id: outside-world
+    type: choice
+    concept: address
+    prompt: "In this course, `connect` to the address `1.1.1.1` fails at once with `Network is unreachable`. What does that tell you?"
+    options:
+      - { text: "The code of the program is wrong", why: "The same code works on a computer with a network. What is different here?", mistake: code-blamed }
+      - { text: "The sandbox has no way out to the internet, so only the loopback address works here", correct: true }
+      - { text: "Addresses that start with 1 are not allowed", why: "Is there a rule about the first number?", mistake: address-rule }
+    explain: "The programs here talk to themselves on the loopback. The calls are the same as for a real network."
+  - id: backlog
+    type: choice
+    concept: server-steps
+    prompt: "Three counters connect while the bank's thread has not yet called `accept`. What happens to the connections?"
+    options:
+      - { text: "They wait in a queue that the system keeps, up to the size that `listen` was given", correct: true }
+      - { text: "The first one works, and the others are refused at once", why: "`listen(door, 5)` says how many may wait. What is the 5 for?", mistake: backlog-ignored }
+      - { text: "All three are lost, because nobody is listening", why: "The door is already switched on. Who completes the connection?", mistake: backlog-ignored }
+    explain: "The system finishes the connection, and the visitor can already send bytes. `accept` only picks the next one from the queue."
+exercises:
+  - id: say-hello
+    title: A name for the bank
+    level: warm-up
+    concept: stream
+    story: The counter must tell the bank which counter it is, and wait for the bank to say hello.
+    task: "The bank's server thread and the connection `fd` are ready. Complete `main`: send the name with `write`, read the reply into `reply`, and print it. The program reads one name from the input."
+    hints:
+      - "The line is the number `fd`. Which two functions send bytes into it and take bytes out of it?"
+      - "`write(fd, name, strlen(name))` sends the characters of the name, without the end mark. Then `read(fd, reply, sizeof reply - 1)`."
+      - "After the two calls, `printf(\"%s\\n\", reply);`. The bank answers `Hello, NAME!`."
+    mustUse: [{ pattern: "\\b(read|recv)\\s*\\(\\s*fd\\b", say: "The output is right. Now let the program really read the answer from fd." }]
+    tests:
+      - { stdin: "Mira", expect: "Hello, Mira!", about: "one name" }
+      - { stdin: "Tomas", expect: "Hello, Tomas!", about: "another name" }
+      - { stdin: "Counter4", expect: "Hello, Counter4!", hidden: true, about: "a name with a digit" }
+    solutionNotes: "`strlen` and not `sizeof name`: the whole array is 32 bytes long, but only the characters before the end mark belong to the message."
+  - id: read-all
+    title: Collect the whole answer
+    level: core
+    concept: partial-read
+    story: The bank sends its answers in small pieces, as a real network may do. One `read` is not enough.
+    task: "Complete `read_all`. It must call `read` again and again until the other side hangs up (the result is 0 or less) or the buffer is full. It returns how many bytes it has stored. At the moment, it reads only once."
+    hints:
+      - "How many bytes does one read return when the bank sends three at a time? What do you need to do with the rest?"
+      - "Keep a counter of the bytes that you have. Each new `read` writes behind them: `buf + total`, and has room for `size - total`."
+      - "`while (total < size) { ssize_t n = read(fd, buf + total, size - total); if (n <= 0) { break; } total += (size_t)n; }` and then `return total;`"
+    mustUse: [{ pattern: "(while|for)\\s*\\([^{]*\\{[^}]*\\b(read|recv)\\s*\\(|\\bwhile\\s*\\(\\s*\\(?[^)]*\\b(read|recv)\\s*\\(", say: "The output is right. Now read in a loop, so that it also works when the pieces are small." }]
+    tests:
+      - { stdin: "cash machine", expect: "bytes: 12\ntext: cash machine", about: "an answer of twelve bytes, sent in four pieces" }
+      - { stdin: "x", expect: "bytes: 1\ntext: x", about: "a very short answer" }
+      - { stdin: "abc", expect: "bytes: 3\ntext: abc", hidden: true, about: "exactly one piece" }
+      - { stdin: "balance is 240 cents", expect: "bytes: 20\ntext: balance is 240 cents", hidden: true, about: "a longer answer with spaces" }
+    solutionNotes: "A result of 0 means that the other side has closed the line. A result below 0 is an error. In both cases, the loop stops, and the caller gets what has arrived so far."
+  - id: closed-door
+    title: When nobody listens
+    level: stretch
+    required: false
+    concept: net-error
+    story: A counter must not crash when the bank is down. It must say what went wrong, and go on.
+    task: "Write `connect_to`. It makes a socket and connects it to this computer at the given port. If `connect` fails, it prints `connect failed: ` and the text of the error, closes the socket and returns -1. Otherwise it returns the socket. The program reads how many times it tries a closed port before it tries the bank."
+    hints:
+      - "Which call can fail here, and where do you find the reason? Remember what the other examples looked like."
+      - "Fill a `struct sockaddr_in`: family `AF_INET`, port `htons(port)`, address `htonl(INADDR_LOOPBACK)`. Then `if (connect(...) != 0)`."
+      - "In the failing branch: `printf(\"connect failed: %s\\n\", strerror(errno));`, `close(fd);`, `return -1;`. After the `if`: `return fd;`"
+    tests:
+      - { stdin: "0", expect: "reply: ok", about: "the bank is there" }
+      - { stdin: "2", expect: "connect failed: Connection refused\nconnect failed: Connection refused\nreply: ok", about: "two tries at a closed port, then the bank" }
+      - { stdin: "1", expect: "connect failed: Connection refused\nreply: ok", hidden: true, about: "one failed try" }
+    solutionNotes: "The socket is closed also when `connect` fails. Otherwise each failed try would keep a small number from the system. `printf` comes first, because `close` could change `errno`."
+ownWords:
+  prompt: "Explain to a friend who has never programmed: what is a server, what does a client do, and why does a program need to read in a loop?"
+  model: "A server is a program that waits at a known address, like a shop that is open at a certain street number. A client is a program that comes to this address and asks for something. The line between them carries a stream of bytes, like water in a pipe, and not separate letters. A read takes what has arrived so far, which may be only half a message, so the program keeps reading until it has all it needs."
+check:
+  - id: c-steps
+    type: choice
+    concept: server-steps
+    prompt: "Which call blocks the server's thread until a counter has connected?"
+    options:
+      - { text: "`bind`", why: "`bind` fixes an address. Does it wait for anybody?", mistake: wrong-order }
+      - { text: "`listen`", why: "`listen` switches the door on and returns at once.", mistake: wrong-order }
+      - { text: "`accept`", correct: true }
+      - { text: "`socket`", why: "It only creates an end of a line.", mistake: wrong-order }
+    explain: "`accept` waits until there is a visitor in the queue, and returns a socket for them."
+  - id: c-output
+    type: output
+    concept: partial-read
+    prompt: "A pipe holds the seven bytes `ABCDEFG`, and its writing end is closed. The program reads with a place for 3 bytes until the result is 0 or below. What does it print?"
+    code: |
+      #include <stdio.h>
+      #include <unistd.h>
+
+      int main(void) {
+          int ends[2];
+          pipe(ends);
+          write(ends[1], "ABCDEFG", 7);
+          close(ends[1]);
+          char buf[3];
+          ssize_t n;
+          while ((n = read(ends[0], buf, sizeof buf)) > 0) {
+              printf("%zd ", n);
+          }
+          return 0;
+      }
+    answer: "3 3 1"
+    hint: "Every read takes at most 3 bytes of what is left."
+    explain: "3 and 3 bytes, and then the last one. The next read returns 0 and ends the loop."
+  - id: c-blank
+    type: blank
+    concept: address
+    prompt: "Fill the gap, so that the port is stored in the byte order of the network, and the program prints 5000."
+    code: |
+      #include <stdio.h>
+      #include <arpa/inet.h>
+      #include <sys/socket.h>
+
+      int main(void) {
+          struct sockaddr_in addr = {0};
+          addr.sin_family = AF_INET;
+          addr.sin_port = ____(5000);
+          printf("%d", ntohs(addr.sin_port));
+          return 0;
+      }
+    accept: ["htons"]
+    hint: "A port has 16 bits. Which of htonl and htons is for 16 bits?"
+    explain: "`htons` means: host to network, short. Networks send the larger byte first, and the function turns the number around if the computer does it the other way."
+  - id: c-bug
+    type: bug
+    concept: stream
+    prompt: "The counter reads the bank's answer. It is sometimes cut off. Choose the line with the mistake."
+    code: |
+      char reply[64];
+      ssize_t n = read(fd, reply, sizeof reply - 1);
+      reply[n] = '\0';
+      printf("%s\n", reply);
+    line: 2
+    hint: "Is it certain that the whole answer is there after one call?"
+    explain: "A single `read` returns what has arrived. A complete answer needs a loop until the end of the message (or the end of the line)."
+  - id: c-zero
+    type: choice
+    concept: net-error
+    prompt: "Which result of `connect` means that the line stands?"
+    options:
+      - { text: "0", correct: true }
+      - { text: "1", why: "Many calls in C return 1 for success. Does connect?", mistake: connect-result }
+      - { text: "-1", why: "What does -1 mean for system calls?", mistake: connect-result }
+    explain: "System calls return 0 for success and -1 for an error, with the reason in `errno`."
+  - id: c-honest
+    type: choice
+    concept: stream
+    prompt: "Which problem of a real network is **not** visible when a program talks to itself on the loopback?"
+    options:
+      - { text: "A read may return only a part of what was written", why: "This can happen on the loopback, too, when the sender writes in pieces. Look for something that depends on the distance.", mistake: loopback-same }
+      - { text: "A `connect` to a closed port is refused", why: "You saw this in a demo, on the loopback.", mistake: loopback-same }
+      - { text: "A slow line: the bytes need many milliseconds to arrive, or the line breaks halfway", correct: true }
+    explain: "On the loopback, the bytes never leave the computer. They arrive fast and cannot get lost, but the program must still be written for the real case."
+  - id: c-fd
+    type: choice
+    concept: socket
+    prompt: "What do you get from `socket(AF_INET, SOCK_STREAM, 0)`?"
+    options:
+      - { text: "A connection to the bank", why: "No call to the other side has been made yet. What would it connect to?", mistake: socket-is-connection }
+      - { text: "A small number that stands for one end of a future line", correct: true }
+      - { text: "The address of the server", why: "The address is a `struct sockaddr_in` that you fill yourself.", mistake: socket-is-address }
+    explain: "It is a file descriptor, like the ends of a pipe. `read`, `write` and `close` work on it."
+references:
+  - { title: "Linux man page: socket(7)", url: "https://man7.org/linux/man-pages/man7/socket.7.html" }
+  - { title: "Linux man page: tcp(7)", url: "https://man7.org/linux/man-pages/man7/tcp.7.html" }
+  - { title: "Wikipedia: Network socket", url: "https://en.wikipedia.org/wiki/Network_socket" }
+  - { title: "Wikipedia: Localhost", url: "https://en.wikipedia.org/wiki/Localhost" }

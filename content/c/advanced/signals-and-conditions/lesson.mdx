@@ -1,0 +1,248 @@
+=== open | The counter that never sleeps
+
+The counters are right now, but Tomas has a new complaint. At night, when nobody is at the cash machines, the counter threads sit in a loop:
+
+```c
+while (count == 0) {
+    /* nobody there yet: check again */
+}
+```
+
+The branch computer runs hot all night, to wait for nobody.
+
+<Say who="Tomas" role="customer support">The night guard says the fans sound like an aeroplane. For a program that does nothing!</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Waiting should cost nothing. The thread must sleep, and the one who brings the work must wake it. There is a tool for exactly that.</Say>
+
+=== understand | Sleep until somebody tells you
+
+A **condition variable** is a place where threads can sleep until another thread tells them that something has changed. It always goes together with a mutex and with a **condition**: a test on shared data, such as "the queue is not empty".
+
+The waiting thread does this:
+
+```c
+pthread_mutex_lock(&lock);
+while (count == 0) {                       /* the condition is false: sleep */
+    pthread_cond_wait(&not_empty, &lock);
+}
+/* here: the lock is held, and count > 0 */
+```
+
+and the thread that changes the data does this:
+
+```c
+pthread_mutex_lock(&lock);
+count++;
+pthread_cond_signal(&not_empty);           /* tell one sleeper */
+pthread_mutex_unlock(&lock);
+```
+
+`pthread_cond_wait` does three things as one step: it **unlocks** the mutex, **sleeps**, and, when it is woken, **locks** the mutex again before it returns. Unlocking is needed, because otherwise nobody could change `count`.
+
+<Ask id="cond-does" />
+
+<Code name="ready-flag" title="A worker sleeps until main has the number" edit />
+
+### Three rules
+
+1. **The state lives in a variable** (`ready`, `count`), not in the signal. A signal to nobody is lost.
+2. **Test in a `while` loop.** After a wakeup, the condition may be false again.
+3. **Change the data under the lock**, then signal.
+
+<Ask id="lost-signal" />
+
+<Ask id="while-if" />
+
+<WaitLab />
+
+### One signal or all
+
+`pthread_cond_signal` wakes at least one of the threads that sleep on the variable, and `pthread_cond_broadcast` wakes all of them. Broadcast is the right call for an event such as "the gate is open" that many threads wait for:
+
+<Code name="start-gate" title="One broadcast, three workers" edit />
+
+<Ask id="blank-signal" />
+
+=== inside | The queue between two threads
+
+This is the classical **producer and consumer** pattern, the one that you know from the counter queue: one thread puts things in, another one takes them out. The ring buffer in C Intermediate comes back, with two conditions: **not empty** (for the consumer) and **not full** (for the producer).
+
+<Code name="example" title="Entrance and counter" edit />
+
+The queue has room for three numbers, but ten numbers pass through. Neither thread asks again and again: if the queue is full, the entrance sleeps, and if it is empty, the counter sleeps. Each thread wakes the other after a change.
+
+<Ask id="queue-output" />
+
+<Deeper title="For the curious: the wakeup that nobody sent">
+
+The standard allows a thread to wake from `pthread_cond_wait` without any call to signal or broadcast. This is called a **spurious wakeup**. It is rare, and it makes the implementation of the system simpler and faster. It also gives a second reason for the `while` loop: a wakeup only means "look again", and not "the condition is true".
+
+</Deeper>
+
+### Signals to a process
+
+A different kind of "being told" comes from the system. A **signal** is a small message to a **process**. It has a number and a name, for example:
+
+| Signal | Sent when | Default action |
+|---|---|---|
+| `SIGINT` | you press Ctrl+C in the terminal | end the process |
+| `SIGTERM` | somebody asks the process to stop (`kill pid`) | end the process |
+| `SIGKILL` | the system must stop a process, no matter what | end it (cannot be caught) |
+| `SIGSEGV` | the program used a bad address | end it, with a core dump |
+| `SIGUSR1` | your own program uses it for its own meaning | end the process |
+
+A process can **ignore** most signals, or give them a **handler**: a function that runs when the signal comes, as an interruption of whatever the program does at that moment. You install it with `sigaction`.
+
+<Code name="signal-flag" title="A handler that sets a flag" edit />
+
+<Ask id="signal-what" />
+
+Because a handler can interrupt the program anywhere, even in the middle of `printf` or `malloc`, it must do almost nothing. The safe pattern: **the handler sets a flag, and the normal code looks at the flag**. The flag has the type `volatile sig_atomic_t`: a whole number that can be read and written in one step, and that the compiler must not keep only in a register.
+
+<Ask id="handler-safe" />
+
+### Signals between processes
+
+`kill(pid, signal)` sends a signal to another process (the name is old: it can send any signal). A parent can learn from `waitpid` whether a child ended by itself or by a signal:
+
+<Code name="kill-child" title="A child that is ended by a signal" edit />
+
+<Ask id="wterm-output" />
+
+<Ask id="uncatchable" />
+
+Two things to know. First, a normal signal is **not counted**: if the same signal comes several times while it is blocked, only one is kept.
+
+<Code name="handler-count" title="Three signals, one handler call" edit />
+
+<Ask id="coalesce" />
+
+Second, a program with threads has one set of handlers for the whole process, and the system chooses which thread runs it. Signals and threads are not an easy mix, and a program that needs both usually lets only one thread take care of the signals. The numbers used here are the ones of Linux.
+
+=== read | Find the waiting
+
+<Read />
+
+<Code name="example" title="Entrance and counter" edit />
+
+Find the two places where a thread can sleep, and say who wakes it.
+
+Press Run. Change `SIZE` to 1, and then to 100. The answer stays the same. Why does the size of the queue not change the result?
+
+=== predict | Why does it hang?
+
+<Ask id="bug-if" />
+
+=== write | A mailbox for one
+
+<Code name="write-it" title="A queue with one place" edit />
+
+<Try>
+
+- Change the loops from 5 to 10 numbers. What is the sum now?
+- Replace `pthread_cond_broadcast` by `pthread_cond_signal`. Does it still work with one producer and one consumer? Why would it be risky with two consumers?
+- Change `while (full)` to `if (full)`. With one producer and one consumer, can you see a difference? Which situation would break it?
+- Make the producer put in `n * n`.
+
+</Try>
+
+=== solve | Waiting at work
+
+<Exercise id="wake-up" />
+
+<Exercise id="shared-queue" />
+
+<Exercise id="graceful-stop" />
+
+=== judge | Use it well
+
+### When to use what
+
+- **Condition variable:** a thread must wait for a change in shared data. The usual tools are a mutex, a variable with the state, and a `while` loop.
+- **Join:** wait for a thread to **end**.
+- **Pipe:** send data between processes, with waiting built in. `read` sleeps until there is something.
+- **Signal:** a short message to a process, for the cases "stop", "reload", "the child has ended". Do not use signals to send data.
+
+### Mistakes nearly everyone makes
+
+<Trap title="if instead of while">
+
+With an `if`, a thread that wakes up goes on without testing again. With two consumers, the first one takes the number, and the second one reads from an empty queue. The loop costs nothing and removes the whole group of mistakes.
+
+</Trap>
+
+<Trap title="Testing without the lock">
+
+```c
+while (count == 0) {              /* wrong: no lock */
+    pthread_mutex_lock(&lock);
+    pthread_cond_wait(&not_empty, &lock);
+    pthread_mutex_unlock(&lock);
+}
+```
+
+Between the test and the sleep, the producer can add a number and signal. The signal finds nobody, and the consumer sleeps for ever. The test and the wait must be in the same locked section.
+
+</Trap>
+
+<Trap title="Working in a handler">
+
+A handler that calls `printf`, `malloc` or `free` can damage data that the interrupted code was just changing. Set a flag in the handler, and do the work outside.
+
+</Trap>
+
+<Trap title="Relying on a signal for counting">
+
+<Code name="handler-count" title="The system does not count signals" edit />
+
+If three events must be three, send data (a pipe, a counter under a lock), not signals. Signals only say "something happened".
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Ctrl+C in a terminal:** it sends SIGINT to the program, and most programs end. A good one cleans up first.
+- **Servers:** `kill -TERM` asks for a clean stop, `kill -HUP` often means: read the configuration again.
+- **Print queues, message queues, task queues:** producers and consumers with waiting, in nearly every system.
+
+### Interview questions
+
+<Interview q="Why does pthread_cond_wait need a mutex?">
+The condition is a test on shared data, so it must be read under a lock. The call unlocks the mutex and goes to sleep as one step, so that a change and a signal cannot slip in between the test and the sleep. When it wakes, it locks the mutex again.
+</Interview>
+
+<Interview q="Why must the condition be tested in a while loop?">
+After a wakeup, the condition may be false: another thread may have used the data first, or the wakeup may be spurious. Also, a signal sent when nobody waited is lost, so the thread must test the real state before it sleeps.
+</Interview>
+
+<Interview q="What is safe to do in a signal handler?">
+Only a small set of functions that are marked async-signal-safe (such as `write` and `_exit`), and stores to `volatile sig_atomic_t` variables. A common design is: the handler sets a flag, and the main code reacts to it.
+</Interview>
+
+### What this connects to
+
+The ring buffer and the queue from C Intermediate, the mutex from the last lesson, `fork` and `waitpid` from the first lesson of this module, and `volatile` from the lesson about undefined behaviour. In the next module, a server that serves many clients waits for data from the network in the same way.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The counters sleep when nobody is there, and the fans are quiet. Mira sends the night guard a message. The reply is one word: "Thanks."
+
+You have now seen all four pieces of working side by side: processes that are separate and safe, threads that share and need care, mutexes that keep shared data right, and conditions and signals that let a program wait without waste.
+
+<Say who="Mira" role="senior engineer">Tomorrow we put it all together. All counters of a branch in parallel, with one shared list of customers, a queue for the work, and a clean stop. That is the project.</Say>
+
+The project **Counters in parallel** is next: you build the parallel counter service from these four parts.
+
+After it, the counters have to talk to the **bank** itself, on another computer. In C Advanced, that is the module about networks: **sockets**.
+
+<Finish />

@@ -1,0 +1,228 @@
+=== open | Search by name
+
+Tomas has tried your small shell, and he likes it. Now he asks for a real feature: the customer types their name, and the program shows their entries.
+
+<Say who="Tomas" role="customer support">It is simple. The customer types the name, and you search for it. You already know how to build the text with `snprintf`. You did it for the numbers.</Say>
+
+So the program does what you did in the last lesson:
+
+```c
+snprintf(sql, sizeof sql, "SELECT cents FROM ledger WHERE account = '%s';", name);
+```
+
+For `Nora`, the SQL is `... WHERE account = 'Nora';`. It works.
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Type this name into the box, please: <code>Omar'; DELETE FROM ledger; --</code>. Do it in a test database first.</Say>
+
+=== understand | One text, two authors
+
+The text that SQLite receives has **two authors**: you, who wrote the SQL, and the customer, who wrote the name. After `snprintf`, SQLite sees one single text, and it cannot know where one author stops and the other starts. Try it:
+
+<InjectionLab />
+
+Everything that makes a quote sign, a semicolon or the word `OR` is no longer a name. It is SQL. This attack is called **SQL injection**: the attacker injects their own SQL into yours. It is one of the oldest and most common ways to break into systems, and it is still found every year.
+
+### The demo: a PIN that is not needed
+
+Here is a login that does what the exercise did, with the PIN as a text. First the right PIN, then a wrong one, then a clever one:
+
+<Code name="glued-login" title="The login with glued SQL" edit />
+
+Read the SQL line of the third try. The attacker typed no PIN. They typed a piece of SQL, and the condition became `name = 'Nora' AND pin = 'x' OR '1'='1'`. The last part is always true.
+
+<Ask id="inject-effect" />
+
+And it can be worse than a login. SQLite's `exec` runs **many statements** in one text, so the attacker may add their own:
+
+<Code name="glued-delete" title="The ledger is gone" edit />
+
+The `;` ends the first statement, `DELETE FROM ledger;` is a second one, and `--` is a **comment**: everything after it is ignored, including the quote that the program added at the end.
+
+<Ask id="sql-comment" />
+
+There is no clever trick in this. The program did what it was told. And it hurts honest people, too:
+
+<Ask id="honest-quote" />
+
+=== inside | Compile first, fill in later
+
+The cure is not to filter the text. The cure is to **never mix** the two authors. SQLite can do it in two steps:
+
+1. **Prepare**: SQLite compiles the SQL text into a small program, the **statement**. Where a value will come later, the text has a `?`. The statement is now fixed. Nobody can change its structure any more.
+2. **Bind**: you hand over the values, one for each `?`. A bound value is **always only a value**. SQLite never reads it as SQL, whatever it contains.
+
+<Ask id="placeholder" />
+
+The whole life of a statement is four calls:
+
+| Call | What it does |
+|---|---|
+| `sqlite3_prepare_v2(db, sql, -1, &stmt, NULL)` | compiles the text. The statement handle goes to `stmt` |
+| `sqlite3_bind_text(stmt, 1, value, -1, SQLITE_STATIC)`, `sqlite3_bind_int(stmt, 2, 700)` | puts a value into the place with this number (from 1) |
+| `sqlite3_step(stmt)` | runs the statement. `SQLITE_ROW`: a row is ready. `SQLITE_DONE`: finished. Anything else: an error |
+| `sqlite3_finalize(stmt)` | gives the statement back |
+
+For a row, you read the columns with `sqlite3_column_int(stmt, 0)`, `sqlite3_column_text(stmt, 1)` and so on. The numbers count from **0**, but the places for `bind` count from **1**.
+
+<Ask id="bind-index" />
+
+<Ask id="column-index" />
+
+<Code name="bound-login" title="The same login, with parameters" edit />
+
+The clever input is now only a PIN that does not match. And the customer with a quote in the name is served (the fourth line). One fix, and both problems are gone.
+
+### Every call has a return code
+
+All of these functions return a code. `prepare` fails for a typing mistake in the SQL, or a missing table. `bind` fails when the place number does not exist. `step` fails when, for example, a rule of the table is broken. In every case, the message is `sqlite3_errmsg(db)`. Read them:
+
+<Code name="codes" title="What the codes say" edit />
+
+A failed `prepare` leaves the statement as NULL, and `sqlite3_finalize(NULL)` is allowed and does nothing.
+
+<Ask id="step-codes" />
+
+### Finalize
+
+An unfinished statement holds memory, and it stops the database from closing:
+
+<Code name="unfinalized" title="Close with an open statement" edit />
+
+`sqlite3_close` returned `SQLITE_BUSY` (5) and left the connection open. Only after `sqlite3_finalize` could it close. Every statement that was prepared gets a `finalize` in **every** path out of the function, also on errors.
+
+<Ask id="finalize-order" />
+
+### One statement, many rows
+
+Compiling costs time. A statement can be used again: after `step` has finished, `sqlite3_reset` brings it back to the start, and you bind new values. `sqlite3_clear_bindings` removes the old values.
+
+<Code name="reuse" title="One INSERT, three rows" edit />
+
+<Ask id="reset-output" />
+
+<Deeper title="For the curious: why not just escape the quotes?">
+
+Programmers have tried to repair gluing by doubling every quote in the customer's text (`'` becomes `''`). It can work. But it is one more thing to remember in every single place that builds SQL, and one place that is forgotten is enough. Numbers need different treatment than text. And different databases have different rules. A bound parameter has no such rules, because the value never goes through the SQL parser. This is why the standard advice is: **parameters, always**.
+
+A `?` can only stand for a **value**. The name of a table or column is part of the structure, so it cannot be bound. If a program must choose a table, it picks one of a few fixed texts that you wrote, never text from outside.
+
+</Deeper>
+
+<Ask id="bind-where" />
+
+=== read | A prepared lookup
+
+<Read />
+
+<Code name="example" title="Entries of Nora" edit />
+
+Change `"Nora"` to `"Omar"` and then to `"Zed"`. What does the loop print for a name that does not exist? Which code ends the loop?
+
+=== predict | What does the program do?
+
+<Ask id="glue-bug" />
+
+Before you run the next program, decide what it prints, and check:
+
+<Code name="write-it" title="Entries above a limit" edit />
+
+=== write | Your own statements
+
+<Try>
+
+- Bind the limit `5000` instead of `1000`. How many rows are left?
+- Add a second `?` and bind an account name, so that only the entries of one customer above the limit are shown.
+- Read the account with `sqlite3_column_text(stmt, 0)`. Which type does it return, and which cast does `printf` need?
+- Bind to place `0`. Print the return code of the bind.
+- Take away the `sqlite3_finalize` and look at what `sqlite3_close` returns.
+
+</Try>
+
+=== solve | Search, many, and secure
+
+<Exercise id="balance-lookup" />
+
+<Exercise id="many-entries" />
+
+<Exercise id="pin-check" />
+
+=== judge | Use it well
+
+### The rules
+
+- Every value from outside (a person, a file, a network, even another system) goes in with a **bind**. Never with `snprintf` or `+` into the SQL.
+- Check the return code of `prepare`, `bind` and `step`.
+- Finalize every statement in every path. A habit that helps: one function that prepares, runs and finalizes, so that there is only one place to look.
+- `SQLITE_STATIC` is a promise that the text stays unchanged until `step` is done. If the buffer is reused, take `SQLITE_TRANSIENT`: SQLite then copies it.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Gluing only once, in a small place">
+
+It is tempting to glue a number or a column name, "because it is safe here". A number that you printed with `%d` is safe. But the habit grows: next month, the same line gets a text. One rule without exceptions is easier to keep than a rule with five exceptions. If something is not a value (a column to sort by), compare it against a fixed list in C, and take the text from the list.
+
+</Trap>
+
+<Trap title="Reset does not clear">
+
+The program of the question above showed it: `sqlite3_reset` keeps the bound values. A loop that forgets one bind inserts the **old** value again, without any error. Bind every place in every round, or call `sqlite3_clear_bindings`.
+
+</Trap>
+
+<Trap title="The step that is never finished">
+
+A `SELECT` that stops reading rows early (for example with `break`) is still running. The statement holds a lock on the table until it is reset or finalized. Finalize it, also when you left the loop early.
+
+</Trap>
+
+<Trap title="Reading the wrong type">
+
+`sqlite3_column_text` gives a pointer that is valid only until the next `step`, `reset` or `finalize`. If the text must live longer, copy it with `strcpy` into your own buffer. A NULL in the table gives a null pointer from `column_text`, and `0` from `column_int`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web shops and banks:** the same attack against forms on web pages has cost companies a lot of money. In many languages, a `?` or `%s` placeholder in the database call is the same idea.
+- **Spreadsheet formulas:** a cell whose text begins with `=` can be read as a formula by the program that opens it. The cause is the same: data and instructions in one text.
+- **Other languages:** Python's `sqlite3`, Java's `PreparedStatement` and PHP's PDO all have the same four steps behind a friendlier face.
+
+### Interview questions
+
+<Interview q="What is SQL injection, and how do you prevent it?">
+It is an attack in which input from a user is put into a SQL text and is then read by the database as SQL. It is prevented by parameterised queries: the statement is prepared with placeholders, and values are bound separately, so they are never parsed as SQL.
+</Interview>
+
+<Interview q="What does sqlite3_finalize do, and what happens if you forget it?">
+It destroys a prepared statement and frees its memory. If it is forgotten, memory leaks, the table may stay locked, and sqlite3_close returns SQLITE_BUSY and cannot close the connection.
+</Interview>
+
+<Interview q="Why use a prepared statement for many inserts?">
+The SQL is compiled once, and reset and bind reuse it for each row. That saves the parsing work, and it makes the code safe against injection at the same time.
+</Interview>
+
+### What this connects to
+
+**Return codes** (every call), **function pointers** (the callback is replaced by a loop that you control), **ownership** (finalize is the matching call to prepare, as free is to malloc), and **strings** (the buffer that the customer's text arrives in).
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The search is safe. Mira runs the attack again, with a quote, a semicolon and a comment. The program answers: *no such account*.
+
+<Say who="Tomas" role="customer support">A customer wants to move money from their account to their daughter's account. Two changes. What if the second one fails?</Say>
+
+Moving money is two changes: take it from one account, and give it to the other. If the program stops between them, the money is gone, and the database has done exactly what it was told.
+
+**Next time:** transactions. Several changes that happen all together, or not at all.
+
+<Finish />

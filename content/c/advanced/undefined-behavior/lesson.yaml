@@ -1,0 +1,336 @@
+id: undefined-behavior
+title: Undefined behavior
+tagline: When a program breaks a rule of C, the compiler owes you nothing, and it may build on the assumption that this never happens.
+minutes: 35
+concepts: [undefined-behavior, unspecified, implementation-defined, compiler-assumption, safe-arithmetic]
+requires: [stack-and-heap, arenas, cache-and-speed]
+goals:
+  - Tell undefined, unspecified and implementation-defined behaviour apart, with an example of each
+  - Explain why an optimising compiler may remove a check that comes after the bug
+  - Read a UBSan report and an AddressSanitizer summary, and say what they can and cannot find
+  - Write an overflow check that is itself free of undefined behaviour
+example:
+  output: |
+    ok 2147483600
+    ok -150
+    refused
+    refused
+  lines:
+    "1": "limits.h brings INT_MAX and INT_MIN, the largest and the smallest int."
+    "4": "The function tells with its return value whether the deposit is allowed, and puts the new balance at the address `result`."
+    "5": "A positive deposit overflows when `balance + deposit > INT_MAX`. The check moves `deposit` to the other side: `INT_MAX - deposit` cannot overflow, because deposit is positive and INT_MAX is the largest int."
+    "6": "Refuse, and do not touch the result."
+    "8": "A negative deposit can overflow downward. `INT_MIN - deposit` cannot overflow, because deposit is negative."
+    "9": "Refuse again."
+    "11": "Only now, when we know that the sum fits, the addition is carried out."
+    "12": "Report success."
+    "15": "A small helper that prints the answer of `add_money`."
+    "16": "The place for the result."
+    "17": "The condition is true when `add_money` returned 1."
+    "18": "Shows the new balance."
+    "19": "Otherwise ..."
+    "20": "The deposit was refused."
+    "25": "A balance close to INT_MAX plus 600 still fits: 2147483600."
+    "26": "A negative deposit is allowed, and the balance may go below 0: -150."
+    "27": "INT_MAX plus 1 would overflow: refused."
+    "28": "INT_MIN minus 1 would overflow downward: refused."
+demos:
+  guard-fails: { fails: overflow }
+  argument-order: { output: "3 2 1\n" }
+  implementation: { output: "4 8 -4\n" }
+  unsigned-wrap: { output: "0\n" }
+  bounds: { fails: out-of-bounds }
+  shift: { fails: bad-shift }
+  divzero: { fails: divide-by-zero }
+  null-load: { fails: null-pointer }
+  freed: { fails: use-after-free }
+  write-it: { output: "ok 350\nok -150\nrefused\nrefused\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: compiler-assumption
+    prompt: "The guard `if (after < balance)` stops a deposit that overflows. In the test build it works. In the release build, with optimisation, it never fires. What is the most likely reason?"
+    options:
+      - { text: "The optimiser has a bug and removes correct checks", why: "The compiler follows the rules of the standard here. Which rule does the program break one line earlier?", mistake: compiler-bug }
+      - { text: "The compiler may assume that a signed addition never overflows, so the guard can never be true", correct: true }
+      - { text: "Release builds skip every `if` that has a `return` inside", why: "Optimisers do not remove branches because of what is inside them. What is special about this condition?", mistake: skip-ifs }
+    explain: "`after = balance + deposit` is undefined behaviour if it overflows. The compiler may assume that this never happens, so `after < balance` can only be true when `deposit < 0`. The overflow check was written after the overflow."
+  - id: kind-order
+    type: choice
+    concept: unspecified
+    prompt: "`printf(\"%d %d\", next(), next());` Which kind of behaviour is the order in which the two calls are carried out?"
+    options:
+      - { text: "Undefined: the program may do anything", why: "Both calls are carried out in some order, and both results are used. Does the standard allow anything else?", mistake: kind-mixed }
+      - { text: "Implementation-defined: the compiler documents its choice", why: "Does a compiler have to write down which order it uses?", mistake: kind-mixed }
+      - { text: "Unspecified: one of several orders, and it need not be documented", correct: true }
+    explain: "The standard allows each order, and the compiler need not say which one it takes. The program is still correct in the sense that something sensible happens. It just must not depend on the order."
+  - id: kind-shift
+    type: choice
+    concept: implementation-defined
+    prompt: "In C, `-8 >> 1` (a right shift of a negative `int`) is implementation-defined. What does this mean for your program?"
+    options:
+      - { text: "Every compiler may do anything, even remove other lines", why: "That is the meaning of undefined. What is the difference to a choice that a compiler has to write down?", mistake: kind-mixed }
+      - { text: "The result is the same on all computers, because C says so", why: "If the standard fixed it, nobody would call it implementation-defined.", mistake: kind-mixed }
+      - { text: "Each compiler chooses a result and documents it, so you can rely on it only for that compiler", correct: true }
+    explain: "On this machine, `-8 >> 1` is -4 (the sign is kept). The result is stable here, but not guaranteed by the language."
+  - id: unsigned-output
+    type: output
+    concept: undefined-behavior
+    prompt: "Unsigned numbers wrap around by definition. An `unsigned int` has 32 bits on the machine of this course. What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          unsigned int x = 0;
+          x = x - 1;
+          printf("%u", x);
+          return 0;
+      }
+    answer: "4294967295"
+    hint: "Which unsigned number comes just before 0 when you count backwards in a circle?"
+    explain: "Unsigned arithmetic is calculated modulo 2 to the power of the number of bits. The result is the largest unsigned int, 4294967295, with no report and no undefined behaviour."
+  - id: allows-what
+    type: choice
+    concept: undefined-behavior
+    prompt: "A program has undefined behaviour in line 20. What does the standard say about lines 1 to 19?"
+    options:
+      - { text: "They run correctly, and the problem starts in line 20", why: "Optimisers move and remove code. Does the standard promise that the order in the source is the order of what happens?", mistake: ub-local }
+      - { text: "It makes no promise about the program, not even for the lines before", correct: true }
+      - { text: "They are skipped, and the program ends at line 20", why: "That would be a defined behaviour: stopping. What does `undefined` say?", mistake: ub-stops }
+    explain: "The C standard places no requirement on the whole program when the execution reaches undefined behaviour. In practice, a compiler can use the knowledge 'this never happens' to change what it does before."
+  - id: tests-pass
+    type: choice
+    concept: undefined-behavior
+    prompt: "All tests pass, and the program has undefined behaviour in a function that the tests never call with a bad input. Which statement is true?"
+    options:
+      - { text: "The program is correct for the inputs that were tested, and for no other", why: "With undefined behaviour in the code, can you even be sure of the tested inputs after the next compiler update?", mistake: tests-prove }
+      - { text: "The tests prove that the bug cannot happen", why: "A test shows what happens for one input. What happens for the input that nobody tried?", mistake: tests-prove }
+      - { text: "Passing tests say nothing about a bug on a path that they do not run", correct: true }
+    explain: "A test sees only the inputs that it uses. A bug that is waiting for another input, or for another compiler, passes every test."
+  - id: bug-middle
+    type: bug
+    concept: safe-arithmetic
+    prompt: "A binary search works on arrays with up to 2 billion entries. For the largest ones, it sometimes goes to a negative index. Choose the line with the undefined behaviour."
+    code: |
+      int find(const int *values, int n, int wanted) {
+          int low = 0;
+          int high = n - 1;
+          while (low <= high) {
+              int middle = (low + high) / 2;
+              if (values[middle] == wanted) {
+                  return middle;
+              } else if (values[middle] < wanted) {
+                  low = middle + 1;
+              } else {
+                  high = middle - 1;
+              }
+          }
+          return -1;
+      }
+    line: 5
+    hint: "How large can `low + high` be, when both are near 1.5 billion?"
+    explain: "The sum can exceed INT_MAX, which is undefined for a signed int. The safe form is `low + (high - low) / 2`."
+  - id: blank-check
+    type: blank
+    concept: safe-arithmetic
+    prompt: "Fill the gap, so that the program checks a deposit before the addition, without overflowing itself. Write the largest value that `balance` may have."
+    code: |
+      #include <limits.h>
+      #include <stdio.h>
+
+      int main(void) {
+          int balance = 2147483000;
+          int deposit = 600;
+          if (balance > ____) {
+              printf("refused");
+          } else {
+              printf("%d", balance + deposit);
+          }
+          return 0;
+      }
+    accept: ["INT_MAX - deposit", "INT_MAX-deposit", "(INT_MAX - deposit)"]
+    hint: "balance + deposit <= INT_MAX means balance <= something. Move deposit to the other side."
+    explain: "`INT_MAX - deposit` cannot overflow, because `deposit` is positive. Then the real addition is known to be safe."
+  - id: trust-output
+    type: choice
+    concept: undefined-behavior
+    prompt: "UBSan prints `signed integer overflow`, and the program goes on and prints -2147483648. May you use that number?"
+    options:
+      - { text: "Yes, it is the correct wrapped result of the addition", why: "Who defined this result? What does the report say about the line before it?", mistake: wrapped-ok }
+      - { text: "No, the program broke a rule, and the number is only what this build happened to do", correct: true }
+      - { text: "Yes, if the report is only a warning", why: "The report names a run-time error. Is there a later point at which it becomes harmless?", mistake: wrapped-ok }
+    explain: "UBSan reports and continues, so that you can see more than one problem in a run. The output after a report belongs to a program that is already outside the rules."
+  - id: missed-bug
+    type: choice
+    concept: undefined-behavior
+    prompt: "Which undefined behaviour can slip through a test run with the sanitizers switched on?"
+    options:
+      - { text: "An overflow in a branch that no test executes", correct: true }
+      - { text: "An overflow in a branch that the test does execute", why: "Sanitizers watch what runs. Which of the two branches has run here?", mistake: sanitizer-all }
+      - { text: "A use after free on a path that a test runs", why: "AddressSanitizer is built for exactly this. What does the test do?", mistake: sanitizer-all }
+    explain: "Sanitizers check the operations that really happen in the run. Code that never runs, and a few kinds of mistakes such as reading an uninitialised variable, can stay hidden."
+  - id: fix-choice
+    type: choice
+    concept: safe-arithmetic
+    prompt: "You must stop deposits that would overflow an `int`. Which version does this without undefined behaviour?"
+    options:
+      - { text: "`if (balance + deposit < balance) refuse();`", why: "The addition happens first. What may the compiler assume about it?", mistake: check-after }
+      - { text: "`if (deposit > 0 && balance > INT_MAX - deposit) refuse();`", correct: true }
+      - { text: "`if (balance + deposit > INT_MAX) refuse();`", why: "Can an int ever be larger than INT_MAX? And what happens in the addition?", mistake: check-after }
+    explain: "A check must use operations that cannot overflow themselves. Subtracting from INT_MAX is such an operation here."
+  - id: shift-kind
+    type: choice
+    concept: undefined-behavior
+    prompt: "This code shifts by the amount 40: `unsigned int flag = 1u << bits;` with `bits` equal to 40. On the machine of this course it printed 256. What does the standard say about this?"
+    options:
+      - { text: "256 is the defined result, 40 modulo 32 is 8", why: "The standard does not know the rule 'modulo 32'. It is a habit of one family of processors.", mistake: shift-modulo }
+      - { text: "It is undefined: the amount must be smaller than the width of the type", correct: true }
+      - { text: "It is unspecified: any of the numbers from 0 to 2^32 may appear", why: "Unspecified still has a result and the program goes on in a defined way. Here, what is promised about the rest of the program?", mistake: kind-mixed }
+    explain: "A shift by the width of the type or more is undefined. The 256 comes from the processor, which uses only the low 5 bits of the amount. Another processor or compiler may give 0."
+exercises:
+  - id: will-fit
+    title: Will it fit?
+    level: warm-up
+    concept: safe-arithmetic
+    story: The deposit function of the cash machine must refuse a deposit that does not fit into an int. First, a program that only says it.
+    task: "Read two ints `a` and `b`. Print `overflow` if `a + b` does not fit into an int, and `fits` otherwise. Your program must not calculate `a + b` in an `int` at all."
+    hints:
+      - "When is the sum larger than INT_MAX? Rewrite `a + b > INT_MAX` with a subtraction."
+      - "For b above 0, check `a > INT_MAX - b`. For b below 0, check `a < INT_MIN - b`. For b equal to 0 nothing can happen."
+      - "`if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) { ... }` with `#include <limits.h>`."
+    tests:
+      - { stdin: "100 200", expect: "fits", about: "two small numbers" }
+      - { stdin: "2147483647 1", expect: "overflow", about: "the largest int plus one" }
+      - { stdin: "-2147483648 -1", expect: "overflow", hidden: true, about: "the smallest int minus one" }
+      - { stdin: "-2147483648 2147483647", expect: "fits", hidden: true, about: "extremes that cancel" }
+      - { stdin: "2147483647 -1", expect: "fits", hidden: true, about: "a large balance and a withdrawal" }
+    solutionNotes: "Another correct way is to use `long long`: `(long long)a + b` cannot overflow for two ints on this machine, and you compare the result with INT_MAX and INT_MIN."
+  - id: price
+    title: The price of many
+    level: core
+    concept: safe-arithmetic
+    story: A branch orders very many cash-machine tickets, and the total in cents is calculated in an int.
+    task: "Read a quantity and a price (both ints, either may be negative). Print their product. If it does not fit into an int, print `too large`. Do not multiply two ints with an int result."
+    hints:
+      - "What type can hold a product of two ints without overflow on this machine?"
+      - "Multiply in `long long`, compare the result with INT_MAX and INT_MIN, and only then convert it back."
+      - "`long long total = (long long)quantity * price;`, then `if (total > INT_MAX || total < INT_MIN)`."
+    tests:
+      - { stdin: "3 500", expect: "1500", about: "an ordinary order" }
+      - { stdin: "100000 100000", expect: "too large", about: "ten billion" }
+      - { stdin: "46340 46340", expect: "2147395600", hidden: true, about: "just below the limit" }
+      - { stdin: "46341 46341", expect: "too large", hidden: true, about: "just above the limit" }
+      - { stdin: "-2147483648 -1", expect: "too large", hidden: true, about: "the smallest int times minus one" }
+      - { stdin: "-3 7", expect: "-21", hidden: true, about: "a negative product" }
+    solutionNotes: "A `long long` has at least 64 bits, and the product of two 32-bit ints fits into it. The cast must come before the multiplication: `(long long)(quantity * price)` would overflow first."
+  - id: mask
+    title: A mask without a trap
+    level: stretch
+    required: false
+    concept: undefined-behavior
+    story: A status byte of the card reader is tested with `1u << n`. Sometimes `n` comes from a customer file, and it is not always below 32.
+    task: "Read n (from 0 to 100). Print the value of `1u << n` when n is smaller than the width of `unsigned int` (32 bits here). For every larger n, print 0. Never shift by 32 or more."
+    hints:
+      - "What does the standard say about a shift amount that is as large as the width?"
+      - "Test n first. Shift only when it is safe, otherwise use the value 0."
+      - "`unsigned int mask = 0; if (n < 32) { mask = 1u << n; }`"
+    tests:
+      - { stdin: "5", expect: "32", about: "a small shift" }
+      - { stdin: "31", expect: "2147483648", about: "the highest bit" }
+      - { stdin: "32", expect: "0", hidden: true, about: "exactly the width" }
+      - { stdin: "100", expect: "0", hidden: true, about: "far beyond the width" }
+      - { stdin: "0", expect: "1", hidden: true, about: "no shift" }
+    solutionNotes: "On many processors, `1u << 40` gives 256, because only the low five bits of the amount count. On others it gives 0. The standard allows both and everything else, so the test must come before the shift."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why can a computer program that has a hidden mistake pass all its tests, and then fail after a harmless update of the translating program (the compiler)?"
+  model: "A rule book for a game says: you must never touch the red line, and it does not say what happens if you do. Each referee can then decide differently. A player who happened to touch the line in all practice matches saw nothing, because the practice referee ignored it. With a new referee, who decided that no player ever touches the line and therefore never looks, the same move can lead to a result that nobody expected. A program with undefined behaviour is that player. The compiler is the referee, and the rule book is the C standard."
+check:
+  - id: c-kinds
+    type: choice
+    concept: unspecified
+    prompt: "Which of these is undefined behaviour?"
+    options:
+      - { text: "Reading `fees[5]` of an array `int fees[5]`", correct: true }
+      - { text: "The value of `sizeof(long)`", why: "Every compiler documents this number. What is the name for that?", mistake: kind-mixed }
+      - { text: "The order of evaluation of the two arguments in `add(next(), next())`", why: "Both calls happen in some order. Is anything else allowed?", mistake: kind-mixed }
+    explain: "An index outside of the array is undefined. The size of long is implementation-defined, and the order of the arguments is unspecified."
+  - id: c-wrap
+    type: output
+    concept: undefined-behavior
+    prompt: "`unsigned char` has 8 bits here. Arithmetic with `unsigned char` values is calculated as `int`, and the result is converted back when it is stored. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          unsigned char counter = 250;
+          counter = counter + 10;
+          printf("%d", counter);
+          return 0;
+      }
+    answer: "4"
+    hint: "260 does not fit into 8 bits. Conversion to an unsigned type is defined: modulo 256."
+    explain: "The sum 260 is an int, and the conversion to `unsigned char` keeps the remainder after division by 256: 4. Conversions to unsigned types are defined, so this is no undefined behaviour."
+  - id: c-bug
+    type: bug
+    concept: compiler-assumption
+    prompt: "This function should return -1 when `fees` is NULL, but a call with NULL crashes. An optimising compiler may even delete the NULL test from the machine code. Choose the line that causes both."
+    code: |
+      int first_fee(const int *fees) {
+          int fee = fees[0];
+          if (fees == NULL) {
+              return -1;
+          }
+          return fee;
+      }
+    line: 2
+    hint: "Which line already follows the pointer, before the test?"
+    explain: "A null pointer must not be followed. The compiler may assume that `fees` is not NULL after line 2, and so it may drop the test in line 3. The test must come first."
+  - id: c-blank
+    type: blank
+    concept: safe-arithmetic
+    prompt: "Fill the gap, so that the middle is calculated without overflow, even when `low` and `high` are both close to INT_MAX."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int low = 2000000000;
+          int high = 2100000000;
+          int middle = low + ____;
+          printf("%d", middle);
+          return 0;
+      }
+    accept: ["(high - low) / 2", "(high-low)/2", "(high - low)/2", "((high - low) / 2)"]
+    hint: "The distance from low to high fits easily. Half of it is the step from low to the middle."
+    explain: "`high - low` is small and cannot overflow here. Half of the distance, added to `low`, gives the middle: 2050000000."
+  - id: c-assume
+    type: choice
+    concept: compiler-assumption
+    prompt: "What does it mean that the compiler 'may assume that undefined behaviour never happens'?"
+    options:
+      - { text: "It adds checks that stop the program before undefined behaviour", why: "Checks cost time. Which tools add them, and are they switched on in a release build?", mistake: compiler-checks }
+      - { text: "It may build the program on the idea that such a case cannot occur, and drop code that handles it", correct: true }
+      - { text: "It translates the code literally, as the source says, line for line", why: "If it did, optimisation would not exist. What does an optimiser change?", mistake: literal-translation }
+    explain: "The assumption is a licence for optimisation. A test for a case that the rules exclude can never be needed, so the compiler may remove it."
+  - id: c-tools
+    type: choice
+    concept: undefined-behavior
+    prompt: "Which tool tells you about an addition that overflows a signed `int` during a run?"
+    options:
+      - { text: "UndefinedBehaviorSanitizer (`-fsanitize=undefined`)", correct: true }
+      - { text: "The formatting of `printf`", why: "printf only prints what it is given. Which tool watches the calculations?", mistake: wrong-tool }
+      - { text: "The linker, when the program is built", why: "The linker joins files. Does it see the numbers of a run?", mistake: wrong-tool }
+    explain: "UBSan adds a check to every signed addition, and reports the file, the line, and the numbers."
+  - id: c-habit
+    type: choice
+    concept: safe-arithmetic
+    prompt: "Which habit protects best against undefined behaviour in arithmetic with money?"
+    options:
+      - { text: "Switch off the warnings, so that they do not hide real problems", why: "A warning is the cheapest guard. Why would you turn it off?", mistake: no-warnings }
+      - { text: "Check the numbers before the calculation, and run the tests with the sanitizers", correct: true }
+      - { text: "Calculate everything twice, and compare the results", why: "Both calculations break the same rule. Do they differ?", mistake: twice }
+    explain: "Prevent it with a check that cannot overflow, and look for what you missed with the tools."
+references:
+  - { title: "cppreference: Undefined behavior (C)", url: "https://en.cppreference.com/w/c/language/behavior" }
+  - { title: "Wikipedia: Undefined behavior", url: "https://en.wikipedia.org/wiki/Undefined_behavior" }
+  - { title: "GCC: Instrumentation options (-fsanitize)", url: "https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html" }
+  - { title: "cppreference: Arithmetic operators (C), with the rules for overflow", url: "https://en.cppreference.com/w/c/language/operator_arithmetic" }

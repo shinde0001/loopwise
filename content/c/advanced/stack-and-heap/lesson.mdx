@@ -1,0 +1,233 @@
+=== open | The report that only crashes on the big day
+
+You have worked with the bank for a while now. The customer lookup is fast, and nobody complains about it. Then Mira calls you to her desk.
+
+<Say who="Mira" role="senior engineer">The month report ran on every branch. It crashed on one, and only at the end of the month. Here is the part that stores the amounts of the month.</Say>
+
+<Code name="big-day" title="The amounts of one month" edit />
+
+Press Run. The program stops in the first line of `main`, before it has done anything.
+
+<Say who="Tomas" role="customer support">The machine has sixteen gigabytes. Three million numbers are nothing. Is the computer lying?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">The computer is not lying. Your variables live in two different places, and they follow two different sets of rules. You have used both since the first day. Now you will learn how they really work.</Say>
+
+=== understand | Two places for your data
+
+A running C program uses memory in four main areas. The names are not part of the C language, but you will meet them everywhere:
+
+| Area | What lives there | Who decides how long |
+|---|---|---|
+| **Code** | The machine instructions of your functions, and string literals such as `"hello"` | The program: all the time |
+| **Static data** | Global variables, `static` variables | The program: all the time |
+| **Stack** | Parameters and local variables of the functions that are running now | The compiler: from the call to the return |
+| **Heap** | Blocks that you ask for with `malloc` | You: from `malloc` to `free` |
+
+The C standard itself does not use the words stack and heap. It speaks of **storage duration**: *automatic* (a normal local variable), *static* (the whole run) and *allocated* (from `malloc` to `free`). The words stack and heap name the usual way to build these three.
+
+<Ask id="frame-lifetime" />
+
+### The stack: a pile of plates
+
+Imagine a pile of plates in a canteen. You can only put a plate on the top, and you can only take the top one away. A function call puts a plate on the pile. This plate is called a **frame**. It holds the parameters of the call, its local variables, and the place where the program must go on when the function is done (the return address). When the function returns, its frame is taken away.
+
+<Code name="frames" title="Three functions, three frames" edit />
+
+Look at the order: `main` is at the bottom. It calls `report`, which puts a frame on top. `report` calls `fee`, and another frame is put on top. When `fee` returns, its frame is gone, and `report` goes on. Press **Step through** and watch the frames come and go.
+
+<Trace name="frames" />
+
+Look at `doubled` when the second call of `fee` starts: it already shows 2, the value that the first call left behind. The new frame lies on the same bytes as the old one, and nothing erased them. A variable that you have not set yet holds whatever was there before.
+
+This is also why the stack is so fast: a call only moves one number, the top of the pile. And it is why the stack has a **fixed size**: it must be a single block of memory, and the system decides its size when the program starts. On Linux it is usually 8 MB. Windows programs get 1 MB by default. In a frame, every local variable needs room: an `int amounts[3000000]` needs 12 MB. This was your crash in the open.
+
+<Ask id="order-output" />
+
+### Static data: one place for the whole run
+
+A variable with `static` has one place for the whole run, no matter how often its function is called. The line `static int last = 0;` is not carried out at every call: the 0 is already in the place when the program starts.
+
+<Code name="lives" title="static and plain, three calls each" edit />
+
+<Ask id="static-output" />
+
+### The heap: a warehouse
+
+When you do not know the size in advance, or when something must outlive the function that made it, you ask the **heap**. `malloc` finds a free block of the size that you want and gives you its address. The block stays yours until `free`.
+
+<Code name="heap-lives" title="A function that hands over a block" edit />
+
+`new_counter` is finished, but the block that it made is not. The frame of the function is gone, and only the **address** of the block was copied to the caller. This is the second thing that a function can hand back safely.
+
+<Ask id="heap-outlive" />
+
+<StackLab />
+
+=== inside | What the machine really does
+
+### The stack grows and shrinks at one end
+
+The system keeps one address, called the **stack pointer**, at the top of the pile. A call moves it by the size of the new frame. A return moves it back. Nothing is erased: the old bytes stay where they were until the next call writes over them. That is why a pointer to a dead frame often "still works" for a while, and then fails in a way that nobody can predict.
+
+On a typical computer, the stack starts at a high address and grows toward lower addresses. The C language does not say this. You can see it on this machine:
+
+<Code name="address-order" title="Where do the frames and the heap blocks lie?" edit />
+
+The result is `1` twice in this course's runner. On another system, the numbers can differ. A program must never depend on the order of the addresses of different objects.
+
+<Ask id="which-survives" />
+
+<Deeper title="For the curious: what is in a frame">
+
+A frame typically holds the return address, the values of some registers that the function must give back unchanged, the local variables, and room for the arguments of calls that it makes. Small values are often kept in processor registers instead of in the frame, and the compiler decides this for every function. For this reason, the real size of a frame is hard to predict from the source code. It is also why a limit such as "about 8 MB" cannot be turned into an exact depth of recursion.
+
+Because the return address stands in the same memory as the local arrays, writing past the end of a local array can overwrite it. This is the old and famous **stack buffer overflow**. Compilers and systems today add protections (a secret value before the return address that is checked, for example), but the only real cure is to stay inside your arrays.
+
+</Deeper>
+
+### The heap keeps a book
+
+`malloc` is a function like any other. Behind it sits a program, the **allocator**, that manages large areas of memory that it gets from the system. It keeps a list of free pieces. `malloc` takes a piece that is large enough, cuts it if necessary, and returns the address. `free` puts the piece back on the list. Many allocators keep a small header with the size just before every block. This is why `free` needs only the address, and why writing before the start of a block destroys the book.
+
+Two blocks that you ask for one after the other are not guaranteed to be neighbours, and freeing blocks in a different order leaves holes. A hole that is too small for the next request cannot be used for it: this is called **fragmentation**.
+
+A block is always **aligned**: its address is a multiple of a number that suits every ordinary type. Without this, a `double` at an odd address would be slow, or impossible, on some processors.
+
+<Code name="alignment" title="Blocks are aligned" edit />
+
+The standard guarantees only that the block suits any type with a normal alignment. The number 16 belongs to this machine, and your computer may print 8.
+
+<Ask id="alignment-choice" />
+
+### Why use the stack, then?
+
+If the heap has no size limit that you can hit by accident, why do we not use it for everything? Because it costs more. A call of `malloc` has to search and to keep books, and `free` has to be called exactly once for every block. The stack needs no calls, no search and no cleaning up. A good rule: take the stack when the size is small and known, and when the data may die with the function. Take the heap when the size is large or unknown, or when the data must live on.
+
+<Ask id="recursion-depth" />
+
+=== read | Both places in one program
+
+<Read />
+
+<Code name="example" title="The stack holds the pointer, the heap holds the numbers" edit />
+
+Press **Step through**. Look at `amounts`: it is a pointer of 8 bytes on the stack, and it leads to a block on the heap. Look at its value before and after the line with malloc. Then change 12 to 3000000 and run the program again. It works: 12 MB on the heap are no problem. What would happen with `int amounts[3000000]` in main?
+
+=== predict | Draw the pile
+
+Draw the pile of frames and the heap, a box for each. Then answer.
+
+<Ask id="predict-heap" />
+
+<Ask id="bug-return" />
+
+<Ask id="blank-malloc" />
+
+<Ask id="leak-choice" />
+
+=== write | Test the limits yourself
+
+<Code name="write-it" title="The sum of 1 to n, by recursion" edit />
+
+<Try>
+
+- Change 1000 to 100000. Does it still work? Then try 1000000. Read the report: which function name is repeated?
+- Replace the recursion with a loop, and try 1000000 again. How many frames exist now?
+- Add `char padding[200];` to `total_to`. Find the largest n that works. Then double the size of the array. What happens to this n?
+- Make `total_to` return a `long long` from the loop and call it from a second function. Draw the pile at the moment of the first addition.
+
+</Try>
+
+=== solve | The heart of the machine
+
+<Exercise id="receipt-label" />
+
+<Exercise id="deep-total" />
+
+<Exercise id="big-table" />
+
+=== judge | Use it well
+
+### The choice
+
+- **Stack:** small data of a known size, that may die with the function: counters, small arrays, structs of a few fields.
+- **Heap:** data of a size that is known only at run time, large data (more than some tens of kilobytes), and everything that must outlive the function that made it.
+- **Static:** one value for the whole program, such as a counter of calls. Use it rarely, because every function that sees it can change it.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The array that is too large for the stack">
+
+You saw it in the open: a local array of millions of numbers stops the program at once. The report of AddressSanitizer says `stack-overflow`. The platform's explanation talks about function calls, because that is the most frequent reason. If there is no recursion in sight, look for a big local array.
+
+</Trap>
+
+<Trap title="A function that never stops calling itself">
+
+<Code name="endless" title="No stopping case" edit />
+
+Every call needs a frame, and the frames never end. The program stops with a report that shows the same function over and over. Recursion needs a case in which the function does not call itself. For loops of unknown length, prefer a loop.
+
+</Trap>
+
+<Trap title="The address of a local variable">
+
+<Code name="gone-label" title="Returning a pointer to the pile" edit />
+
+The compiler warns: "function returns address of local variable". The place no longer belongs to anybody. This compiler even replaced the address by `NULL` to be safe. Another compiler can keep the address, and the program then prints something strange or the right text, until the next call writes over it. Hand over the place from the caller, or use `malloc`, or return a value.
+
+</Trap>
+
+<Trap title="Thinking that static solves it">
+
+A `static` array does outlive the call, and you could return its address. But every call writes into the same place, so the second result destroys the first. Programs that run in several threads, a topic of a later module, must also be careful with such shared places. It is a tool for a few cases, not a way around the rules.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Error messages:** "stack overflow" is not only a website. It is a real error of programs in many languages, from the same cause.
+- **Other languages:** Java and Python keep the frames on a stack, too, and put nearly all objects on a heap. Their garbage collector decides when to free, and in C this is your job.
+- **Operating systems and phones:** an app that grows and grows in memory, until the system closes it, usually has a leak on the heap.
+
+### Interview questions
+
+<Interview q="What is the difference between the stack and the heap?">
+The stack holds the frames of the running functions. Memory is allocated and freed automatically at call and return, and the size is limited and fixed at start. The heap holds blocks that the program asks for with malloc and gives back with free. Their lifetime is chosen by the programmer, and the size is limited mostly by the system.
+</Interview>
+
+<Interview q="Why must a function not return the address of a local variable?">
+The local variable lives in the frame of the call. After the return, the frame is gone, and the place can be used by the next call. The pointer then leads to memory that does not belong to the object any more, and following it is undefined behaviour.
+</Interview>
+
+<Interview q="How can an endless recursion crash a program, and how do you avoid deep recursion?">
+Every call adds a frame to the stack, and the stack has a fixed size. Without a stopping case, the stack is used up, and the system stops the program. Make sure that every call comes closer to a stopping case, or use a loop or an explicit data structure when the depth can be large.
+</Interview>
+
+### What this connects to
+
+**malloc and free** (C Intermediate) are the tools of the heap. The next lesson builds on them. And the **undefined behaviour** lesson of this module explains why a dead frame does not give a clear error.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The month report works. The big array lives on the heap, and the stack holds only small things.
+
+<Say who="Tomas" role="customer support">So the machine had room, and the program was asking the wrong cupboard.</Say>
+
+<Say who="Mira" role="senior engineer">Yes. And now a second question. This report makes two million small records. For each one, it calls malloc. At the end, it frees each one. Think about how many times the allocator has to search its book.</Say>
+
+The records all begin together, and they all end together. Two million calls of malloc, and two million calls of free, for things that live and die in a group. If you know this, you can do better.
+
+**Next time:** your own allocator. One big block, one pointer that moves forward, and one order to free everything.
+
+<Finish />

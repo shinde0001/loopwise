@@ -1,0 +1,218 @@
+=== open | Nine o'clock at the counters
+
+The bank understands `BAL` and `DEBIT`. Now the real morning arrives: every counter in the town connects at once.
+
+<Say who="Tomas" role="customer support">Counter 2 says that the machine "hangs". Counter 1 has a customer who is looking for their PIN in the handbag. It has been two minutes.</Say>
+
+<Say who="Mira" role="senior engineer">Our server does one client at a time. While it waits for counter 1 to say something, nobody else gets an answer.</Say>
+
+<Ask id="open-guess" />
+
+Watch it happen. The bank serves two clients one after the other. The first client connects first, and is silent.
+
+<Code name="blocked" title="The second client waits" edit />
+
+The answer to the second client comes only when the first has spoken. The server is not busy. It is **blocked**: it sleeps inside `read`, and waits for one client.
+
+=== understand | Two ways out
+
+There are two common ways to serve many clients:
+
+| Way | Idea | Good when |
+|---|---|---|
+| **A thread for each client** | The front desk calls `accept` in a loop. Each client gets a thread that reads, works and answers. | There are not too many clients, and each needs real work |
+| **One thread with `poll`** | One thread asks the system: which of my lines have something to read? It serves only those. | There are very many clients, and most are silent |
+
+Both stay inside one program. A third way, one process for each client with `fork`, is also used, mostly in older servers.
+
+<Ask id="thread-benefit" />
+
+### A thread for each client
+
+The front desk repeats three steps: `accept`, start a thread for that line, go back to `accept`. The worker thread knows only its own line. If its client is slow, only this thread sleeps.
+
+<Code name="example" title="Three clients, three threads" edit />
+
+Two things in this program matter much more than they look.
+
+**1. Each thread gets its own data.** The front desk stores each line in `lines[i]`, and gives a thread the address of **its** place. A common mistake is to use one variable `line` in the loop and to hand over `&line`. The next `accept` changes this variable, while the first thread may not have read it yet. Then two threads serve the same client.
+
+The bug in the questions below comes from this pattern. Look at the next loop, and ask who owns the variable.
+
+
+**2. Shared data needs a lock.** All threads change one `balance`. You know from the module on threads what happens without a lock: two threads read the same old value, and one withdrawal is lost.
+
+<Ask id="mutex-why" />
+
+<Ask id="thread-sum" />
+
+=== inside | One thread, many lines
+
+Threads are not free. Each has its own stack (often several megabytes of address space), and the system must switch between them. For a few hundred clients, this is fine. For ten thousand, mostly silent clients, it is a waste. The sandbox of this course makes the limit visible, because it allows only about twenty threads at the same time:
+
+<Code name="limit" title="Where the threads end" />
+
+On a real server the limit is much higher. But there is always one, and `pthread_create` tells you by returning an error. **Check it**: reply `ERR server busy` and close the line. Never ignore it.
+
+<Ask id="limit" />
+
+### poll: which lines are ready?
+
+`poll` takes an array of `struct pollfd`. Each entry has a line (`fd`), the events that interest you (`POLLIN`: there is something to read), and a field `revents` where the system writes what happened. The call sleeps until at least one line is ready, or the time has passed (in milliseconds, -1 means for ever). It returns the number of ready lines.
+
+<Ask id="poll-meaning" />
+
+A `read` on a ready line does **not** block. So one thread can walk over the ready lines and serve each of them for a short moment. This loop is the heart of many fast servers:
+
+<Code name="poll-server" title="One thread, three clients" edit />
+
+Three details:
+
+- A line that gives 0 from `read` is finished. Close it, and set its `fd` to -1, because `poll` skips negative numbers.
+- No lock is needed: only one thread touches the data.
+- The clients spoke in reverse order, and the server did not care. It serves whoever is ready.
+
+<Ask id="poll-blank" />
+
+### Which one when?
+
+<Ask id="poll-when" />
+
+But `poll` solves only the **waiting**. When every request needs two seconds of calculation, one thread does the calculations one after the other. Try both kinds of work in the lab. The times are made up, and the lab assumes that the computer has as many cores as threads.
+
+<ServeLab />
+
+<Ask id="timeout-why" />
+
+<Deeper title="For the curious: epoll, and why poll gets slow">
+
+`poll` gets the whole array at each call, and the system must check every entry. For 100 000 lines this costs too much. Linux has `epoll`, where you register the lines once, and the system gives back only the ready ones. Other systems have similar tools (`kqueue` on BSD and macOS). Many high-load servers and libraries are built on them. The idea is the same as with `poll`.
+
+</Deeper>
+
+=== read | The front desk
+
+<Read />
+
+Press **Run**. Then change the amounts, and the number of clients to 5. The array `counter` and the others must grow with it. Which three places do you change?
+
+=== predict | Think like a server
+
+Three situations. Decide what the server sees.
+
+<Ask id="bug-arg" />
+
+<Ask id="poll-output" />
+
+<Ask id="closed-zero" />
+
+=== write | Your own bank hours
+
+<Code name="write-it" title="Three counters" edit />
+
+<Try>
+
+- Let the third counter withdraw 200. The balance becomes negative. Where would the protocol check this, and what would the check have to be protected by?
+- Remove the lock around `balance -= amount;`. Run the program a few times. Does the result change? Why is the result still right most of the time, and why does that not prove anything?
+- Make the loop run for 5 counters and look at the output.
+- Let the workers print their number: `printf("worker %d\n", ...)`. Does the order stay the same in every run?
+- Make `serve` wait with `sleep(1)` before it answers. How long does the whole program take with 3 clients, and how long would it take if the server served one client at a time?
+
+</Try>
+
+=== solve | Counters that wait for nobody
+
+<Exercise id="deposit-all" />
+
+<Exercise id="accept-loop" />
+
+<Exercise id="poll-loop" />
+
+=== judge | Use it well
+
+### Choosing
+
+- **Few clients, real work for each:** a thread each (or a **pool** of threads, with a fixed number and a queue, so the limit is yours and not the system's).
+- **Very many clients, mostly waiting:** `poll` or `epoll`, in one or a few threads.
+- **Both:** a few threads, each with its own `poll` loop. This is how many large servers work.
+- Always: a maximum for the number of clients, a timeout for silent ones, and a clear `ERR` when full.
+
+### Mistakes nearly everyone makes
+
+<Trap title="One variable for every thread">
+
+```c
+int line;
+while (...) {
+    line = accept(door, NULL, NULL);
+    pthread_create(&t, NULL, serve, &line);   /* every thread gets the same address */
+}
+```
+
+The threads share the variable `line`, and the loop overwrites it. This bug appears only when the machine is busy, which is the worst time. Give every thread an array element, or a `malloc`ed block that the thread frees itself.
+
+</Trap>
+
+<Trap title="A lock around everything">
+
+If `serve` took the lock before the `read` and gave it back after the `write`, the clients would be served one after the other again, although there are threads. Hold a lock only for the shortest part that changes shared data.
+
+</Trap>
+
+<Trap title="Blocking in a poll loop">
+
+In a `poll` server, one `read` that waits for a client who has not finished their message blocks all the other clients. Read only from lines that `poll` reports as ready, and keep the bytes that you got in a buffer of that client until the message is complete (the reader of the last lesson).
+
+</Trap>
+
+<Trap title="Forgetting to close">
+
+A line that nobody closes uses a file number and memory for ever. After a few thousand clients, `accept` fails with `Too many open files`. Close every line, also on error paths.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web servers:** the old style is a thread or process for each request. Many modern ones use `epoll` in a small number of threads.
+- **Chat and games:** thousands of players are connected, and most are silent at any moment.
+- **Databases:** a connection pool limits how many clients work at the same time.
+
+### Interview questions
+
+<Interview q="How can one server serve many clients at the same time?">
+With a thread or process for each client, which blocks in `read` for its client. Or with one thread that uses `poll`, `epoll` or `kqueue` to learn which sockets are ready, and serves those without blocking. Often a thread pool with an event loop in each thread.
+</Interview>
+
+<Interview q="What is the problem with a thread for each connection?">
+Each thread costs memory (a stack) and time for context switches, and there is a limit. With very many mostly idle connections, most of that cost buys nothing. A burst of connections can also exhaust the limit, so the server needs a maximum and a plan for when it is reached.
+</Interview>
+
+<Interview q="Why does a server need timeouts?">
+A client can connect and then say nothing. Without a timeout, the connection holds a thread or a slot for ever, and enough such clients keep the server from serving honest ones.
+</Interview>
+
+### What this connects to
+
+**Threads and mutexes** from the module on processes and threads, the **protocol reader** of the last lesson, and **queues** from the module on linked lists: the line of waiting clients is a queue that the system keeps for you.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The bank serves many counters at once, with threads or with `poll`. It protects its data, refuses politely when it is full, and does not wait for a silent client.
+
+You have followed a request all the way: from the socket, through the protocol, to the server that serves many. One thing is still weak. The balance lives in a variable. When the server stops, the money is gone.
+
+<Say who="Tomas" role="customer support">So when the machine in the cellar is switched off, we lose all balances?</Say>
+
+<Say who="Mira" role="senior engineer">Yes. The bank needs a place where the numbers are safe, and where we can ask questions about them. For that, we use a database.
+
+**Next time:** SQLite, a database that lives inside your program.</Say>
+
+<Finish />

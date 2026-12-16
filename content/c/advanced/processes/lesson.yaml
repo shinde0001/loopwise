@@ -1,0 +1,367 @@
+id: processes
+title: Processes and fork
+tagline: Make a copy of the running program, let the copy do one job, and collect what it found.
+minutes: 35
+concepts: [process, fork, own-memory, wait-status, pipe]
+requires: []
+goals:
+  - Say what a process is, and what fork() returns in the parent and in the child
+  - Explain why a child cannot change the variables of its parent
+  - Wait for a child and read its exit code with waitpid and WEXITSTATUS
+  - Send a result from a child to its parent through a pipe, and check that fork can fail
+example:
+  output: |
+    child sees 150
+    parent sees 100
+    child said 3
+  lines:
+    "2": "`sys/wait.h` has `waitpid` and the macros that read a status."
+    "3": "`unistd.h` has `fork` and `_exit` (both are POSIX, which Linux and macOS follow; they are not in standard C)."
+    "6": "One variable, before the fork. Both processes will have it."
+    "7": "The big moment. After this line there are two processes, and both continue here. In the parent, `child` holds the number of the new process. In the child, it holds 0."
+    "8": "`fork` can fail (for example if the system has too many processes). Then it returns -1 and no child exists."
+    "9": "`perror` prints the word and the reason that the system gives."
+    "10": "The program ends with the code 1, which means: something went wrong."
+    "12": "Only the child has 0 in `child`. So this block is the work of the child."
+    "13": "The child changes its own copy of `balance`."
+    "14": "The child shows what it sees: 150."
+    "15": "The child leaves with the code 3. `_exit` ends the process at once, without running the rest of main."
+    "17": "From here on, only the parent runs. A place for the report of the child."
+    "18": "The parent waits until this child has ended, and stores how it ended in `status`."
+    "19": "The parent has never changed its `balance`: it still sees 100."
+    "20": "`WEXITSTATUS` takes the exit code out of the status: 3."
+demos:
+  who-am-i: { output: "child: fork gave me 0\nparent: fork gave me a number above 0: 1\n" }
+  pipe-sum: { output: "branch 0: 100\nbranch 1: 20\nbranch 2: 175\nall branches: 295\n" }
+  exit-codes: { output: "second child ended by itself, code 4\nfirst child, code 0\n" }
+  fork-loop: { output: "xxxxxxxx" }
+  buffered: { output: "ticktick\n" }
+  buffered-fixed: { output: "tick\n" }
+  fork-refused: { output: "fork was refused at some point: 1\nat least ten children started: 1\n" }
+  write-it: { output: "a child returned something\na child returned something\na child returned something\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: process
+    prompt: "The end-of-day check takes one minute for each of three branches. The computer has several cores that can work at the same time. What would let the three checks run side by side?"
+    options:
+      - { text: "Writing the loop over the branches in a shorter way", why: "A shorter text is still run one step after the other. What is missing?", mistake: faster-not-parallel }
+      - { text: "Three running copies of the program, each with one branch", correct: true }
+      - { text: "Three variables for the three results", why: "Variables only store. Who would do the work?", mistake: faster-not-parallel }
+    explain: "A loop does one job after the other. To use several cores, there must be several things running. The first way to get them is to copy the whole running program."
+  - id: fork-returns
+    type: choice
+    concept: fork
+    prompt: "`pid_t p = fork();` has run, and nothing failed. In the **child**, what does `p` hold?"
+    options:
+      - { text: "The number of the parent process", why: "The child can ask for this with another function. Which number does fork give it?", mistake: fork-value-mixed }
+      - { text: "The number 0", correct: true }
+      - { text: "The number of the child itself", why: "That number goes to the other side. Who needs to know it?", mistake: fork-value-mixed }
+    explain: "The parent gets the number of the new process, because it needs it for `waitpid`. The child gets 0, which is how it knows that it is the child."
+  - id: two-forks
+    type: choice
+    concept: fork
+    prompt: "A program calls `fork();` and then, in the next line, `fork();` again, with no `if` around them. How many processes run after the second line?"
+    options:
+      - { text: "2", why: "The first call makes 2. What does each of them do with the next line?", mistake: fork-count }
+      - { text: "3", why: "Does only the original process reach the second fork?", mistake: fork-count }
+      - { text: "4", correct: true }
+    explain: "Both processes of the first fork continue with the second line, and each makes a copy. Two become four."
+  - id: copy-output
+    type: output
+    concept: own-memory
+    prompt: "The child sets both seats to 0. What does the parent print?"
+    code: |
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          int seats[2] = {5, 5};
+          if (fork() == 0) {
+              seats[0] = 0;
+              seats[1] = 0;
+              _exit(0);
+          }
+          wait(NULL);
+          printf("%d %d", seats[0], seats[1]);
+          return 0;
+      }
+    answer: "5 5"
+    hint: "Who has the array that the child changes: the parent, or a copy?"
+    explain: "At the moment of fork, the child gets its own copy of all memory, also of arrays. Its changes never reach the parent."
+  - id: status-wrap
+    type: output
+    concept: wait-status
+    prompt: "The child asks for the exit code 300. A code has only 8 bits (0 to 255). What does the parent print?"
+    code: |
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          pid_t p = fork();
+          if (p == 0) {
+              _exit(300);
+          }
+          int st;
+          wait(&st);
+          printf("%d", WEXITSTATUS(st));
+          return 0;
+      }
+    answer: "44"
+    hint: "Only the lowest 8 bits are kept. How much is left of 300 after you remove one 256?"
+    explain: "300 - 256 = 44. The operating system keeps only the lowest 8 bits of the code, so use small numbers."
+  - id: bug-fall
+    type: bug
+    concept: fork
+    prompt: "A student wants only the child to run the check. But `report done` appears twice. Choose the line with the mistake."
+    code: |
+      pid_t p = fork();
+      if (p == 0) {
+          printf("child: checking\n");
+      }
+      printf("report done\n");
+      wait(NULL);
+    line: 3
+    hint: "After the block ends, who runs the next line?"
+    explain: "The child does not stop after its work, so it runs the code of the parent as well. It needs `_exit(0);` after the printf in line 3."
+  - id: blank-status
+    type: blank
+    concept: wait-status
+    prompt: "Fill the gap, so that the parent prints the exit code of the child, which is 7."
+    code: |
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          pid_t p = fork();
+          if (p == 0) {
+              _exit(7);
+          }
+          int status;
+          waitpid(p, &status, 0);
+          printf("%d", ____);
+          return 0;
+      }
+    accept: ["WEXITSTATUS(status)"]
+    hint: "`status` holds more than the code. A macro with a name that starts with W takes the code out."
+    explain: "`status` also says how the child ended (by itself or by a signal). `WEXITSTATUS` is only meaningful when the child ended by itself."
+  - id: pipe-end
+    type: choice
+    concept: pipe
+    prompt: "`int fd[2]; pipe(fd);` A child must send a number to its parent. Which call is right in the child?"
+    options:
+      - { text: "`write(fd[1], &x, sizeof x);`", correct: true }
+      - { text: "`write(fd[0], &x, sizeof x);`", why: "One end of the pipe is for reading, and one is for writing. Which index is which?", mistake: pipe-ends }
+      - { text: "`fd[1] = x;`", why: "fd holds numbers of open channels. Is a channel a place for your value?", mistake: pipe-is-variable }
+    explain: "`fd[0]` is the end for reading, `fd[1]` the end for writing. A way to remember: 0 is like the input of the standard stream (stdin), 1 like the output (stdout)."
+  - id: buffer-twice
+    type: choice
+    concept: own-memory
+    prompt: "Output goes into a file, so stdout is fully buffered. The program runs `printf(\"tick\");` (no newline) and then `fork()`. Both processes end normally. How often is `tick` written?"
+    options:
+      - { text: "Once, because only one process prints", why: "Who owns the text that is still waiting in the buffer when fork runs?", mistake: buffer-shared }
+      - { text: "Twice, because the buffer was copied too", correct: true }
+      - { text: "Never, because fork empties the buffers", why: "fork copies memory. Does it know about your printf?", mistake: buffer-shared }
+    explain: "The buffer is part of the memory of the process, so it is copied. Both processes later flush the same text. Call `fflush(stdout)` before `fork`."
+  - id: loop-count
+    type: choice
+    concept: fork
+    prompt: "`for (int i = 0; i < 3; i++) { fork(); }` The child does not leave the loop. How many processes run at the end (the first one included)?"
+    options:
+      - { text: "4", why: "That would be one new process for each turn. Do the new processes stay out of the loop?", mistake: fork-count }
+      - { text: "6", why: "Try the turns one by one, and count both sides each time.", mistake: fork-count }
+      - { text: "8", correct: true }
+    explain: "Every turn doubles the number: 1, 2, 4, 8. A child that stays in the loop makes children of its own. To stop it, the child must leave with `_exit`."
+  - id: zombie
+    type: choice
+    concept: wait-status
+    prompt: "A child has ended, but the parent never calls `wait`. The parent runs on for hours. What is left of the child?"
+    options:
+      - { text: "Nothing, the system removes it at once", why: "Where would the exit code stay, for a parent that asks later?", mistake: zombie-gone }
+      - { text: "A small entry with its exit code, until the parent collects it", correct: true }
+      - { text: "The whole child, still running", why: "The child has ended. What can still be there?", mistake: zombie-gone }
+    explain: "This entry is called a zombie. It is small, but it takes a place in the process table. A program that makes children must collect them."
+  - id: fork-fail
+    type: choice
+    concept: fork
+    prompt: "In a test, `fork()` returns -1. What is the right reaction?"
+    options:
+      - { text: "Carry on: the code `if (p == 0) ... else ...` will work", why: "-1 is not 0. What would the else branch believe about p?", mistake: no-check }
+      - { text: "Report the error, and do not use p as a process number", correct: true }
+      - { text: "Call fork again at once, in a loop, until it works", why: "If the system has no room, will it have room a microsecond later?", mistake: no-check }
+    explain: "There are limits for the number of processes. Always test the result. Waiting a moment and trying again can be fine, but only with a limit."
+exercises:
+  - id: two-lives
+    title: A withdrawal in a copy
+    level: warm-up
+    concept: own-memory
+    story: Mira wants to try something. The withdrawal is made by a child process, in its copy of the balance, and the parent only gets the result.
+    task: "The program reads a balance and an amount. Complete the child: if the amount is above 0 and not more than the balance, it takes the amount from its copy of the balance, prints `Child: balance is now ...`, and leaves with code 0. Otherwise it prints `Child: refused` and leaves with code 1. Then complete the parent: it prints `Result: paid` or `Result: refused`, using the exit code."
+    hints:
+      - "Which block of the program belongs to the child? How does the code tell it?"
+      - "Do the work in the block with `child == 0`. Leave with `_exit(0)` or `_exit(1)`. In the parent, `WEXITSTATUS(status)` gives you the code."
+      - "`if (amount > 0 && amount <= balance) { balance = balance - amount; printf(...); _exit(0); }`, then `printf(\"Child: refused\\n\"); _exit(1);`. In the parent: `if (WEXITSTATUS(status) == 0) { ... }`"
+    mustUse: [{ pattern: "\\bWEXITSTATUS\\s*\\(", say: "Your output may be right, but the parent should read the exit code of the child." }]
+    tests:
+      - { stdin: "100 30", expect: "Child: balance is now 70\nParent: balance is still 100\nResult: paid", about: "a normal withdrawal" }
+      - { stdin: "50 80", expect: "Child: refused\nParent: balance is still 50\nResult: refused", about: "more than the balance" }
+      - { stdin: "20 20", expect: "Child: balance is now 0\nParent: balance is still 20\nResult: paid", hidden: true, about: "taking everything" }
+      - { stdin: "40 0", expect: "Child: refused\nParent: balance is still 40\nResult: refused", hidden: true, about: "an amount of zero" }
+    solutionNotes: "The parent prints 100 although the child took money: the child had its own copy. If the parent needs the new balance, the child must send it, for example through a pipe."
+  - id: fee-pipe
+    title: Fees from many children
+    level: core
+    concept: pipe
+    story: The bank takes a fee of one percent (rounded down) from each large payment. One child for each payment calculates the fee, and the parent adds them up.
+    task: "The program reads n (from 1 to 8) and then n amounts. Make one pipe, and one child for each amount. A child writes its fee (the amount divided by 100, as a whole number) into the pipe and leaves. The parent closes the end it does not use, reads n fees, adds them up, waits for the children and prints `Total fees: ...`."
+    hints:
+      - "A child cannot change a variable of its parent. How can the number get across?"
+      - "Create `int fd[2]; pipe(fd);` before the loop with fork. A child calls `write(fd[1], &fee, sizeof fee)`. The parent reads with `read(fd[0], &fee, sizeof fee)`, n times."
+      - "In the child: `int fee = amounts[i] / 100; write(fd[1], &fee, sizeof fee); _exit(0);`. After the loop in the parent: `close(fd[1]);`, then n times `read` and `total = total + fee;`, then `while (wait(NULL) > 0) {}`."
+    mustUse: [{ pattern: "\\bpipe\\s*\\(", say: "Your output may be right, but the numbers should travel through a pipe." }, { pattern: "\\bfork\\s*\\(", say: "One child for each amount, please." }]
+    tests:
+      - { stdin: "3\n100 250 900", expect: "Total fees: 12", about: "three payments" }
+      - { stdin: "1\n99", expect: "Total fees: 0", about: "a payment below 100" }
+      - { stdin: "8\n100 100 100 100 100 100 100 100", expect: "Total fees: 8", hidden: true, about: "the most children" }
+      - { stdin: "4\n1000 0 50 199", expect: "Total fees: 11", hidden: true, about: "zero and rounding down" }
+    solutionNotes: "The parent closes `fd[1]` because a reader only sees the end of the data when every writer is closed. Here it reads exactly n numbers, so it would not hang, but closing unused ends is a good habit."
+  - id: check-all
+    title: All checks at once
+    level: stretch
+    required: false
+    concept: wait-status
+    story: A large payment list must be checked. Every check runs in its own process, and all of them run at the same time.
+    task: "The program reads n (from 1 to 10) and then n amounts. Start one child for each amount and keep every process number in an array. A child leaves with code 0 if its amount is from 1 to 500, otherwise with code 1. Only after all children have started, the parent collects them in order with `waitpid` and prints `Amount 40: ok` or `Amount 900: refused` for each."
+    hints:
+      - "If you wait inside the same loop that starts the children, they run one after the other. What do you need to do first?"
+      - "Use two loops: the first one with `fork` stores `pids[i]`. The second one calls `waitpid(pids[i], &status, 0)`."
+      - "`pids[i] = fork(); if (pids[i] == 0) { _exit(amounts[i] >= 1 && amounts[i] <= 500 ? 0 : 1); }` and then in the second loop `printf(\"Amount %d: %s\\n\", amounts[i], WEXITSTATUS(status) == 0 ? \"ok\" : \"refused\");`"
+    mustUse: [{ pattern: "\\bwaitpid\\s*\\(\\s*\\w+\\s*\\[", say: "Wait for each child by its own process number, taken from the array." }]
+    tests:
+      - { stdin: "3\n40 900 0", expect: "Amount 40: ok\nAmount 900: refused\nAmount 0: refused", about: "ok, too large, zero" }
+      - { stdin: "1\n500", expect: "Amount 500: ok", about: "the limit itself" }
+      - { stdin: "2\n501 1", expect: "Amount 501: refused\nAmount 1: ok", hidden: true, about: "one over the limit, and the smallest valid amount" }
+      - { stdin: "4\n-5 10 20 7000", expect: "Amount -5: refused\nAmount 10: ok\nAmount 20: ok\nAmount 7000: refused", hidden: true, about: "a negative amount" }
+    solutionNotes: "Two loops make the difference: the first starts all children, so that they work side by side, and the second collects the results in a fixed order. The output order is the same on every run."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: what happens at a fork, and why can the child not change the variables of its parent? Use an example from daily life."
+  model: "It is like a photocopier for a whole office, including every paper on the desks. After copying, there are two offices with the same papers. If somebody in the new office crosses out a number, the original office does not see it. To send an answer back, the new office has to put a note into a mailbox that the old office also watches. This mailbox is the pipe."
+check:
+  - id: c-who
+    type: choice
+    concept: fork
+    prompt: "How does a process know that it is the child, right after `fork()`?"
+    options:
+      - { text: "The value returned by fork is 0", correct: true }
+      - { text: "The value returned by fork is -1", why: "What does -1 mean for fork? Did anything get created?", mistake: fork-value-mixed }
+      - { text: "It has a smaller process number than its parent", why: "Process numbers are a different thing. What did fork return?", mistake: fork-value-mixed }
+    explain: "0 means: I am the new one. A number above 0 means: I am the parent, and this is the number of my child. -1 means: no child exists."
+  - id: c-output
+    type: output
+    concept: own-memory
+    prompt: "What does the parent print?"
+    code: |
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          int n = 1;
+          if (fork() == 0) {
+              n = n + 1;
+              _exit(0);
+          }
+          wait(NULL);
+          n = n + 10;
+          printf("%d", n);
+          return 0;
+      }
+    answer: "11"
+    hint: "Which `n` does the parent add 10 to?"
+    explain: "The child worked on a copy. The parent's n is still 1, and 1 + 10 is 11."
+  - id: c-status
+    type: output
+    concept: wait-status
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          pid_t p = fork();
+          if (p == 0) {
+              _exit(2 + 3);
+          }
+          int st;
+          waitpid(p, &st, 0);
+          printf("%d", WEXITSTATUS(st) * 2);
+          return 0;
+      }
+    answer: "10"
+    hint: "First find the exit code of the child."
+    explain: "The code is 5, and the parent doubles it."
+  - id: c-blank
+    type: blank
+    concept: pipe
+    prompt: "Fill the gap with the index of the end that the **child** must use to send a number."
+    code: |
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          int fd[2];
+          pipe(fd);
+          if (fork() == 0) {
+              int x = 42;
+              write(fd[____], &x, sizeof x);
+              _exit(0);
+          }
+          int y = 0;
+          read(fd[0], &y, sizeof y);
+          wait(NULL);
+          printf("%d", y);
+          return 0;
+      }
+    accept: ["1"]
+    hint: "Which end is for writing?"
+    explain: "`fd[1]` is the writing end, `fd[0]` the reading end."
+  - id: c-bug
+    type: bug
+    concept: pipe
+    prompt: "The parent hangs, and never prints. Choose the line with the mistake."
+    code: |
+      int fd[2];
+      pipe(fd);
+      if (fork() == 0) { write(fd[1], &fee, sizeof fee); _exit(0); }
+      read(fd[1], &fee, sizeof fee);
+      printf("%d\n", fee);
+    line: 4
+    hint: "Which end of the pipe does the parent read from?"
+    explain: "The parent reads from `fd[1]`, the end for writing. It must read from `fd[0]`."
+  - id: c-count
+    type: choice
+    concept: fork
+    prompt: "A program runs `fork(); fork(); fork();` in a row, with nothing around. How many processes exist at the end?"
+    options:
+      - { text: "3", why: "Every process that exists continues with the next call. Do only the first ones fork?", mistake: fork-count }
+      - { text: "6", why: "Count after each line: how many processes reach the next call?", mistake: fork-count }
+      - { text: "8", correct: true }
+    explain: "1, then 2, then 4, then 8. Each call doubles the number of processes."
+  - id: c-why
+    type: choice
+    concept: own-memory
+    prompt: "A child process finds a total of 500. Why does the parent not see this number in its own variable `total`?"
+    options:
+      - { text: "Parent and child have separate copies of their memory", correct: true }
+      - { text: "The child has not finished yet, so the number is not stored", why: "Even after wait, the value would stay unchanged. Which place did the child write to?", mistake: timing-not-copy }
+      - { text: "Variables of the type int cannot be changed by children", why: "The type has no influence here. What happens with an array or a struct?", mistake: timing-not-copy }
+    explain: "The child changes its own `total`. For a result, it must send it: with a pipe, with its exit code (small numbers only), or with a file."
+references:
+  - { title: "POSIX: fork", url: "https://pubs.opengroup.org/onlinepubs/9699919799/functions/fork.html" }
+  - { title: "Linux manual: waitpid(2)", url: "https://man7.org/linux/man-pages/man2/waitpid.2.html" }
+  - { title: "Wikipedia: Fork (system call)", url: "https://en.wikipedia.org/wiki/Fork_(system_call)" }

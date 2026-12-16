@@ -1,0 +1,231 @@
+=== open | What does a withdrawal look like?
+
+The counter can open a line to the bank and send bytes. Now Mira and Tomas sit down to decide what the bytes should be.
+
+<Say who="Tomas" role="customer support">I will write the manual for the other branches. So tell me: what does a counter send for a withdrawal?</Say>
+
+<Say who="Mira" role="senior engineer">Anything we like, as long as both sides agree. `DEBIT 50`, or `50 DEBIT`, or a number code. The line does not care.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">And a second problem. The line is a stream. When the bank has read `DEBIT 5`, is that the whole request?</Say>
+
+<Ask id="framing-why" />
+
+=== understand | An agreement on paper
+
+A **protocol** is the set of rules that two programs follow when they talk: what a message looks like, where it ends, who speaks when, and what happens on an error. It exists before the code. The bank and the counter might be written by different people in different languages, and they still understand each other, because both follow the same paper.
+
+<Ask id="protocol-def" />
+
+### The bank's protocol, version 1
+
+We choose a **text protocol**: people can read it, and you can test it with your eyes.
+
+| Request | Meaning | Good reply | Bad reply |
+|---|---|---|---|
+| `BAL` | what is the balance? | `OK 240` | |
+| `DEBIT 50` | take 50 out | `OK 190` | `ERR no money`, `ERR bad amount`, `ERR bad request` |
+
+- One request is **one line**. A newline (`\n`) ends it.
+- Every reply is one line, too. It begins with `OK` or `ERR`, so that a program knows at once whether it worked.
+- After `ERR`, there is a short reason for people to read.
+
+<Ask id="reply-status" />
+
+Real protocols look similar. The web (HTTP, version 1.1) also uses text lines for its requests and headers. Its lines end with two characters, carriage return and newline, and not with one.
+
+### Where does a message end?
+
+This is called **framing**. There are two usual ways:
+
+1. **A border sign**, here the newline. Easy to read and to test. It does not work for data that may contain this sign.
+2. **A length in front.** For example: four bytes with the length, then exactly that many bytes. The receiver counts. The content can be anything.
+
+<Compare>
+
+<Code name="reassemble" title="A newline ends a request" />
+
+<Code name="framed" title="A length in front of the request" />
+
+</Compare>
+
+<Ask id="binary-text" />
+
+The length is a number that goes through the line as bytes. So both sides must agree on its order: that is why the client calls `htonl`, as you saw in the lesson about byte order.
+
+<Ask id="length-order" />
+
+<Ask id="length-prefix" />
+
+### Try the cuts yourself
+
+The bank sends two answers, `OK 240` and `OK 190`. The network cuts the stream in different places. A **naive reader** takes each read as one answer. A **collecting reader** keeps the bytes until it has the border.
+
+<FrameLab />
+
+=== inside | The reader, step by step
+
+The collecting reader needs a **buffer**: a place that holds the characters of the request that is not finished. The program below stands in for the network. It gets three pieces that cut the requests in the middle. Watch `used`, the number of collected characters, and the moment when `handle` is called.
+
+<Trace name="reassemble" />
+
+The pieces `BAL\nDEB`, `IT 30\nBA` and `L\n` contain three requests. The border tells where each one ends. The size of the pieces does not matter. This is the whole trick of every protocol reader.
+
+<Ask id="frame-count" />
+
+Here is what happens when a server ignores this. It reads once, and takes the bytes for one request. The client sent two requests in one write:
+
+<Code name="glued" title="Two requests, one answer" edit />
+
+One of the requests is lost without any error. This is the worst kind of bug: a program that works in the test and fails on a busy day.
+
+### Reading the request
+
+The words of a request come out of the line with `sscanf`, which you know from the lesson about files. Its result is the number of parts that it read. **Always look at it.** You will practise this in a moment.
+
+`sscanf` is not strict, though: it reads what it can and ignores the rest.
+
+<Code name="lenient" title="What sscanf accepts" edit />
+
+So `DEBIT 30abc` is taken as `DEBIT 30`. For a bank, you may decide to be stricter, for example by reading the rest of the line with `%n` or by checking it. What counts is that you decide it, and that the protocol paper says it.
+
+### Never trust the other side
+
+Whatever comes through the line was written by somebody else. The program on the other end may be broken, or hostile. The server must check:
+
+- the **command**: is it a word that we know?
+- the **numbers**: do they exist, are they in range (not negative, not larger than the balance)?
+- the **length**: a line without a border must not fill the buffer, and a length in front must have a limit.
+
+<Ask id="too-long" />
+
+<Deeper title="For the curious: why text, and why not text">
+
+Text protocols (HTTP/1.1, and many for mail) are easy to read and to debug: you can even type a request by hand. But numbers become text, so messages are larger and slower to parse. Binary protocols with a fixed layout are compact and fast, but a human sees only bytes. Many systems use text for the outside and binary for the inside. Neither is right in general. What is not optional is the paper that describes the rules.
+
+</Deeper>
+
+=== read | A bank that understands lines
+
+<Read />
+
+<Code name="example" title="Three requests in three pieces" edit />
+
+Change the pieces so that the border `\n` falls at the end of a piece, and then in the middle of two pieces. Does the output change? Then remove the last `\n`. How many answers are printed, and where is the third request?
+
+=== predict | What does the bank answer?
+
+Think of the bank of this lesson, and decide what it does.
+
+<Ask id="parse-ret" />
+
+<Ask id="parse-blank" />
+
+<Ask id="bug-trust" />
+
+=== write | Your own request
+
+<Code name="write-it" title="A bank with a second customer" edit />
+
+<Try>
+
+- Add the request `DEPOSIT <amount>`, with the same checks as `DEBIT`.
+- Send `DEBIT 40` in three pieces, one for each of `DEB`, `IT ` and `40\n`. Is the answer the same?
+- Let the first request be `DEBIT 5000`. What does the bank say, and does the balance change?
+- Make the line buffer only 8 characters. What happens to `DEBIT 100`?
+- Change `sscanf` so that `DEBIT 30abc` is refused.
+
+</Try>
+
+=== solve | The bank speaks
+
+<Exercise id="balance" />
+
+<Exercise id="debit" />
+
+<Exercise id="read-line" />
+
+=== judge | Use it well
+
+### How to design a small protocol
+
+1. Write the requests and replies on paper, with an example for each.
+2. Decide where a message ends, and the maximum length.
+3. Decide what each side does on an error. A reply should say **what** was wrong.
+4. Add a version in the first message, so that the protocol can grow.
+5. Write a test client first. If you can test the server with a few lines, it is a good protocol.
+
+### Mistakes nearly everyone makes
+
+<Trap title="One read, one message">
+
+<Code name="glued" title="The bank that reads once" edit />
+
+It worked in the test, because a single request was in each write. On a busy day, two arrive together. The reader must be written for every cut.
+
+</Trap>
+
+<Trap title="The forgiving parser">
+
+<Code name="lenient" title="30abc is 30" edit />
+
+`sscanf` accepts what it can read. Decide what the bank allows, and test the strange inputs: no number, a minus sign, letters after the number, a number that does not fit into an `int`.
+
+</Trap>
+
+<Trap title="A length that nobody checked">
+
+A client announces 4 000 000 000 bytes, and the server calls `malloc`, or reads into a small array. The server must have a maximum for everything that comes from outside. The same mistake in other programs has caused many serious security problems: the buffer overflow of the module about memory, reached through a socket.
+
+</Trap>
+
+<Trap title="An error without a word">
+
+A server that simply closes the line when it does not like a request leaves the counter guessing. Was it a mistake of the counter, or did the network break? Send `ERR` and a reason first. Then close, if you must.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web:** a browser sends text lines, and the server answers with a status (200 means OK, 404 means not found). The status is the same idea as our `OK` and `ERR`.
+- **Mail and chat:** the old mail protocols are lines of text with a command and a number as reply.
+- **File formats:** the same questions appear in a file: where does a record end, and how long is it?
+
+### Interview questions
+
+<Interview q="Why does a protocol on top of TCP need message framing?">
+TCP delivers a stream of bytes without message borders. One `send` may arrive as several `recv` results, and several sends may arrive in one. So the protocol must say where a message ends: with a delimiter, with a length in front, or with a fixed size.
+</Interview>
+
+<Interview q="What are the risks of reading a length from the network?">
+The sender controls the value. If it is used for `malloc` or as a number of bytes to read into a fixed buffer, a large or negative-looking value causes huge allocations or buffer overflows. The receiver needs a maximum, and must handle the byte order with `ntohl`.
+</Interview>
+
+<Interview q="Text or binary protocol: which one do you choose?">
+Text is easy to debug and to extend, and costs space and parsing time. Binary is compact and fast, and needs tools to read it and care for byte order and versions. For a small internal service, I would start with text and move to binary when measurements show a need.
+</Interview>
+
+### What this connects to
+
+**Parsing lines** from the module about files, **byte order**, **buffer overflows**, and the **test design** of the testing module: the cases that you choose for `DEBIT` are the same as the cases for any function.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The bank understands `BAL` and `DEBIT`, it answers every request with a clear status, and it does not break when the bytes arrive in pieces or the client sends nonsense.
+
+<Say who="Tomas" role="customer support">There is a small problem. Counter 1 is open, so counter 2 has to wait until counter 1 closes its line. At nine in the morning that is a queue of counters.</Say>
+
+<Say who="Mira" role="senior engineer">Our bank serves one client at a time. Let us change that.</Say>
+
+**Next time:** the server serves many clients at the same time, with threads and with a single thread that watches many lines.
+
+<Finish />

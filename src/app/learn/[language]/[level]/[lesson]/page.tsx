@@ -26,7 +26,13 @@ import { FailLab, FgetsLab, RecordLab, SplitLab } from "@/components/lesson/fili
 import { IncludeLab, LinkLab, MakeLab } from "@/components/lesson/modules";
 import { BitsLab, EndianLab, OperatorLab, StatusLab } from "@/components/lesson/bitting";
 import { DeleteLab, NodeWalk, RingLab } from "@/components/lesson/linking";
+import { ArenaLab, CacheLab, StackLab, UbLab } from "@/components/lesson/inside";
+import { FrameLab, ServeLab, SocketLab } from "@/components/lesson/networking";
 import { DebuggerDesk, ReportReader, ShrinkLab } from "@/components/lesson/debugging";
+import { DoubleLab, HashLab, HeapDesk, MergeLab, TreeLab } from "@/components/lesson/structuring";
+import { BugCatcher, CheckLab, ClockLab } from "@/components/lesson/testing";
+import { InjectionLab, QueryLab, TransferLab } from "@/components/lesson/databasing";
+import { ChunkLab, ForkLab, RaceLab, WaitLab } from "@/components/lesson/running";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
 import { requireUser } from "@/lib/auth";
@@ -54,6 +60,12 @@ const components = {
   BitsLab, EndianLab, OperatorLab, StatusLab,
   DeleteLab, NodeWalk, RingLab,
   DebuggerDesk, ReportReader, ShrinkLab,
+  DoubleLab, HashLab, HeapDesk, MergeLab, TreeLab,
+  BugCatcher, CheckLab, ClockLab,
+  InjectionLab, QueryLab, TransferLab,
+  ArenaLab, CacheLab, StackLab, UbLab,
+  FrameLab, ServeLab, SocketLab,
+  ChunkLab, ForkLab, RaceLab, WaitLab,
   table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

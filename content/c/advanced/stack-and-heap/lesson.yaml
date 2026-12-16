@@ -1,0 +1,386 @@
+id: stack-and-heap
+title: The stack and the heap in detail
+tagline: Two places for your variables, and the rules that decide how long each one lives.
+minutes: 30
+concepts: [stack-frame, stack-limit, heap-block, lifetime, alignment]
+requires: []
+goals:
+  - Draw what happens to the stack when functions call each other and return
+  - Say how long a local, a static and a malloc'ed variable live
+  - Explain why a huge local array or an endless recursion stops the program, and what to do instead
+  - Know that malloc returns aligned memory that outlives the function that asked for it
+example:
+  output: |
+    41
+    1 call
+  lines:
+    "2": "stdlib.h brings malloc and free."
+    "4": "`static` at file level: one place for the whole run of the program, set to 0 once before main starts. It is neither on the stack nor on the heap."
+    "6": "The function gets an address and a count. The numbers do not travel: only the address does."
+    "7": "Changes the one place `calls`. Every call of the function sees the same variable."
+    "8": "`total` is a local variable: it lives in the frame of this call, on the stack, and it is gone after the return."
+    "9": "A loop over all numbers. `i` is a local variable as well."
+    "10": "Adds the number of whole hundreds. `/` between two ints throws the rest away."
+    "12": "The value of `total` is copied to the caller. The place itself disappears with the frame."
+    "16": "`n` is a local variable in the frame of main: 4 bytes on the stack. With 12 numbers, any place would do. Later you change it to 3 million."
+    "17": "Asks for room for n numbers, 48 bytes now. The block comes from the heap, where there is much more room than on the stack. The pointer `amounts` (8 bytes) stays on the stack."
+    "18": "malloc can fail and then returns NULL."
+    "19": "Stops the program with a report, and does not go on with a missing block."
+    "21": "Fills the block with 0, 70, 140, and so on."
+    "22": "Works like an array, because `amounts[i]` means `*(amounts + i)`."
+    "24": "Hands over the address of the block. Inside the call, a new frame appears on the stack and disappears again."
+    "25": "The counter has the value 1. Its place did not disappear when fee_total returned."
+    "26": "The block goes back. It would stay taken until the end of the program otherwise."
+demos:
+  big-day: { fails: endless-recursion }
+  frames: { output: "report for day 7\nfee 1 gives 2\nfee 2 gives 4\nbranch 3 done\n" }
+  lives: { output: "static: 1 2 3\nplain: 1 1 1\n" }
+  heap-lives: { output: "10 20\n" }
+  address-order: { output: "callee is below its caller: 1\nheap block is below the stack: 1\n" }
+  alignment: { output: "16\n0 0 0\n" }
+  gone-label: { output: "[null]\n", warns: true }
+  endless: { fails: endless-recursion }
+  write-it: { output: "500500\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: stack-limit
+    prompt: "The report keeps 3,000,000 amounts of 4 bytes each, about 12 MB, in a local array. The computer has gigabytes of free memory, and the program still stops at once. What is the most likely reason?"
+    options:
+      - { text: "The computer has too little memory in total", why: "A few gigabytes are free. Is 12 MB a large share of that?", mistake: total-memory }
+      - { text: "A local variable lives in a part of memory with a small fixed size", correct: true }
+      - { text: "The loop is too slow, so the system ends it", why: "The program stops before the first loop has done anything. What else comes first?", mistake: too-slow }
+    explain: "Local variables live on the stack. Its size is fixed when the program starts, usually 8 MB on Linux. The heap is much larger, and the next steps show how to use it."
+  - id: frame-lifetime
+    type: choice
+    concept: stack-frame
+    prompt: "A function has a local variable. What happens to the place of this variable when the function returns?"
+    options:
+      - { text: "It stays reserved until the program ends", why: "Then the stack would grow with every call and never shrink. Who needs the place after the return?", mistake: frame-stays }
+      - { text: "It is erased by the system, and set to zero", why: "Erasing costs time. Does C do work that nobody asked for?", mistake: frame-erased }
+      - { text: "It is free for the next call, and keeps its old bytes until then", correct: true }
+    explain: "Returning moves the top of the stack back. The bytes are still there, but they belong to nobody. The next call can overwrite them at any time."
+  - id: order-output
+    type: output
+    concept: stack-frame
+    prompt: "Every printf ends with a space. What does this program print? (Write the words with single spaces.)"
+    code: |
+      #include <stdio.h>
+
+      void b(void) { printf("b "); }
+
+      void a(void) {
+          printf("a1 ");
+          b();
+          printf("a2 ");
+      }
+
+      int main(void) {
+          a();
+          b();
+          printf("end");
+          return 0;
+      }
+    answer: "a1 b a2 b end"
+    hint: "Each call puts a frame on the stack. The caller goes on only after the frame of the callee is gone."
+    explain: "a starts, calls b, b ends, a goes on, a ends. Then main calls b again."
+  - id: static-output
+    type: output
+    concept: lifetime
+    prompt: "`next` has a `static` variable that is set once, before main starts. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int next(void) {
+          static int n = 10;
+          n = n + 5;
+          return n;
+      }
+
+      int main(void) {
+          int a = next();
+          int b = next();
+          printf("%d %d", a, b);
+          return 0;
+      }
+    answer: "15 20"
+    hint: "Is the line `static int n = 10;` carried out again in the second call?"
+    explain: "A static variable has one place for the whole run. The first value is set only once, so the second call starts with 15."
+  - id: which-survives
+    type: choice
+    concept: lifetime
+    prompt: "A function ends. Which of its variables still exists afterwards?"
+    options:
+      - { text: "A parameter of the function", why: "A parameter is a local variable that was filled by the caller. Where does it live?", mistake: local-survives }
+      - { text: "A local array that was declared inside the function", why: "Arrays are variables like all others. Which part of memory holds them?", mistake: local-survives }
+      - { text: "A variable that was declared with `static` inside it", correct: true }
+      - { text: "A local `int` that was used in the last line", why: "Using a variable in the last line does not change where it lives.", mistake: local-survives }
+    explain: "Only static variables (and memory from malloc) outlive the call. Every normal local variable is on the stack and is gone at the return."
+  - id: bug-return
+    type: bug
+    concept: lifetime
+    prompt: "The function should give the caller a short text. The compiler warns, and the caller sees garbage or nothing. Choose the line with the mistake."
+    code: |
+      char *make_note(int n) {
+          char note[20];
+          snprintf(note, sizeof note, "Note %d", n);
+          return note;
+      }
+    line: 4
+    hint: "Where does the array `note` live, and for how long?"
+    explain: "`note` is on the stack, in the frame of make_note. The address that is returned leads to a place that nobody owns after the return."
+  - id: blank-malloc
+    type: blank
+    concept: heap-block
+    prompt: "Fill the gap, so that the block has room for exactly `n` numbers of the type `int`. Do not write the number 4."
+    code: |
+      #include <stdlib.h>
+
+      int main(void) {
+          int n = 100;
+          int *amounts = malloc(____);
+          if (amounts == NULL) {
+              return 1;
+          }
+          free(amounts);
+          return 0;
+      }
+    accept: ["n * sizeof *amounts", "n * sizeof(int)", "sizeof *amounts * n", "n * sizeof amounts[0]", "sizeof(int) * n", "n * sizeof(*amounts)", "sizeof(*amounts) * n", "n * sizeof(amounts[0])", "sizeof(amounts[0]) * n"]
+    hint: "The number of places times the size of one place."
+    explain: "`sizeof *amounts` follows the type of the pointer by itself. If amounts becomes `long long *` one day, this line stays right."
+  - id: heap-outlive
+    type: choice
+    concept: heap-block
+    prompt: "`new_counter` calls malloc, stores a number in the block and returns the pointer. The caller uses the pointer after the call. What is true?"
+    options:
+      - { text: "The block is gone as soon as new_counter returns", why: "That is the rule for local variables. Who decides when a malloc block ends?", mistake: heap-dies }
+      - { text: "The block stays until somebody calls free, or the program ends", correct: true }
+      - { text: "The block stays only if new_counter was declared static", why: "static changes a variable, not the memory that malloc gives. What does the pointer lead to?", mistake: static-confusion }
+    explain: "The heap block belongs to the program, not to a function. This is why a function can build something and hand it over. The price: somebody must free it."
+  - id: recursion-depth
+    type: choice
+    concept: stack-limit
+    prompt: "A function has a local array of 1,000 bytes and calls itself 20,000 times, one call inside the other. The stack has 8 MB. What happens?"
+    options:
+      - { text: "It works, because 8 MB is a lot of memory", why: "Count: 20,000 frames of at least 1,000 bytes. How many bytes are that together?", mistake: ignore-total }
+      - { text: "It works, because every call frees the array of the call before", why: "A frame is freed only when its call returns. Are the calls finished while the next one starts?", mistake: frame-freed-early }
+      - { text: "The stack runs out, because at least 20 MB are needed", correct: true }
+    explain: "20,000 times 1,000 bytes is 20 million bytes, and every frame holds more than its array. The program is stopped. Loops do not have this problem."
+  - id: alignment-choice
+    type: choice
+    concept: alignment
+    prompt: "On the machine of this course, `alignof(max_align_t)` is 16, and a block from malloc starts at an address that fits it. Which address can be the start of a block?"
+    options:
+      - { text: "0x7f0010", correct: true }
+      - { text: "0x7f0018", why: "Is this address a multiple of 16?", mistake: alignment-eight }
+      - { text: "0x7f0013", why: "A block must be usable for any type. Could a double start at an odd address?", mistake: alignment-odd }
+      - { text: "0x7f000c", why: "Is this address a multiple of 16?", mistake: alignment-eight }
+    explain: "A multiple of 16 ends in the hex digit 0. The standard promises that a block suits every normal type. The value 16 belongs to this machine."
+  - id: leak-choice
+    type: choice
+    concept: heap-block
+    prompt: "A function calls malloc, uses the block, and returns without free and without returning the pointer. What is the situation afterwards?"
+    options:
+      - { text: "The block is freed by the system when the function returns", why: "Which rule frees things at the end of a call? Does it apply to malloc?", mistake: heap-dies }
+      - { text: "The block stays taken, and nobody has its address any more", correct: true }
+      - { text: "The next call of malloc gets the same block again", why: "malloc only reuses blocks that were given back. Was this one?", mistake: heap-reused }
+    explain: "This is a leak. In a program that runs for weeks, a leak in a function that is called often finally uses up all memory."
+  - id: predict-heap
+    type: output
+    concept: heap-block
+    prompt: "Two blocks, two pointers. What does this program print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int *make(int v) {
+          int *p = malloc(sizeof *p);
+          *p = v;
+          return p;
+      }
+
+      int main(void) {
+          int *a = make(3);
+          int *b = make(4);
+          *a = *a + *b;
+          printf("%d %d", *a, *b);
+          free(a);
+          free(b);
+          return 0;
+      }
+    answer: "7 4"
+    hint: "Which place does `*a = ...` change, and does `b` lead to the same place?"
+    explain: "There are two blocks. The first becomes 3 + 4, the second stays 4."
+exercises:
+  - id: receipt-label
+    title: A label that survives
+    level: warm-up
+    concept: lifetime
+    story: The receipt printer asks for a label text. The function builds it in a local array, and the receipts come out empty.
+    task: "The program reads a receipt number and should print `Receipt no. ` followed by the number. Repair `receipt_label`: it must not return the address of its own local array. Choose any safe way."
+    hints:
+      - "Where does `text` live, and what happens to this place after the return?"
+      - "Let the caller own the place: the function gets an address and a size, and writes into it."
+      - "`void receipt_label(char *out, size_t size, int number)` with `snprintf(out, size, ...)`, and in main `char text[32];` and `receipt_label(text, sizeof text, number);`"
+    tests:
+      - { stdin: "42", expect: "Receipt no. 42", about: "a normal number" }
+      - { stdin: "7", expect: "Receipt no. 7", about: "one digit" }
+      - { stdin: "123456", expect: "Receipt no. 123456", hidden: true, about: "a long number" }
+      - { stdin: "-5", expect: "Receipt no. -5", hidden: true, about: "a negative number" }
+    solutionNotes: "The array now lives in main, so it exists as long as main needs it. A function that fills a place of the caller is the usual way in C. Allocating with malloc would work too, but then somebody must free the block."
+  - id: deep-total
+    title: One to a million
+    level: core
+    concept: stack-limit
+    story: Tomas wants the sum 1 + 2 + ... + n for the statistics page. The function works for small numbers, and it stops the program for large ones.
+    task: "Read n (from 0 to 2,000,000) and print the sum of the numbers from 1 to n. At the moment, `total_to` calls itself n times. Change it, so that it needs no more than one frame."
+    hints:
+      - "How many frames exist at the same time when n is 1,000,000?"
+      - "A loop can add the numbers one by one in the same frame."
+      - "`long long total = 0; for (int i = 1; i <= n; i++) { total += i; } return total;`"
+    mustUse: [{ pattern: "\\b(for|while)\\b", say: "The output is right. Now let a loop do the adding, so that no frame is needed for each number." }]
+    tests:
+      - { stdin: "10", expect: "55", about: "a small number" }
+      - { stdin: "1000000", expect: "500000500000", about: "a million, too deep for the stack" }
+      - { stdin: "0", expect: "0", hidden: true, about: "nothing to add" }
+      - { stdin: "2000000", expect: "2000001000000", hidden: true, about: "two million" }
+    solutionNotes: "A recursive call costs a frame, and frames are limited. Recursion is a good tool when the depth is small, as in a tree with a few levels. For a million steps, a loop is the right tool."
+  - id: big-table
+    title: A table that does not fit
+    level: stretch
+    required: false
+    concept: heap-block
+    story: The month report keeps one number per transaction. A big branch has up to four million of them, and the array is a local variable.
+    task: "The program reads n (from 1 to 4,000,000), stores the numbers `i % 10` for i from 0 to n - 1 and prints their sum. It stops at once, even for n = 3. Move the table to the heap, and give back the block at the end."
+    hints:
+      - "How large is `int values[4000000]`, and where does a local array go?"
+      - "Ask malloc for exactly n places, check the result, and free the block before the program ends."
+      - "`int *values = malloc(n * sizeof *values);`, then `if (values == NULL) { return 1; }`, and `free(values);` before the last `return`."
+    mustUse: [{ pattern: "\\b(malloc|calloc)\\s*\\(", say: "The output is right. Now let the table come from the heap with malloc." }]
+    tests:
+      - { stdin: "5", expect: "10", about: "five numbers" }
+      - { stdin: "3000000", expect: "13500000", about: "three million numbers" }
+      - { stdin: "1", expect: "0", hidden: true, about: "one number" }
+      - { stdin: "4000000", expect: "18000000", hidden: true, about: "the largest table" }
+    solutionNotes: "The size is now chosen at run time, so even a small n uses only what it needs. The pointer is on the stack (8 bytes), and the block is on the heap."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why can a function not hand back a local variable's address, but it can hand back a block from malloc?"
+  model: "A hotel room is yours only during your stay. When you leave, the next guest gets it, and the key you kept opens a room that is not yours. A storage box that you rented is yours until you give it back, wherever you go in between. A local variable is the room: it belongs to the function for the length of the call. A block from malloc is the rented box: it stays until somebody gives it back with free."
+check:
+  - id: c-region
+    type: choice
+    concept: lifetime
+    prompt: "Which of these variables keeps its value from one call to the next?"
+    options:
+      - { text: "`int count = 0;` at the top of the function", why: "This line runs again at every call. What does it do to the value?", mistake: local-survives }
+      - { text: "`static int count = 0;` at the top of the function", correct: true }
+      - { text: "`int count;` as a parameter of the function", why: "A parameter is filled by the caller at every call, and it lives in the frame.", mistake: local-survives }
+    explain: "A static variable has its own place for the whole run, and the `= 0` is done only once."
+  - id: c-order
+    type: output
+    concept: stack-frame
+    prompt: "What does this program print? (Words with single spaces.)"
+    code: |
+      #include <stdio.h>
+
+      void inner(void) { printf("in "); }
+
+      void outer(void) {
+          inner();
+          printf("out ");
+      }
+
+      int main(void) {
+          printf("start ");
+          outer();
+          inner();
+          return 0;
+      }
+    answer: "start in out in"
+    hint: "Follow the frames: who is on top of the stack when each word is printed?"
+    explain: "outer calls inner first, and prints its own word after the return. Then main calls inner a second time."
+  - id: c-bug
+    type: bug
+    concept: stack-limit
+    prompt: "The program should store 2,000,000 balances. It stops at once, even before it reads anything. Choose the line with the mistake."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          long long balances[2000000];
+          int n = 0;
+          while (n < 2000000 && scanf("%lld", &balances[n]) == 1) {
+              n++;
+          }
+          printf("%d\n", n);
+          return 0;
+      }
+    line: 4
+    hint: "How many bytes is this array, and how large is the stack?"
+    explain: "Two million times 8 bytes is 16 MB, and the stack has only about 8 MB. The array belongs on the heap: `malloc(2000000 * sizeof *balances)`."
+  - id: c-blank
+    type: blank
+    concept: heap-block
+    prompt: "Fill the gap, so that the block goes back to the heap."
+    code: |
+      #include <stdlib.h>
+
+      int main(void) {
+          char *name = malloc(40);
+          if (name == NULL) {
+              return 1;
+          }
+          ____;
+          return 0;
+      }
+    accept: ["free(name)"]
+    hint: "Which function is the partner of malloc?"
+    explain: "`free(name)` gives the block back. Without it, the block stays taken until the program ends."
+  - id: c-limit
+    type: choice
+    concept: stack-limit
+    prompt: "A function without a stopping case calls itself again and again. What stops the program?"
+    options:
+      - { text: "The stack is full, and the system stops the program", correct: true }
+      - { text: "The heap is full, because every call uses malloc", why: "The function does not call malloc. Where do the frames of calls go?", mistake: heap-vs-stack }
+      - { text: "C stops after 1,000 calls, which is the set limit", why: "C has no such number in the language. What does the limit depend on?", mistake: fixed-depth }
+    explain: "Every call needs a frame, the stack has a fixed size, and the limit comes from the system and from the size of the frames."
+  - id: c-heap
+    type: choice
+    concept: heap-block
+    prompt: "What is the main difference between the stack and the heap, seen from the programmer?"
+    options:
+      - { text: "Stack memory is given back by itself, heap memory only with free", correct: true }
+      - { text: "The stack is for numbers, and the heap is for text", why: "Can you declare a `char name[20]` as a local variable? Where does it live?", mistake: type-per-region }
+      - { text: "Heap memory is faster, because there is more of it", why: "Size and speed are different things. What does the answer say about the size?", mistake: heap-faster }
+    explain: "The compiler manages frames: they appear at the call and disappear at the return. For the heap, you decide when a block ends."
+  - id: c-static
+    type: output
+    concept: lifetime
+    prompt: "What does this print? (Numbers with single spaces.)"
+    code: |
+      #include <stdio.h>
+
+      int visit(void) {
+          static int seen = 0;
+          int today = 0;
+          seen++;
+          today++;
+          return seen * 10 + today;
+      }
+
+      int main(void) {
+          int a = visit();
+          int b = visit();
+          int c = visit();
+          printf("%d %d %d", a, b, c);
+          return 0;
+      }
+    answer: "11 21 31"
+    hint: "Which of the two variables starts again at 0 in every call?"
+    explain: "`seen` counts 1, 2, 3. `today` is 1 in every call, because a new local variable is made each time."
+references:
+  - { title: "cppreference: Storage-class specifiers and storage duration (C)", url: "https://en.cppreference.com/w/c/language/storage_duration" }
+  - { title: "cppreference: malloc", url: "https://en.cppreference.com/w/c/memory/malloc" }
+  - { title: "Wikipedia: Call stack", url: "https://en.wikipedia.org/wiki/Call_stack" }
+  - { title: "Wikipedia: Memory management", url: "https://en.wikipedia.org/wiki/Memory_management" }

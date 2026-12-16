@@ -1,0 +1,406 @@
+id: sqlite-first-steps
+title: SQLite from C
+tagline: Put the ledger into a real database, and ask it questions in SQL.
+minutes: 35
+concepts: [table, sql-select, exec, return-code, callback, error-message]
+requires: []
+goals:
+  - Say what a table, a row and a column are, and read a short SQL question
+  - Open a database from C, run SQL with sqlite3_exec, and close it again
+  - Check the return code of every sqlite3 call, and read the error message
+  - Write a callback that receives the rows of an answer
+example:
+  output: |
+    id=1 account=Nora cents=24000
+  lines:
+    "2": "The header of SQLite. Without it, the names `sqlite3`, `sqlite3_open` and `SQLITE_OK` are unknown. It also tells our runner to link the library."
+    "4": "SQLite calls this function once for every row of an answer. `void *unused` is a free place to hand data through. `columns` says how many values the row has. `values` and `names` are two lists of texts."
+    "5": "This function does not use the first parameter. The cast to void tells the compiler that this is on purpose."
+    "6": "One loop over the columns of the row."
+    "7": "The name of the column, an equals sign, and the value. SQLite gives every value as text. A missing value (NULL in SQL) arrives as a null pointer, so it is tested before printing."
+    "9": "The end of the row."
+    "10": "Zero means: go on with the next row. Any other number stops the whole run."
+    "14": "A handle for the database. It is a pointer to a structure that you never look into. It starts as NULL."
+    "15": "Opens a database. The text `:memory:` means: a database in memory, which is gone when the program ends. The result is a return code, and `SQLITE_OK` (the number 0) means that it worked."
+    "16": "If it did not work, `sqlite3_errmsg` gives a text that says why."
+    "17": "Even after a failed open, the handle must be closed, so that its memory is given back."
+    "18": "Leave the program with an error."
+    "20": "One C text with four SQL statements. Two adjacent texts in quotes are joined by the compiler, so this is one text."
+    "21": "Makes a table with three columns. `id` is a whole number that identifies the row."
+    "22": "Adds a row. The text of Nora has single quotes, because this is SQL and not C."
+    "23": "Adds a second row. `id` is filled in by SQLite, 1 then 2."
+    "24": "The question: id, account and amount of all rows with more than 10000 cents."
+    "25": "A place for an error message. SQLite will put a text here if something goes wrong."
+    "26": "Runs all four statements, one after the other. For every row of the answer, `show_row` is called. The first `NULL` is the data for the callback, and we have none."
+    "27": "`exec` also gives a return code. Every sqlite3 call that can fail is checked."
+    "28": "The code and the message, for a person who has to find the problem."
+    "29": "The message was made by SQLite, so SQLite must free it, with `sqlite3_free`. Not with `free`."
+    "31": "Closes the database. All resources go back."
+demos:
+  open-close: { output: "open gave 0 (SQLITE_OK is 0)\nclose gave 0\n" }
+  questions: { output: "> CREATE TABLE ledger (id INTEGER PRIMARY KEY, account TEXT, cents INTEGER);\n> INSERT INTO ledger (account, cents) VALUES ('Nora', 24000), ('Omar', 9050), ('Nora', -5000), ('Pia', 700);\n> SELECT * FROM ledger;\nid=1 account=Nora cents=24000\nid=2 account=Omar cents=9050\nid=3 account=Nora cents=-5000\nid=4 account=Pia cents=700\n> SELECT account, cents FROM ledger WHERE cents < 0;\naccount=Nora cents=-5000\n> SELECT account, cents FROM ledger ORDER BY cents DESC;\naccount=Nora cents=24000\naccount=Omar cents=9050\naccount=Pia cents=700\naccount=Nora cents=-5000\n> SELECT COUNT(*), SUM(cents) FROM ledger;\nCOUNT(*)=4 SUM(cents)=28750\n> SELECT account, SUM(cents) FROM ledger GROUP BY account;\naccount=Nora SUM(cents)=19000\naccount=Omar SUM(cents)=9050\naccount=Pia SUM(cents)=700\n" }
+  bad-sql: { output: "code 1\nmessage: near \"SELEKT\": syntax error\ncode 1\nmessage: no such table: nowhere\n" }
+  file-db: { output: "closed. Now the program starts again with the same file.\nNora 24000\n" }
+  unchecked: { output: "Rows in the ledger: 0\n" }
+  write-it: { output: "account=Nora cents=24000\naccount=Omar cents=9050\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: table
+    prompt: "The ledger file has three million lines. Tomas asks for the total of all entries of one customer. What is the best way?"
+    options:
+      - { text: "Read the whole file again for every question, and add up in C", why: "It works. But what happens to the time of the next question, and to the one after that?", mistake: reread-file }
+      - { text: "Keep the entries in a structure that can be searched, and ask it", correct: true }
+      - { text: "Buy more memory, and keep the whole file in an array", why: "It may even fit. What happens to the entries when the program ends?", mistake: all-in-memory }
+    explain: "A database keeps the data on disk in a form that it can search quickly, and it answers questions without a new program for each one."
+  - id: what-is-row
+    type: choice
+    concept: table
+    prompt: "A table `ledger` has the columns `id`, `account` and `cents`. What is one **row**?"
+    options:
+      - { text: "All the values of one column, for example every account", why: "That is a column. Which direction does a row go in a spreadsheet?", mistake: row-column }
+      - { text: "The three values of one entry, for example 2, Omar, 9050", correct: true }
+      - { text: "The name of the table and the names of its columns", why: "That describes the table. It is not yet data.", mistake: row-schema }
+    explain: "A table is a list of rows, and every row has one value for each column."
+  - id: read-sql
+    type: choice
+    concept: sql-select
+    prompt: "The table has six rows. Two of them have a negative `cents`: Nora has -5000 and Omar has -1200. What does `SELECT account FROM ledger WHERE cents < 0;` give?"
+    options:
+      - { text: "Two rows: Nora and Omar", correct: true }
+      - { text: "Six rows, because SELECT reads everything", why: "What does WHERE do to the rows before they are returned?", mistake: where-ignored }
+      - { text: "The two numbers -5000 and -1200", why: "Which column is named after SELECT?", mistake: select-column }
+    explain: "SELECT says which columns, FROM says which table, and WHERE keeps only the rows for which the condition is true."
+  - id: sum-nora
+    type: output
+    concept: sql-select
+    prompt: "Nora has three entries: 24000, -5000 and 300. What number does `SELECT SUM(cents) FROM ledger WHERE account = 'Nora';` give?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int show(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)names;
+          printf("%s", values[0]);
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('Nora', 24000), ('Omar', 9050), ('Nora', -5000), ('Pia', 700), ('Omar', -1200), ('Nora', 300);", NULL, NULL, NULL);
+          sqlite3_exec(db, "SELECT SUM(cents) FROM ledger WHERE account = 'Nora';", show, NULL, NULL);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "19300"
+    hint: "WHERE keeps the three entries of Nora, and SUM adds them. Do not forget the minus."
+    explain: "24000 - 5000 + 300 is 19300. One equals sign in SQL means: is equal to."
+  - id: count-star
+    type: blank
+    concept: sql-select
+    prompt: "Fill the gap, so that the answer is the number of rows with more than 1000 cents."
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int show(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)names;
+          printf("%s", values[0]);
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('Nora', 24000), ('Omar', 9050), ('Nora', -5000), ('Pia', 700), ('Omar', -1200), ('Nora', 300);", NULL, NULL, NULL);
+          sqlite3_exec(db, "SELECT ____ FROM ledger WHERE cents > 1000;", show, NULL, NULL);
+          sqlite3_close(db);
+          return 0;
+      }
+    accept: ["COUNT(*)", "count(*)", "Count(*)"]
+    hint: "An aggregate function that counts rows. Which column does it need to look at?"
+    explain: "`COUNT(*)` counts rows. `SUM(cents)` would add the values, and that is a different question."
+  - id: which-order
+    type: choice
+    concept: sql-select
+    prompt: "Which SQL statement changes a row that is already in the table?"
+    options:
+      - { text: "`INSERT`", why: "What does it do to the number of rows?", mistake: insert-update }
+      - { text: "`SELECT`", why: "Does a question change the data?", mistake: select-changes }
+      - { text: "`UPDATE`", correct: true }
+    explain: "INSERT adds rows, SELECT reads them, UPDATE changes values in existing rows, and DELETE removes rows."
+  - id: return-code
+    type: choice
+    concept: return-code
+    prompt: "`int rc = sqlite3_exec(...);` What does `rc` hold when everything went well?"
+    options:
+      - { text: "The number of rows that the answer had", why: "Where do the rows of an answer arrive?", mistake: rc-is-rows }
+      - { text: "`SQLITE_OK`, which is the number 0", correct: true }
+      - { text: "1, as a sign of success", why: "Look at the output of the demo: what was the code of the syntax error?", mistake: rc-one }
+    explain: "The return code says whether the call worked. The rows of an answer come through the callback."
+  - id: callback-times
+    type: output
+    concept: callback
+    prompt: "The table has six rows. Four of them have a `cents` above 0. How many times does SQLite call the callback for `SELECT * FROM ledger WHERE cents > 0;`?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int calls = 0;
+
+      static int show(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)values;
+          (void)names;
+          calls++;
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('Nora', 24000), ('Omar', 9050), ('Nora', -5000), ('Pia', 700), ('Omar', -1200), ('Nora', 300);", NULL, NULL, NULL);
+          sqlite3_exec(db, "SELECT * FROM ledger WHERE cents > 0;", show, NULL, NULL);
+          printf("%d", calls);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "4"
+    hint: "The callback is called once for each row of the answer, and not for each row of the table."
+    explain: "The answer has four rows, so there are four calls. With zero rows, there is no call at all."
+  - id: callback-text
+    type: choice
+    concept: callback
+    prompt: "In the callback, the column `cents` of a row holds the number 24000. What does `values[2]` point to?"
+    options:
+      - { text: "An int with the value 24000", why: "Look at the type of values. What is it a list of?", mistake: values-are-ints }
+      - { text: "The text \"24000\", with an end mark", correct: true }
+      - { text: "The address of the column in the file on disk", why: "The callback gets data that is ready to read. Which type is a C text?", mistake: values-are-addresses }
+    explain: "`char **values` is a list of texts. To use the number, you convert the text, for example with `atoi`."
+  - id: free-message
+    type: bug
+    concept: error-message
+    prompt: "SQLite made the message, and the documentation says how to give it back. Choose the line with the mistake."
+    code: |
+      if (rc != SQLITE_OK) {
+          printf("error: %s\n", message);
+          free(message);
+      }
+    line: 3
+    hint: "Who made the text, and which function belongs to the one who made it?"
+    explain: "The text comes from SQLite's own memory functions, so it must go back with `sqlite3_free(message);`."
+  - id: close-after-fail
+    type: choice
+    concept: return-code
+    prompt: "`sqlite3_open` returned something other than `SQLITE_OK`. What is right?"
+    options:
+      - { text: "`db` was not made, so there is nothing to close", why: "SQLite usually still gives a handle, which holds the error message. What happens to its memory?", mistake: no-handle }
+      - { text: "Try again at once with the same handle, until it works", why: "A wrong file name stays wrong. What does a loop like this do?", mistake: retry-open }
+      - { text: "Print the message, close the handle, and stop", correct: true }
+    explain: "The handle exists, and `sqlite3_errmsg(db)` is read from it. Then `sqlite3_close(db)` gives it back."
+  - id: no-order
+    type: choice
+    concept: sql-select
+    prompt: "A question has no `ORDER BY`. The answer comes in the order of the ids today. What can you rely on?"
+    options:
+      - { text: "Nothing: without ORDER BY, the order is not promised", correct: true }
+      - { text: "The order of the ids, because rows are stored like this", why: "It is true today. Does the documentation promise it for tomorrow, for a different query plan?", mistake: order-promised }
+      - { text: "The order of the last INSERT first", why: "What did the demo show for the plain SELECT *?", mistake: order-guess }
+    explain: "If you need an order, write it down with ORDER BY. A later version, or a new index, may give the rows in another order."
+exercises:
+  - id: total-of-day
+    title: The total of the day
+    level: warm-up
+    concept: exec
+    story: Tomas keeps the day's entries in a list. He wants the total from the database, so that you can check it against his sheet.
+    task: "Read `n`, then `n` whole numbers (cents, may be negative). Put every number into the table `ledger` with an INSERT, and print `Total: ` and the sum that SQLite calculates. For no numbers at all, the total is 0. The frame is done: add the INSERT and the question."
+    hints:
+      - "Which SQL statement adds a row? Its text needs the number, and `snprintf` can put it there."
+      - "`snprintf(sql, sizeof sql, \"INSERT INTO ledger (cents) VALUES (%d);\", cents);` and then `sqlite3_exec`. Check the return code."
+      - "After the loop: `sqlite3_exec(db, \"SELECT SUM(cents) FROM ledger;\", show_total, NULL, &message)`. With an empty table the sum is NULL, and `show_total` already prints 0 for it."
+    tests:
+      - { stdin: "3\n100 -30 5", expect: "Total: 75", about: "three entries" }
+      - { stdin: "1\n-40", expect: "Total: -40", about: "one withdrawal" }
+      - { stdin: "0", expect: "Total: 0", hidden: true, about: "no entries at all" }
+      - { stdin: "4\n24000 -5000 300 -19300", expect: "Total: 0", hidden: true, about: "the sum is zero" }
+    solutionNotes: "The numbers are put into the text with %d, which is safe for whole numbers. For text from a customer, this would not be safe. That is the next lesson."
+  - id: count-and-max
+    title: Withdrawals and the largest deposit
+    level: core
+    concept: sql-select
+    story: Mira wants two numbers for the weekly report. How many withdrawals were there, and what was the largest deposit?
+    task: "Read `n`, then `n` numbers, and insert them as before. A withdrawal has a negative number, and a deposit a positive one (zero is neither). Print `Withdrawals: ` and the count, and `Largest deposit: ` and the number, or `none` when there is no deposit. The frame does the printing. Replace the two questions."
+    hints:
+      - "Two questions, two aggregate functions. One counts rows, and one finds the largest value."
+      - "`COUNT(*)` with `WHERE cents < 0`, and `MAX(cents)` with `WHERE cents > 0`."
+      - "`ask(db, \"SELECT COUNT(*) FROM ledger WHERE cents < 0;\", \"Withdrawals\");` and the same for MAX. The callback prints `none` when MAX gives NULL."
+    tests:
+      - { stdin: "5\n100 -20 300 -5 50", expect: "Withdrawals: 2\nLargest deposit: 300", about: "a normal day" }
+      - { stdin: "2\n-1 -2", expect: "Withdrawals: 2\nLargest deposit: none", about: "only withdrawals" }
+      - { stdin: "0", expect: "Withdrawals: 0\nLargest deposit: none", hidden: true, about: "an empty day" }
+      - { stdin: "3\n0 0 5", expect: "Withdrawals: 0\nLargest deposit: 5", hidden: true, about: "zero entries" }
+    solutionNotes: "COUNT of no rows is 0, and MAX of no rows is NULL. The callback receives NULL as a null pointer, so it must test the pointer before it prints."
+  - id: mini-shell
+    title: A small SQL shell
+    level: stretch
+    required: false
+    concept: error-message
+    story: Mira wants a tool that lets her type one SQL question and see the answer, or the reason why it did not work.
+    task: "The table `ledger` (account, cents) is already filled with Nora (24000) and Omar (9050). Read one line with `fgets`, and run it with `sqlite3_exec`. The callback prints a row as `name=value` pairs with one space between them (NULL is shown as `NULL`). If the call fails, print `error CODE: MESSAGE`, and free the message."
+    hints:
+      - "Two parts: the callback, and the check of the return code after `exec`."
+      - "The callback loops over the columns. Print a space before every pair except the first. After the loop, print a newline."
+      - "`int rc = sqlite3_exec(db, line, show_row, NULL, &message); if (rc != SQLITE_OK) { printf(\"error %d: %s\\n\", rc, message); sqlite3_free(message); }`"
+    tests:
+      - { stdin: "SELECT account, cents FROM ledger ORDER BY cents DESC;", expect: "account=Nora cents=24000\naccount=Omar cents=9050", about: "a question with two columns" }
+      - { stdin: "SELEKT 1;", expect: "error 1: near \"SELEKT\": syntax error", about: "a typing mistake" }
+      - { stdin: "SELECT SUM(cents) AS total FROM ledger WHERE cents > 99999;", expect: "total=NULL", hidden: true, about: "an answer with NULL" }
+      - { stdin: "SELECT * FROM ledgr;", expect: "error 1: no such table: ledgr", hidden: true, about: "a table that does not exist" }
+    solutionNotes: "This is the idea behind the sqlite3 command line tool: text in, rows or an error out. The callback and the return code are everything that exec needs."
+ownWords:
+  prompt: "Explain to a colleague who has only used spreadsheets: what is a database table, what is SQL, and why do we check the return code of every call?"
+  model: "A table is like a sheet with fixed columns, where every row is one record, for example one entry of the ledger. SQL is the language in which we tell the database what we want: which columns, from which table, which rows, in which order. We send the text to SQLite, and it sends back rows. Many things can go wrong, such as a typing mistake in the SQL or a missing file, and SQLite tells us only through the return code. If we do not look at it, the program goes on as if all was well, and nobody knows that an entry was lost."
+check:
+  - id: c-sum
+    type: output
+    concept: sql-select
+    prompt: "The table has the amounts 100, -30 and 5. What number does `SELECT SUM(cents) FROM ledger WHERE cents > 0;` give?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int show(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)names;
+          printf("%s", values[0]);
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('Nora', 100), ('Nora', -30), ('Nora', 5);", NULL, NULL, NULL);
+          sqlite3_exec(db, "SELECT SUM(cents) FROM ledger WHERE cents > 0;", show, NULL, NULL);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "105"
+    hint: "WHERE comes first. Which of the three rows are left?"
+    explain: "Only 100 and 5 are above 0. The sum is 105, and the -30 is never added."
+  - id: c-rc
+    type: choice
+    concept: return-code
+    prompt: "A program calls `sqlite3_exec` with a SQL text that has a typing mistake, and does not look at the return code. What happens?"
+    options:
+      - { text: "The program stops with a message", why: "Who would print it? Look at the demo with the typing mistake in the table name.", mistake: auto-stop }
+      - { text: "The statement does not run, and the program goes on as if all was well", correct: true }
+      - { text: "SQLite repairs the text and runs it", why: "Does SQLite guess what you meant?", mistake: auto-repair }
+    explain: "SQLite tells you only through the return code and the message. This is why every call is checked."
+  - id: c-callback-times
+    type: output
+    concept: callback
+    prompt: "A table has 10 rows. `SELECT * FROM t WHERE 1 = 0;` has no row that fits. How many times does SQLite call the callback?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int calls = 0;
+
+      static int show(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)values;
+          (void)names;
+          calls++;
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), ('E', 5), ('F', 6), ('G', 7), ('H', 8), ('I', 9), ('J', 10);", NULL, NULL, NULL);
+          sqlite3_exec(db, "SELECT * FROM ledger WHERE 1 = 0;", show, NULL, NULL);
+          printf("%d", calls);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "0"
+    hint: "The condition is never true. What is the answer then?"
+    explain: "An answer with no rows does not call the callback at all. The return code is still `SQLITE_OK`."
+  - id: c-blank
+    type: blank
+    concept: sql-select
+    prompt: "Fill the gap, so that the rows are sorted from the largest `cents` to the smallest."
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int show(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)names;
+          printf("%s ", values[0]);
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('Nora', 24000), ('Omar', 9050), ('Nora', -5000), ('Pia', 700), ('Omar', -1200), ('Nora', 300);", NULL, NULL, NULL);
+          sqlite3_exec(db, "SELECT cents FROM ledger ORDER BY cents ____;", show, NULL, NULL);
+          sqlite3_close(db);
+          return 0;
+      }
+    accept: ["DESC", "desc"]
+    hint: "ASC goes up. What is the word for the other direction?"
+    explain: "`DESC` means descending, from large to small. Without a word, the order is ASC."
+  - id: c-bug
+    type: bug
+    concept: error-message
+    prompt: "The file cannot be opened, and the program wants to say why. Choose the line with the mistake."
+    code: |
+      if (sqlite3_open("/work/ledger.db", &db) != SQLITE_OK) {
+          sqlite3_close(db);
+          printf("cannot open: %s\n", sqlite3_errmsg(db));
+          return 1;
+      }
+    line: 3
+    hint: "Where does the message live, and what happened to it one line earlier?"
+    explain: "The message belongs to the handle. After `sqlite3_close(db)`, the handle is gone, and using it is a bug. Print first, then close."
+  - id: c-star
+    type: choice
+    concept: sql-select
+    prompt: "What does the `*` in `SELECT * FROM ledger` mean?"
+    options:
+      - { text: "Multiply every column by the next one", why: "There is only one table name after FROM. What would be multiplied?", mistake: star-times }
+      - { text: "All columns of the table", correct: true }
+      - { text: "All tables of the database", why: "FROM names one table. What does the star stand for, before the FROM?", mistake: star-tables }
+    explain: "A star in the column list means every column. For a program, it is better to name the columns, because their order may change."
+  - id: c-memory
+    type: choice
+    concept: exec
+    prompt: "A program opens `:memory:`, saves 1000 entries and ends. The next day, it opens `:memory:` again. What does it find?"
+    options:
+      - { text: "An empty database", correct: true }
+      - { text: "The 1000 entries, because SQLite saves at the end", why: "What would the name of the file be?", mistake: memory-saves }
+      - { text: "An error, because the database is locked", why: "Nothing holds a lock after the program has ended.", mistake: memory-locked }
+    explain: "A database in memory lives and dies with the connection. For data that must stay, give a file name to `sqlite3_open`."
+references:
+  - { title: "SQLite: An Introduction To The SQLite C/C++ Interface", url: "https://www.sqlite.org/cintro.html" }
+  - { title: "SQLite: sqlite3_exec", url: "https://www.sqlite.org/c3ref/exec.html" }
+  - { title: "SQLite: Result and error codes", url: "https://www.sqlite.org/rescode.html" }
+  - { title: "SQLite: SELECT", url: "https://www.sqlite.org/lang_select.html" }
+  - { title: "Wikipedia: SQLite", url: "https://en.wikipedia.org/wiki/SQLite" }

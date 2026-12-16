@@ -1,0 +1,351 @@
+id: prepared-statements
+title: Prepared statements and injection
+tagline: Never let a customer's text become part of your SQL.
+minutes: 40
+concepts: [prepare, bind, step, finalize, injection]
+requires: []
+goals:
+  - Run a statement with prepare, bind, step and finalize, and check every return code
+  - Show with a real program how glued SQL lets a customer give orders to the database
+  - Fix it with bound parameters, and say why the fix works
+  - Reuse one prepared statement for many rows with reset
+example:
+  output: |
+    entry: 24000
+    entry: -5000
+  lines:
+    "2": "The header of SQLite."
+    "5": "The handle of the database, as in the last lesson."
+    "6": "Opens a database in memory. Every sqlite3 call is checked."
+    "7": "Even after a failed open, the handle is given back."
+    "8": "Leave the program with an error."
+    "10": "A table with three entries, made with the simple `exec` of the last lesson."
+    "11": "Three entries. The rows of Nora are the first and the third."
+    "12": "No callback, no data, no message: this setup is not expected to fail."
+    "14": "A statement handle. It will hold the SQL after it is compiled. It starts as NULL."
+    "15": "Compiles the SQL text into a small program. `-1` means: the text ends at its end mark. The `?` is a place that is filled in later. The return code is kept in `rc`."
+    "16": "A SQL text that SQLite cannot compile gives a code other than `SQLITE_OK`."
+    "17": "The message says why, for example a typing mistake or a table that does not exist."
+    "18": "Nothing was made, so only the database is closed."
+    "19": "Stop the program."
+    "21": "Puts the text `Nora` into the first `?`. Places are counted from 1. `SQLITE_STATIC` promises that the text stays unchanged while the statement runs."
+    "22": "Runs the statement until it gives the next row. `SQLITE_ROW` means: there is a row, read it now. The loop goes on while this is the answer."
+    "23": "Reads column 0 of the current row as an int. Columns are counted from 0."
+    "25": "When the loop ends, the code should be `SQLITE_DONE`: no more rows. Anything else is an error."
+    "26": "The message of the failed step."
+    "28": "Throws the compiled statement away. Every statement that was prepared must be finalized."
+    "29": "Now the database can be closed."
+demos:
+  bound-login: { output: "right pin:    welcome\nwrong pin:    refused\nclever input: refused\na real quote: welcome\n" }
+  codes: { output: "prepare: 0\nbind to place 2: 25 (SQLITE_RANGE is 25)\nstep on an empty table: 101 (SQLITE_DONE is 101)\nprepare of a bad text: 1, message: no such table: nowhere\nand the statement is NULL\n" }
+  glued-delete: { output: "SQL: SELECT cents FROM ledger WHERE account = 'Omar'; DELETE FROM ledger; --';\n9050\nrows left in the ledger: 0\n" }
+  glued-login: { output: "SQL: SELECT name FROM users WHERE name = 'Nora' AND pin = '4711';\nright pin:    welcome\nSQL: SELECT name FROM users WHERE name = 'Nora' AND pin = '0000';\nwrong pin:    refused\nSQL: SELECT name FROM users WHERE name = 'Nora' AND pin = 'x' OR '1'='1';\nclever input: welcome\n" }
+  reuse: { output: "step 0 gave 101 (SQLITE_DONE is 101)\nstep 1 gave 101 (SQLITE_DONE is 101)\nstep 2 gave 101 (SQLITE_DONE is 101)\ntotal: 33750\n" }
+  unfinalized: { output: "close with the statement still open: 5 (SQLITE_BUSY is 5)\nclose after finalize: 0\n" }
+  write-it: { output: "Nora 24000\nOmar 9050\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: injection
+    prompt: "A customer types their name, and the program puts it into the SQL with `snprintf`. What can go wrong?"
+    options:
+      - { text: "Nothing: the text is just copied, like in `printf`", why: "In `printf`, the text only goes to the screen. Who reads the text that arrives in SQL?", mistake: glue-is-copy }
+      - { text: "The text may contain quotes and words that SQLite reads as SQL", correct: true }
+      - { text: "The text may be longer than the variable, and nothing else", why: "That is a real danger too, but there is another one that exists even if the buffer is large.", mistake: only-overflow }
+    explain: "SQLite cannot know which part of the text came from the programmer and which from the customer. After the gluing, it is all one text."
+  - id: placeholder
+    type: choice
+    concept: bind
+    prompt: "In `SELECT cents FROM ledger WHERE account = ?;`, what is the `?`"
+    options:
+      - { text: "A place that gets a value later, as a value and never as SQL", correct: true }
+      - { text: "A sign that the statement may fail", why: "Failure is reported by return codes. What would a question mark in the text change?", mistake: qmark-error }
+      - { text: "A short form for the text 'Nora'", why: "It has no value yet. Where does the value come from?", mistake: qmark-literal }
+    explain: "The statement is compiled with the empty place. The value is handed over afterwards, with `sqlite3_bind_...`, and it can never change the meaning of the statement."
+  - id: bind-index
+    type: choice
+    concept: bind
+    prompt: "A statement has two places: `VALUES (?, ?)`. Which numbers do you give to `sqlite3_bind_...` for them?"
+    options:
+      - { text: "0 and 1", why: "Columns of an answer are counted from 0. Are places counted in the same way?", mistake: bind-from-zero }
+      - { text: "1 and 2", correct: true }
+      - { text: "Both 1, the library notices the order", why: "What would tell the library which place you mean?", mistake: bind-same }
+    explain: "Places are counted from 1, and the columns of an answer from 0. This difference is a classic source of mistakes."
+  - id: step-codes
+    type: choice
+    concept: step
+    prompt: "`sqlite3_step` returns `SQLITE_DONE` on the very first call of a `SELECT`. What does it mean?"
+    options:
+      - { text: "An error: nothing could be read", why: "Errors have their own codes. Read the demo: what did the step on the empty table give?", mistake: done-is-error }
+      - { text: "The statement ran, and there is no row to read", correct: true }
+      - { text: "The row was read, and the next call gives the next", why: "That is SQLITE_ROW. What does DONE say about the rest?", mistake: done-is-row }
+    explain: "`SQLITE_ROW` means a row is ready, `SQLITE_DONE` means the statement is finished, and every other code is an error."
+  - id: column-index
+    type: choice
+    concept: step
+    prompt: "A row has the columns `account` and `cents`. Which call reads `cents` as a number?"
+    options:
+      - { text: "`sqlite3_column_int(stmt, 1)`", correct: true }
+      - { text: "`sqlite3_column_int(stmt, 2)`", why: "How many columns are there, and where does the count start?", mistake: column-from-one }
+      - { text: "`sqlite3_column_text(stmt, 1)`", why: "It reads the right column, but what does the function return?", mistake: column-text }
+    explain: "The columns are counted from 0. `account` is 0 and `cents` is 1. Text columns are read with `sqlite3_column_text`, number columns with `_int`."
+  - id: inject-effect
+    type: choice
+    concept: injection
+    prompt: "The SQL is `... WHERE name = 'Nora' AND pin = '%s'`, with the glue. The attacker types `x' OR '1'='1` as the PIN. What does SQLite read?"
+    options:
+      - { text: "A PIN with 13 signs, and it does not fit", why: "Where does the quote in the middle end the text?", mistake: injection-is-text }
+      - { text: "A condition that is true for every row, because OR is true if one side is", correct: true }
+      - { text: "A syntax error, and the login is refused", why: "Count the quotes: do they match? Look at the demo.", mistake: injection-error }
+    explain: "`name = 'Nora' AND pin = 'x'` is false, but the part after OR, `'1'='1'`, is always true. So the whole condition is true, with no right PIN."
+  - id: honest-quote
+    type: choice
+    concept: injection
+    prompt: "A customer is called O'Brien. With the glued SQL, what happens to this honest customer?"
+    options:
+      - { text: "Nothing, a name is only a name", why: "Where does the quote of O'Brien end the text?", mistake: honest-fine }
+      - { text: "The search finds all customers", why: "That is the attack of the demo. Here the rest of the text is `Brien`: is that valid SQL?", mistake: honest-all }
+      - { text: "SQLite reports a syntax error, and the search fails", correct: true }
+    explain: "The quote ends the value after the `O`, and `Brien'` is not SQL. An injection is not only a danger from criminals: it is a bug for honest names, too."
+  - id: bind-where
+    type: choice
+    concept: bind
+    prompt: "Can you bind the **name of a table** to a `?`, as in `SELECT * FROM ?`?"
+    options:
+      - { text: "Yes, any word of the SQL can be a parameter", why: "The statement is compiled before the binding. Could SQLite know what to compile?", mistake: bind-anything }
+      - { text: "No: a parameter can only stand for a value, and names must be fixed in the text", correct: true }
+      - { text: "Yes, but only with `sqlite3_bind_text`", why: "The function is not the problem. What does the compiler need before it can bind?", mistake: bind-anything }
+    explain: "Names of tables and columns are part of the structure of the statement. If a program must choose between a few tables, it chooses between fixed texts that the programmer wrote."
+  - id: sql-comment
+    type: choice
+    concept: injection
+    prompt: "In the demo, the attacker's text ends with `--`. What does `--` do in SQL?"
+    options:
+      - { text: "It subtracts twice", why: "Is there a number before it?", mistake: dash-math }
+      - { text: "It starts a comment: the rest of the line is ignored", correct: true }
+      - { text: "It ends the statement, like a semicolon", why: "The attacker already used a semicolon. What was left over, the quote and the semicolon of the program?", mistake: dash-end }
+    explain: "A comment makes the rest of the program's own SQL disappear, here a closing quote that would otherwise be an error."
+  - id: finalize-order
+    type: bug
+    concept: finalize
+    prompt: "The program must end cleanly. Choose the line that is in the wrong place."
+    code: |
+      sqlite3_step(stmt);
+      sqlite3_close(db);
+      sqlite3_finalize(stmt);
+    line: 2
+    hint: "Look at the demo with SQLITE_BUSY. Which of the two must come first?"
+    explain: "A connection cannot close while a statement is still alive: `sqlite3_close` returns `SQLITE_BUSY` (5). Finalize first, then close."
+  - id: glue-bug
+    type: bug
+    concept: injection
+    prompt: "This function looks up a customer by a text that came from the network. Choose the line that must change."
+    code: |
+      char sql[200];
+      snprintf(sql, sizeof sql,
+               "SELECT cents FROM ledger WHERE account = '%s';", name);
+      sqlite3_exec(db, sql, show, NULL, NULL);
+    line: 3
+    hint: "Where does the text of the customer meet the SQL?"
+    explain: "The `'%s'` puts the customer's text into the SQL. It must become `account = ?`, then prepare, then `sqlite3_bind_text`."
+  - id: reset-output
+    type: output
+    concept: step
+    prompt: "A prepared INSERT has one bound number. The loop calls `sqlite3_reset` after each step, but binds only once. What does the program print?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE t (n INTEGER);", NULL, NULL, NULL);
+          sqlite3_stmt *ins = NULL;
+          sqlite3_prepare_v2(db, "INSERT INTO t VALUES (?);", -1, &ins, NULL);
+          sqlite3_bind_int(ins, 1, 5);
+          for (int i = 0; i < 3; i++) {
+              sqlite3_step(ins);
+              sqlite3_reset(ins);
+          }
+          sqlite3_finalize(ins);
+          sqlite3_stmt *sum = NULL;
+          sqlite3_prepare_v2(db, "SELECT SUM(n) FROM t;", -1, &sum, NULL);
+          sqlite3_step(sum);
+          printf("%d", sqlite3_column_int(sum, 0));
+          sqlite3_finalize(sum);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "15"
+    hint: "Does `sqlite3_reset` remove the bound value? The documentation has a separate function for that."
+    explain: "`sqlite3_reset` makes the statement ready to run again, but the bindings stay. The 5 is inserted three times. `sqlite3_clear_bindings` removes them."
+exercises:
+  - id: balance-lookup
+    title: The balance of one customer
+    level: warm-up
+    concept: bind
+    story: A customer at the counter gives their name. The program looks up the balance, and it must be safe for any name.
+    task: "Read one name (no spaces). Look it up in the table `accounts` with a prepared statement and a bound parameter. Print `NAME: CENTS`, or `no such account` when the name is not in the table. The frame is done: add prepare, bind and step."
+    hints:
+      - "Four calls in order: prepare, bind, step, and (at the end, already written) finalize."
+      - "`sqlite3_bind_text(stmt, 1, name, -1, SQLITE_STATIC);`, then `int rc = sqlite3_step(stmt);`. `SQLITE_ROW` means a row."
+      - "`if (rc == SQLITE_ROW) { printf(\"%s: %d\\n\", name, sqlite3_column_int(stmt, 0)); } else { printf(\"no such account\\n\"); }`"
+    mustUse: [{ pattern: "\\bsqlite3_bind_text\\s*\\(", say: "The output is right. Now let the name go in with sqlite3_bind_text." }]
+    tests:
+      - { stdin: "Nora", expect: "Nora: 24000", about: "a customer who exists" }
+      - { stdin: "Zed", expect: "no such account", about: "a name that is not in the table" }
+      - { stdin: "O'Neil", expect: "no such account", hidden: true, about: "a name with a quote" }
+      - { stdin: "Pia", expect: "Pia: 700", hidden: true, about: "the last customer" }
+    solutionNotes: "The name never becomes part of the SQL. A name with a quote is just a name that is not found."
+  - id: many-entries
+    title: Many entries, one statement
+    level: core
+    concept: finalize
+    story: At the end of the day, the counter sends all its entries. The program compiles the INSERT once, and fills it again and again.
+    task: "Read `n`, then `n` pairs `NAME CENTS` (the name has no spaces). Insert each pair with the prepared statement. Bind both values, step, check for `SQLITE_DONE`, and reset. The frame prints how many entries there are and their total."
+    hints:
+      - "The statement was prepared before the loop. What must happen in each round, so that it can run again?"
+      - "bind the text to place 1 and the int to place 2, step, then `sqlite3_reset`. The name variable lives only in the round, so use `SQLITE_TRANSIENT` for it."
+      - "`sqlite3_bind_text(insert, 1, name, -1, SQLITE_TRANSIENT); sqlite3_bind_int(insert, 2, cents); if (sqlite3_step(insert) != SQLITE_DONE) { ... } sqlite3_reset(insert);`"
+    mustUse: [{ pattern: "\\bsqlite3_bind_text\\s*\\(", say: "The output is right. Now let the names go in with sqlite3_bind_text." }]
+    tests:
+      - { stdin: "3\nNora 24000\nOmar 9050\nPia 700", expect: "Entries: 3\nTotal: 33750", about: "three entries" }
+      - { stdin: "1\nA' 5", expect: "Entries: 1\nTotal: 5", about: "a name with a quote" }
+      - { stdin: "0", expect: "Entries: 0\nTotal: 0", hidden: true, about: "no entries" }
+      - { stdin: "2\nNora -20\nNora -30", expect: "Entries: 2\nTotal: -50", hidden: true, about: "negative numbers" }
+    solutionNotes: "`SQLITE_STATIC` says that the text stays where it is until the statement is done. A buffer that is overwritten in the next round needs `SQLITE_TRANSIENT`: SQLite then makes its own copy."
+  - id: pin-check
+    title: The PIN check that cannot be tricked
+    level: stretch
+    required: false
+    concept: injection
+    story: The login of the support tool builds its SQL by gluing. It passes the simple tests, and Mira has found a way in.
+    task: "Read the name and the PIN, each in a line of its own (they may contain spaces and quotes). Print `welcome` if the table `users` has a row with both values, otherwise `refused`. The function `login` builds the SQL with `snprintf`. Change it, so that no text of the customer becomes part of the SQL."
+    hints:
+      - "Which line puts the customer's text into the SQL? It has to go."
+      - "Use a statement with two `?` and two binds. The test is whether the first `step` gives `SQLITE_ROW`."
+      - "`sqlite3_prepare_v2(db, \"SELECT 1 FROM users WHERE name = ? AND pin = ?;\", -1, &stmt, NULL)`, bind both texts, `found = sqlite3_step(stmt) == SQLITE_ROW;`"
+    mustUse: [{ pattern: "\\bsqlite3_bind_text\\s*\\(", say: "The output is right. Now let both texts go in with sqlite3_bind_text." }]
+    tests:
+      - { stdin: "Nora\n4711", expect: "welcome", about: "the right PIN" }
+      - { stdin: "Nora\n0000", expect: "refused", about: "a wrong PIN" }
+      - { stdin: "Conor O'Neill\n1234", expect: "welcome", about: "a name with a quote" }
+      - { stdin: "x' OR '1'='1\nx' OR '1'='1", expect: "refused", hidden: true, about: "an attack in both fields" }
+      - { stdin: "Nora\n' OR '1'='1", expect: "refused", hidden: true, about: "an attack in the PIN" }
+    solutionNotes: "The fixed statement is the same for every customer. The two texts are values, and a quote in them is just a character."
+ownWords:
+  prompt: "Explain to a colleague who writes web pages: what is SQL injection, and why does a bound parameter prevent it, while escaping quotes by hand does not reliably do so?"
+  model: "Injection happens when text from a person is glued into a SQL statement. The database reads the whole text as one program, so a quote in the text can end the value and start new SQL that the person wrote. A bound parameter works differently. The statement is compiled first, with an empty place, and the value arrives later as a value only. It is never read as SQL, so whatever it contains cannot change what the statement does. Escaping by hand is easy to forget in one place, or to get wrong for one special case, and then the hole is open again."
+check:
+  - id: c-order
+    type: choice
+    concept: step
+    prompt: "Which order of calls is right for a prepared statement that gets one value?"
+    options:
+      - { text: "`bind`, `prepare`, `step`, `finalize`", why: "What does bind work on, if nothing was prepared yet?", mistake: order-bind-first }
+      - { text: "`prepare`, `bind`, `step`, `finalize`", correct: true }
+      - { text: "`prepare`, `step`, `bind`, `finalize`", why: "The step runs the statement. Which value would it use?", mistake: order-step-first }
+    explain: "Compile, fill in the values, run, give back."
+  - id: c-inject
+    type: output
+    concept: injection
+    prompt: "The table has three rows, and the program glues the name into the SQL. The name is `x' OR '1'='1`. How many rows does the program count?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      static int rows = 0;
+
+      static int count(void *unused, int n, char **values, char **names) {
+          (void)unused;
+          (void)n;
+          (void)values;
+          (void)names;
+          rows++;
+          return 0;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ledger (account TEXT, cents INTEGER);"
+                           "INSERT INTO ledger VALUES ('Nora', 1), ('Omar', 2), ('Pia', 3);", NULL, NULL, NULL);
+          char sql[200];
+          const char *name = "x' OR '1'='1";
+          snprintf(sql, sizeof sql, "SELECT cents FROM ledger WHERE account = '%s';", name);
+          sqlite3_exec(db, sql, count, NULL, NULL);
+          printf("%d", rows);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "3"
+    hint: "Write the glued SQL out. Which part of the condition is true for every row?"
+    explain: "The glued text is `WHERE account = 'x' OR '1'='1'`. The second part is always true, so all three rows match."
+  - id: c-blank
+    type: blank
+    concept: bind
+    prompt: "Fill the gap, so that the number 5 goes into the first place of the statement."
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_stmt *stmt = NULL;
+          sqlite3_prepare_v2(db, "SELECT ?;", -1, &stmt, NULL);
+          sqlite3_bind_int(stmt, ____, 5);
+          sqlite3_step(stmt);
+          sqlite3_finalize(stmt);
+          sqlite3_close(db);
+          return 0;
+      }
+    accept: ["1"]
+    hint: "Places are counted from a number that is not 0."
+    explain: "The first `?` is place 1. A place number that does not exist gives `SQLITE_RANGE`."
+  - id: c-bug
+    type: bug
+    concept: finalize
+    prompt: "A function is called many times in a server. After a day, SQLite uses a lot of memory. Choose the line where the function leaves without cleaning up."
+    code: |
+      sqlite3_stmt *stmt = NULL;
+      sqlite3_prepare_v2(db, "SELECT cents FROM ledger WHERE account = ?;", -1, &stmt, NULL);
+      sqlite3_bind_text(stmt, 1, name, -1, SQLITE_STATIC);
+      int found = sqlite3_step(stmt) == SQLITE_ROW;
+      return found;
+    line: 5
+    hint: "What happens to the compiled statement when the function returns?"
+    explain: "The `return` leaves the function without `sqlite3_finalize(stmt)`. Every call leaks one compiled statement. The result must be stored, then finalize, then return."
+  - id: c-range
+    type: choice
+    concept: bind
+    prompt: "A statement has one `?`, and the program calls `sqlite3_bind_int(stmt, 2, 7)`. What does the call return?"
+    options:
+      - { text: "`SQLITE_OK`, the number is stored for later", why: "Is there a place 2 in this statement?", mistake: bind-ok }
+      - { text: "`SQLITE_RANGE`, because there is no place 2", correct: true }
+      - { text: "The program stops with an error message", why: "Does SQLite stop programs? Look at the demo.", mistake: auto-stop }
+    explain: "Bind functions have a return code, too. The demo showed `SQLITE_RANGE` (25). It is checked like all the others."
+  - id: c-fix
+    type: choice
+    concept: injection
+    prompt: "What is the reliable fix against SQL injection?"
+    options:
+      - { text: "Forbid the quote sign in every input", why: "Then a customer with the name O'Neill cannot be served. And other tricks exist.", mistake: forbid-quotes }
+      - { text: "Keep the SQL fixed, and hand over every customer value as a bound parameter", correct: true }
+      - { text: "Make the buffer for the SQL larger", why: "Does a larger buffer change how SQLite reads the text?", mistake: bigger-buffer }
+    explain: "The structure of the statement comes from the programmer only. Values arrive through the parameters."
+  - id: c-where
+    type: choice
+    concept: finalize
+    prompt: "A prepared statement was used, and the program ends the connection. What must happen before `sqlite3_close(db)`?"
+    options:
+      - { text: "Nothing, `close` finalizes everything", why: "What did the demo return for the close with an open statement?", mistake: close-finalizes }
+      - { text: "Every prepared statement is finalized", correct: true }
+      - { text: "Every statement is stepped once more", why: "Stepping does not give the statement back.", mistake: step-again }
+    explain: "`sqlite3_close` returns `SQLITE_BUSY` while there are statements that are not finalized, and the connection stays open."
+references:
+  - { title: "SQLite: Prepared statements (C interface)", url: "https://www.sqlite.org/c3ref/stmt.html" }
+  - { title: "SQLite: sqlite3_prepare", url: "https://www.sqlite.org/c3ref/prepare.html" }
+  - { title: "SQLite: Binding values", url: "https://www.sqlite.org/c3ref/bind_blob.html" }
+  - { title: "Wikipedia: SQL injection", url: "https://en.wikipedia.org/wiki/SQL_injection" }
+  - { title: "OWASP: SQL Injection", url: "https://owasp.org/www-community/attacks/SQL_Injection" }

@@ -64,7 +64,7 @@ async function compile(dir: string, language: "c" | "cpp", code: string, mode: "
       language === "c" ? "gcc" : "g++", language === "c" ? "-std=c17" : "-std=c++20",
       "-O0", "-g", "-Wall", "-Wextra", "-fdiagnostics-format=json",
       ...(mode === "run" ? ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] : ["-no-pie"]),
-      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", ...(language === "c" ? [] : ["-pthread"]),
+      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", "-pthread", ...(language === "c" && /#\s*include\s*<sqlite3\.h>/.test(code) ? ["-lsqlite3"] : []),
     ],
     readOnly: { ...work, [PRELUDE]: "/lib-loopwise/prelude.c" },
     writable: { [path.join(/*turbopackIgnore: true*/ dir, "out")]: "/out" },

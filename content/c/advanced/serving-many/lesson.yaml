@@ -1,0 +1,406 @@
+id: serving-many
+title: Serving many clients
+tagline: Let all counters talk to the bank at the same time, and not in a queue.
+minutes: 35
+concepts: [queue-of-clients, thread-per-client, shared-state, poll, limits]
+requires: []
+goals:
+  - Explain why a server that serves one client at a time makes the others wait
+  - Serve many clients with one thread each, and protect the shared data with a mutex
+  - Hand each thread its own data, and not the address of a loop variable
+  - Describe what poll does, and when one thread can serve many lines
+example:
+  output: |
+    balance: 140
+  lines:
+    "2": "Tools for `read`, `write`, `close` and `sleep`."
+    "3": "Tools for threads and mutexes."
+    "4": "Tools for network addresses."
+    "5": "The socket functions."
+    "7": "These two helpers come from the lesson about sockets."
+    "8": "Opens a door on this computer, and tells the caller the port that the system chose."
+    "9": "Creates a socket."
+    "10": "The address of the door."
+    "11": "The family: internet addresses with four numbers."
+    "12": "This computer, `127.0.0.1`. The port 0 lets the system choose."
+    "13": "The size that `getsockname` needs."
+    "14": "`bind` gives the address, and `listen` switches the door on (up to 8 visitors may wait)."
+    "15": "`getsockname` finds out which port the system has chosen. If one of the three calls fails, the `if` is true."
+    "16": "Gives the socket back."
+    "17": "Reports the failure with -1."
+    "19": "Writes the port for the caller."
+    "20": "Returns the door."
+    "23": "Knocks on the door at this port, and returns the line to it."
+    "24": "Creates a socket."
+    "25": "The address of the door."
+    "26": "The family."
+    "27": "The port in the order of the network."
+    "28": "This computer."
+    "29": "Dials. If it fails, the `if` is true."
+    "30": "Gives the socket back."
+    "31": "Reports the failure with -1."
+    "33": "Returns the line."
+    "36": "The money of the bank, shared by all threads."
+    "37": "A lock for it. Only one thread at a time may hold it."
+    "39": "The work of one thread for one client. It gets the address of the client's line."
+    "40": "Takes the line out of the argument. Every thread has a line of its own."
+    "41": "A place for the request, with all places zero."
+    "42": "The amount of the request."
+    "43": "Reads the request. This call waits for this client only. Other threads go on."
+    "44": "Reads the number out of the text."
+    "45": "Only one thread at a time may change the balance, so each takes the lock first."
+    "46": "The money leaves the account."
+    "47": "Gives the lock back."
+    "48": "Answers the client."
+    "49": "Closes this client's line."
+    "50": "The thread is finished."
+    "54": "A place for the port."
+    "55": "Opens the door of the bank."
+    "56": "The three counters."
+    "57": "For each counter..."
+    "58": "...open a line to the bank. The system keeps the three lines in the queue until `accept`."
+    "61": "One place for the line of each client. Each thread gets its own place, so they cannot disturb each other."
+    "62": "The three threads."
+    "63": "For each client..."
+    "64": "...takes the next one out of the queue."
+    "65": "...and starts a thread that serves it, with the address of its own line."
+    "68": "The three amounts that the counters send."
+    "69": "For each counter..."
+    "70": "...send the two characters."
+    "72": "Then, for each counter..."
+    "73": "A place for the reply."
+    "74": "Wait for `OK`."
+    "75": "Close the counter's line."
+    "76": "Wait until this thread has finished its work."
+    "78": "All three withdrawals have been counted. This is the balance."
+    "79": "Closes the door."
+demos:
+  blocked: { output: "second client answered while the first was silent: no\nsecond client answered after the first one spoke: yes\n" }
+  poll-server: { output: "one thread served 3 clients, total 90\n" }
+  limit: { output: "all 40 threads were made: no\npthread_create said: Resource temporarily unavailable\n" }
+  write-it: { output: "balance: 140\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: queue-of-clients
+    prompt: "A bank server serves one client at a time. Counter 1 has connected and is silent. Counter 2 connects. What happens to counter 2?"
+    options:
+      - { text: "It is refused at once, because the server is busy", why: "The system finishes the connection while the server is busy. Remember the queue of `listen`.", mistake: busy-refuses }
+      - { text: "Its connection waits in the queue, and nothing is answered until the server has finished with counter 1", correct: true }
+      - { text: "The operating system serves it, in parallel with counter 1", why: "The system only keeps the line. Who reads the request and answers it?", mistake: os-serves }
+    explain: "This is the demo `blocked`: the bytes of counter 2 are accepted by the system, but nobody reads them."
+  - id: thread-benefit
+    type: choice
+    concept: thread-per-client
+    prompt: "A server starts one thread for each client. What is the main gain?"
+    options:
+      - { text: "A client that is slow or silent blocks only its own thread", correct: true }
+      - { text: "Every client is served faster, because each thread has its own network card", why: "The computer has one network connection for all threads. What does each thread have of its own?", mistake: thread-faster }
+      - { text: "The threads do not need any lock", why: "The threads share the data of the bank. Which problem did you learn about in the module on threads?", mistake: no-lock }
+    explain: "Each thread can wait in `read` for its client, while the others go on."
+  - id: thread-sum
+    type: output
+    concept: thread-per-client
+    prompt: "Three threads each get a number of their own, and add ten times that number to a total. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <pthread.h>
+
+      static int total = 0;
+      static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+      static void *work(void *arg) {
+          int number = *(int *)arg;
+          pthread_mutex_lock(&lock);
+          total += number * 10;
+          pthread_mutex_unlock(&lock);
+          return NULL;
+      }
+
+      int main(void) {
+          int numbers[3] = {1, 2, 3};
+          pthread_t threads[3];
+          for (int i = 0; i < 3; i++) {
+              pthread_create(&threads[i], NULL, work, &numbers[i]);
+          }
+          for (int i = 0; i < 3; i++) {
+              pthread_join(threads[i], NULL);
+          }
+          printf("%d", total);
+          return 0;
+      }
+    answer: "60"
+    hint: "The order of the threads does not matter for a sum. Add 10, 20 and 30."
+    explain: "The order may change from run to run, but the lock makes sure that each addition is complete. The sum is always 60."
+  - id: mutex-why
+    type: choice
+    concept: shared-state
+    prompt: "Two client threads both do `balance -= amount;` at the same moment, without a lock. What may happen?"
+    options:
+      - { text: "Nothing: one line of C is always one step", why: "The line reads the balance, calculates, and stores it. Can another thread come in between?", mistake: line-is-atomic }
+      - { text: "Both read the same old balance, and one withdrawal is lost", correct: true }
+      - { text: "The compiler refuses the program", why: "The compiler does not know about the threads' timing. Is the code wrong in itself?", mistake: compiler-checks-races }
+    explain: "That is a data race. For a bank, a lost withdrawal is a serious mistake. A mutex makes the change one piece."
+  - id: bug-arg
+    type: bug
+    concept: thread-per-client
+    prompt: "The server accepts a client in a loop and starts a thread. Sometimes two threads serve the same client, and one client is never served. Choose the line with the mistake."
+    code: |
+      int line;
+      while (count < 3) {
+          line = accept(door, NULL, NULL);
+          pthread_create(&workers[count], NULL, serve, &line);
+          count++;
+      }
+    line: 4
+    hint: "How many places named `line` exist? What does the next `accept` do to the place that the first thread has the address of?"
+    explain: "All threads get the address of the same variable, and the next `accept` overwrites it. Give each thread a place of its own, such as `lines[count]`, or a block from `malloc`."
+  - id: poll-meaning
+    type: choice
+    concept: poll
+    prompt: "`poll(fds, 3, 1000)` is called with three lines. What does it do?"
+    options:
+      - { text: "It reads from all three lines and returns the bytes", why: "Does `poll` have a place for bytes? What do you call afterwards?", mistake: poll-reads }
+      - { text: "It waits until at least one line has something to read, or 1000 milliseconds have passed", correct: true }
+      - { text: "It closes the lines that are silent", why: "The call only asks questions. Who closes lines?", mistake: poll-closes }
+    explain: "`poll` only says which lines are ready. A `read` on a ready line does not block."
+  - id: poll-output
+    type: output
+    concept: poll
+    prompt: "Two pipes, bytes in the second one only. `poll` is called with a wait of 100 milliseconds. What does this print?"
+    code: |
+      #include <stdio.h>
+      #include <unistd.h>
+      #include <poll.h>
+
+      int main(void) {
+          int a[2], b[2];
+          pipe(a);
+          pipe(b);
+          write(b[1], "x", 1);
+          struct pollfd p[2] = {{a[0], POLLIN, 0}, {b[0], POLLIN, 0}};
+          poll(p, 2, 100);
+          printf("%d %d", (p[0].revents & POLLIN) != 0, (p[1].revents & POLLIN) != 0);
+          return 0;
+      }
+    answer: "0 1"
+    hint: "Which pipe has a byte that can be read?"
+    explain: "`revents` tells what happened to each line. The first pipe is silent, the second one is ready."
+  - id: poll-blank
+    type: blank
+    concept: poll
+    prompt: "Fill the gap with the function that waits until a line is ready. The program should print 1, the number of ready lines."
+    code: |
+      #include <stdio.h>
+      #include <unistd.h>
+      #include <poll.h>
+
+      int main(void) {
+          int ends[2];
+          pipe(ends);
+          write(ends[1], "x", 1);
+          struct pollfd line = {ends[0], POLLIN, 0};
+          int ready = ____(&line, 1, 100);
+          printf("%d", ready);
+          return 0;
+      }
+    accept: ["poll"]
+    hint: "The name is the same as the lesson."
+    explain: "`poll` returns how many lines have something to report, or 0 when the time has passed."
+  - id: closed-zero
+    type: choice
+    concept: poll
+    prompt: "`poll` says that a line is ready to read, but `read` returns 0. What does that mean?"
+    options:
+      - { text: "The client has closed its end, and the server should close the line, too", correct: true }
+      - { text: "An error happened, and the server must try again", why: "An error is -1. What did you learn in the first lesson about 0?", mistake: zero-is-error }
+      - { text: "The client has sent an empty message", why: "A stream has no empty messages. What did the lesson about sockets say about 0?", mistake: zero-is-empty }
+    explain: "Ready also means: there is something to learn, and the end of the line is something. A server that does not look at the 0 would ask again and again."
+  - id: poll-when
+    type: choice
+    concept: poll
+    prompt: "A server has 10 000 clients. Most of them are connected, but silent for minutes. Which design fits best?"
+    options:
+      - { text: "One thread per client", why: "That would be 10 000 threads, each with its own stack, doing nothing. What does that cost?", mistake: thread-for-idle }
+      - { text: "One thread (or a few) that waits for ready lines with poll, and answers those", correct: true }
+      - { text: "One client at a time, as in the first version", why: "What happens to the 9 999 who wait?", mistake: one-at-a-time }
+    explain: "The cost of an idle line is a small record, and not a whole thread. This is the idea behind servers for very many connections."
+  - id: limit
+    type: choice
+    concept: limits
+    prompt: "In the sandbox, `pthread_create` fails after about twenty threads. A real server also has limits. What must the code do when `pthread_create` fails?"
+    options:
+      - { text: "Check the result, close that client's line with an error reply, and go on", correct: true }
+      - { text: "Nothing: the limit is the problem of the operating system", why: "If the code ignores the result, the thread never runs. What does that client see?", mistake: ignore-limit }
+      - { text: "Call `pthread_create` again in a loop, until it works", why: "While the limit is reached, will the next call work? What does the loop do to the server?", mistake: busy-retry }
+    explain: "A server decides in advance what to do when it is full: refuse, queue, or wait. It must not crash and must not hang."
+  - id: timeout-why
+    type: choice
+    concept: limits
+    prompt: "Why should a server give up on a client that has been silent for a long time?"
+    options:
+      - { text: "Every connection costs memory and a thread, and silent ones can fill the server up", correct: true }
+      - { text: "Because silent clients are always criminals", why: "A customer may simply have walked away. What does the connection still cost?", mistake: silent-is-bad }
+      - { text: "Because `read` cannot wait longer than a second", why: "`read` can wait for a long time. Who stops it?", mistake: read-limit }
+    explain: "A timeout (for example with `SO_RCVTIMEO`, or the time of `poll`) frees the places that nobody uses."
+exercises:
+  - id: deposit-all
+    title: Many amounts, one total
+    level: warm-up
+    concept: shared-state
+    story: Each client has a thread of its own. They all add to the same total.
+    task: "Complete `serve`. It must add the amount to `total`, and it must use the lock, because the threads run at the same time. The program reads how many counters there are and their amounts, and prints the total that the bank has counted."
+    hints:
+      - "Which variable do all the threads share? What can go wrong when two of them change it at once?"
+      - "Take the lock before the change and give it back after it: `pthread_mutex_lock(&lock);` and `pthread_mutex_unlock(&lock);`."
+      - "`pthread_mutex_lock(&lock); total += amount; pthread_mutex_unlock(&lock);`"
+    mustUse: [{ pattern: "pthread_mutex_lock\\s*\\(", say: "The output is right. Now protect the change of total with the lock." }]
+    tests:
+      - { stdin: "3\n50 30 -10", expect: "Total: 70", about: "three counters, one with a negative amount" }
+      - { stdin: "1\n5", expect: "Total: 5", about: "a single counter" }
+      - { stdin: "8\n1 2 3 4 5 6 7 8", expect: "Total: 36", hidden: true, about: "eight counters at the same time" }
+      - { stdin: "2\n-5 -6", expect: "Total: -11", hidden: true, about: "only negative amounts" }
+    solutionNotes: "The lock covers only the line that changes `total`. The slow parts, `read` and `write`, stay outside, so that other threads can work in the meantime."
+  - id: accept-loop
+    title: The front desk
+    level: core
+    concept: thread-per-client
+    story: The thread that takes the clients is empty. Each client needs its own worker thread.
+    task: "Complete `accept_clients`. It accepts `crowd->n` clients one by one, starts a thread with `serve` for each one, and gives each thread a place of its own for its line. Then it waits for all the threads. Look at the lesson: what goes wrong if all threads get the address of one variable?"
+    hints:
+      - "You need `n` lines and `n` threads. Where do you keep them, so that they live until the threads have finished?"
+      - "Two arrays, `int lines[8]` and `pthread_t workers[8]`. In a loop: `accept`, then `pthread_create(&workers[i], NULL, serve, &lines[i])`. After the loop: `pthread_join` for each."
+      - "`lines[i] = accept(crowd->door, NULL, NULL); pthread_create(&workers[i], NULL, serve, &lines[i]);` in the first loop, and `pthread_join(workers[i], NULL);` in the second."
+    mustUse: [{ pattern: "pthread_create\\s*\\([^;]*serve", say: "The output is right. Now let serve run in a thread for each client." }]
+    tests:
+      - { stdin: "3\n50 30 -10", expect: "Total: 70", about: "three counters" }
+      - { stdin: "1\n5", expect: "Total: 5", about: "one counter" }
+      - { stdin: "8\n10 20 30 40 50 60 70 80", expect: "Total: 360", hidden: true, about: "eight counters" }
+      - { stdin: "2\n7 0", expect: "Total: 7", hidden: true, about: "an amount of zero" }
+    solutionNotes: "The array `lines` lives in the front desk thread until all workers are joined, so the addresses stay valid. Joining the workers also makes sure that the total is complete when main prints it."
+  - id: poll-loop
+    title: One thread, many lines
+    level: stretch
+    required: false
+    concept: poll
+    story: With a thousand silent clients, a thread each is too much. One thread with `poll` can serve them all.
+    task: "Complete the loop in `accept_clients`. After `poll` returns, look at every line with `POLLIN` in its `revents`. Read the amount, add it to `total`, and answer `OK`. When `read` returns 0 or less, close the line, set its `fd` to -1 and count it off. No second thread is used, so no lock is needed."
+    hints:
+      - "`poll` has filled `revents` for each line. Which lines do you look at, and which lines are finished already (their `fd` is -1)?"
+      - "A loop over `i`, `continue` if `fds[i].fd < 0` or `POLLIN` is not set. Then `read(fds[i].fd, ...)`. A positive result: parse and add. Otherwise: close, `fds[i].fd = -1`, `open_lines--`."
+      - "`ssize_t got = read(fds[i].fd, text, sizeof text - 1); if (got > 0) { sscanf(text, \"%d\", &amount); total += amount; write(fds[i].fd, \"OK\", 2); } else { close(fds[i].fd); fds[i].fd = -1; open_lines--; }`"
+    mustUse: [{ pattern: "\\bread\\s*\\(\\s*[^,)]*fd\\b", say: "The output is right. Now read from the lines that poll reports as ready." }]
+    tests:
+      - { stdin: "3\n50 30 -10", expect: "Total: 70", about: "three counters" }
+      - { stdin: "1\n5", expect: "Total: 5", about: "one counter" }
+      - { stdin: "8\n1 2 3 4 5 6 7 8", expect: "Total: 36", hidden: true, about: "eight counters" }
+      - { stdin: "4\n-1 -2 100 0", expect: "Total: 97", hidden: true, about: "mixed amounts" }
+    solutionNotes: "Setting `fd` to -1 is a feature of `poll`: it skips such an entry. The server has one stack, one loop and no lock, and it can watch very many lines, because a silent line costs almost nothing."
+ownWords:
+  prompt: "Explain to a friend how a bank server can talk to many counters at the same time, and name two ways to do it."
+  model: "A server that handles one client at a time makes everybody else wait, even when that client is only thinking. One way is to give every client a thread, so one waiting client blocks only its own thread. But the threads share data, so they need a lock, and there is a limit to how many threads a computer can run. The other way is one thread that uses poll to ask which lines have something to read, and answers only those. That works well for many silent clients."
+check:
+  - id: c-order
+    type: choice
+    concept: thread-per-client
+    prompt: "In which order does a thread-per-client server work?"
+    options:
+      - { text: "`accept`, then start the thread, then go to `accept` again", correct: true }
+      - { text: "`accept` in every client thread", why: "Then every thread would wait for a new client. Who serves the first one?", mistake: accept-in-worker }
+      - { text: "Start all threads first, `accept` once at the end", why: "A thread needs a line before it can serve. Where does it come from?", mistake: accept-in-worker }
+    explain: "The front desk loops over `accept`. Each worker only serves the line that it got."
+  - id: c-output
+    type: output
+    concept: poll
+    prompt: "Two pipes, and both have a byte. How many lines does `poll` report as ready?"
+    code: |
+      #include <stdio.h>
+      #include <unistd.h>
+      #include <poll.h>
+
+      int main(void) {
+          int a[2], b[2];
+          pipe(a);
+          pipe(b);
+          write(a[1], "x", 1);
+          write(b[1], "y", 1);
+          struct pollfd p[2] = {{a[0], POLLIN, 0}, {b[0], POLLIN, 0}};
+          printf("%d", poll(p, 2, 100));
+          return 0;
+      }
+    answer: "2"
+    hint: "poll returns the number of lines with something to report."
+    explain: "Both pipes can be read, so the result is 2."
+  - id: c-blank
+    type: blank
+    concept: thread-per-client
+    prompt: "Fill the gap, so that the program waits for the thread to finish before it prints."
+    code: |
+      #include <stdio.h>
+      #include <pthread.h>
+
+      static int done = 0;
+
+      static void *work(void *arg) {
+          (void)arg;
+          done = 1;
+          return NULL;
+      }
+
+      int main(void) {
+          pthread_t t;
+          pthread_create(&t, NULL, work, NULL);
+          ____(t, NULL);
+          printf("%d", done);
+          return 0;
+      }
+    accept: ["pthread_join"]
+    hint: "The function that waits for a thread."
+    explain: "Without the join, main might print before the thread has set `done`."
+  - id: c-bug
+    type: bug
+    concept: shared-state
+    prompt: "Many client threads use this function. Sometimes two clients get a mixed-up reply. Choose the line with the mistake."
+    code: |
+      static void *serve(void *arg) {
+          int line = *(int *)arg;
+          static char reply[16];
+          snprintf(reply, sizeof reply, "OK");
+          write(line, reply, strlen(reply));
+          return NULL;
+      }
+    line: 3
+    hint: "How many copies of a `static` variable exist, when many threads call the function?"
+    explain: "A `static` local variable exists once for all threads. The threads overwrite each other's reply. A normal local variable lives on the stack of each thread."
+  - id: c-cpu
+    type: choice
+    concept: poll
+    prompt: "Each request needs two seconds of calculation on the server. Does one thread with `poll` serve 100 clients faster than one at a time?"
+    options:
+      - { text: "No: `poll` helps with waiting, but the calculation still takes two seconds each, in one thread", correct: true }
+      - { text: "Yes, `poll` makes the processor faster", why: "`poll` does not calculate. What does it save?", mistake: poll-fast }
+      - { text: "Yes, because every request is done at the same time", why: "One thread does one thing at a time. Where do the two seconds go?", mistake: poll-fast }
+    explain: "That was the lab with the reports. For calculation, you need more threads, on more processor cores."
+  - id: c-full
+    type: choice
+    concept: limits
+    prompt: "The server is full, and `pthread_create` returns an error for a new client. Which reaction is best?"
+    options:
+      - { text: "Answer `ERR server busy`, and close that line", correct: true }
+      - { text: "Ignore the error, and forget the client", why: "The line stays open and nobody serves it. What does the client see?", mistake: ignore-limit }
+      - { text: "Stop the whole server", why: "What happens to the 20 clients that are served well?", mistake: stop-server }
+    explain: "The protocol of the last lesson already has `ERR`. A clear refusal is better than silence."
+  - id: c-close
+    type: choice
+    concept: queue-of-clients
+    prompt: "Why must a worker thread call `close(line)` when it is finished?"
+    options:
+      - { text: "Otherwise the numbers of the lines run out, and the client never learns that the conversation is over", correct: true }
+      - { text: "Because `write` does not send before `close`", why: "`write` hands the bytes to the system at once. What does `close` add?", mistake: write-needs-close }
+      - { text: "It is only a good habit and changes nothing", why: "A process has a limited number of open files, and sockets count. What happens after thousands of clients?", mistake: close-optional }
+    explain: "A closed line gives the client its 0 from `read`, and frees the number and the memory behind it."
+references:
+  - { title: "Linux man page: poll(2)", url: "https://man7.org/linux/man-pages/man2/poll.2.html" }
+  - { title: "Linux man page: listen(2)", url: "https://man7.org/linux/man-pages/man2/listen.2.html" }
+  - { title: "Wikipedia: Thread pool", url: "https://en.wikipedia.org/wiki/Thread_pool" }
+  - { title: "Wikipedia: C10k problem", url: "https://en.wikipedia.org/wiki/C10k_problem" }

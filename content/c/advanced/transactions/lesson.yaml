@@ -1,0 +1,373 @@
+id: transactions
+title: Transactions
+tagline: Several changes that happen all together, or not at all.
+minutes: 40
+concepts: [transaction, rollback, commit, atomic, constraint]
+requires: []
+goals:
+  - Explain why two changes that belong together need a transaction
+  - Use BEGIN, COMMIT and ROLLBACK from C, and check the return code of every step
+  - Let the database refuse bad data with a CHECK rule, and read the error
+  - Say what is lost when a transaction is never committed
+example:
+  output: |
+    transfer 500: 0
+      failed (19): CHECK constraint failed: cents >= 0 AND cents <= max_cents
+    transfer 5000: -1
+  lines:
+    "2": "The header of SQLite."
+    "4": "A small helper that runs one SQL text and tells whether it worked. Every statement of the transfer goes through it."
+    "5": "Returns 0 when it worked and -1 when it did not."
+    "6": "A place for the error message of SQLite."
+    "7": "Runs the text."
+    "8": "A code other than `SQLITE_OK` means that something failed."
+    "9": "Shows the code and the reason."
+    "10": "The message belongs to SQLite, so it is given back with `sqlite3_free`."
+    "11": "Tell the caller that it failed."
+    "13": "Tell the caller that it worked."
+    "16": "The transfer. Nora gives, Omar receives. The rule: both steps happen, or none."
+    "17": "Room for the text of one statement."
+    "18": "Starts a transaction. From here on, the changes are only a proposal, until `COMMIT`."
+    "19": "If even BEGIN fails, nothing was started, and we stop."
+    "20": "BEGIN did not work, so there is nothing to undo, and the function leaves."
+    "22": "The first step: take the amount from Nora. `%d` puts a whole number into the text. This is safe for numbers."
+    "23": "Remember whether it worked."
+    "24": "Only if the debit worked, we go on."
+    "25": "The second step: give the amount to Omar."
+    "26": "The result of the second step."
+    "28": "One of the steps failed."
+    "29": "Take back everything since BEGIN. The debit of Nora, which had worked, is undone."
+    "30": "Report that the transfer did not happen."
+    "32": "Both steps worked. `COMMIT` makes them final."
+    "36": "The usual opening of the database."
+    "37": "Opens a database in memory."
+    "38": "Closes the handle after a failed open."
+    "39": "Leave the program with an error."
+    "41": "The table of accounts. The rule `CHECK (...)` says that a balance is never below 0 and never above the limit of its account. Nora may hold 100000, Omar only 10000."
+    "42": "The second line of the table rule: the balance must not go below 0 and must not go above the limit of this account."
+    "43": "Two accounts, with the balance and the limit."
+    "44": "500 can be moved. Both steps work, and the function returns 0."
+    "46": "Closes the database. Nothing is open, because both transfers ended their transaction."
+    "45": "5000 cannot be moved: Omar would have 14050, above his limit. The credit is refused with code 19, and the function rolls back and returns -1."
+demos:
+  double-begin: { output: "BEGIN number 1 gave 0\nBEGIN number 2 gave 1\nmessage: cannot start a transaction within a transaction\nautocommit is off, a transaction is open\nautocommit is on\n" }
+  forgot-commit: { output: "rows in the file: 2\nrows in the file: 1\n" }
+  without: { output: "debit gave 0\ncredit gave 19 (SQLITE_CONSTRAINT is 19)\nNora has 19000\nOmar has 9050\ntogether has 28050\n" }
+  write-it: { output: "Nora has 23050\nOmar has 10000\n" }
+  zero-rows: { output: "the update gave 0, and changed 0 rows\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: atomic
+    prompt: "A transfer takes 5000 from Nora and then gives 5000 to Omar. The power fails between the two steps. What is the state of the database?"
+    options:
+      - { text: "Nora has lost 5000, and Omar has not received it", correct: true }
+      - { text: "Nothing changed, because the transfer was not finished", why: "Who knows that the two steps belong together? The database only sees two separate orders.", mistake: db-knows-pairs }
+      - { text: "Both changes are done, SQLite finishes the job at the next start", why: "How would SQLite know what the program wanted to do second?", mistake: db-finishes }
+    explain: "Each statement is complete and saved on its own. The database cannot know that the second one was meant to follow the first."
+  - id: atomic-word
+    type: choice
+    concept: atomic
+    prompt: "A transaction is called **atomic**. What does that mean?"
+    options:
+      - { text: "It is very small, so it runs very fast", why: "Atomic is about the result, not about the time. What do you see afterwards?", mistake: atomic-small }
+      - { text: "Everything in it happens, or nothing does. Nobody sees half of it", correct: true }
+      - { text: "It runs at the same moment as the other programs", why: "That is a different word. Would two programs at once make a change all-or-nothing?", mistake: atomic-parallel }
+    explain: "The word comes from the Greek for something that cannot be cut. The change cannot be cut into pieces."
+  - id: autocommit
+    type: choice
+    concept: transaction
+    prompt: "A program sends `INSERT ...;` without ever sending `BEGIN`. When is the row saved?"
+    options:
+      - { text: "When the program calls `COMMIT` at the end", why: "No transaction was opened. Which COMMIT would there be?", mistake: commit-needed }
+      - { text: "At once: a statement outside a transaction is its own small transaction", correct: true }
+      - { text: "When the connection is closed", why: "Imagine the program crashes before the close. Would the row be lost?", mistake: saved-at-close }
+    explain: "This is called autocommit. It is the reason why the first demo lost money: two statements, two separate saves."
+  - id: rollback-output
+    type: output
+    concept: rollback
+    prompt: "One row is inserted before BEGIN, and two inside it. Then the program rolls back. What does it print?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE t (n INTEGER);", NULL, NULL, NULL);
+          sqlite3_exec(db, "INSERT INTO t VALUES (1);", NULL, NULL, NULL);
+          sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+          sqlite3_exec(db, "INSERT INTO t VALUES (2);", NULL, NULL, NULL);
+          sqlite3_exec(db, "INSERT INTO t VALUES (3);", NULL, NULL, NULL);
+          sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+          sqlite3_stmt *s = NULL;
+          sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM t;", -1, &s, NULL);
+          sqlite3_step(s);
+          printf("%d", sqlite3_column_int(s, 0));
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "1"
+    hint: "ROLLBACK undoes everything since BEGIN, and not more."
+    explain: "The first row was saved by autocommit before BEGIN. Rows 2 and 3 were only a proposal, and the rollback took them back."
+  - id: commit-then-rollback
+    type: output
+    concept: commit
+    prompt: "This time, the program commits, and then sends a ROLLBACK anyway. What does it print?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE t (n INTEGER);", NULL, NULL, NULL);
+          sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+          sqlite3_exec(db, "INSERT INTO t VALUES (2);", NULL, NULL, NULL);
+          sqlite3_exec(db, "INSERT INTO t VALUES (3);", NULL, NULL, NULL);
+          sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+          sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+          sqlite3_stmt *s = NULL;
+          sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM t;", -1, &s, NULL);
+          sqlite3_step(s);
+          printf("%d", sqlite3_column_int(s, 0));
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "2"
+    hint: "After the COMMIT, is there a transaction left that a ROLLBACK could undo?"
+    explain: "The COMMIT made both rows final. The ROLLBACK finds no open transaction, and it fails with an error that nobody reads here. It does not undo anything."
+  - id: failing-step
+    type: choice
+    concept: constraint
+    prompt: "The credit step of the transfer is refused, because Omar would be above his limit. What does `sqlite3_exec` return?"
+    options:
+      - { text: "`SQLITE_CONSTRAINT`, the number 19, with a message that names the rule", correct: true }
+      - { text: "`SQLITE_OK`, with 0 rows changed", why: "A rule of the table was broken. Is that a quiet case?", mistake: constraint-quiet }
+      - { text: "`SQLITE_BUSY`, because the table is locked", why: "Nobody else uses the database. What does BUSY say?", mistake: constraint-busy }
+    explain: "The database enforces the rules of the table. The code and the message are the report, as the demo showed."
+  - id: zero-rows
+    type: choice
+    concept: constraint
+    prompt: "`UPDATE accounts SET cents = cents + 500 WHERE name = 'Nroa';` has a typo in the name. What does `exec` return?"
+    options:
+      - { text: "`SQLITE_ERROR`: no such account", why: "Is a name a thing that SQLite checks against a list, when it compiles the text?", mistake: update-error }
+      - { text: "`SQLITE_OK`, and zero rows were changed", correct: true }
+      - { text: "`SQLITE_CONSTRAINT`", why: "Which rule would be broken, if no row was touched?", mistake: constraint-quiet }
+    explain: "An UPDATE that finds no row is a normal, empty result. To notice it, ask `sqlite3_changes(db)` after the step."
+  - id: forgot-commit
+    type: choice
+    concept: commit
+    prompt: "A program sends `BEGIN`, inserts a row, and closes the database without `COMMIT`. What does the next run find?"
+    options:
+      - { text: "The row: SQLite saves open work when it closes", why: "Look at the demo with the file that was opened twice.", mistake: close-commits }
+      - { text: "No row: an open transaction is rolled back", correct: true }
+      - { text: "A broken file that cannot be opened", why: "The whole point of transactions is the opposite. What state is the file in?", mistake: broken-file }
+    explain: "The demo showed it: two rows inside the transaction, one row in the file afterwards. Closing without COMMIT undoes the work."
+  - id: double-begin
+    type: choice
+    concept: transaction
+    prompt: "A function that does a transfer starts with `BEGIN`. It is called from a loop that already started a transaction. What happens?"
+    options:
+      - { text: "The second BEGIN fails with a message, because transactions do not nest", correct: true }
+      - { text: "Both are merged into one, silently", why: "Look at the demo: what did the second BEGIN return?", mistake: begin-merges }
+      - { text: "SQLite commits the first one and starts a new one", why: "That would save work that nobody approved.", mistake: begin-commits }
+    explain: "`cannot start a transaction within a transaction`, code 1. Decide who starts and who ends a transaction, and write it down."
+  - id: missing-rollback
+    type: bug
+    concept: rollback
+    prompt: "The debit failed, and the function returns. Choose the line that leaves a mistake behind."
+    code: |
+      run(db, "BEGIN;");
+      if (run(db, debit) != 0) {
+          return -1;
+      }
+      if (run(db, credit) != 0) {
+          run(db, "ROLLBACK;");
+          return -1;
+      }
+      return run(db, "COMMIT;");
+    line: 3
+    hint: "Compare the two failure paths. One of them has a line that the other does not."
+    explain: "The first failure returns with the transaction still open. The next call has `BEGIN` again and fails, and the half-finished work stays pending. Every path out must end the transaction."
+  - id: what-inside
+    type: choice
+    concept: atomic
+    prompt: "Which statements belong between `BEGIN` and `COMMIT` in the transfer?"
+    options:
+      - { text: "The debit and the credit, because one must not happen without the other", correct: true }
+      - { text: "Only the credit, because the debit has already happened", why: "If the credit fails, what happens to the debit that is outside?", mistake: tx-half }
+      - { text: "All statements of the whole program, from the start", why: "A long transaction keeps others waiting, and one failure takes back everything. Is that what the customer wants?", mistake: tx-everything }
+    explain: "A transaction should be as small as it can be, and as large as it must be: all the steps that must succeed together, and no more."
+  - id: durable
+    type: choice
+    concept: commit
+    prompt: "`COMMIT` has returned `SQLITE_OK`, and a moment later the power fails. What does SQLite promise, with its default settings?"
+    options:
+      - { text: "The transaction is lost, because it was only in memory", why: "Why would a database with this promise be worth using for a ledger?", mistake: commit-memory }
+      - { text: "The transaction is still there when the system starts again, if the disk keeps its promise to write", correct: true }
+      - { text: "Half of the transaction is there", why: "Which of the four letters of the lesson is this against?", mistake: half-commit }
+    explain: "This property is called durability. It depends on the disk and the system really writing, when they say they did. SQLite takes care of the order of writes, so that the file is always whole."
+exercises:
+  - id: safe-transfer
+    title: A transfer that can be undone
+    level: warm-up
+    concept: rollback
+    story: The transfer of the lesson has a hole. When the credit fails, the debit stays. Your job is to close it.
+    task: "Read an amount, and move it from Nora to Omar (Omar may hold 10000 at most, and no balance may fall below 0). Put the two UPDATEs into a transaction. If a step fails, roll back and print `rolled back`, otherwise commit and print `done`. The frame prints the balances."
+    hints:
+      - "Three more statements are needed: one at the start, and one for each of the two ways out."
+      - "`BEGIN;` before the debit. If `bad` is not 0 after both steps: `ROLLBACK;`. Otherwise: `COMMIT;`."
+      - "`int bad = run(db, \"BEGIN;\");`, the two updates only if `bad == 0`, and then `if (bad == 0) { bad = run(db, \"COMMIT;\"); }`, `if (bad != 0) { run(db, \"ROLLBACK;\"); }`."
+    mustUse: [{ pattern: "\\bROLLBACK\\b|\\bsqlite3_exec\\b", say: "The output is right. Now let the program use a transaction." }]
+    tests:
+      - { stdin: "500", expect: "done\nNora 23500, Omar 9550", about: "a transfer that works" }
+      - { stdin: "5000", expect: "rolled back\nNora 24000, Omar 9050", about: "Omar would be above his limit" }
+      - { stdin: "950", expect: "done\nNora 23050, Omar 10000", hidden: true, about: "exactly the limit of Omar" }
+      - { stdin: "30000", expect: "rolled back\nNora 24000, Omar 9050", hidden: true, about: "more than Nora has" }
+    solutionNotes: "The failure of the credit is the case that counts: the debit already worked at that moment, and only the ROLLBACK takes it back."
+  - id: batch
+    title: All the entries, or none
+    level: core
+    concept: commit
+    story: A counter sends its entries of the day in one batch. If one of them is wrong, the whole batch must be refused, and nothing may be half in.
+    task: "Read `n`, then `n` amounts. The table `entries` accepts only amounts above 0. Put all inserts into one transaction. If one insert fails, roll back and print `rolled back`. If all work, commit and print `saved`. Then the frame prints how many entries are in the table. Add the transaction."
+    hints:
+      - "When must the transaction begin, and which two calls can end it?"
+      - "`BEGIN;` before the loop. After the loop: COMMIT when `bad` is 0, otherwise ROLLBACK. The loop should stop at the first failure."
+      - "`int bad = sqlite3_exec(db, \"BEGIN;\", NULL, NULL, NULL);`, `for (int i = 0; i < n && bad == 0; i++)`, and at the end `COMMIT` or `ROLLBACK`."
+    tests:
+      - { stdin: "3\n10 20 30", expect: "saved\nEntries: 3", about: "three good entries" }
+      - { stdin: "3\n10 -5 30", expect: "rolled back\nEntries: 0", about: "one entry is wrong" }
+      - { stdin: "0", expect: "saved\nEntries: 0", hidden: true, about: "an empty batch" }
+      - { stdin: "2\n5 0", expect: "rolled back\nEntries: 0", hidden: true, about: "zero is refused, too" }
+    solutionNotes: "Without the transaction, the entries before the bad one would stay in the table. With it, the table is the same as before the batch."
+  - id: transfer-to
+    title: Any customer to any customer
+    level: stretch
+    required: false
+    concept: constraint
+    story: Customers can now choose who receives the money. A typing mistake in a name is no error for SQL, and the money must not vanish.
+    task: "Read `FROM TO AMOUNT` (the names have no spaces). The table has Nora (24000), Omar (9050) and Pia (700), and no balance may fall below 0. Move the amount in a transaction with bound parameters. A step counts as failed if it gives an error **or changes other than exactly one row**. Print `done` or `rolled back`, and then the three balances. Finish the function `change`."
+    hints:
+      - "An UPDATE of a name that does not exist is not an error. How do you see that nothing happened?"
+      - "Call `sqlite3_changes(db)` after the step, and before the finalize."
+      - "`return rc == SQLITE_DONE && rows == 1 ? 0 : -1;`"
+    mustUse: [{ pattern: "\\bsqlite3_changes\\s*\\(", say: "The output is right. Now check how many rows the step changed, with sqlite3_changes." }]
+    tests:
+      - { stdin: "Nora Omar 1000", expect: "done\nNora 23000 Omar 10050 Pia 700", about: "a normal transfer" }
+      - { stdin: "Nora Zed 1000", expect: "rolled back\nNora 24000 Omar 9050 Pia 700", about: "a name with a typo as receiver" }
+      - { stdin: "Zed Omar 5", expect: "rolled back\nNora 24000 Omar 9050 Pia 700", hidden: true, about: "a name with a typo as sender" }
+      - { stdin: "Pia Nora 701", expect: "rolled back\nNora 24000 Omar 9050 Pia 700", hidden: true, about: "more than the sender has" }
+    solutionNotes: "`sqlite3_changes` counts the rows that the last finished INSERT, UPDATE or DELETE changed. It is the only way to see an update that matched nothing."
+ownWords:
+  prompt: "Explain to Tomas, who is not a programmer: why must moving money between two accounts be one transaction, and what do COMMIT and ROLLBACK do?"
+  model: "Moving money is two changes: take it from one account, and give it to the other. If only the first one happens, the money is gone. A transaction puts the two changes in one package. Until the program says COMMIT, the changes are only a proposal. COMMIT makes the whole package final. If something goes wrong in between, ROLLBACK throws the package away, and the accounts look exactly as they did before. So the customer never sees a half-finished transfer."
+check:
+  - id: c-all
+    type: choice
+    concept: atomic
+    prompt: "What is the main thing that a transaction gives you?"
+    options:
+      - { text: "Several changes take effect together, or none of them does", correct: true }
+      - { text: "Faster changes, because less is written", why: "It may be faster for many inserts, but is that the reason for the transfer?", mistake: tx-speed }
+      - { text: "A copy of the data that nobody else can read", why: "Is hiding the data the problem of the transfer?", mistake: tx-secret }
+    explain: "Atomic means: all or nothing. This is why a half-finished transfer cannot be seen."
+  - id: c-count
+    type: output
+    concept: rollback
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE t (n INTEGER CHECK (n > 0));", NULL, NULL, NULL);
+          sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+          sqlite3_exec(db, "INSERT INTO t VALUES (4);", NULL, NULL, NULL);
+          int rc = sqlite3_exec(db, "INSERT INTO t VALUES (-1);", NULL, NULL, NULL);
+          if (rc != SQLITE_OK) {
+              sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+          } else {
+              sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+          }
+          sqlite3_stmt *s = NULL;
+          sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM t;", -1, &s, NULL);
+          sqlite3_step(s);
+          printf("%d", sqlite3_column_int(s, 0));
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "0"
+    hint: "The second insert breaks the CHECK rule. What happens to the first one?"
+    explain: "The second insert fails with code 19. The program rolls back, and the 4 that was inserted inside the transaction goes away, too."
+  - id: c-blank
+    type: blank
+    concept: rollback
+    prompt: "Fill the gap with the SQL word that takes back everything since BEGIN."
+    code: |
+      #include <stdio.h>
+      #include <sqlite3.h>
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+          int rc = sqlite3_exec(db, "____;", NULL, NULL, NULL);
+          printf("%d", rc);
+          sqlite3_close(db);
+          return 0;
+      }
+    accept: ["ROLLBACK", "rollback"]
+    hint: "The other word of the pair makes the work final."
+    explain: "`ROLLBACK` takes the work back, and `COMMIT` makes it final."
+  - id: c-bug
+    type: bug
+    concept: commit
+    prompt: "The batch is saved to a file, but after the program ends, the file is empty. Choose the line with the mistake."
+    code: |
+      sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+      sqlite3_exec(db, "INSERT INTO ledger VALUES ('Nora', 24000);", NULL, NULL, NULL);
+      sqlite3_exec(db, "INSERT INTO ledger VALUES ('Omar', 9050);", NULL, NULL, NULL);
+      sqlite3_close(db);
+    line: 4
+    hint: "What is missing before the database is closed?"
+    explain: "There is no `COMMIT`. At the close, the open transaction is rolled back, and both rows disappear. The call that is missing belongs before this line."
+  - id: c-changes
+    type: choice
+    concept: constraint
+    prompt: "How do you find out that an `UPDATE` did not touch a single row?"
+    options:
+      - { text: "The return code is not `SQLITE_OK`", why: "Look at the demo with the typo in the name. What was the code?", mistake: update-error }
+      - { text: "`sqlite3_changes(db)` gives 0 after the statement", correct: true }
+      - { text: "`sqlite3_errmsg(db)` has a message", why: "When nothing went wrong, what does it hold?", mistake: errmsg-always }
+    explain: "A statement that matches nothing is not an error. `sqlite3_changes` counts the rows that it changed."
+  - id: c-auto
+    type: choice
+    concept: transaction
+    prompt: "A loop inserts 10000 rows with one statement each, without BEGIN. What is true?"
+    options:
+      - { text: "Each insert is its own transaction, saved one by one, and a crash can leave any number of rows", correct: true }
+      - { text: "All 10000 are saved together at the end of the loop", why: "What tells SQLite where the loop ends?", mistake: auto-together }
+      - { text: "SQLite refuses, because there is no transaction", why: "What does a statement outside a transaction do?", mistake: auto-refuse }
+    explain: "Autocommit saves after every statement. Put the loop in one transaction if the rows belong together, and to avoid 10000 separate saves."
+  - id: c-nest
+    type: choice
+    concept: transaction
+    prompt: "What happens if a program calls `BEGIN` twice in a row, without COMMIT in between?"
+    options:
+      - { text: "The second BEGIN returns an error, and the first transaction is still open", correct: true }
+      - { text: "The first transaction is committed, and a new one starts", why: "That would save work without a decision. What did the demo say?", mistake: begin-commits }
+      - { text: "Two transactions are open now, and need two COMMITs", why: "Did the demo show a second transaction?", mistake: begin-nests }
+    explain: "SQLite has no nested BEGIN. The message is `cannot start a transaction within a transaction`."
+references:
+  - { title: "SQLite: Transaction", url: "https://www.sqlite.org/lang_transaction.html" }
+  - { title: "SQLite: Atomic commit in SQLite", url: "https://www.sqlite.org/atomiccommit.html" }
+  - { title: "SQLite: CHECK constraints", url: "https://www.sqlite.org/lang_createtable.html#ckconst" }
+  - { title: "SQLite: sqlite3_changes", url: "https://www.sqlite.org/c3ref/changes.html" }
+  - { title: "Wikipedia: ACID", url: "https://en.wikipedia.org/wiki/ACID" }

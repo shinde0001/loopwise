@@ -1,0 +1,235 @@
+=== open | The same work, a different speed
+
+The report from the last lesson now has tidy memory. But one branch still says that it is slow, and Tomas has a theory.
+
+<Say who="Tomas" role="customer support">The slow report has a table of transactions: one row per day, one column per cash machine. Maybe it does more calculations than the fast one?</Say>
+
+You count. Here are two versions of the sum, in a small table:
+
+<Code name="same-work" title="Rows first, or columns first" edit />
+
+Both do 256 additions, and both give the same sum. So the work is the same. On a table of this size, even a stopwatch would show nothing: everything is fast. But on a table with millions of numbers, the second loop can be several times slower on a real computer.
+
+<Say who="Mira" role="senior engineer">Counting additions is not wrong. It is only not enough. The processor does a second kind of work, and it hides in the word "read".</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Memory is far away
+
+A processor can do billions of simple steps per second. The main memory (RAM) is built from much slower parts. When the processor needs a number from the memory, it may have to wait for a time in which it could have done tens or hundreds of additions. The exact figure depends on the computer, but the gap is large.
+
+To hide the gap, every processor has a small, very fast memory close to it: the **cache**. It holds copies of the parts of the main memory that were used lately. Real computers have several levels, the smallest and fastest one first, with sizes from some tens of kilobytes up to several megabytes.
+
+A comparison: you work at a desk (the cache) in a large library (the memory). The desk holds a few books. When you need a book that is not on it, you must walk to the shelf. This costs much more time than a look at the desk.
+
+### The unit is the line
+
+The cache does not fetch single numbers. It fetches **lines**: pieces of a fixed size, 64 bytes on most processors that you will meet. A line starts at an address that is a multiple of 64. When the program reads one `int`, the whole line around it comes to the cache, and the other 15 ints of the line come for free.
+
+- A read that finds its line in the cache is a **hit**: fast.
+- A read that does not is a **miss**: the processor waits for the line.
+
+<Ask id="cache-idea" />
+
+<Ask id="line-numbers" />
+
+So the best program reads the bytes of a line one after the other, and then never needs this line again. This wish has two names:
+
+- **Spatial locality:** after a read, you read something near it.
+- **Temporal locality:** after a read, you read the same place again soon.
+
+<Ask id="locality-kinds" />
+
+### Rows and columns in C
+
+You know a table from the beginning of C: `int table[16][16]`. In memory, it is not a square. It is one long row of numbers: the first row, then the second one, and so on. Look at the real places:
+
+<Code name="layout" title="Where each number lies" edit />
+
+`table[0][1]` is 4 bytes after `table[0][0]`, and `table[1][0]` is a whole row of 64 bytes after it. If the table starts at the beginning of a line (as the model assumes), a row is exactly one line. Reading a row is reading one line, and reading a column means taking one number from each of 16 different lines.
+
+<Ask id="row-major" />
+
+### A lab that counts
+
+Here is a simple model of a cache. It has only a few slots, and each line has a fixed slot: its number modulo the number of slots. The lab reads all 256 numbers of the table in three orders and counts the misses. Try all the sizes of the cache.
+
+<CacheLab />
+
+Two surprises: a large enough cache makes the order unimportant, and a small one makes the columns catastrophic. That is also what you meet in real life: a small table is never a problem. The same code on a table that is much larger than the cache becomes slow.
+
+<Ask id="count-misses" />
+
+=== inside | The same idea in your own data
+
+### More than tables
+
+A cache does not know about tables. It only sees addresses. Everything that decides how close the things lie that you read one after the other belongs to the same subject.
+
+**An array of records.** The program adds up one field, `cents`, of 1000 records of 64 bytes:
+
+<Code name="lines-per-field" title="Count the lines of two layouts" edit />
+
+The field lies in 1000 different lines, one for each record, and only 4 bytes of each line are used. With the same numbers in an array of their own, 16 of them share a line: 63 lines. If a loop needs all the fields of a record, the records are the better choice. If it needs only one, a separate array is. This is the idea of "structure of arrays" that many fast programs use.
+
+<Ask id="struct-field" />
+
+**A linked list.** You know that a list is walked from node to node by a pointer. The nodes can lie anywhere. In the demo, the same 1000 nodes lie once next to each other, as in an arena, and once far apart. The program only counts the lines of the walk:
+
+<Code name="scattered" title="The same list, two layouts" edit />
+
+Nodes of 16 bytes next to each other need 250 lines, and nodes far apart need 1000. The arena of the last lesson hands out nodes next to each other, and so it helps here, without a change in the list.
+
+<Ask id="list-array" />
+
+### What the processor adds
+
+Our model is simple on purpose. Real processors do more:
+
+- **Several levels.** A miss in the smallest cache is often a hit in a larger and slower one.
+- **More freedom.** A line can usually choose between several slots, and the processor throws out the line that was not used for the longest time. Our model has only one slot for each line, and so it shows conflicts that a real cache has less often.
+- **Reading ahead.** When a program reads memory in a regular order, the processor starts to fetch the next lines before they are asked for. This makes the reading of rows even better than the model says.
+- **Line sizes.** 64 bytes is common. Some processors use 128.
+
+So the numbers of the lab are not the numbers of your computer. They show **why** the effect exists, and the direction of the effect. How large it is on your machine, only a measurement can tell, and the module "Finding slow code" in this course does that.
+
+<Ask id="conflict" />
+
+<Deeper title="For the curious: how large is the gap?">
+
+The latency of main memory is often given as around 60 to 100 nanoseconds, and a hit in the first-level cache takes about one nanosecond or a little more. Such numbers change with every generation of processors, and they differ between computers, so take them as an order of magnitude only: one miss can cost as much time as many dozens of simple instructions.
+
+This is why memory, and not the processor, is the limit of many programs. A good programmer asks two questions about a hot loop: how many steps does it do, and how many different lines does it touch?
+
+</Deeper>
+
+=== read | Read the model
+
+<Read />
+
+<Code name="example" title="256 reads, three sizes of cache" edit />
+
+Press **Step through** for the first reads and watch `held`. Then change `SIDE` to 8 and change `held[16]` and the sizes to match, and compare. Which line of the program is the cache rule?
+
+Now a smaller version, with a table of 4 by 4 numbers, a line of 16 bytes and two slots, that you can follow to the end:
+
+<Code name="tiny-cache" title="Four by four, two slots" edit />
+
+<Trace name="tiny-cache" />
+
+Watch `misses` in the second call: in the column order, every read needs another line.
+
+=== predict | Count in your head
+
+<Ask id="stride-choice" />
+
+<Ask id="bug-order" />
+
+<Ask id="why-count" />
+
+=== write | Change the table
+
+<Code name="same-work" title="Experiment with the table" edit />
+
+<Try>
+
+- Add a third loop that adds up the numbers in the order `table[i][(i + j) % SIDE]`. Is it a row order? Can you tell without running?
+- Change `SIDE` to 32. How many bytes does a row have? How many lines? Calculate the misses of the column order for a one-line cache before you test it in the simulation.
+- In the example program, change the first size 4 to 3. What do rows and columns do with 3 slots?
+- Write the loop of `lines-per-field` for an array of records with 128 bytes. How many lines does the sum touch?
+- Why does the rows-first version stay fast even on a cache with only 4 slots?
+
+</Try>
+
+=== solve | Count like the processor
+
+<Exercise id="lines-touched" />
+
+<Exercise id="one-line" />
+
+<Exercise id="direct-mapped" />
+
+=== judge | Use it well
+
+### What to do with it
+
+- **Loop over arrays in the order in which they lie.** For a C table: the last index in the inner loop.
+- **Keep what is used together close together.** Fields that every loop needs belong in one struct. A field that only one loop needs may be better in an array of its own.
+- **Prefer arrays to linked lists for data that you walk through often.** Lists are good when you insert in the middle all the time, not when you read.
+- **Allocate things that belong together together:** an arena puts them side by side.
+
+But do not rebuild a program because of this lesson alone. **Measure first** (see the module "Finding slow code"). Most of a program is not a hot loop, and for most loops the data fits into the cache anyway.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Judging by a tiny test">
+
+The tables of this lesson are small, to count. On such a small table, a real computer shows no difference: everything is in the cache after the first read. The effect appears when the data is larger than the cache. A test with ten numbers proves nothing in both directions.
+
+</Trap>
+
+<Trap title="Believing a model too much">
+
+<Code name="tiny-cache" title="A model is not a stopwatch" edit />
+
+The model counts 16 misses against 4. It does not say that the column order is four times slower. Real processors read ahead, have several levels, and do other things while they wait. The model explains **why** the order matters. How much it matters you can only measure.
+
+</Trap>
+
+<Trap title="Pointers that jump around">
+
+The list of nodes far apart was correct, and it gives the right sum. Nothing in the language tells you that it is slow. A program can be correct and still spend most of its time waiting for memory. This is true for lists, for trees with nodes from many malloc calls, and for any structure that follows pointers.
+
+</Trap>
+
+<Trap title="Making the program clever before it is clear">
+
+A struct that was split into arrays, loops that were reordered, and fields that were packed can make a program much harder to read and to change. Do it for a loop that a measurement has shown to be slow, and write a comment that says why.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Spreadsheets and databases:** many databases store a table by columns, because a question such as "the sum of all balances" then reads one long line of numbers.
+- **Image processing and games:** the pixels are read row by row, in the order in which they lie.
+- **Other languages:** the idea is the same in Python with NumPy arrays, and in Java with arrays of numbers against arrays of objects.
+
+### Interview questions
+
+<Interview q="What is a cache line, and what are a hit and a miss?">
+A cache line is the unit in which the processor moves data between memory and the cache, usually 64 bytes. A hit is a read whose line is already in the cache. A miss is a read that has to wait until the line is fetched from a slower level of memory.
+</Interview>
+
+<Interview q="Why is it faster to loop over a two-dimensional C array row by row?">
+C stores the elements of a row next to each other. Reading along a row uses all the numbers of every fetched line, and the processor can read ahead. Reading along a column uses one number from each line and often needs a new line for every read.
+</Interview>
+
+<Interview q="A program does the same number of steps in two versions, but one is much slower. How would you find out why?">
+First measure to find where the time goes. Then look at the access pattern of the slow part: strides, the layout of the structs, the pointers that are followed. Use a profiler or hardware counters to count cache misses, and test a change against the measurement.
+</Interview>
+
+### What this connects to
+
+**Arenas** and **arrays** keep data side by side. **Struct padding** (C Intermediate) decides the size of a record, and so how many records fit in a line. The next lesson is about something that looks completely different, but has a similar reason: what the compiler may assume about your program.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The slow report reads its table by columns. One swap of two loops, and the misses of the model fall from 256 to 16. You do not know yet how much time this saves on the real machine, but you know where to look.
+
+<Say who="Tomas" role="customer support">So the program was not wrong, it was only walking the wrong way through the building.</Say>
+
+<Say who="Mira" role="senior engineer">Yes. And now the unpleasant part. Sometimes a program is wrong, and it still seems to work. A test passes on my machine, and the same code gives another answer after a compiler update. I want you to understand why that happens, before it happens to us.</Say>
+
+Up to now, "the program is wrong" meant: it stops, or it prints the wrong number. There is a third kind, in which **the language makes no promise at all**.
+
+**Next time:** undefined behaviour, with real reports from the sanitizers of this platform, and with the compiler that is allowed to assume that it never happens.
+
+<Finish />

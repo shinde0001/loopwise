@@ -73,3 +73,14 @@ Each one is a single file: `content/<language>/<level>/tasks/<id>.yaml` (format:
 - `wrong` lists typical wrong versions. The check makes each one from the solution and fails if the tests let it pass, so every mistake needs a test that catches it.
 - The solution of one stage must not pass the next stage.
 - The debrief appears only when everything is solved. It explains how to think, not only what to type.
+
+## What the sandbox allows (C Advanced)
+
+Tested with the real runner (`tests/unit/advanced-runner.test.ts`). C programs are linked with `-lm -pthread`, and with `-lsqlite3` when the text contains `#include <sqlite3.h>`. Everything runs with AddressSanitizer and UBSan (ThreadSanitizer is not used).
+
+- `fork()` + `wait()`, `pipe()`, `socketpair()`: work.
+- `pthread_create`/`join`, mutexes: work.
+- Limit: 32 tasks (processes plus threads) for the whole run, and the runtime itself uses some. About 20 extra tasks can exist at the same time; the next `fork` or `pthread_create` fails with an error, so check the return value. Finished and joined tasks free their place.
+- Sockets: the loopback `127.0.0.1` is up inside the sandbox. `socket`/`bind`/`listen`/`accept`/`connect` work between threads or between parent and child of one program (bind port 0 and use `getsockname` to find the port). There is no way to the internet or the host: `connect` to an outside address fails at once with "Network is unreachable".
+- SQLite: `":memory:"` and a file under `/work` (for example `/work/t.db`) both work. The file is thrown away after the run.
+- Time limits are as for all programs (15 s wall time, 12 s CPU, 900 MB memory). Keep `sleep` short.

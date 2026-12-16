@@ -1,0 +1,451 @@
+id: signals-and-conditions
+title: Waiting and being told
+tagline: A thread that has nothing to do should sleep, and somebody should wake it up.
+minutes: 35
+concepts: [busy-waiting, condition-variable, predicate-loop, signal, handler]
+requires: [races-and-mutexes]
+goals:
+  - Explain why a waiting thread should sleep and not ask again and again
+  - Write a producer and a consumer with a mutex, two condition variables and a while loop
+  - Say why the test of a condition is a while loop and not an if
+  - Use a signal handler that only sets a flag, and read how a child ended (exit or signal)
+example:
+  output: |
+    served 10 customers, numbers add up to 55
+  lines:
+    "1": "`pthread.h` has the threads, the mutex and the condition variables."
+    "26": "The entrance has finished."
+    "32": "Takes the lock before it looks at the queue."
+    "34": "Sleeps until the entrance signals `not_empty`."
+    "40": "Gives the lock back."
+    "43": "The counter has finished."
+    "4": "The queue has room for three numbers."
+    "5": "Ten customers will come."
+    "7": "The queue is a ring of three places."
+    "8": "Where the oldest number is."
+    "9": "How many numbers are in the queue now."
+    "10": "One mutex guards `queue`, `head` and `count`."
+    "11": "A condition variable for the news: the queue is not empty any more."
+    "12": "A second one for the other news: the queue is not full any more."
+    "14": "The thread at the entrance gives out customer numbers."
+    "16": "One number for each customer."
+    "17": "Takes the lock: everything that follows touches the shared queue."
+    "18": "The test, in a loop: as long as the queue is full, there is no room."
+    "19": "Gives the lock back, and sleeps until somebody signals `not_full`. When it wakes up, it has the lock again, and the loop tests once more."
+    "21": "Puts the number at the end of the ring: after the `count` numbers that are in it."
+    "22": "One more in the queue."
+    "23": "Tells one sleeping counter: there is something to serve now. If nobody sleeps, nothing happens."
+    "24": "Gives the lock back."
+    "29": "The counter takes the numbers out. It gets the address of a place for the sum."
+    "31": "One turn for each customer that will come."
+    "33": "The queue is empty: sleep until somebody signals `not_empty`."
+    "36": "Takes the oldest number from the head of the ring."
+    "37": "The head moves on by one, around the end of the ring."
+    "38": "One less in the queue."
+    "39": "Tells the entrance: there is room again."
+    "41": "The work with the number needs no lock: the number is a local variable, and the sum is only written by this thread."
+    "15": "The argument is not used."
+    "30": "The place for the sum. It belongs to main, and only the counter writes it."
+    "47": "The sum starts at 0."
+    "48": "The thread at the entrance."
+    "49": "The thread of the counter."
+    "50": "Starts the entrance."
+    "51": "Starts the counter. It may run first: then it sleeps until the entrance has put something in."
+    "52": "Wait for the entrance."
+    "53": "Wait for the counter."
+    "54": "Both threads are finished, so main reads the sum without a lock."
+demos:
+  ready-flag: { output: "worker got 42\n" }
+  start-gate: { output: "workers started: 3\n" }
+  signal-flag: { output: "before: 0\nafter: 1\n" }
+  kill-child: { output: "child was ended by signal 15\n" }
+  handler-count: { output: "three signals sent, handled 1\n" }
+  write-it: { output: "sum 15\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: busy-waiting
+    prompt: "A counter thread has no customer. It runs `while (count == 0) { }` and checks again and again. What is wrong with this?"
+    options:
+      - { text: "It uses a whole processor core for nothing", correct: true }
+      - { text: "The loop can never end", why: "If another thread sets `count`, the loop can end. What does the waiting cost meanwhile?", mistake: busy-endless }
+      - { text: "It is wrong in C but fine in other languages", why: "The cost is the same in every language. What is the processor doing meanwhile?", mistake: busy-endless }
+    explain: "A loop that asks again and again is called busy waiting. The thread is awake and fully busy, and it also reads the shared variable without a lock, which is a data race. A sleeping thread costs nothing."
+  - id: cond-does
+    type: choice
+    concept: condition-variable
+    prompt: "A thread holds the mutex and calls `pthread_cond_wait(&cond, &lock)`. What happens to the mutex?"
+    options:
+      - { text: "It stays locked all the time, so no other thread can ever change the data", why: "Who would then make the condition true?", mistake: wait-keeps-lock }
+      - { text: "It is released while the thread sleeps, and locked again before the call returns", correct: true }
+      - { text: "It is destroyed, and must be created again", why: "A mutex is a normal variable that lives on. What do the other threads need it for?", mistake: wait-keeps-lock }
+    explain: "This is the point of the function: sleeping and unlocking happen as one step, so a signal cannot slip in between. On return, the thread holds the lock again."
+  - id: while-if
+    type: choice
+    concept: predicate-loop
+    prompt: "Why is the test around `pthread_cond_wait` a `while` and not an `if`?"
+    options:
+      - { text: "Because `if` is not allowed there", why: "The compiler accepts both. Which of them is correct when the thread wakes up?", mistake: while-syntax }
+      - { text: "After waking up, the condition may be false again, so the thread must check again", correct: true }
+      - { text: "To make the thread wait several times in a row, as a rule", why: "The loop ends as soon as the condition is true. What does it protect against?", mistake: while-syntax }
+    explain: "Another thread can take the item first, and the system may wake a thread without a signal (a spurious wakeup). The only safe rule: wait in a loop that tests the real condition."
+  - id: lost-signal
+    type: choice
+    concept: condition-variable
+    prompt: "A thread calls `pthread_cond_signal` while no thread is waiting. What happens?"
+    options:
+      - { text: "The signal is kept, and the next thread that waits wakes at once", why: "A condition variable has no memory. Where would a signal be stored?", mistake: signal-kept }
+      - { text: "Nothing: the signal is lost", correct: true }
+      - { text: "The program stops with an error", why: "A signal to nobody is allowed and common.", mistake: signal-kept }
+    explain: "A condition variable remembers nothing. That is why the real state (here `count` or `ready`) lives in a variable that the waiter tests **before** it sleeps."
+  - id: queue-output
+    type: output
+    concept: condition-variable
+    prompt: "A producer puts 1, 2 and 3 into a queue. A consumer takes three numbers out and adds them. What does the program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static int box = 0;
+      static int full = 0;
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+      static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+
+      static void *produce(void *arg) {
+          (void)arg;
+          for (int n = 1; n <= 3; n++) {
+              pthread_mutex_lock(&m);
+              while (full) {
+                  pthread_cond_wait(&changed, &m);
+              }
+              box = n * 10;
+              full = 1;
+              pthread_cond_broadcast(&changed);
+              pthread_mutex_unlock(&m);
+          }
+          return NULL;
+      }
+
+      static void *consume(void *arg) {
+          int *sum = arg;
+          for (int i = 0; i < 3; i++) {
+              pthread_mutex_lock(&m);
+              while (!full) {
+                  pthread_cond_wait(&changed, &m);
+              }
+              *sum = *sum + box;
+              full = 0;
+              pthread_cond_broadcast(&changed);
+              pthread_mutex_unlock(&m);
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          int sum = 0;
+          pthread_t a;
+          pthread_t b;
+          pthread_create(&a, NULL, produce, NULL);
+          pthread_create(&b, NULL, consume, &sum);
+          pthread_join(a, NULL);
+          pthread_join(b, NULL);
+          printf("%d", sum);
+          return 0;
+      }
+    answer: "60"
+    hint: "The box holds one number at a time, and nothing gets lost: every number is taken before the next one is put in."
+    explain: "10 + 20 + 30. The two flags and the waits make sure that every number is taken exactly once, in order."
+  - id: bug-if
+    type: bug
+    concept: predicate-loop
+    prompt: "With two consumers, sometimes a consumer takes a number from an empty queue. Choose the line with the mistake."
+    code: |
+      pthread_mutex_lock(&lock);
+      if (count == 0) {
+          pthread_cond_wait(&not_empty, &lock);
+      }
+      int number = queue[head];
+      count--;
+      pthread_mutex_unlock(&lock);
+    line: 2
+    hint: "A consumer wakes up. Is it sure that the queue still has a number?"
+    explain: "The other consumer may have taken the number between the signal and the wakeup. `if` must become `while`, so the test is repeated."
+  - id: blank-signal
+    type: blank
+    concept: condition-variable
+    prompt: "Fill the gap with the call that wakes **one** thread that waits on `ready_cond`."
+    code: |
+      #include <pthread.h>
+
+      static int ready = 0;
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+      static pthread_cond_t ready_cond = PTHREAD_COND_INITIALIZER;
+
+      int main(void) {
+          pthread_mutex_lock(&m);
+          ready = 1;
+          ____(&ready_cond);
+          pthread_mutex_unlock(&m);
+          return 0;
+      }
+    accept: ["pthread_cond_signal"]
+    hint: "The name begins with `pthread_cond_` and ends with the word for telling one."
+    explain: "`pthread_cond_signal` wakes one waiting thread, and `pthread_cond_broadcast` wakes all of them. The condition is changed **before**, under the lock."
+  - id: signal-what
+    type: choice
+    concept: signal
+    prompt: "What is a **signal** (in the sense of Linux and POSIX)?"
+    options:
+      - { text: "A small message that the system delivers to a process, and that interrupts it", correct: true }
+      - { text: "A function call from one thread to another", why: "Signals reach processes, from the system or from other processes. Is it a call that you write?", mistake: signal-is-call }
+      - { text: "The number that fork returns", why: "That is a process number.", mistake: signal-is-call }
+    explain: "A signal has a number and a name (SIGINT, SIGTERM, SIGUSR1). A process can ignore many of them, catch them with a handler, or leave the default action, which for most of them is: end the process."
+  - id: handler-safe
+    type: choice
+    concept: handler
+    prompt: "A signal handler may run at any moment, even in the middle of `malloc`. What is it **safe** to do in a handler?"
+    options:
+      - { text: "Call `printf` to tell the user", why: "printf may be in the middle of its work in the interrupted code. What would happen to its buffer?", mistake: handler-unsafe }
+      - { text: "Set a `volatile sig_atomic_t` flag, and let the main code look at it", correct: true }
+      - { text: "Call `malloc` and build a list of the events", why: "The program may have been inside malloc when the signal came.", mistake: handler-unsafe }
+    explain: "A handler may only use a few safe functions, and plain stores to a `volatile sig_atomic_t`. The real work is done by the normal code, which tests the flag."
+  - id: wterm-output
+    type: output
+    concept: signal
+    prompt: "On Linux, SIGKILL has the number 9. What does the parent print?"
+    code: |
+      #include <signal.h>
+      #include <stdio.h>
+      #include <sys/wait.h>
+      #include <unistd.h>
+
+      int main(void) {
+          pid_t child = fork();
+          if (child == 0) {
+              pause();
+              _exit(0);
+          }
+          kill(child, SIGKILL);
+          int status;
+          waitpid(child, &status, 0);
+          if (WIFSIGNALED(status)) {
+              printf("%d", WTERMSIG(status));
+          } else {
+              printf("exit");
+          }
+          return 0;
+      }
+    answer: "9"
+    hint: "The child cannot catch SIGKILL and has no time to leave by itself. Which macro says that a signal ended it?"
+    explain: "`WIFSIGNALED` is true, and `WTERMSIG` gives the number of the signal. This is how a parent tells a crash or a kill from a normal exit."
+  - id: uncatchable
+    type: choice
+    concept: signal
+    prompt: "Which signal can a program **not** catch or ignore?"
+    options:
+      - { text: "SIGINT, the one from Ctrl+C", why: "Many programs catch it to clean up before they stop.", mistake: signal-uncatchable }
+      - { text: "SIGKILL", correct: true }
+      - { text: "SIGUSR1", why: "This one is for your own use, and a handler is normal.", mistake: signal-uncatchable }
+    explain: "SIGKILL (and SIGSTOP) go around the program, so that the system can always stop a program. Use SIGTERM first, to let a program clean up."
+  - id: coalesce
+    type: choice
+    concept: signal
+    prompt: "A process blocks SIGUSR1 and receives it three times. Then it unblocks it. How often does the handler run?"
+    options:
+      - { text: "Three times", why: "Normal signals are not counted while they wait. What does the system remember?", mistake: signal-counted }
+      - { text: "Once", correct: true }
+      - { text: "Never, because they were blocked", why: "Blocked signals are delayed, not lost.", mistake: signal-counted }
+    explain: "A normal signal is only marked as waiting. Three of the same kind that arrive while it is blocked become one. A signal is not a counter."
+exercises:
+  - id: wake-up
+    title: The sleeping worker
+    level: warm-up
+    concept: condition-variable
+    story: A worker thread starts before the number for it is known. It should sleep, and not ask again and again.
+    task: "Read a number n. The worker thread must sleep until main has published n, and then print `Worker got n` and `Doubled: 2n` (two lines). Use a mutex, a flag `ready`, and a condition variable. The worker waits in a loop with `pthread_cond_wait`. main sets the number and the flag under the lock, and wakes the worker."
+    hints:
+      - "The worker needs a place where it can sleep, and main must tell it. Which two calls do this?"
+      - "Worker: `lock; while (!ready) { pthread_cond_wait(&changed, &lock); } int mine = number; unlock;`. Main: `lock; number = n; ready = 1; pthread_cond_signal(&changed); unlock;`."
+      - "Print after the unlock. Join the thread before main returns. The loop tests `ready`, which main sets **before** it signals."
+    mustUse: [{ pattern: "\\bpthread_cond_wait\\s*\\(", say: "The worker should sleep with pthread_cond_wait." }, { pattern: "\\bwhile\\s*\\(", say: "Test the flag in a while loop." }]
+    tests:
+      - { stdin: "21", expect: "Worker got 21\nDoubled: 42", about: "a normal number" }
+      - { stdin: "0", expect: "Worker got 0\nDoubled: 0", about: "zero" }
+      - { stdin: "-5", expect: "Worker got -5\nDoubled: -10", hidden: true, about: "a negative number" }
+      - { stdin: "1000000", expect: "Worker got 1000000\nDoubled: 2000000", hidden: true, about: "a large number" }
+    solutionNotes: "It does not matter whether the worker starts first or main sets the flag first. With the flag, the worker finds `ready` already true and does not sleep at all. Without a flag, a signal that comes too early is lost."
+  - id: shared-queue
+    title: The queue between two threads
+    level: core
+    concept: predicate-loop
+    story: The entrance thread puts the numbers of the customers into a queue with room for four. The counter thread takes them out. Neither may spin, and none may be lost or counted twice.
+    task: "Read n (from 1 to 50) and n whole numbers. Complete `producer` and `consumer`: a ring of 4 places, protected by the mutex, with `not_empty` and `not_full`. The consumer adds up the numbers and finds the largest. Print `Sum: ...` and `Largest: ...`."
+    hints:
+      - "The producer must wait while the queue is full, and the consumer while it is empty. What do they tell each other after a change?"
+      - "Producer: `lock; while (count == SIZE) wait(not_full); queue[(head + count) % SIZE] = value; count++; signal(not_empty); unlock;`. The consumer is the mirror image."
+      - "Consumer: `lock; while (count == 0) wait(not_empty); value = queue[head]; head = (head + 1) % SIZE; count--; signal(not_full); unlock;`. Handle `sum` and `largest` after the unlock. The first value starts `largest`."
+    mustUse: [{ pattern: "\\bpthread_cond_wait\\s*\\(", say: "Both threads should sleep with pthread_cond_wait when they have to wait." }, { pattern: "\\bpthread_cond_signal\\s*\\(|\\bpthread_cond_broadcast\\s*\\(", say: "After a change, tell the other thread." }]
+    tests:
+      - { stdin: "6\n3 -1 8 0 9 2", expect: "Sum: 21\nLargest: 9", about: "more numbers than places" }
+      - { stdin: "1\n-7", expect: "Sum: -7\nLargest: -7", about: "one negative number" }
+      - { stdin: "4\n5 5 5 5", expect: "Sum: 20\nLargest: 5", hidden: true, about: "exactly as many as places" }
+      - { stdin: "10\n-3 -9 -1 -8 -2 -7 -6 -5 -4 -10", expect: "Sum: -55\nLargest: -1", hidden: true, about: "only negative numbers" }
+    solutionNotes: "The ring needs only `head` and `count`: the next free place is `(head + count) % SIZE`. This is the ring buffer of the queue lesson in C Intermediate, with a lock and two waiting places around it."
+  - id: graceful-stop
+    title: Stop politely
+    level: stretch
+    required: false
+    concept: handler
+    story: The night job runs a list of jobs. When the operator presses Ctrl+C, the program must not stop in the middle of a job. It finishes the one it is doing and says how far it got.
+    task: "Read n (the number of jobs) and stop_at. Install a handler for SIGINT with `sigaction`. The handler only sets a flag of the type `volatile sig_atomic_t`. Do the jobs 1 to n: print `Job k done` for each one. After job number stop_at (if it is above 0), send SIGINT to yourself with `raise(SIGINT)`. Before each new job, look at the flag. At the end print `Stopped after K jobs` if the flag is set, otherwise `All n jobs done`."
+    hints:
+      - "What is the only thing the handler does?"
+      - "`static volatile sig_atomic_t stop = 0;` and a function that sets it to 1. Install it with `sigaction(SIGINT, &action, NULL);` after `action.sa_handler = ...` and `sigemptyset(&action.sa_mask);`."
+      - "`for (int job = 1; job <= n && !stop; job++) { printf(...); done++; if (job == stop_at) { raise(SIGINT); } }`, then test `stop` for the last line."
+    mustUse: [{ pattern: "\\bsigaction\\s*\\(", say: "Install the handler with sigaction." }, { pattern: "\\bsig_atomic_t\\b", say: "The flag should have the type sig_atomic_t." }]
+    tests:
+      - { stdin: "5 3", expect: "Job 1 done\nJob 2 done\nJob 3 done\nStopped after 3 jobs", about: "stop in the middle" }
+      - { stdin: "4 0", expect: "Job 1 done\nJob 2 done\nJob 3 done\nJob 4 done\nAll 4 jobs done", about: "never interrupted" }
+      - { stdin: "3 3", expect: "Job 1 done\nJob 2 done\nJob 3 done\nStopped after 3 jobs", hidden: true, about: "the signal comes after the last job" }
+      - { stdin: "0 0", expect: "All 0 jobs done", hidden: true, about: "no jobs at all" }
+    solutionNotes: "The handler does one store, and the real decision is taken by the normal code at a safe place: between two jobs. This is the usual shape of a clean shutdown."
+ownWords:
+  prompt: "Explain to somebody who has never programmed: why should a thread sleep while it waits, and who wakes it? Use an example from daily life."
+  model: "A waiter who stands at an empty table and looks at it all day is busy for nothing. Better: the waiter sits down, and the guests ring a bell when they want something. A condition variable is this bell. And the waiter must still look at the table after waking up, because a colleague may have served the guest first."
+check:
+  - id: c-while
+    type: choice
+    concept: predicate-loop
+    prompt: "Which form of waiting is correct?"
+    options:
+      - { text: "`while (!ready) { pthread_cond_wait(&c, &m); }`", correct: true }
+      - { text: "`if (!ready) { pthread_cond_wait(&c, &m); }`", why: "What if the thread wakes up and the condition is false again?", mistake: while-syntax }
+      - { text: "`pthread_cond_wait(&c, &m);` with no test of a variable", why: "What if the signal came before the thread started to wait?", mistake: signal-kept }
+    explain: "The state is kept in the variable, and the loop checks it before and after every sleep."
+  - id: c-output
+    type: output
+    concept: condition-variable
+    prompt: "What does this program print?"
+    code: |
+      #include <pthread.h>
+      #include <stdio.h>
+
+      static int ready = 0;
+      static int value = 0;
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+      static pthread_cond_t c = PTHREAD_COND_INITIALIZER;
+
+      static void *worker(void *arg) {
+          int *out = arg;
+          pthread_mutex_lock(&m);
+          while (!ready) {
+              pthread_cond_wait(&c, &m);
+          }
+          *out = value + 1;
+          pthread_mutex_unlock(&m);
+          return NULL;
+      }
+
+      int main(void) {
+          int out = 0;
+          pthread_t t;
+          pthread_create(&t, NULL, worker, &out);
+          pthread_mutex_lock(&m);
+          value = 9;
+          ready = 1;
+          pthread_cond_signal(&c);
+          pthread_mutex_unlock(&m);
+          pthread_join(t, NULL);
+          printf("%d", out);
+          return 0;
+      }
+    answer: "10"
+    hint: "The worker reads `value` only after `ready` is true."
+    explain: "main sets 9 first, and the worker adds 1. If the worker started first, it slept until the flag was set."
+  - id: c-blank
+    type: blank
+    concept: condition-variable
+    prompt: "Fill the gap with the call that sleeps until another thread signals `c`."
+    code: |
+      #include <pthread.h>
+
+      static int ready = 0;
+      static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+      static pthread_cond_t c = PTHREAD_COND_INITIALIZER;
+
+      int main(void) {
+          pthread_mutex_lock(&m);
+          ready = 1;
+          while (!ready) {
+              ____(&c, &m);
+          }
+          pthread_mutex_unlock(&m);
+          return 0;
+      }
+    accept: ["pthread_cond_wait"]
+    hint: "It also needs the mutex, as its second argument."
+    explain: "`pthread_cond_wait(&cond, &mutex)` unlocks the mutex, sleeps, and locks the mutex again when it wakes up."
+  - id: c-bug
+    type: bug
+    concept: condition-variable
+    prompt: "Sometimes the consumer sleeps for ever, although a number is in the queue. Choose the line with the mistake."
+    code: |
+      while (count == 0) {
+          pthread_mutex_lock(&lock);
+          pthread_cond_wait(&not_empty, &lock);
+          pthread_mutex_unlock(&lock);
+      }
+    line: 1
+    hint: "Where is `count` tested, and who may change it at this moment?"
+    explain: "The test reads `count` without the lock. The producer can add a number and signal after the test and before the wait, and the signal is lost. Lock first, then test in the loop, with the wait inside the same locked section."
+  - id: c-signal
+    type: choice
+    concept: signal
+    prompt: "A parent sends SIGTERM to a child that has no handler and does not ignore it. What does the parent see after `waitpid`?"
+    options:
+      - { text: "`WIFSIGNALED(status)` is true, and `WTERMSIG(status)` is 15", correct: true }
+      - { text: "`WEXITSTATUS(status)` is 15", why: "The child did not call exit. How did it end?", mistake: signal-exit-mixed }
+      - { text: "Nothing: the child ignores SIGTERM by default", why: "The default action for SIGTERM is to end the process.", mistake: signal-exit-mixed }
+    explain: "The default action ended the process. For this case, the status says that a signal did it (on Linux, SIGTERM is number 15)."
+  - id: c-count
+    type: output
+    concept: handler
+    prompt: "SIGUSR1 is not blocked. The handler adds 1 to `hits`. What does the program print?"
+    code: |
+      #include <signal.h>
+      #include <stdio.h>
+
+      static volatile sig_atomic_t hits = 0;
+
+      static void on_signal(int number) {
+          (void)number;
+          hits = hits + 1;
+      }
+
+      int main(void) {
+          struct sigaction action = {0};
+          action.sa_handler = on_signal;
+          sigemptyset(&action.sa_mask);
+          sigaction(SIGUSR1, &action, NULL);
+          raise(SIGUSR1);
+          raise(SIGUSR1);
+          raise(SIGUSR1);
+          printf("%d", (int)hits);
+          return 0;
+      }
+    answer: "3"
+    hint: "In a program with one thread, `raise` returns after the handler has run."
+    explain: "Each signal is delivered before the next raise starts. Only signals that arrive while the same signal is waiting or blocked are merged."
+  - id: c-why
+    type: choice
+    concept: handler
+    prompt: "Why does a handler usually only set a flag?"
+    options:
+      - { text: "The code it interrupted may be in the middle of a function that the handler would call again", correct: true }
+      - { text: "Handlers cannot contain more than one line", why: "There is no such limit. What matters is when the handler runs.", mistake: handler-unsafe }
+      - { text: "Flags are faster than all other variables", why: "Speed is not the reason. Think about what can be half done.", mistake: handler-unsafe }
+    explain: "A handler can run at any moment. If it calls `printf` or `malloc` while the main code is inside them, their data can be damaged. A flag store is safe."
+references:
+  - { title: "Linux manual: pthread_cond_wait(3p)", url: "https://man7.org/linux/man-pages/man3/pthread_cond_wait.3p.html" }
+  - { title: "Linux manual: signal(7)", url: "https://man7.org/linux/man-pages/man7/signal.7.html" }
+  - { title: "Linux manual: sigaction(2)", url: "https://man7.org/linux/man-pages/man2/sigaction.2.html" }

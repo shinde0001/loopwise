@@ -2,7 +2,16 @@
 
 A place to learn C, C++, Python and Bash by understanding, not by clicking Next.
 
-**Ready now:** the complete C course: Beginner (41 lessons), Intermediate (35) and Advanced (31), with 12 projects and 5 logic challenges. C++ and Python have a plan, but no lessons yet. Their code already runs in the playground.
+**Ready now:**
+
+| Course | Lessons | Projects | Logic challenges |
+|---|---|---|---|
+| C Beginner, Intermediate, Advanced | 41 · 35 · 31 | 12 | 5 |
+| Python Beginner, Intermediate | 42 · 38 | 8 | 10 |
+| Bash Beginner, Intermediate | 33 · 33 | 8 | 10 |
+| C++ Beginner | 41 | 4 | 5 |
+
+C++ Intermediate and every other level have a plan, but no lessons yet.
 
 ## Start
 
@@ -15,7 +24,7 @@ Open http://127.0.0.1:3000 and start learning. There is no sign-in: your progres
 
 To let several people use it with their own accounts, start it with `LOOPWISE_ACCOUNTS=1 npm run dev`.
 
-You need Linux with Node 20.9 or newer, `gcc`, `g++`, `gdb`, `python3`, `bwrap` (bubblewrap), the SQLite headers (`libsqlite3-dev`) and a systemd user session.
+You need Linux with Node 20.9 or newer, `gcc`, `g++`, `gdb`, `python3`, `bash`, `shellcheck` (to check Bash lessons), `jq` (one Bash lesson), `bwrap` (bubblewrap), the SQLite headers (`libsqlite3-dev`) and a systemd user session.
 
 ## The AI teacher
 
@@ -33,7 +42,7 @@ The browser tests run three at a time. With little memory, use `E2E_JOBS=1 npm r
 
 ## Write a lesson
 
-Read `content/AUTHORING.md`, then copy `content/c/beginner/for-loops`. Text is in `lesson.mdx`, questions and exercises are in `lesson.yaml`, and programs are in their own files. The lesson must be listed in `content/maps`. Then run `npm run check:content`.
+Read `content/AUTHORING.md` (it has a section for each language), then copy `content/c/beginner/for-loops`. Text is in `lesson.mdx`, questions and exercises are in `lesson.yaml`, and programs are in their own files. The lesson must be listed in `content/maps`. Then run `npm run check:content`.
 
 ## Before this goes on the internet
 

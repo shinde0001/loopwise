@@ -146,7 +146,7 @@ export function NewlineLab() {
       <div className="head"><span>New line lab</span>{count(won, NEWLINE_GOALS)}</div>
       <div className="pad">
         {PIECES.map((p, i) => <div key={p} className="line newline"><span>printf("{p}</span><button type="button" className="btn" aria-pressed={ends[i]} aria-label={`New line after ${p}`} onClick={() => flip(i)}>{ends[i] ? "\\n" : "nothing"}</button><span>");</span></div>)}
-        <pre className="out" role="group" aria-label="Screen" aria-live="polite">{printed(ends)}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Screen" aria-live="polite">{printed(ends)}</pre>
         <Goals items={NEWLINE_GOALS} won={won} />
       </div>
     </section>
@@ -175,7 +175,7 @@ export function Pipeline() {
       <div className="head"><span>Where does it stop?</span><small className="muted">{seen.size} of {FAULTS.length} programs tried</small></div>
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a program">{FAULTS.map((x, i) => <button key={x.id} type="button" aria-pressed={i === n} onClick={() => { setN(i); setGuess(null); }}>{x.name}</button>)}</div>
-        <pre className="codeview"><code>{`  ${f.line}`}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{`  ${f.line}`}</code></pre>
         <ol className="stations" aria-label="Stations">{STAGES.map((s, i) => { const state = guess === null ? "" : i < f.stop ? "passed" : i === f.stop ? "stopped" : "idle"; return <li key={s} className={state}><b>{s}</b><span>{state === "passed" ? "passes it on" : state === "stopped" ? "stops here" : state === "idle" ? "never reached" : "?"}</span></li>; })}</ol>
         {guess === null ? <><p>Guess first: which station stops this program?</p><div className="row">{[...STAGES.slice(0, 3), "None of them"].map((s, i) => <button key={s} type="button" className="btn" onClick={() => pick(i === 3 ? 4 : i)}>{s}</button>)}</div></>
           : <div className={`result${guess === answer ? " good" : ""}`} role="status"><b>{guess === answer ? "Right." : "Not quite."}</b><p>{f.say}</p></div>}

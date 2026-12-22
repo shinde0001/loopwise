@@ -67,7 +67,7 @@ export function CallTrip() {
         <CodeView code={t.code} active={now?.line} onLine={pick} label="Program. Choose the line that runs next." />
         <p className="lab-says" aria-live="polite">{say}</p>
         <div className="way-back"><span>Notes for the way back</span><div>{notes.map((l, i) => <Flap key={i} text={`behind line ${l}`} />)}{!notes.length && <span className="muted">none, the program is in main</span>}</div></div>
-        <pre className="out" role="group" aria-label="Screen">{(over ? out : next.out) || " "}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Screen">{(over ? out : next.out) || " "}</pre>
         <div className="row"><button type="button" className="btn" disabled={!at} onClick={() => choose(n)}>Start again</button></div>
       </div>
     </section>
@@ -335,7 +335,7 @@ export function TowerLab() {
         <div className="row" style={{ margin: "0.9rem 0" }}><button type="button" className="btn" onClick={() => change({ base: !s.base })}>{s.base ? "Remove the if" : "Put the if back"}</button></div>
         <CodeView code={towerCode(s)} numbers={false} label="Your program" />
         <ol className="tower" aria-label="Calls that are not finished"><li className={now.frames.length ? "waits" : "runs"}><span className="mono">main</span><b>{now.frames.length ? "waits" : "is running"}</b></li>{now.frames.map((f, i) => <li key={i} className={f.waits ? "waits" : "runs"}><span className="mono">show</span><span className="mono">n <Flap text={String(f.n)} /></span><b>{f.waits ? "waits" : "is running"}</b></li>)}</ol>
-        <pre className="out" role="group" aria-label="Screen">{now.out || " "}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Screen">{now.out || " "}</pre>
         <p className="lab-says" aria-live="polite">{now.say}</p>
         <div className="row"><button type="button" className="btn main" disabled={over} onClick={() => go(at + 1)}>One step</button><button type="button" className="btn" disabled={over} onClick={() => go(all.length - 1)}>To the end</button><button type="button" className="btn" disabled={!at} onClick={() => setAt(0)}>Start again</button></div>
         <Goals items={TOWER_GOALS} won={won} />

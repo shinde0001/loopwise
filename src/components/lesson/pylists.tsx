@@ -118,7 +118,7 @@ export function SkipLabPy() {
       <div className="head"><span>The shrinking list</span>{count(won, WALK_GOALS)}</div>
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a list">{WALKS.map((w, i) => <button key={i} type="button" aria-pressed={i === k} onClick={() => { setK(i); setN(0); }}>{pyList(w)}</button>)}</div>
-        <pre className="codeview"><code>{"  for minutes in trips:\n      if minutes < 5:\n          trips.remove(minutes)"}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{"  for minutes in trips:\n      if minutes < 5:\n          trips.remove(minutes)"}</code></pre>
         <ol className="pl-row" aria-label="The list trips now">{list.map((t, i) => <li key={t} className={!over && i === n ? "now" : over && t < 5 ? "bad" : ""}><small>{i}</small><Flap text={String(t)} /></li>)}{!list.length && <li><i>an empty list</i></li>}</ol>
         <p className="lab-says" aria-live="polite">{!last ? "The loop will look at position 0 first. It is marked."
           : `The loop looked at position ${last.at} and saw ${last.saw}. ${last.removed ? `It was removed, and the items behind it moved one position down.` : "It stays."} ${over ? (left.length ? `There is no position ${n} any more, so the loop ends. ${left.join(" and ")} ${left.length === 1 ? "was" : "were"} never looked at.` : "The loop ends, and every short trip is gone. Was that skill or luck?") : `Next comes position ${n}.`}`}</p>
@@ -278,7 +278,7 @@ export function TwinRowsLabPy() {
       <div className="head"><span>Three rows, or one?</span>{count(won, ROWS_GOALS)}</div>
       <div className="pad">
         <div className="tabs" role="group" aria-label="How the table is made"><button type="button" aria-pressed={way === "star"} onClick={() => build("star")}>With * twice</button><button type="button" aria-pressed={way === "loop"} onClick={() => build("loop")}>With a loop</button></div>
-        <pre className="codeview"><code>{way === "star" ? "  docks = [[0] * 3] * 3" : "  docks = []\n  for row in range(3):\n      docks.append([0] * 3)"}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{way === "star" ? "  docks = [[0] * 3] * 3" : "  docks = []\n  for row in range(3):\n      docks.append([0] * 3)"}</code></pre>
         <div className="pl-table" role="group" aria-label="The table docks">{t.map((r, i) => <div key={i}>{r.map((x, k) => <button key={k} type="button" aria-label={`Row ${i}, column ${k}: ${x}`} className={x ? "on" : ""} onClick={() => click(i, k)}>{x}</button>)}</div>)}</div>
         <p className="lab-says" aria-live="polite">{say}</p>
         <button type="button" className="btn quiet" disabled={!n} onClick={() => build(way)}>Start again</button>

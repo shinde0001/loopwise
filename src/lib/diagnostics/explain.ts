@@ -15,6 +15,337 @@ type Rule = [RegExp, (m: RegExpMatchArray) => Omit<Explanation, "line" | "severi
 const q = "[‘’'`\"]";
 
 const compileRules: Rule[] = [
+  // C++ Intermediate module "Programs in several files".
+  [new RegExp(`^([\\w./-]+\\.hpp): No such file or directory`), (m) => ({
+    mistake: "missing-header", title: `There is no file called ${m[1]}`,
+    why: "An #include line asks for a file by its exact name. One wrong letter is enough to miss it.",
+    fix: "Compare the name in this line with the name of the header, letter by letter.",
+  })],
+  [new RegExp(`^aggregate ${q}(?:\\w+ )*(\\w+) \\w+${q} has incomplete type`), (m) => ({
+    mistake: "incomplete-type", title: `The compiler knows the name ${m[1]}, but not what is inside`,
+    why: "The type was only announced here. To create a variable, the compiler must know its members and its size.",
+    fix: "Include the header that holds the complete struct.",
+  })],
+  [new RegExp(`^${q}(string|vector|map|ostream)${q} in namespace ${q}std${q} does not name a`), (m) => ({
+    mistake: "missing-include", title: `The compiler does not know std::${m[1]} yet`,
+    why: "The compiler reads from top to bottom. When it reaches this line, nobody has told it about this type. A header must include everything that it needs itself.",
+    fix: `Add #include <${m[1] === "ostream" ? "iostream" : m[1]}> to this file, above this line.`,
+  })],
+  [new RegExp(`^${q}(\\w+)${q} was not declared in this scope; did you mean ${q}((?!std::)\\w+(?:::\\w+)+)${q}`), (m) => ({
+    mistake: "missing-qualifier", title: `"${m[1]}" is known only by its full name`,
+    why: `There is a ${m[1]}, but it lives inside of ${m[2].slice(0, m[2].lastIndexOf("::"))}. From here, the compiler does not look in there by itself.`,
+    fix: `If this is the one that you mean, write ${m[2]}.`,
+  })],
+  [new RegExp(`^${q}(\\w+)${q} is not a member of ${q}((?!std${q})[\\w:]+)${q}`), (m) => ({
+    mistake: "not-a-member", title: `There is no ${m[1]} in ${m[2]}`,
+    why: `The compiler knows ${m[2]} and has looked inside. It has not found this name there.`,
+    fix: `Check the spelling, and look at the place where ${m[2]} is written: is ${m[1]} really in it?`,
+  })],
+  [new RegExp(`^${q}(\\w+)${q} has not been declared$`), (m) => ({
+    mistake: "undeclared-name", title: `The compiler does not know "${m[1]}"`,
+    why: "In front of :: the compiler expects a namespace or a type that it has already met in this file.",
+    fix: `Check the spelling of ${m[1]}. If it comes from a header, include that header.`,
+  })],
+  [new RegExp(`^reference to ${q}(\\w+)${q} is ambiguous`), (m) => ({
+    mistake: "ambiguous-name", title: `"${m[1]}" could mean two different things`,
+    why: "The compiler has found this name in more than one place, and both places count equally. It does not guess. The usual reason is a line with using namespace.",
+    fix: `Remove the using namespace line, and write the full name, with the namespace and :: in front of ${m[1]}.`,
+  })],
+  [new RegExp(`^call of overloaded ${q}(\\w+)\\(\\)${q} is ambiguous`), (m) => ({
+    mistake: "ambiguous-call", title: `Several functions called "${m[1]}" fit this call equally well`,
+    why: "The parentheses are empty, so the values cannot decide. Two namespaces that are both opened with using, or default values, can cause this.",
+    fix: `Say which one you mean: write its namespace and :: in front of ${m[1]}.`,
+  })],
+  [new RegExp(`^cannot convert ${q}int${q} to ${q}([A-Z]\\w*)${q}`), (m) => ({
+    mistake: "enum-conversion", title: `A number does not turn into a ${m[1]} by itself`,
+    why: `${m[1]} has its own values with their own names. A plain number is not one of them.`,
+    fix: `Use one of the names: ${m[1]}:: and then the name. If the number comes from outside, check it first and then choose the name.`,
+  })],
+  [new RegExp(`^cannot convert ${q}([A-Z]\\w*)${q} to ${q}int${q}`), (m) => ({
+    mistake: "enum-conversion", title: `A ${m[1]} does not turn into a number by itself`,
+    why: "This is a protection: with the names, you should compare and choose, not calculate.",
+    fix: "If you really need the number, say it openly: static_cast<int>(value).",
+  })],
+  [new RegExp(`^${q}(\\w+)${q} conflicts with a previous declaration`), (m) => ({
+    mistake: "enum-name-twice", title: `The name ${m[1]} is already used here`,
+    why: "The names of an old enum (without class) stand outside of it, together with all other names. So each of them may exist only once.",
+    fix: "Write enum class in place of enum. Then the names stay inside.",
+  })],
+  // C++ module "Functions". The words differ from those for C, so a C program never gives them.
+  [new RegExp(`^too (few|many) arguments to function ${q}.*?(\\w+)\\(`), (m) => ({
+    mistake: "argument-count", title: `"${m[2]}" was called with too ${m[1]} values`,
+    why: "A call must hand over one value for each parameter of the function, except for parameters with a default value.",
+    fix: `Look at the first line of "${m[2]}" and count its parameters. Then compare with the call.`,
+  })],
+  [/^no return statement in function returning non-void/, () => ({
+    mistake: "missing-return", title: "The function promises a value, but it has no return",
+    why: "The type in front of its name says what comes back. The function calculates something and then ends without handing it over.",
+    fix: "Add a return with the value. If nothing should come back, write void in front of the name.",
+  })],
+  [new RegExp(`^no match for ${q}operator<<${q}.*ostream.*and ${q}void${q}`), () => ({
+    mistake: "void-as-value", title: "This function gives nothing back, so there is nothing to print",
+    why: "void in front of the name means: there is no return value. std::cout waits for a value and gets none.",
+    fix: "Call the function on a line of its own. Or let it return a value, with a type such as int.",
+  })],
+  [/^return-statement with a value, in function returning .void./, () => ({
+    mistake: "return-mismatch", title: "A void function cannot return a value",
+    why: "The first line of the function says void, so nobody expects a value from it.",
+    fix: "Write the type of the value in place of void, or write return; without a value.",
+  })],
+  [/^return-statement with no value, in function returning/, () => ({
+    mistake: "return-mismatch", title: "This return has no value",
+    why: "The first line of the function promises a value, and this return does not hand one over.",
+    fix: "Write the value behind return. If there is nothing to give back, the type of the function must be void.",
+  })],
+  [new RegExp(`^statement is a reference, not call, to function ${q}(\\w+)${q}`), (m) => ({
+    mistake: "call-parentheses", title: `"${m[1]}" is named here, but not called`,
+    why: "The name alone only means the function. The parentheses are the order to run it.",
+    fix: `Write ${m[1]}(); with parentheses, even if there is nothing between them.`,
+  })],
+  [/^a function-definition is not allowed here/, () => ({
+    mistake: "nested-function", title: "A function cannot be written inside another function",
+    why: "Functions stand next to each other in the file. This one begins before the function above it has ended.",
+    fix: "Move the whole function above main. If it already stands there, a closing brace } is missing above this line.",
+  })],
+  [new RegExp(`^expected unqualified-id before ${q}\\{${q}`), () => ({
+    mistake: "header-semicolon", title: "This block has no function that it belongs to",
+    why: "Most often, there is a ; at the end of the line above. It ends the line, so the { stands alone.",
+    fix: "Remove the ; between the first line of the function and its {. If there is none, count the braces above.",
+  })],
+  [new RegExp(`^expected primary-expression before ${q}(?:int|double|char|bool|const)${q}`), () => ({
+    mistake: "type-in-call", title: "There is a type where C++ wants a value",
+    why: "Types belong into the first line of a function. A call hands over only values.",
+    fix: "Remove the type from the call: price(age), not price(int age).",
+  })],
+  [new RegExp(`^declaration of ${q}.*?(\\w+)${q} shadows a parameter`), (m) => ({
+    mistake: "declared-twice", title: `"${m[1]}" is already a parameter of this function`,
+    why: "A parameter is a variable of the function. It exists from the first line of the body on, and it already has a value.",
+    fix: "Remove the type to use the parameter, or choose another name for the new variable.",
+  })],
+  [new RegExp(`^unused parameter ${q}(\\w+)${q}`), (m) => ({
+    mistake: "unused-variable", title: `The parameter "${m[1]}" is never used`,
+    why: "Every call must hand over this value, but the function does nothing with it.",
+    fix: "Use it, or remove it from the function and from the calls. Also check the spelling in the body.",
+  })],
+  [new RegExp(`^ISO C\\+\\+ forbids declaration of ${q}(\\w+)${q} with no type`), (m) => ({
+    mistake: "missing-type", title: `The type in front of "${m[1]}" is missing`,
+    why: "The first word says what comes back from the function. C++ does not guess it.",
+    fix: `Write the type of the result, such as int, or void if nothing comes back: void ${m[1]}(...).`,
+  })],
+  [new RegExp(`^cannot bind non-const lvalue reference of type ${q}(.+?)&${q} to`), (m) => ({
+    mistake: "reference-needs-variable", title: "This reference needs a variable of exactly this type",
+    why: `A parameter with & becomes a second name for a variable, so that the function can change it. A plain value, a result, or a variable of another type cannot be changed as ${m[1].replace(/std::(?:__cxx11::)?basic_string<char>|std::string/, "std::string")}.`,
+    fix: "Hand over a variable of the same type. If the function only reads the value, use const and & together, or no & at all.",
+  })],
+  [new RegExp(`^binding reference of type ${q}.+?&${q} to ${q}const .* discards qualifiers`), () => ({
+    mistake: "const-change", title: "This variable is const, but the function may change it",
+    why: "The parameter has an & without const. That is a permission to change the original, and a const variable does not allow it.",
+    fix: "If the function only reads, write const in front of the type of its parameter. Otherwise hand over a variable that is not const.",
+  })],
+  [new RegExp(`^assignment of read-only reference ${q}(\\w+)${q}`), (m) => ({
+    mistake: "const-change", title: `"${m[1]}" is a const reference, so it may only be read`,
+    why: "const is a promise that nothing is changed through this name. The compiler holds the function to it.",
+    fix: "Work with a variable of your own. If the function is meant to change the original, remove const.",
+  })],
+  [new RegExp(`^${q}(\\w+)${q} declared as reference but not initialized`), (m) => ({
+    mistake: "reference-empty", title: `"${m[1]}" is a second name, but for what?`,
+    why: "A reference is another name for a variable that already exists. It must be told which one at the moment it is created.",
+    fix: `Write the variable directly behind it: int& ${m[1]} = original;`,
+  })],
+  [new RegExp(`^reference to local variable ${q}(\\w+)${q} returned`), (m) => ({
+    mistake: "dangling", title: `The function gives back a second name for "${m[1]}", which disappears`,
+    why: "A local variable exists only until its function ends. After that, the reference leads to nothing.",
+    fix: "Return the value itself: remove the & from the type in front of the name of the function.",
+  })],
+  [new RegExp(`^invalid initialization of reference of type ${q}(?:const )?(?:std::)?string&.*from expression of type ${q}(?:int|double|char)${q}`), () => ({
+    mistake: "number-as-text", title: "This is a number, but text belongs here", why: "The function wants a std::string, and a number does not turn into text by itself.", fix: 'Use std::to_string(number), or put quotes around it: "5".',
+  })],
+  [new RegExp(`^call of overloaded ${q}(\\w+)\\(.*${q} is ambiguous`), (m) => ({
+    mistake: "ambiguous-call", title: `Several functions called "${m[1]}" fit this call equally well`,
+    why: "The compiler compares the types in the call with every function of this name. None of them is better than the others, and it does not guess.",
+    fix: "Hand over exactly the types that one of them asks for, for example 2.0 in place of 2. Or give the functions different names.",
+  })],
+  [new RegExp(`^ambiguating new declaration of ${q}.*?(\\w+)\\(`), (m) => ({
+    mistake: "overload-by-return", title: `Two functions "${m[1]}" differ only in what they give back`,
+    why: "The compiler chooses by the values in the call. If the parameters are the same, it cannot know which of the two is meant.",
+    fix: "Give one of them another name. If one line is only the announcement of the other, make their types equal.",
+  })],
+  [new RegExp(`^redefinition of ${q}.*?(\\w+)\\(`), (m) => ({
+    mistake: "defined-twice", title: `The function "${m[1]}" is written twice with the same parameters`,
+    why: "Functions may share a name only if their parameters have different types or a different number. The names of the parameters do not count.",
+    fix: "Delete one of them, or give it another name.",
+  })],
+  [/^default argument missing for parameter/, () => ({
+    mistake: "default-order", title: "A parameter without a default stands behind one with a default",
+    why: "Values are given out from left to right, so only the last ones can be left away in a call.",
+    fix: "Move the parameters with a default value to the end.",
+  })],
+  [/^default argument given for parameter/, () => ({
+    mistake: "default-twice", title: "The default value is written twice",
+    why: "The compiler already learned it from the announcement above. A second one is not allowed, even if it is the same.",
+    fix: "Keep it in the first place, which is the announcement, and remove it here.",
+  })],
+  // C++ only: these messages name std or an operator, so a C program never gives them.
+  [new RegExp(`^expected ${q};${q} after (struct|class) definition`), (m) => ({
+    mistake: "missing-semicolon", title: `A semicolon is missing after the } of the ${m[1]}`,
+    why: "The } of a function needs no semicolon, but the description of a type does.", fix: "Write }; at its end.",
+  })],
+  [new RegExp(`^request for member ${q}(\\w+)${q} in ${q}(\\w+)${q}, which is of pointer type`), (m) => ({
+    mistake: "arrow-needed", title: `"${m[2]}" is a pointer, so it needs an arrow and not a dot`,
+    why: "A pointer holds only an address. The arrow follows the address first, and then takes the member.", fix: `Write ${m[2]}->${m[1]}.`,
+  })],
+  [new RegExp(`^missing initializer for member ${q}(?:\\w+::)*(\\w+)${q}`), (m) => ({
+    mistake: "missing-initializer", title: `The braces hold no value for "${m[1]}"`,
+    why: "Values in braces fill the members from the first to the last. There were fewer values than members, so the rest is filled with zero or empty.", fix: `Add the value, or give ${m[1]} a standard value where the struct is described.`,
+  })],
+  [new RegExp(`^invalid conversion from ${q}(int|char)${q} to ${q}(?:int|char)\\*${q}`), (m) => ({
+    mistake: "address-missing", title: "A pointer needs an address, and this is a value", why: `On the left stands a pointer. On the right stands the ${m[1]} itself, and not the place where it lives.`, fix: "Write & in front of the variable: int* p = &number;",
+  })],
+  [new RegExp(`^${q}(cout|cin|endl|cerr|string|vector|map|set|getline|sort|to_string|stoi)${q} (?:was not declared|does not name a type).*`), (m) => ({
+    mistake: "missing-std", title: `"${m[1]}" needs std:: in front`,
+    why: "The tools of the C++ library live in a space of names called std. Without it, the compiler looks only at the names of your own program.",
+    fix: `Write std::${m[1]}. Also check that the right #include line is at the top.`,
+  })],
+  [new RegExp(`^no match for ${q}operator<${q} \\(operand types are ${q}std::ostream${q}`), () => ({
+    mistake: "wrong-arrows", title: "One arrow is not enough", why: "A single < compares two values. To send something to std::cout, C++ wants two of them.", fix: "Write std::cout << value;",
+  })],
+  [new RegExp(`^${q}(?!count${q})(\\w+)${q} is not a member of ${q}std${q}; did you mean ${q}(cout|cin|string)${q}`), (m) => ({
+    mistake: "undeclared-name", title: `There is no std::${m[1]}`,
+    why: "Every letter counts, and upper and lower case letters are different for C++.", fix: `Did you mean std::${m[2]}?`,
+  })],
+  [new RegExp(`^expected ${q}\\}${q} at end of input`), () => ({
+    mistake: "unbalanced-braces", title: "A closing brace } is missing",
+    why: "Every { needs a matching }. The file ended while a block was still open.", fix: "Find the { without a partner, and add } where its block should end.",
+  })],
+  [new RegExp(`^expected declaration before ${q}\\}${q} token`), () => ({
+    mistake: "unbalanced-braces", title: "This } has no partner",
+    why: "Every } closes a block that a { opened. Here, no block is open any more.", fix: "Remove this }, or look for a { that is missing further up.",
+  })],
+  [/^extended character .* is not valid in an identifier/, () => ({
+    mistake: "stray-character", title: "There is a character the compiler cannot read",
+    why: "This often happens when code is copied from a document, which turns \" into curly quotes.", fix: "Delete the quotes or symbols on this line and type them again.",
+  })],
+  [/^character constant too long for its type/, () => ({
+    mistake: "char-quotes", title: "A text needs double quotes",
+    why: "Single quotes are for exactly one character. A longer text in single quotes becomes a strange number.", fix: "Use double quotes around the text: \"...\".",
+  })],
+  [/^unable to find string literal operator/, () => ({
+    mistake: "quote-inside-text", title: "The text ends too early",
+    why: "The second double quote ends the text, even if you meant it as a part of the text.", fix: "Write \\\" for a quote that should appear on the screen.",
+  })],
+  [new RegExp(`^${q}(\\w+)${q} is not a member of ${q}std${q}`), (m) => ({
+    mistake: "missing-include", title: `The compiler does not know std::${m[1]} yet`,
+    why: "Each part of the C++ library is described in a file that you must include. Or the name has a wrong letter.",
+    fix: `Check the spelling. If it is right, add its #include line at the top, for example #include <${({ cout: "iostream", cin: "iostream", endl: "iostream", sort: "algorithm", accumulate: "numeric", setprecision: "iomanip", setw: "iomanip", fixed: "iostream", unique_ptr: "memory", ifstream: "fstream", ofstream: "fstream", ostringstream: "sstream", istringstream: "sstream", max_element: "algorithm", min_element: "algorithm", getline: "string", to_string: "string", stoi: "string", stod: "string", sqrt: "cmath", pow: "cmath", round: "cmath", ceil: "cmath", floor: "cmath", abs: "cmath", max: "algorithm", min: "algorithm", swap: "utility" } as Record<string, string>)[m[1]] ?? m[1]}>.`,
+  })],
+  [new RegExp(`^no match for ${q}operator>>${q}.*ostream`), () => ({
+    mistake: "wrong-arrows", title: "The arrows after std::cout point the wrong way", why: "The arrows show where the data goes. For output it goes to the screen, so they point at std::cout.", fix: "Write std::cout << value;",
+  })],
+  [new RegExp(`^no match for ${q}operator<<${q}.*istream`), () => ({
+    mistake: "wrong-arrows", title: "The arrows after std::cin point the wrong way", why: "The arrows show where the data goes. For input it goes from the keyboard to your variable.", fix: "Write std::cin >> name;",
+  })],
+  [new RegExp(`^no match for ${q}operator<<${q}.*ostream.*and ${q}(?:const )?(std::(?:vector|map|set|array|pair)|\\w+)`), (m) => ({
+    mistake: "cannot-print", title: `std::cout does not know how to print ${m[1].startsWith("std::") ? `a whole ${m[1]}` : `a value of the type ${m[1]}`}`,
+    why: "std::cout can print numbers and text. For a collection or for your own type, it cannot know what the result should look like.",
+    fix: "Print the parts one by one: a loop for the items, or each member with its name.",
+  })],
+  [new RegExp(`^no match for ${q}operator[^’']+${q}.*const string`), () => ({
+    mistake: "const-change", title: "This text is const, so it must not change", why: "The word const is a promise that nobody changes the value through this name.", fix: "Work on a copy, or remove const if changing it is really the job of this function.",
+  })],
+  [new RegExp(`^passing ${q}const .*${q} as ${q}this${q} argument discards qualifiers`), () => ({
+    mistake: "const-change", title: "This value is const, but the function called here could change it", why: "A const object allows only functions that promise not to change it.", fix: "Write const after the parameter list of the member function, if it changes nothing. Otherwise do not make the object const.",
+  })],
+  [new RegExp(`^no match for ${q}operator(==|!=|<|>|<=|>=)${q} .*basic_ostream`), () => ({
+    mistake: "print-comparison", title: "The comparison needs parentheses here", why: "<< is carried out before the comparison. So the program would print the first value and then compare std::cout itself.", fix: "Put the whole question into parentheses: std::cout << (wind > 60);",
+  })],
+  [/^expected primary-expression before .[<>=]. token/, () => ({
+    mistake: "comparison-form", title: "This is not a complete comparison", why: "A comparison needs a value, one sign and another value. The signs => and =< do not exist, and > = with a space is two signs.", fix: "Write >= or <= without a space. After && or ||, write the name again: a > 1 && a < 10.",
+  })],
+  [/^expected .\(. before/, () => ({
+    mistake: "missing-paren", title: "The question needs parentheses", why: "After if and switch, C++ expects an opening parenthesis.", fix: "Put the whole question into parentheses: if (wind > 60).",
+  })],
+  [/^expected .:. before .;. token/, () => ({
+    mistake: "case-colon", title: "A colon is missing here", why: "case 1: only marks a place, so it ends with a colon and not with a semicolon. The short if, question ? yes : no, needs a colon too.", fix: "In a switch, write case 1: with a colon. In a short if, add : and the second value.",
+  })],
+  // Module "Talking to users" of the C++ course (cpptalking.tsx).
+  [new RegExp(`^no match for ${q}operator>>${q} \\(operand types are .*istream.* and ${q}const char \\[\\d+\\]${q}`), () => ({
+    mistake: "text-after-cin", title: "std::cin cannot read into a text in quotes", why: "After >> stands the variable that gets the value. A text in quotes is not a variable.", fix: "Print the question with std::cout first. After std::cin >>, write only names of variables. The program skips spaces and Enter by itself.",
+  })],
+  [new RegExp(`^no matching function for call to ${q}getline\\(`), () => ({
+    mistake: "getline-order", title: "std::getline cannot work with these values", why: "It needs two things, in this order: where to read from, and the std::string that gets the line. It cannot read into a number.", fix: "Write std::getline(std::cin, text); where text is a std::string.",
+  })],
+  [new RegExp(`^no match for ${q}operator`), () => ({
+    mistake: "types-do-not-fit", title: "This sign does not work with these two types", why: "Each sign, such as + or ==, works only for certain types. Here, the two sides do not fit together.", fix: "Look up the type of each side. To join a number to text, use std::to_string(number).",
+  })],
+  [new RegExp(`^invalid operands of types ${q}const char.*operator\\+`), () => ({
+    mistake: "join-plain-text", title: "Two texts in quotes cannot be joined with +", why: "A text in quotes is a simple row of characters, not yet a std::string. At least one side of the + must be a std::string.", fix: "Put one text into a std::string first, or print both with <<.",
+  })],
+  [new RegExp(`^invalid conversion from ${q}const char\\*${q} to ${q}(int|char)${q}`), (m) => ({
+    mistake: "text-as-number", title: m[1] === "int" ? "This is text, but a number belongs here" : "This is text, but a single character belongs here", why: "Double quotes always make text, even around one digit or one letter.", fix: m[1] === "int" ? 'Remove the quotes. To turn text into a number, use std::stoi(text).' : "Use single quotes for one character: 'A'.",
+  })],
+  // Module "Storing data" of the C++ course (cppvalues.tsx).
+  [new RegExp(`^conversion from ${q}char${q} to non-scalar type ${q}std::string`), () => ({
+    mistake: "char-quotes", title: "This is a single character, but text belongs here", why: "Single quotes make one char. A std::string is made from text in double quotes, even if the text has only one letter.", fix: 'Change the single quotes to double quotes: "A".',
+  })],
+  [new RegExp(`^redeclaration of ${q}[^’']*?(\\w+)${q}`), (m) => ({
+    mistake: "declared-twice", title: `"${m[1]}" was already created`, why: "A type in front of a name creates a new variable. Two variables with one name in the same block are not allowed.", fix: `To change the value, leave out the type: ${m[1]} = ...;`,
+  })],
+  [new RegExp(`^uninitialized ${q}const (?:.* )?(\\w+)${q}`), (m) => ({
+    mistake: "const-no-value", title: `"${m[1]}" is const, but it has no value`, why: "A const variable cannot be changed later. So its first value is also its last chance to get one.", fix: `Give it a value where it is created: const int ${m[1]} = ...;`,
+  })],
+  [new RegExp(`^declaration of ${q}auto (\\w+)${q} has no initializer`), (m) => ({
+    mistake: "auto-no-value", title: `auto cannot find a type for "${m[1]}"`, why: "auto takes the type from the first value. Here there is no value, so there is nothing to take it from.", fix: `Give it a value at once: auto ${m[1]} = ...; or write the type yourself.`,
+  })],
+  [new RegExp(`^expected initializer before`), () => ({
+    mistake: "declaration-form", title: "Something is wrong right after the name", why: "After the type comes one name, and then =, { or ;. A space or a minus inside the name breaks this, and so does a missing ; at the end of the line above.", fix: "Write the name as one word, such as max_guests, and check the end of this line and of the line above.",
+  })],
+  [/^expected unqualified-id before numeric constant/, () => ({
+    mistake: "number-form", title: "There is a digit where a name belongs", why: "A name must not begin with a digit. And a decimal comma, as in 2,5, looks to C++ like the start of a second name.", fix: "Begin the name with a letter. Write decimals with a point: 2.5.",
+  })],
+  [/^invalid digit "\d" in octal constant/, () => ({
+    mistake: "leading-zero", title: "This whole number begins with a 0", why: "A 0 at the front tells C++ to count in eights, and there the digits 8 and 9 do not exist.", fix: "Remove the 0 at the front. If the zeros matter, as in a phone number, store it as text.",
+  })],
+  [new RegExp(`^conversion from ${q}(?:int|double|char)${q} to non-scalar type ${q}std::string`), () => ({
+    mistake: "number-as-text", title: "This is a number, but text belongs here", why: "A std::string is not filled from a number by itself.", fix: 'Use std::to_string(number), or put double quotes around it: "5". Single quotes do not make a text.',
+  })],
+  [new RegExp(`^cannot convert ${q}std::(?:__cxx11::)?(?:string|basic_string).*to ${q}(int|double)${q}`), (m) => ({
+    mistake: "text-as-number", title: "This is text, but a number belongs here", why: "Even if the text consists of digits, C++ does not turn a std::string into a number by itself.", fix: `Say that you want it: ${m[1] === "int" ? "std::stoi(text)" : "std::stod(text)"}.`,
+  })],
+  [new RegExp(`^invalid operands of types ${q}(?:int|double|float)${q} and ${q}(?:int|double|float)${q} to binary ${q}operator%${q}`), () => ({
+    mistake: "modulo-needs-int", title: "% works only with whole numbers", why: "% gives what is left after a whole-number division. At least one of the two values here has a decimal point.", fix: "Use whole-number types on both sides, for example grams or cents in an int.",
+  })],
+  [new RegExp(`^no matching function for call to ${q}(max|min)\\((?:const )?\\w+&?, (?:const )?\\w+&?\\)`), (m) => ({
+    mistake: "two-types-in-max", title: `std::${m[1]} needs two values of the same type`, why: "Here, the two values have different types, such as int and double. The compiler does not choose one of them for you.", fix: "Give both the same type, for example 3.0 and 2.5, or convert one with static_cast<double>(value).",
+  })],
+  [new RegExp(`^no matching function for call to ${q}(\\w+)\\(`), (m) => ({
+    mistake: "no-matching-function", title: `No function called "${m[1]}" fits this call`,
+    why: "There is a function with this name, but none that takes this number of values with these types.",
+    fix: `Compare the call with the first line of every "${m[1]}": how many values, and which types?`,
+  })],
+  [new RegExp(`^use of deleted function ${q}std::unique_ptr`), () => ({
+    mistake: "copy-owner", title: "A std::unique_ptr cannot be copied", why: "It is the only owner of its object. A copy would make two owners, and both would destroy the object.", fix: "Hand it over with std::move(name), or pass a reference if the function only looks at the object.",
+  })],
+  [new RegExp(`^use of deleted function ${q}([^’']+)`), () => ({
+    mistake: "deleted-function", title: "This is not allowed for this type", why: "The class forbids it, or one of its members cannot do it. Often it is a copy that is not possible.", fix: "Pass a reference instead of a copy, or use std::move if the old object is no longer needed.",
+  })],
+  [new RegExp(`^(?:cannot declare variable|cannot allocate an object of abstract|invalid new-expression of abstract).*?${q}(\\w+)${q}$`), (m) => ({
+    mistake: "abstract-object", title: `"${m[1]}" is abstract, so there can be no object of it`, why: "It has at least one function with = 0: a promise without a body. Only a class that keeps every promise can have objects.", fix: "Make an object of a class that inherits from it, and check that this class writes all of these functions, with const where it is needed.",
+  })],
+  [/marked .override., but does not override/, () => ({
+    mistake: "not-an-override", title: "This function does not replace one of the base class", why: "The name, the parameters and const must be exactly the same, and the function of the base class must be virtual.", fix: "Compare both lines word by word. Very often const is missing at the end.",
+  })],
+  [new RegExp(`^no matching function for call to ${q}(?:std::)?(\\w+)(?:<.*>)?::\\1\\(`), (m) => ({
+    mistake: "no-constructor", title: `"${m[1]}" cannot be made from these values`, why: "Every object is made by a constructor, and none of them takes exactly these values. When a class has a constructor of its own, an empty object is possible only if one takes no values.", fix: "Look at the constructors of the class and give the values they ask for.",
+  })],
+  [new RegExp(`^${q}class std::(?:unique|shared)_ptr<.*has no member named ${q}(\\w+)`), (m) => ({
+    mistake: "needs-arrow", title: `"${m[1]}" belongs to the object, not to the pointer`, why: "A dot asks the pointer itself. An arrow goes to the object that it points to.", fix: `Write -> instead of the dot: name->${m[1]}.`,
+  })],
+  [/^narrowing conversion of/, () => ({
+    mistake: "narrowing", title: "This value does not fit into the type without a loss", why: "With { }, C++ refuses to cut off a part of a value silently. For example, 2.5 does not fit into an int.", fix: "Use a type that can hold the value, or say that the loss is wanted: static_cast<int>(value).",
+  })],
+  [new RegExp(`${q}(.+)${q} is private within this context`), (m) => ({
+    mistake: "private-member", title: `"${m[1].split("::").at(-1)}" is private`, why: "Only the functions of the class itself may use its private members. This protects the rules of the class.", fix: "Use a public function of the class. Do not make the member public only to silence this message.",
+  })],
   [/^([\w./]+\.h|\w+): No such file or directory/, (m) => ({
     mistake: "missing-header", title: `There is no file called ${m[1]}`,
     why: "An #include line asks for a file by its exact name. One wrong letter is enough to miss it.",
@@ -38,8 +369,8 @@ const compileRules: Rule[] = [
   })],
   [/^The program cannot be built: (.*)/, (m) => ({
     mistake: "file-marks", title: `The files do not fit together: ${m[1]}`,
-    why: "Each line // file: name.c starts a new file, and every .c file is compiled. Each name may appear only once.",
-    fix: "Check the // file: lines. Give every file its own name, and keep at least one .c file.",
+    why: "Each line // file: name.c starts a new file, and every .c file is compiled. In Python the mark is # file: name.py, and the program starts in main.py. Each name may appear only once.",
+    fix: "Check the lines that name the files. Give every file its own name, and keep the file in which the program starts.",
   })],
   // Functions
   [/^expected .=., .,., .;., .asm.* before .\{. token/, () => ({
@@ -568,8 +899,36 @@ const compileRules: Rule[] = [
   })],
 ];
 
+/** The same messages of the linker and the compiler, in the words of the C++ course. Only for .cpp and .hpp files. */
+const cppFileRules: Rule[] = [
+  [new RegExp(`^(?:redefinition|multiple definition) of ${q}(?:struct|enum class|enum|class) (\\w+)${q}`), (m) => ({
+    mistake: "type-twice", title: `${m[1]} is defined twice in the same source file`,
+    why: "The text of a header was probably pasted into this file two times: once directly, and once through another header.",
+    fix: "Write #pragma once as the first line of the header.",
+  })],
+  [new RegExp(`^multiple definition of ${q}main${q}`), () => ({
+    mistake: "defined-twice", title: "This program has two main functions",
+    why: "Two of the .cpp files contain a main. A program has only one beginning, so the linker does not know where to start.",
+    fix: "Keep one main. Move the functions that others need into a file of their own.",
+  })],
+  [new RegExp(`^multiple definition of ${q}([^'’]+)`), (m) => ({
+    mistake: "defined-twice", title: `The linker has found two definitions of ${m[1]}`,
+    why: "Each .cpp file was compiled alone, and each one was fine. When the linker joined them, the same name was there twice. Often, the definition stands in a header that several .cpp files include.",
+    fix: "Keep the definition in one .cpp file and only the declaration in the header. For a short function, you can write inline in front of it and leave it in the header.",
+  })],
+  [new RegExp(`^undefined reference to ${q}(?!main)([^'’]+)`), (m) => ({
+    mistake: "missing-definition", title: `Nobody has written ${m[1]}`,
+    why: "The declaration promised this function, so the compiler was content. The linker has searched all files for exactly this name with exactly these types, and found no body.",
+    fix: "Look at the definition: is it there? Does it have the same name, the same types and the same namespace as the declaration?",
+  })],
+];
+
 export function explainDiagnostic(d: Diagnostic): Explanation | null {
   if (d.severity === "note") return null;
+  for (const [pattern, make] of /pp$/.test(d.file ?? "") ? cppFileRules : []) {
+    const m = d.message.match(pattern);
+    if (m) return { ...make(m), line: d.line, severity: d.severity, original: d.message };
+  }
   for (const [pattern, make] of compileRules) {
     const m = d.message.match(pattern);
     if (m) return { ...make(m), line: d.line, severity: d.severity, original: d.message };
@@ -596,6 +955,8 @@ const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">]
   [/^SyntaxError: invalid syntax\. Maybe you meant '=='/, { mistake: "assign-in-condition", title: "One = is not a question", why: "A single = gives a value to a name. Two of them, ==, compare.", fix: "To compare, write ==. To store a value, write the name on the left side of the =." }],
   [/^SyntaxError: Missing parentheses in call to 'print'/, { mistake: "print-parens", title: "print needs parentheses", why: "print is a function, and what it should print stands in parentheses.", fix: "Write print(...)." }],
   [/^SyntaxError: cannot assign to/, { mistake: "assign-direction", title: "Python cannot store a value there", why: "The name that receives the value stands on the left of the =. On the right stands the value.", fix: "Swap the two sides, or write a name on the left. If you wanted to compare, write ==." }],
+  [/^SyntaxError: expected 'except' or 'finally' block/, { mistake: "try-alone", title: "A try needs an except or a finally", why: "try alone does not say what should happen after an error. Another line came before Python found an except or a finally.", fix: "Write except with the kind of error directly below the try block, starting as far left as try." }],
+  [/^SyntaxError: default 'except:' must be last/, { mistake: "except-order", title: "The except without a type must be the last one", why: "It takes every error, so an except below it could never run.", fix: "Name the kinds of error that you expect, or move this except to the end." }],
   [/^SyntaxError: 'return' outside function/, { mistake: "return-outside", title: "return stands outside a function", why: "return hands back the result of a function, so it must be inside one.", fix: "Check the spaces at the start of the line. The return may be too far to the left." }],
   [/^SyntaxError: 'break' outside loop|^SyntaxError: 'continue' not properly/, { mistake: "break-outside", title: "break and continue work only inside a loop", why: "They control a loop, and there is no loop around this line.", fix: "Check the spaces at the start of the line. It may be too far to the left." }],
   [/^SyntaxError: non-default argument follows/, { mistake: "default-order", title: "A parameter without a standard value stands too late", why: "Python fills the parameters from left to right. After one that may be left out, there must not be one that is always needed.", fix: "Move the parameters without a standard value to the front of the def line." }],
@@ -614,16 +975,22 @@ const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">]
   [/^TypeError: '\w+' object is not callable/, { mistake: "not-a-function", title: "This is not a function", why: "Parentheses after a name mean: call it. But the name holds an ordinary value. Perhaps the program gave the name of a function a new value.", fix: "Remove the parentheses, or give your variable another name." }],
   [/^TypeError: '\w+' object is not (subscriptable|iterable)/, { mistake: "not-a-list", title: "This value has no items", why: "Square brackets and for need something with several items, such as a list, a text or a dictionary.", fix: "Check what the name really holds, for example with print(type(name))." }],
   [/^TypeError: unhashable type/, { mistake: "unhashable", title: "This value cannot be a key", why: "The keys of a dictionary and the items of a set must be values that never change. A list, a dictionary or a set can change.", fix: "Use a text, a number or a tuple as the key. For two values together, write (a, b) and not [a, b]." }],
+  [/^TypeError: (Object of type \w+ is not JSON serializable|keys must be str, int)/, { mistake: "not-json", title: "JSON cannot hold this kind of value", why: "JSON knows only objects with text keys, lists, texts, numbers, true, false and null. A set, a date or a file is none of these.", fix: "Turn the value into one of them first, for example sorted(my_set) or str(my_date)." }],
+  [/^TypeError: exceptions must derive from BaseException/, { mistake: "raise-text", title: "Only an exception can be raised", why: "After raise stands something that is not an exception, for example a plain text.", fix: "Put the text into an exception: raise ValueError(\"...\")." }],
   [/^TypeError/, { mistake: "wrong-type", title: "This kind of value does not fit here", why: "The operation needs another type of value.", fix: "Read the types in the message, and check what the names on this line really hold." }],
   [/^AttributeError: 'NoneType'/, { mistake: "none-value", title: "The value is None, which means \"nothing\"", why: "Some functions, such as .sort() and .append(), change a list and return None. If you store what they return, you lose the list.", fix: "Find the line that gave this name its value. Do not write x = x.sort(). Write x.sort() alone." }],
   [/^AttributeError/, { mistake: "no-such-method", title: "This value cannot do that", why: "What stands after the dot must exist for this type of value. A list has .append, a text does not.", fix: "Check the spelling after the dot, and check the type of the value." }],
   [/^ValueError: invalid literal for int|^ValueError: could not convert/, { mistake: "bad-number", title: "This text is not a number", why: "int(\"12\") works, int(\"abc\") and int(\"\") do not. int(\"2.5\") does not work either, because 2.5 is not a whole number.", fix: "Look at the text in the message. Check the input before you convert it." }],
   [/^ValueError: .*unpack/, { mistake: "unpack", title: "The number of names and values is different", why: "a, b = ... needs exactly two values on the right.", fix: "Count the names on the left and the values on the right." }],
+  [/^ValueError: I\/O operation on closed file/, { mistake: "closed-file", title: "The file is already closed", why: "At the end of a with block, Python closes the file. After that, nobody can read from it or write to it.", fix: "Move this line into the with block, or keep what you need in a variable while the file is open." }],
   [/^ValueError: Unknown format code/, { mistake: "format-code", title: "This format does not fit the kind of value", why: "What stands after the colon in {...} must suit the type. For example, .2f works for numbers but not for text, even if the text looks like a number.", fix: "Check where the value comes from. If it came from input(), convert it with int(...) or float(...) first." }],
   [/^ValueError/, { mistake: "bad-value", title: "The value has the right type but makes no sense here", why: "The function cannot work with this value.", fix: "Read the message, and look at the value that the program really received." }],
   [/^EOFError/, { mistake: "no-input", title: "The program asked for input, but there was none left", why: "Every input() needs a line to read.", fix: "Type enough lines in the Input box before you run, or check how often input() is called." }],
   [/^RecursionError/, { mistake: "endless-recursion", title: "The function called itself too many times", why: "Each call waits for the next one, and Python stops at about 1000 calls.", fix: "Find the case in which the function must not call itself. Does every call come closer to it?" }],
   [/^(ModuleNotFoundError|ImportError)/, { mistake: "no-module", title: "Python cannot find this module", why: "The name after import is misspelled, or the module is not part of Python itself.", fix: "Check the spelling. Here, only the modules that come with Python are available." }],
+  [/^UnicodeDecodeError/, { mistake: "wrong-encoding", title: "The file was written with another encoding", why: "A file holds bytes, and an encoding says which bytes mean which letter. These bytes do not fit the encoding that the program used.", fix: "Find out how the file was written, and give that encoding to open. Today it is usually encoding=\"utf-8\"." }],
+  [/^JSONDecodeError/, { mistake: "bad-json", title: "This text is not correct JSON", why: "JSON is strict: double quotes around texts and keys, no comma after the last item, and true, false and null in small letters.", fix: "The message names a line and a column of the JSON text. Look there, and just before it." }],
+  [/^FileExistsError/, { mistake: "already-there", title: "This name is already taken", why: "The program wanted to make a new file or folder, but there is one with this name.", fix: "Choose another name. For a folder, mkdir(exist_ok=True) accepts that it is already there." }],
   [/^FileNotFoundError/, { mistake: "no-file", title: "There is no file with this name", why: "The program tried to open a file that does not exist in this folder.", fix: "Check the name, or create the file first." }],
   [/^AssertionError/, { mistake: "assertion-failed", title: "An assert found a false condition", why: "assert checks a fact that must be true at this point. It was false, so the program stopped on purpose.", fix: "Find out which earlier line broke this fact, and fix that line." }],
   [/^RuntimeError: (dictionary|Set) changed size/, { mistake: "changed-while-looping", title: "The dictionary or set changed during the loop", why: "A loop goes through it, and at the same time something was added or removed. Python then no longer knows what comes next.", fix: "Loop over a list of the keys: for key in list(d). Then you may add and remove." }],
@@ -632,6 +999,7 @@ const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">]
 
 /** For each line of trouble on the screen of a script. The first rule that fits wins. */
 const bashRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">][] = [
+  [/paths must precede expression/, { mistake: "unquoted-pattern", title: "find got more words than you wrote", why: "Without quotes, Bash replaces a pattern such as *.txt with the matching names before find starts.", fix: "Put the pattern into quotes: -name '*.txt'." }],
   [/\[\d*\S*: command not found|\[\[\S+: command not found/, { mistake: "test-spaces", title: "The brackets of a test need spaces", why: "[ and [[ are commands with a name of their own. Without a space after them, Bash looks for a command with a longer name.", fix: "Write a space after [[ and before ]], as in [[ $x -gt 3 ]]." }],
   [/: command not found/, { mistake: "unknown-command", title: "Bash does not know this command", why: "The first word of a line is always taken for a command. Perhaps it is misspelled. Or there are spaces around the = of a variable: with name = Ines, Bash looks for a command called name.", fix: "Check the spelling. To store a value, write name=Ines without any space." }],
   [/unexpected EOF while looking for matching [`']["'`]/, { mistake: "unclosed-quote", title: "A quote is not closed", why: "Text that begins with a quote ends only at the next quote of the same kind. Bash read to the end of the file and did not find it.", fix: "Start at the line shown, and look for the quote without a partner." }],
@@ -696,10 +1064,17 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
   });
   else if (r.status === "runtime_error") {
     // A Python report names the error at the start of a line at the end. Its message may have more lines after that.
-    const named = /main\.py", line \d+/.test(r.stderr) ? r.stderr.trim().split("\n").reverse().find((l) => /^[A-Z][\w.]*(Error|Exception|Interrupt|Iteration)\b/.test(l)) : undefined;
+    const named = /main\.py", line \d+/.test(r.stderr) ? r.stderr.trim().split("\n").reverse().map((l) => l.replace(/^(?:\w+\.)+(?=[A-Z])/, "")).find((l) => /^[A-Z][\w.]*(Error|Exception|Interrupt|Iteration)\b/.test(l)) : undefined;
     const python = named && pythonRules.find(([p]) => p.test(named));
     const original = named ?? r.stderr.trim().split("\n").at(-1);
     if (python) add({ ...python[1], line, original });
+    // C++: an exception that nobody caught.
+    else if (/std::out_of_range/.test(r.stderr) && /what\(\):\s+sto/.test(r.stderr)) add({ mistake: "overflow", title: "The number in this text is too big for its type", why: "std::stoi makes an int, and an int has a limit. The text holds a number outside of this limit, so the program was stopped.", fix: "Check the text. If the number can really be so big, use a bigger type and std::stoll.", line, original });
+    else if (/std::out_of_range/.test(r.stderr) && /map::at/.test(r.stderr)) add({ mistake: "missing-key", title: "The map has no such key", why: "at() works only for keys that exist. For any other key, it stops the program.", fix: "Check with contains() first, or use find().", line, original });
+    else if (/std::out_of_range/.test(r.stderr)) add({ mistake: "out-of-bounds", title: "This position does not exist", why: "at(), substr() and similar functions check the position. It was outside, so they stopped the program. The first item has position 0, and the last one size() - 1.", fix: "Compare the position with size() before you use it.", line, original: r.stderr.trim().split("\n").find((l) => l.includes("what()")) ?? original });
+    else if (/std::invalid_argument/.test(r.stderr) && /what\(\):\s+sto/.test(r.stderr)) add({ mistake: "not-a-number", title: "This text cannot be read as a number", why: "std::stoi and its family need text that begins with a number. An empty text or a word has none.", fix: "Look at what the text really holds. Print it between two signs, such as [ and ].", line, original });
+    else if (/terminate called after throwing/.test(r.stderr)) add({ mistake: "uncaught-exception", title: "An exception was thrown, and nobody caught it", why: "throw reports a problem that a function cannot solve. If no catch takes care of it, the program ends at once.", fix: "Read the text after what(). Prevent the problem, or catch it where you can do something about it.", line, original: r.stderr.trim().split("\n").find((l) => l.includes("what()")) ?? original });
+    else if (/bits\/stl_/.test(r.stderr)) add({ mistake: "empty-container", title: "The program asked an empty or too short collection for an item", why: "front(), back(), pop_back() and [ ] do not check whether the item exists.", fix: "Ask first: if (!v.empty()). Or use at(), which checks the position.", line, original });
     // Module "The preprocessor": assert found a false condition and stopped the program on purpose.
     else if (/Assertion .* failed\./.test(r.stderr)) add({ mistake: "assertion-failed", title: "An assert found a false condition", why: "assert checks a fact that must always be true at this point. It was false, so the program stopped itself, on purpose, before it could do damage.", fix: "Read the condition in the message. Find out which earlier line broke this fact, and fix that line. Do not delete the assert.", line, original });
     else if (/division by zero/.test(r.stderr) || r.signal === "SIGFPE") add({ mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing an integer by zero has no answer, so the program crashes.", fix: "Check that the number is not 0 before dividing.", line, original });
@@ -715,6 +1090,9 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
     else if (/double-free/.test(r.stderr)) add({ mistake: "double-free", title: "The same memory was freed twice", why: "Each piece from malloc may be freed exactly once. Often two pointers hold the same address, and both are freed.", fix: "Decide who owns the memory, and let only that part of the program call free. Set the pointer to NULL after free.", line, original });
     else if (/attempting free on address which was not malloc/.test(r.stderr) || /Memory error: attempting free/.test(r.stderr)) add({ mistake: "bad-free", title: "free got an address that did not come from malloc", why: "free can only give back memory that malloc, calloc or realloc handed out, and only the address of its first place.", fix: "Pass free exactly the pointer that malloc returned. Never free a normal variable or an array.", line, original });
     else if (/stack-use-after/.test(r.stderr)) add({ mistake: "dangling", title: "The pointer leads to a variable that no longer exists", why: "A variable disappears at the end of its block or its function. The pointer still holds the old address.", fix: "Create the variable in a block that lasts at least as long as the pointer.", line, original });
+    // C++ module "Functions": the compiler's warning about the missing return already explains it.
+    else if (/reached the end of a value-returning function/.test(r.stderr) && all.some((e) => e.mistake === "missing-return")) { /* Nothing to add. */ }
+    else if (/reference binding to null pointer/.test(r.stderr) && all.some((e) => e.mistake === "dangling")) { /* The same: the warning names the real cause. */ }
     else if (/stack-overflow/.test(r.stderr)) add({ mistake: "endless-recursion", title: "The program ran out of room for function calls", why: "Every call needs some memory until it has finished. Most often, a function calls itself again and again and never stops.", fix: "Find the case in which the function must not call itself. Does every call come closer to it?", line, original });
     else add({ mistake: "bad-memory", title: "The program used memory that is not its own", why: "This often comes from a forgotten & in scanf, or a pointer that points nowhere.", fix: "Check the line shown, and any scanf above it.", line, original });
   }

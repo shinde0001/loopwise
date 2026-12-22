@@ -66,12 +66,12 @@ export function IncludeLab() {
           <button type="button" className="btn" aria-pressed={s.bodyInHeader} onClick={() => change({ ...s, bodyInHeader: !s.bodyInHeader })}>Body of fee: in {s.bodyInHeader ? "fees.h" : "fees.c"}</button>
         </div>
         <p className="mono small">fees.h</p>
-        <pre className="mf-code">{feesH(s).join("\n")}</pre>
+        <pre tabIndex={0} className="mf-code">{feesH(s).join("\n")}</pre>
         <p className="mono small">What the compiler gets for main.c</p>
         <ul className="mf-lines" aria-label="main.c after the preprocessor">
           {seen.map((l, i) => <li key={i} className={l.text.startsWith("struct fee_rule") && twice > 1 ? "bad" : ""}><span className="mono">{l.text}</span><small>{l.from}</small></li>)}
         </ul>
-        <pre className="out" role="group" aria-label="What gcc says">{v.say}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="What gcc says">{v.say}</pre>
         <p className="lab-says" aria-live="polite">
           {v.kind === "compile" ? `Without the guard, fees.h is pasted twice into main.c: once directly and once through account.h. So the compiler meets struct fee_rule ${twice} times in one file, and stops.`
             : v.kind === "link" ? "Each .c file is fine on its own now. But the body of fee was pasted into main.c and into fees.c, so there are two machine-code versions of fee. The linker refuses to choose."
@@ -121,7 +121,7 @@ export function LinkLab() {
       <div className="pad">
         <p className="lead-in">fees.c adds 1 to its count for every fee, twice. main.c adds 10 to its count. Choose the line at the top of each file.</p>
         <div className="settings">{side(0, "fees.c")}{side(1, "main.c")}</div>
-        <pre className="out" role="group" aria-label="What happens">{r.kind === "twice" ? "ld: multiple definition of 'count'" : r.kind === "none" ? "ld: undefined reference to 'count'" : `main.c sees ${r.main}, fees.c sees ${r.fees}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="What happens">{r.kind === "twice" ? "ld: multiple definition of 'count'" : r.kind === "none" ? "ld: undefined reference to 'count'" : `main.c sees ${r.main}, fees.c sees ${r.fees}`}</pre>
         <p className="lab-says" aria-live="polite">
           {r.kind === "twice" ? "Both lines define a count that every file may reach. Each file compiles, but the linker finds two places with the same name, and a program may have only one."
             : r.kind === "none" ? `extern promises that a count is defined in another file. The linker looks for it and finds none${k.includes(1) ? ", because a static count is hidden in its own file" : ""}.`
@@ -183,13 +183,13 @@ export function MakeLab() {
     <section className="box turn lab" aria-label="make lab">
       <div className="head"><span>make lab</span>{count(won, MAKE_GOALS)}</div>
       <div className="pad">
-        <pre className="mf-code" aria-label="Makefile">{makefile(rules).replaceAll("\t", "    ")}</pre>
+        <pre tabIndex={0} className="mf-code" aria-label="Makefile">{makefile(rules).replaceAll("\t", "    ")}</pre>
         <label className="row small"><input type="checkbox" checked={forget} onChange={(e) => { setForget(e.target.checked); setRan(null); }} /> Forget fees.h in the rule for main.o</label>
         <div className="moves" role="group" aria-label="Change a file">
           {SOURCES.map((f) => <button key={f} type="button" className="btn" aria-pressed={changed.includes(f)} onClick={() => touch(f)}>Change {f}</button>)}
           <button type="button" className="btn main" onClick={make}>Run make</button>
         </div>
-        <pre className="out" role="group" aria-label="What make prints">{ran === null ? "$ make" : `$ make\n${ran.length ? ran.join("\n") : "make: 'atm' is up to date."}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="What make prints">{ran === null ? "$ make" : `$ make\n${ran.length ? ran.join("\n") : "make: 'atm' is up to date."}`}</pre>
         <p className="lab-says" aria-live="polite">
           {ran === null ? (changed.length ? `Changed since the last build: ${changed.join(", ")}. Which commands will make run?` : "Nothing is built yet. Run make once, then change one file at a time.")
             : stale ? "make did not rebuild main.o, because the Makefile does not say that main.o depends on fees.h. main.o still holds machine code made from the old fees.h. Such a program can work wrongly in strange ways."

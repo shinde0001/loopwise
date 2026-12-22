@@ -1,0 +1,5 @@
+#!/bin/bash
+minutes=135
+hours=$((minutes / 60))
+rest=$((minutes % 60))
+echo "$hours h $rest min"

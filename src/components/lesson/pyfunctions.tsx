@@ -70,7 +70,7 @@ export function CallWalkPy() {
         <CodeView code={w.code} language="python" active={now?.line} onLine={pick} label="Program. Choose the line that runs next." />
         <p className="lab-says" aria-live="polite">{say}</p>
         <div className="way-back"><span>Calls that are waiting</span><div>{wait.map((l, i) => <Flap key={i} text={`line ${l}`} />)}{!wait.length && <span className="muted">none</span>}</div></div>
-        <pre className="out" role="group" aria-label="Screen">{out || " "}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Screen">{out || " "}</pre>
         <div className="row"><button type="button" className="btn" disabled={over} onClick={() => pick("done")}>The program is finished</button><button type="button" className="btn" disabled={over} onClick={() => pick("error")}>It stops with an error</button><button type="button" className="btn quiet" disabled={!at} onClick={() => choose(n)}>Start again</button></div>
       </div>
     </section>

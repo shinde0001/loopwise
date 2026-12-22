@@ -1,0 +1,529 @@
+id: the-safe-backup
+kind: project
+title: The safe backup
+tagline: A backup script that says what it did, never destroys an old copy, and ends with an honest status.
+minutes: 100
+after: debugging
+context:
+- Bo wants to run a backup at the end of each day without asking anybody. The script gets a list of names and must be safe even when the list is wrong.
+- This is the last project of the course. It uses functions, checks, the error stream, exit statuses and traps together.
+rules:
+- Each input line is one name, and every line ends with a new line. There are no empty lines.
+- Until the last stage, every name is a plain name of something in the home folder, or of something that does not exist. It has no `/`, and it is not `.` or `..`.
+starter: |
+  #!/bin/bash
+  set -u
+stages:
+- id: copy
+  title: Copy what is asked
+  level: warm-up
+  concept: loop-over-input
+  story: Bo saves files by copying them by hand, and last week they forgot one.
+  task: 'Each input line is the name of a file or folder in the home folder. Put `set -u` at the top. Make the folder `backup` if needed, copy each name into it (folders with everything in them), and print `saved: NAME` after each. At the end, show `ls -F backup`.'
+  hints:
+  - Which loop reads the input line by line, until there is no more?
+  - '`while IFS= read -r name; do ... done` without `<` reads the input of the script.'
+  - '`cp -r` works for files and for folders. Put `"$name"` in quotes.'
+  mustUse:
+  - pattern: set\s+-[a-z]*u
+    say: Put `set -u` at the top, so that a mistyped variable name stops the script.
+  - pattern: \bwhile\b
+    say: Read the names with a `while` loop.
+  tests:
+  - stdin: 'members.txt
+
+      books
+
+      '
+    expect: |
+      saved: members.txt
+      saved: books
+      books/
+      members.txt
+    about: a file and a folder
+  - stdin: 'loans.csv
+
+      todo.txt
+
+      welcome.txt
+
+      '
+    expect: |
+      saved: loans.csv
+      saved: todo.txt
+      saved: welcome.txt
+      loans.csv
+      todo.txt
+      welcome.txt
+    about: three files
+  - stdin: 'logs
+
+      photos
+
+      members.txt
+
+      '
+    expect: |
+      saved: logs
+      saved: photos
+      saved: members.txt
+      logs/
+      members.txt
+      photos/
+    about: two folders and a file
+    hidden: true
+  solution: |
+    set -u
+    mkdir -p backup
+    while IFS= read -r name; do
+      cp -r "$name" backup
+      echo "saved: $name"
+    done
+    ls -F backup
+  wrong:
+  - find: cp -r "$name" backup
+    put: cp "$name" backup
+    why: folders are not copied
+  solutionNotes: '`cp -r` does both jobs, so the script does not need to ask what a name is. The quotes keep a name with a space in one piece.'
+- id: missing
+  title: Say what is missing
+  level: core
+  concept: function-and-errors
+  story: 'Ines: "A backup that fails quietly is worse than no backup."'
+  task: 'Put the work for one name into a function. If the name does not exist, print `missing: NAME` to the **error stream**, do not try to copy, and go on with the next name. After the loop, print `saved: 2, missing: 1` with the real numbers, then `ls -F backup` as before.'
+  hints:
+  - What can you test before you copy, so that `cp` never has to complain?
+  - '`[[ ! -e $name ]]` is true when there is nothing with that name. `return` leaves the function early.'
+  - '`echo "missing: $name" >&2` writes to the error stream. Count in two variables that start at 0 before the loop.'
+  mustUse:
+  - pattern: '>&2'
+    say: Send the message about a missing name to the error stream with `>&2`.
+  - pattern: \w+\s*\(\)|\bfunction\s+\w+
+    say: Put the work for one name into a function.
+  tests:
+  - stdin: 'members.txt
+
+      budget.txt
+
+      books
+
+      '
+    expect: |
+      saved: members.txt
+      missing: budget.txt
+      saved: books
+      saved: 2, missing: 1
+      books/
+      members.txt
+    about: one name that does not exist
+  - stdin: 'loans.csv
+
+      todo.txt
+
+      '
+    expect: |
+      saved: loans.csv
+      saved: todo.txt
+      saved: 2, missing: 0
+      loans.csv
+      todo.txt
+    about: everything exists
+  - stdin: 'plan.txt
+
+      notes
+
+      welcome.txt
+
+      '
+    expect: |
+      missing: plan.txt
+      missing: notes
+      saved: welcome.txt
+      saved: 1, missing: 2
+      welcome.txt
+    about: two missing names
+    hidden: true
+  solution: |
+    set -u
+    saved=0
+    missing=0
+
+    save() {
+      local name=$1
+      if [[ ! -e $name ]]; then
+        echo "missing: $name" >&2
+        missing=$((missing + 1))
+        return
+      fi
+      cp -r "$name" backup
+      echo "saved: $name"
+      saved=$((saved + 1))
+    }
+
+    mkdir -p backup
+    while IFS= read -r name; do
+      save "$name"
+    done
+    echo "saved: $saved, missing: $missing"
+    ls -F backup
+  wrong:
+  - find: '    return
+
+      '
+    put: ''
+    why: a missing name is also counted as saved
+  solutionNotes: The variables `saved` and `missing` are not `local`, because the lines after the loop need them. `name` is local, because only the function uses it.
+- id: status
+  title: An honest end
+  level: core
+  concept: exit-status
+  story: Tonight another script will start this one, and it cannot read your messages. It reads the exit status.
+  task: 'Set a `trap` on `EXIT` that prints `exit status: N` with the status the script ends with. If there was no name at all, print `error: nothing to back up` to the error stream and end with status 2, with no other lines except the one from the trap. If any name was missing, end with status 1 after the usual report. Otherwise end with 0.'
+  hints:
+  - 'Which variable holds the status, and when must it be read: when the trap is set, or when it runs?'
+  - '`trap ''echo "exit status: $?"'' EXIT`. The single quotes keep `$?` for later.'
+  - Test `saved + missing` against 0 before the report, and `missing` after it.
+  mustUse:
+  - pattern: \btrap\b
+    say: Print the status with a `trap` on `EXIT`.
+  tests:
+  - stdin: 'members.txt
+
+      books
+
+      '
+    expect: |
+      saved: members.txt
+      saved: books
+      saved: 2, missing: 0
+      books/
+      members.txt
+      exit status: 0
+    about: everything exists
+  - stdin: 'members.txt
+
+      budget.txt
+
+      '
+    expect: |
+      saved: members.txt
+      missing: budget.txt
+      saved: 1, missing: 1
+      members.txt
+      exit status: 1
+    about: one missing name
+  - stdin: ''
+    expect: |
+      error: nothing to back up
+      exit status: 2
+    about: no names at all
+  - stdin: 'plan.txt
+
+      '
+    expect: |
+      missing: plan.txt
+      saved: 0, missing: 1
+      exit status: 1
+    about: only a missing name
+    hidden: true
+  solution: |
+    set -u
+    trap 'echo "exit status: $?"' EXIT
+    saved=0
+    missing=0
+
+    save() {
+      local name=$1
+      if [[ ! -e $name ]]; then
+        echo "missing: $name" >&2
+        missing=$((missing + 1))
+        return
+      fi
+      cp -r "$name" backup
+      echo "saved: $name"
+      saved=$((saved + 1))
+    }
+
+    mkdir -p backup
+    while IFS= read -r name; do
+      save "$name"
+    done
+    if [[ $((saved + missing)) -eq 0 ]]; then
+      echo "error: nothing to back up" >&2
+      exit 2
+    fi
+    echo "saved: $saved, missing: $missing"
+    ls -F backup
+    if [[ $missing -gt 0 ]]; then
+      exit 1
+    fi
+    exit 0
+  wrong:
+  - find: 'trap ''echo "exit status: $?"'' EXIT'
+    put: 'trap "echo exit status: $?" EXIT'
+    why: the status is filled in when the trap is set
+  - find: '  exit 1
+
+      '
+    put: '  exit 0
+
+      '
+    why: a missing name still ends with status 0
+  solutionNotes: With double quotes around the trap, `$?` would be filled in at once, when the trap is set, and would always show 0. The trap runs however the script ends.
+- id: overwrite
+  title: Never replace a backup
+  level: core
+  concept: protecting-old-copies
+  story: '`cp` replaces a file without asking. In a backup folder, that can destroy the only good copy.'
+  task: 'If `backup/NAME` already exists, do not copy. Print `already there: NAME` to the error stream and count it as skipped. The summary line becomes `saved: 2, skipped: 1, missing: 0`. A skipped name does not change the exit status.'
+  hints:
+  - Where would the copy land? Test that place before you copy.
+  - '`[[ -e backup/$name ]]` is true when a copy is already there.'
+  - A third counter, `skipped`, and remember it in the test for no names at all.
+  tests:
+  - stdin: 'members.txt
+
+      books
+
+      members.txt
+
+      '
+    expect: |
+      saved: members.txt
+      saved: books
+      already there: members.txt
+      saved: 2, skipped: 1, missing: 0
+      books/
+      members.txt
+      exit status: 0
+    about: one name comes twice
+  - stdin: 'loans.csv
+
+      todo.txt
+
+      '
+    expect: |
+      saved: loans.csv
+      saved: todo.txt
+      saved: 2, skipped: 0, missing: 0
+      loans.csv
+      todo.txt
+      exit status: 0
+    about: nothing comes twice
+  - stdin: 'books
+
+      books
+
+      plan.txt
+
+      '
+    expect: |
+      saved: books
+      already there: books
+      missing: plan.txt
+      saved: 1, skipped: 1, missing: 1
+      books/
+      exit status: 1
+    about: a repeated folder and a missing name
+  - stdin: ''
+    expect: |
+      error: nothing to back up
+      exit status: 2
+    about: no names at all
+    hidden: true
+  - stdin: 'todo.txt
+
+      todo.txt
+
+      todo.txt
+
+      '
+    expect: |
+      saved: todo.txt
+      already there: todo.txt
+      already there: todo.txt
+      saved: 1, skipped: 2, missing: 0
+      todo.txt
+      exit status: 0
+    about: one file three times
+    hidden: true
+  solution: |
+    set -u
+    trap 'echo "exit status: $?"' EXIT
+    saved=0
+    missing=0
+    skipped=0
+
+    save() {
+      local name=$1
+      if [[ ! -e $name ]]; then
+        echo "missing: $name" >&2
+        missing=$((missing + 1))
+        return
+      fi
+      if [[ -e backup/$name ]]; then
+        echo "already there: $name" >&2
+        skipped=$((skipped + 1))
+        return
+      fi
+      cp -r "$name" backup
+      echo "saved: $name"
+      saved=$((saved + 1))
+    }
+
+    mkdir -p backup
+    while IFS= read -r name; do
+      save "$name"
+    done
+    if [[ $((saved + skipped + missing)) -eq 0 ]]; then
+      echo "error: nothing to back up" >&2
+      exit 2
+    fi
+    echo "saved: $saved, skipped: $skipped, missing: $missing"
+    ls -F backup
+    if [[ $missing -gt 0 ]]; then
+      exit 1
+    fi
+    exit 0
+  wrong:
+  - find: '  if [[ -e backup/$name ]]; then'
+    put: '  if [[ -e $name/backup ]]; then'
+    why: an existing copy is not noticed
+  solutionNotes: A copy of a folder into a place where the folder already exists would put new files over old ones. Testing first avoids this for files and folders alike.
+- id: refuse
+  title: Refuse what is not a plain name
+  level: stretch
+  required: false
+  concept: checking-input
+  story: Somebody typed `..` into the list, and the script tried to copy everything around the home folder.
+  task: 'Only plain names are allowed. A name with `/` in it, or the name `.` or `..`, is not copied: print `refused: NAME` to the error stream. The summary becomes `saved: 1, skipped: 0, missing: 0, refused: 2`. A refused name makes the script end with status 1.'
+  hints:
+  - Which shell construct compares one text with several patterns?
+  - '`case $name in */* | . | ..) ... ;; esac`'
+  - Put the `case` first in the function, so that a refused name is never tested or copied.
+  mustUse:
+  - pattern: \bcase\b
+    say: Check the name with `case`.
+  tests:
+  - stdin: 'members.txt
+
+      ../etc
+
+      books
+
+      '
+    expect: |
+      saved: members.txt
+      refused: ../etc
+      saved: books
+      saved: 2, skipped: 0, missing: 0, refused: 1
+      books/
+      members.txt
+      exit status: 1
+    about: a name that leaves the home folder
+  - stdin: 'loans.csv
+
+      todo.txt
+
+      '
+    expect: |
+      saved: loans.csv
+      saved: todo.txt
+      saved: 2, skipped: 0, missing: 0, refused: 0
+      loans.csv
+      todo.txt
+      exit status: 0
+    about: ordinary names
+  - stdin: '..
+
+      photos/entrance.png
+
+      plan.txt
+
+      '
+    expect: |
+      refused: ..
+      refused: photos/entrance.png
+      missing: plan.txt
+      saved: 0, skipped: 0, missing: 1, refused: 2
+      exit status: 1
+    about: a parent folder, a path and a missing name
+  - stdin: '.
+
+      '
+    expect: |
+      refused: .
+      saved: 0, skipped: 0, missing: 0, refused: 1
+      exit status: 1
+    about: the home folder itself
+    hidden: true
+  - stdin: ''
+    expect: |
+      error: nothing to back up
+      exit status: 2
+    about: no names at all
+    hidden: true
+  solution: |
+    set -u
+    trap 'echo "exit status: $?"' EXIT
+    saved=0
+    missing=0
+    skipped=0
+    refused=0
+
+    save() {
+      local name=$1
+      case $name in
+        */* | . | ..)
+          echo "refused: $name" >&2
+          refused=$((refused + 1))
+          return
+          ;;
+      esac
+      if [[ ! -e $name ]]; then
+        echo "missing: $name" >&2
+        missing=$((missing + 1))
+        return
+      fi
+      if [[ -e backup/$name ]]; then
+        echo "already there: $name" >&2
+        skipped=$((skipped + 1))
+        return
+      fi
+      cp -r "$name" backup
+      echo "saved: $name"
+      saved=$((saved + 1))
+    }
+
+    mkdir -p backup
+    while IFS= read -r name; do
+      save "$name"
+    done
+    if [[ $((saved + skipped + missing + refused)) -eq 0 ]]; then
+      echo "error: nothing to back up" >&2
+      exit 2
+    fi
+    echo "saved: $saved, skipped: $skipped, missing: $missing, refused: $refused"
+    ls -F backup
+    if [[ $missing -gt 0 || $refused -gt 0 ]]; then
+      exit 1
+    fi
+    exit 0
+  wrong:
+  - find: '*/* | . | ..)'
+    put: '*/*)'
+    why: '`..` is accepted as a name'
+  solutionNotes: Checking the input comes before using it. The pattern `*/*` matches every text with a slash, which covers `../etc` and also full paths.
+debrief:
+  idea: '**A script that others run must expect the bad day.** It checks before it acts, says what went wrong on the error stream, never replaces what it cannot bring back, and tells the next program the truth through its exit status.'
+  cost: Most of the lines are checks, and only one line copies. That is normal for scripts that touch files that matter.
+  other:
+  - title: set -e
+    text: '`set -e` stops at many failed commands, but not at all of them, for example not at a failed test in an `if`. A check that you write yourself says clearly what should happen.'
+  - title: Dated folders
+    text: A real backup often makes a new folder for each day, with the date in its name, so that older copies stay. Here the date is left out, because the tests need the same output every time.
+  mistakes:
+  - Trusting a name from outside.
+  - Printing errors with the normal output, so that another program cannot tell them apart.
+  - Believing a backup works without ever restoring from it.
+  spot: 'Nightly copies, deployments, imports: any script that runs when nobody watches needs these habits.'

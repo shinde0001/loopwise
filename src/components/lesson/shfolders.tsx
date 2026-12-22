@@ -57,7 +57,7 @@ export function LsLabSh() {
         <p className="lead-in">You are in your home folder. Press words to add them to the command, or to take them away again.</p>
         <div className="row" role="group" aria-label="Option"><button type="button" className="btn mono" aria-pressed={mark} onClick={() => change(words, !mark)}>-F</button></div>
         <div className="row shf-gap" role="group" aria-label="Arguments">{LS_WORDS.map((w) => <button key={w} type="button" className="btn mono" aria-pressed={words.includes(w)} onClick={() => change(words.includes(w) ? words.filter((x) => x !== w) : [...words, w], mark)}>{w}</button>)}</div>
-        <pre className="out shf-gap" aria-live="polite">{`$ ${command}\n${lsSh(words, mark)}`}</pre>
+        <pre tabIndex={0} className="out shf-gap" aria-live="polite">{`$ ${command}\n${lsSh(words, mark)}`}</pre>
         <Goals items={LS_GOALS} won={won} />
       </div>
     </section>
@@ -238,7 +238,7 @@ export function GlobLabSh() {
         <div className="tabs" role="group" aria-label="Choose a folder">{PLACES_SH.map(([n], i) => <button key={n} type="button" aria-pressed={i === place} onClick={() => change(i, pattern)}>{n}</button>)}</div>
         <label className="mono">echo <input className="mono long" value={pattern} onChange={(e) => change(place, e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label="Pattern" /></label>
         <ul className="shf-names" aria-label={`Names in ${name}`}>{FOLDERS_SH[dir].map((n) => <li key={n} className={r?.matched && r.words.includes(n) ? "on" : ""}>{n}{r?.matched && r.words.includes(n) && <span className="sr"> matched</span>}</li>)}</ul>
-        <pre className="out" aria-live="polite">{r ? r.words.join(" ") : ""}</pre>
+        <pre tabIndex={0} className="out" aria-live="polite">{r ? r.words.join(" ") : ""}</pre>
         <p className="lab-says" aria-live="polite">{!pattern ? "Type a pattern." : bad ? "Here, type one pattern only: no spaces, quotes or /." : r!.matched ? `${r!.words.length} ${r!.words.length === 1 ? "word goes" : "words go"} to echo.` : /[*?[]/.test(pattern) ? "Nothing matches, so echo gets the pattern itself, just as you typed it." : "No *, ? or [ ] here: this is an ordinary word, and echo gets it as it is."}</p>
         <Goals items={GLOB_GOALS} won={won} />
       </div>

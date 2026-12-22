@@ -84,13 +84,25 @@ def ser(v, depth=0):
         elif t.code in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
             vis = gdb.default_visualizer(v)
             name = str(v.type)
-            if vis is not None or name.startswith("std::"):
+            if vis is not None:
+                try:
+                    library(v, vis, name, res, depth)
+                except Exception:  # before its line has run, the memory of a new list or text is leftovers
+                    res["text"] = "?"
+                    res.pop("children", None)
+            elif re.match(r"(const )?std::array<", name):
+                inner = ser(v["_M_elems"], depth)
+                res.update({k: inner[k] for k in ("text", "children") if k in inner}, type=short(name))
+            elif t.name is None and any(f.name and f.name.startswith("__") for f in t.fields()) or "<lambda" in name or re.match(r"struct \{", name) and not t.fields():
+                res["type"], res["text"] = "function", "a function"
+            elif re.match(r"(const )?std::(basic_)?[io]?f?stream", name):
+                res["text"] = "a stream"
+            elif name.startswith("std::"):
                 res["text"] = v.format_string(max_elements=20, pretty_structs=False)[:200]
             else:
                 res["text"] = "{...}"
                 if depth < 3:
-                    res["children"] = [{"name": f.name, "value": ser(v[f], depth + 1)}
-                                       for f in t.fields() if f.name and hasattr(f, "bitpos")][:MAX_ITEMS]
+                    res["children"] = members(v, t, depth)[:MAX_ITEMS]
         elif t.code == gdb.TYPE_CODE_INT and t.sizeof == 1:
             res["text"] = "%s (%d)" % (char_text(int(v)), int(v))
         elif t.code == gdb.TYPE_CODE_FLT:
@@ -102,10 +114,114 @@ def ser(v, depth=0):
     return res
 
 
+# The readers that come with gcc turn std::string, std::vector and std::map into
+# what the student wrote, instead of the inner parts of the library.
+try:
+    import sys
+    sys.path.insert(0, "/usr/share/gcc/python")
+    from libstdcxx.v6.printers import register_libstdcxx_printers
+    register_libstdcxx_printers(None)
+except Exception:  # without them, C++ values are shown as raw text
+    pass
+
+SHORT = [("std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >", "std::string")]
+
+
+def short(name):
+    for long, s in SHORT:
+        name = name.replace(long, s)
+    name = name.replace(" >", ">")
+    for _ in range(4):  # from the inside out
+        name = re.sub(r", std::(allocator|less|default_delete|hash|equal_to)<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>", "", name)
+    return name
+
+
+def owner(vis, kind, res, depth):
+    """A smart pointer is shown together with the object that it owns."""
+    p = next((x for _, x in vis.children()), None)
+    if p is None or int(p.cast(gdb.lookup_type("unsigned long"))) == 0:
+        res["text"] = "empty"
+        return
+    try:
+        p = p.cast(p.dynamic_type)  # a pointer to Car may own a BigCar
+    except gdb.error:
+        pass
+    of = ser(p.dereference(), depth + 1)
+    if kind == "shared_ptr":  # several names can share one object
+        res["same"] = hex(int(p.cast(gdb.lookup_type("unsigned long"))))
+    if "children" in of:
+        res["text"] = "owns a " + short(of["type"])
+        res["children"] = of["children"]
+    else:
+        res["text"] = "owns " + of["text"]
+
+
+def members(v, t, depth):
+    """The members of an object, first those of its base classes."""
+    out = []
+    for f in t.fields():
+        if f.is_base_class:
+            out += members(v[f], f.type.strip_typedefs(), depth)
+        elif f.name and hasattr(f, "bitpos") and not f.name.startswith("_vptr"):
+            out.append({"name": f.name, "value": ser(v[f], depth + 1)})
+    return out
+
+
+def library(v, vis, name, res, depth):
+    res["type"] = short(name)
+    kind = re.match(r"(?:const )?std::(\w+)", name)
+    kind = kind.group(1) if kind else ""
+    if kind in ("unique_ptr", "shared_ptr"):
+        return owner(vis, kind, res, depth)
+    if kind == "optional":
+        inner = [x for _, x in vis.children()]
+        res["text"] = "empty"
+        if inner:
+            of = ser(inner[0], depth)
+            res["text"] = of["text"]
+            if "children" in of:
+                res["children"] = of["children"]
+        return
+    if kind == "pair":
+        res["text"] = "a pair"
+        res["children"] = [{"name": n, "value": ser(v[n], depth + 1)} for n in ("first", "second")]
+        return
+    hint = vis.display_hint() if hasattr(vis, "display_hint") else None
+    if hint == "string":
+        words = vis.to_string()
+        if not isinstance(words, (str, gdb.Value)):  # gdb calls this a lazy string
+            n = min(words.length, 200) if words.length >= 0 else 200
+            words = words.value()
+            words = words.string(errors="replace", length=n) if n else ""
+        elif isinstance(words, gdb.Value):
+            words = words.string(errors="replace")
+        res["text"] = json.dumps(str(words)[:200], ensure_ascii=False)
+        return
+    items = []
+    if hasattr(vis, "children"):
+        for i, (n, x) in enumerate(vis.children()):
+            if i >= 2 * MAX_ITEMS:
+                break
+            items.append(x)
+    if hint == "map":
+        pairs = list(zip(items[0::2], items[1::2]))
+        res["text"] = "{%d entries}" % len(pairs) if len(pairs) != 1 else "{1 entry}"
+        if depth < 3:
+            res["children"] = [{"name": ser(k, depth + 1)["text"] if isinstance(k, gdb.Value) else str(k), "value": ser(x, depth + 1) if isinstance(x, gdb.Value) else {"type": "", "text": str(x)}} for k, x in pairs[:MAX_ITEMS]]
+    elif hint == "array" or items:
+        n = len(items)
+        res["text"] = "[%d item%s]" % (n, "" if n == 1 else "s")
+        if depth < 3:
+            res["children"] = [{"name": str(i), "value": ser(x, depth + 1) if isinstance(x, gdb.Value) else {"type": "", "text": str(x)}} for i, x in enumerate(items[:MAX_ITEMS])]
+    else:
+        res["text"] = str(vis.to_string())[:200]
+
+
 # Which variables really hold a value yet? The memory of a new variable contains
 # leftovers, and showing those as if the program stored them would mislead.
 state = {}  # frame key -> {(name, decl line): {"set": bool, "first": text}}
 prev = None  # (frame key, line) of the previous step
+at_brace = {}  # frame key -> (line of a closing brace, variables shown there)
 line_of = {}  # frame key -> line where this frame was seen last
 
 
@@ -199,7 +315,16 @@ def snapshot():
             finished = line_of.get(key) if top is None and prev and (prev[0] == key or line != line_of.get(key)) else None
             top = top or (key, line)
             line_of[key] = line
-            frames.append({"name": f.name(), "line": line, "vars": frame_vars(f, key, line, finished)})
+            # At a closing brace, C++ destroys the objects of the block, and their memory becomes
+            # leftovers. Show the values as they were when the program came to the brace.
+            if key in at_brace and at_brace[key][0] == line:
+                seen = at_brace[key][1]
+            else:
+                at_brace.pop(key, None)
+                seen = frame_vars(f, key, line, finished)
+                if lines[line - 1].strip() == "}":
+                    at_brace[key] = (line, seen)
+            frames.append({"name": f.name(), "line": line, "vars": seen})
         if f.name() == "main":
             break
         f = f.older()
@@ -207,6 +332,7 @@ def snapshot():
         if k not in keys:
             del state[k]
             line_of.pop(k, None)
+            at_brace.pop(k, None)
     prev = top
     g = global_vars(gdb.newest_frame().find_sal().symtab)
     frames.reverse()
@@ -277,7 +403,9 @@ try:
         now = (f.read_register("rbp"), f.find_sal().line, f.pc())
         # A `for` line is several statements (start, change, test). Moving forward
         # inside one line is the same step; jumping back is a new one.
-        same = last is not None and now[0] == last[0] and now[1] == last[1] and now[2] > last[2]
+        same = last is not None and now[0] == last[0] and now[1] == last[1] and (
+            # At a closing brace, C++ destroys the objects one by one. That stays one step.
+            now[2] > last[2] or (0 < now[1] <= len(lines) and lines[now[1] - 1].strip() == "}"))
         last = now
         if in_source(f) and not same and now[1] not in headers:
             out, step = new_output(), snapshot()

@@ -83,7 +83,7 @@ async function question(l: Lesson, where: string, q: Question) {
   if (q.type === "order" && (l.language === "python" || l.language === "bash")) await prints(l, where, q.lines.join("\n"), q.stdin);
   if (q.type === "order" && l.language !== "python" && l.language !== "bash" && q.lines.some((x) => x.trim().endsWith(";"))) {
     const body = q.lines.join("\n");
-    await prints(l, where, body.includes("int main") ? body : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
+    await prints(l, where, body.includes("int main") ? body : l.language === "cpp" ? `#include <algorithm>\n#include <cmath>\n#include <iostream>\n#include <map>\n#include <string>\n#include <vector>\nint main() {\n${body}\nreturn 0;\n}` : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
   }
 }
 

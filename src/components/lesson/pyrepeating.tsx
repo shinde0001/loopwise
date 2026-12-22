@@ -186,8 +186,8 @@ export function PatternLabPy() {
           <label>range of the inner loop <Pick label="range of the inner loop" value={s.inner} all={INNER} onPick={(inner) => change({ inner })} show={(x) => `range(${x})`} /></label>
           <label>The empty print() stands <Pick label="The empty print() stands" value={s.place} all={places} onPick={(place) => change({ place })} show={(x) => PLACES[x]} /></label>
         </div>
-        <pre className="codeview" style={{ marginTop: "1rem", paddingLeft: "1rem" }}><code>{patternCode(s)}</code></pre>
-        <pre className="out" role="group" aria-label="Screen">{r.text}</pre>
+        <pre tabIndex={0} className="codeview" style={{ marginTop: "1rem", paddingLeft: "1rem" }}><code>{patternCode(s)}</code></pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Screen">{r.text}</pre>
         <p className="lab-says" aria-live="polite">The outer block ran {s.rows} {s.rows === 1 ? "time" : "times"}. The inner block ran {r.rounds} {r.rounds === 1 ? "time" : "times"} in total. {s.place === "outer" ? "After every row, print() goes to a new line once." : s.place === "inner" ? "print() runs after every single sign." : "print() runs only once, at the very end."}</p>
         <Goals items={PATTERN_GOALS} won={won} />
       </div>
@@ -220,7 +220,7 @@ export function TraceSheetPy() {
       <div className="head"><span>Your trace table</span><small className="muted">{solved.size} of {SHEETS_PY.length} tables done</small></div>
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a program">{SHEETS_PY.map((x, i) => <button key={x.name} type="button" aria-pressed={i === n} onClick={() => choose(i)}>{x.name}</button>)}</div>
-        <pre className="codeview" style={{ paddingLeft: "1rem" }}><code>{s.code}</code></pre>
+        <pre tabIndex={0} className="codeview" style={{ paddingLeft: "1rem" }}><code>{s.code}</code></pre>
         <p>One row for each round. Write the values that the names have <b>at the end</b> of the round. Leave the rows empty that you do not need.</p>
         <div className="table"><table className="sheet">
           <thead><tr><th scope="col">Round</th>{s.cols.map((c) => <th key={c} scope="col"><code>{c}</code></th>)}</tr></thead>
@@ -272,7 +272,7 @@ export function ProbeLabPy() {
         <p className="lead-in"><b>It should print:</b> {c.should}.<br /><b>It prints:</b> {c.does}.</p>
         <p>1. Put the probe <code>{c.probe}</code> into the program:</p>
         <div className="row" role="group" aria-label="Place of the probe">{(Object.keys(SPOTS) as Spot[]).map((k) => <button key={k} type="button" className="btn" aria-pressed={spot === k} onClick={() => setSpot(k)}>{SPOTS[k]}</button>)}</div>
-        {spot && <><p className="small muted" style={{ margin: "0.9rem 0 0.3rem" }}>What the probe prints:</p><pre className="out" aria-live="polite">{c.out[spot] || <span className="none">nothing at all</span>}</pre></>}
+        {spot && <><p className="small muted" style={{ margin: "0.9rem 0 0.3rem" }}>What the probe prints:</p><pre tabIndex={0} className="out" aria-live="polite">{c.out[spot] || <span className="none">nothing at all</span>}</pre></>}
         <p style={{ marginTop: "1rem" }}>2. Choose the line with the bug:</p>
         <div className="codeview" role="group" aria-label="Lines of the program">{shown.lines.map((l, i) => {
           if (i === shown.at) return <span key="probe" className="ln on"><code>{`     ${l}`}</code></span>;

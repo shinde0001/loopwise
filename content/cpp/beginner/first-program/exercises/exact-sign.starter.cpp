@@ -1,0 +1,6 @@
+#include <iostream>
+
+int main() {
+    std::cout << "Seats in 3 cars: 3 * 40\n";
+    return 0;
+}

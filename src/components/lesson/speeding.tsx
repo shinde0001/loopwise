@@ -53,7 +53,7 @@ export function BenchLab() {
     <section className="box turn lab" aria-label="Benchmark lab">
       <div className="head"><span>Does the loop survive the compiler?</span>{count(won, BENCH_GOALS)}</div>
       <div className="pad">
-        <pre className="out" role="group" aria-label="The function">{benchSource(b.used, b.keep)}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="The function">{benchSource(b.used, b.keep)}</pre>
         <div className="row">
           <button type="button" className="btn" aria-pressed={b.level === "O2"} onClick={() => set({ ...b, level: b.level === "O0" ? "O2" : "O0" })}>Compile with: -{b.level}</button>
           <button type="button" className="btn" aria-pressed={b.used} onClick={() => set({ ...b, used: !b.used })}>The sum is {b.used ? "returned" : "thrown away"}</button>
@@ -163,8 +163,8 @@ export function OptLab() {
         <div className="row" role="group" aria-label="Level">
           {(["O0", "O2"] as const).map((l) => <button type="button" key={l} className="btn quiet" aria-pressed={level === l} onClick={() => show(at, l)}>-{l}</button>)}
         </div>
-        <pre className="out" role="group" aria-label="The source">{f.source}</pre>
-        <pre className="out" role="group" aria-label={`Machine code with -${level}`}>{lines.join("\n")}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="The source">{f.source}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label={`Machine code with -${level}`}>{lines.join("\n")}</pre>
         <p className="mono"><b>{lines.length}</b> instructions with -{level}; <b>{f.O0.length}</b> with -O0 and <b>{f.O2.length}</b> with -O2.</p>
         <p className="lab-says" aria-live="polite">{level === "O2" ? f.notes : "Without optimization every variable lives in memory (the places like -4(%rbp)), and the compiler does the work of every line one after the other."}</p>
         <Goals items={OPT_GOALS} won={won} />

@@ -84,7 +84,7 @@ export function SwapLabPy() {
         <div className="two-places" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>{(["left", "right", "spare"] as const).map((n) => <div key={n}><span className="mono">{n}</span><Flap text={h[n] === null ? " " : String(h[n])} /></div>)}</div>
         <div className="moves" role="group" aria-label="Lines to run">{SWAP_LINES.map((x) => <button key={x} type="button" className="btn" disabled={stopped || lines.length >= 6} onClick={() => run(x)}>{x}</button>)}</div>
         <p className="lab-says" aria-live="polite">{say}</p>
-        <pre className="codeview" aria-label="Your program so far"><code>{["left = 42", "right = 7", ...lines].join("\n")}</code></pre>
+        <pre tabIndex={0} className="codeview" aria-label="Your program so far"><code>{["left = 42", "right = 7", ...lines].join("\n")}</code></pre>
         <div className="row" style={{ margin: "0.9rem 0" }}><button type="button" className="btn quiet" onClick={() => { setH(HOOKS); setLines([]); setStopped(false); setSay("left is 42 and right is 7 again."); }}>Start over</button></div>
         <Goals items={SWAP_GOALS} won={won} />
       </div>

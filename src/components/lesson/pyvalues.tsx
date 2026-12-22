@@ -102,7 +102,7 @@ export function NumberLabPy() {
       <div className="head"><span>Number lab</span>{count(won, NUMBER_GOALS)}</div>
       <div className="pad">
         <label>print( <input type="text" className="mono long" aria-label="A number" value={text} maxLength={28} autoComplete="off" onChange={(e) => type(e.target.value)} /> )</label>
-        <div className="kept"><span>{r.kind === "int" || r.kind === "float" ? `Type: ${r.kind}` : r.kind === "two" ? "Several values" : r.kind === "refused" ? "Python stops" : "Nothing to show"}</span><pre className="out">{r.shows}</pre></div>
+        <div className="kept"><span>{r.kind === "int" || r.kind === "float" ? `Type: ${r.kind}` : r.kind === "two" ? "Several values" : r.kind === "refused" ? "Python stops" : "Nothing to show"}</span><pre tabIndex={0} className="out">{r.shows}</pre></div>
         <p className="lab-says" aria-live="polite">{r.say}{r.kind === "float" && r.goal === "near" && <><br /><span className="mono pv-exact">{r.exact}</span></>}</p>
         <Goals items={NUMBER_GOALS} won={won} />
       </div>
@@ -138,7 +138,7 @@ export function JoinLabPy() {
       <div className="head"><span>Text lab</span>{count(won, JOIN_GOALS)}</div>
       <div className="pad">
         <div className="line"><span>print(</span>{part("a", "Left value")}<select aria-label="Sign" value={s.sign} onChange={(e) => change({ sign: e.target.value as Sign })}><option>+</option><option>*</option></select>{part("b", "Right value")}<span>)</span></div>
-        <div className="kept"><span>Screen</span><pre className="out">{"error" in r ? r.error : r.value}</pre></div>
+        <div className="kept"><span>Screen</span><pre tabIndex={0} className="out">{"error" in r ? r.error : r.value}</pre></div>
         <p className="lab-says" aria-live="polite">{"error" in r ? (s.sign === "+" ? "One side is text, and the other side is a number. Python does not guess which of the two you meant." : "How often is \"as often as a text\"? To repeat a text, the other side must be a whole number.")
           : r.text ? `This is a text with ${r.value.length} ${r.value.length === 1 ? "character" : "characters"}. ${s.sign === "+" ? "The two texts stand directly next to each other." : "The text is repeated."}` : "Both sides are numbers, so Python calculates."}</p>
         <Goals items={JOIN_GOALS} won={won} />

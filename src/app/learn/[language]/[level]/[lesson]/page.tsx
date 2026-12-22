@@ -11,6 +11,8 @@ import { LessonPlayer } from "@/components/lesson/LessonPlayer";
 import { LoopLab, LoopMap, Parts, Runaway } from "@/components/lesson/loops";
 import { CounterLab, DivisionLab, MixLab, NoteDispenser, WhoGoesFirst } from "@/components/lesson/calculating";
 import { NextSignPy, RoundLabPy, SwapLabPy, VanLabPy } from "@/components/lesson/pycalculating";
+import { BracketLabCpp, CastLabCpp, PlatformLabCpp, RoundLabCpp, StepLabCpp } from "@/components/lesson/cppcalculating";
+import { AskLabCpp, SwitchBoardLabCpp, GateLabCpp, JumpLabCpp, StreamLabCpp } from "@/components/lesson/cppdeciding";
 import { CallLab, RowLab, SearchRace, TableLab } from "@/components/lesson/collecting";
 import { CompareLab, GuardLab, ShortIfLab, SwitchLab, TruthTable, WithdrawalDesk } from "@/components/lesson/deciding";
 import { LetterBits, MessageParts, NewlineLab, Orders, Pipeline, TinyComputer } from "@/components/lesson/start";
@@ -38,18 +40,35 @@ import { ChunkLab, ForkLab, RaceLab, WaitLab } from "@/components/lesson/running
 import { CleanupLab, CouplingLab, HideLab } from "@/components/lesson/designing";
 import { BenchLab, HotSpotLab, OptLab } from "@/components/lesson/speeding";
 import { AskLabPy, BranchLabPy, GateLabPy, RuleLabPy } from "@/components/lesson/pydeciding";
+import { CharLabCpp, DeduceCpp, FitLabCpp, JoinLabCpp, NumberLabCpp } from "@/components/lesson/cppvalues";
 import { ConvertLabPy, JoinLabPy, LabelLabPy, NameLabPy, NumberLabPy } from "@/components/lesson/pyvalues";
 import { PositionLabPy, ShareLabPy, SkipLabPy, SliceLabPy, SortKeyLabPy, TwinRowsLabPy, WorkshopLabPy } from "@/components/lesson/pylists";
 import { CartLab, QuoteLab, RepairDesk, TwoPassLab } from "@/components/lesson/pybegin";
 import { ErrorReaderSh, RelaySh, ScriptLabSh, WordsSh } from "@/components/lesson/shbegin";
+import { BuildDeskCpp, LookupLabCpp, ModeLabCpp, PlacesLabCpp } from "@/components/lesson/cppifiles";
+import { CallRouteCpp, OverloadLabCpp, ReferenceLabCpp, ReturnLabCpp, ScopeLabCpp } from "@/components/lesson/cppfunctions";
 import { ArgumentLabPy, CallWalkPy, NameFinderPy, ReturnLabPy } from "@/components/lesson/pyfunctions";
 import { CleanLabPy, CountLabPy, DictLabPy, FilterLabPy, SetLabPy, SplitLabPy } from "@/components/lesson/pylookup";
+import { CatchLabPy, PlaceLabPy, SignalLabPy, WayOutPy } from "@/components/lesson/pyierrors";
+import { CsvLabPy, JsonTripPy, ReadLabPy, SaveLabPy, WhereLabPy } from "@/components/lesson/pyifiles";
+import { BuildLabCpp, CabinLabCpp, ErrorDeskCpp, PartsLabCpp } from "@/components/lesson/cppbegin";
+import { DoorLabCpp, LetterLabCpp, PatternLabCpp, StepSheetCpp, StopLabCpp } from "@/components/lesson/cpprepeating";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
+import { ComprehensionLabPy, InvertLabPy, QueueLabPy, RankLabPy, StarLabPy } from "@/components/lesson/pyicollections";
 import { DayLabPy, PatternLabPy, ProbeLabPy, RangeLabPy, TraceSheetPy, WhileLabPy } from "@/components/lesson/pyrepeating";
 import { GapLabPy, InputLabPy, PrintLabPy } from "@/components/lesson/pytalking";
+import { CaseLabSh, ChainLabSh, FileTestLabSh, SpaceLabSh } from "@/components/lesson/shdeciding";
 import { CopyLabSh, RedirectLabSh, RemoveLabSh, SliceLabSh } from "@/components/lesson/shfiles";
 import { GlobLabSh, LongLineSh, LsLabSh, WalkLabSh } from "@/components/lesson/shfolders";
+import { GateSh, LoopLabSh, SplitLabSh } from "@/components/lesson/shrepeating";
+import { ArgsLabSh, AssignLabSh, CaptureLabSh, DivideLabSh, QuoteLabSh } from "@/components/lesson/shvariables";
+import { CutLabSh, FindLabSh, GrepLabSh, PipeLabSh, SortLabSh } from "@/components/lesson/shsearch";
+import { CallLabSh, PermLabSh, ReturnLabSh, StopLabSh, XRayLabSh } from "@/components/lesson/shscripts";
+import { AnchorLabSh, MatchLabSh, RegexLabSh, TrimLabSh } from "@/components/lesson/shipatterns";
+import { BoardLabCpp, InputLabCpp, LineLabCpp } from "@/components/lesson/cpptalking";
+import { GridLabCpp, HeadDeskCpp, RangeForLabCpp, ToolLabCpp, VectorLabCpp } from "@/components/lesson/cppcollecting";
+import { BraceLabCpp, MapLabCpp, PointerLabCpp, SortRecordsLabCpp, TextLabCpp } from "@/components/lesson/cpptypes";
 import { requireUser } from "@/lib/auth";
 import { getCourse, getLesson, lessonKey, writtenLessons } from "@/lib/content/load";
 import { publicExercise, publicQuestion } from "@/lib/content/public";
@@ -58,9 +77,25 @@ import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
 type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
 
 const components = {
-  CopyLabSh, RedirectLabSh, RemoveLabSh, SliceLabSh,
+  ComprehensionLabPy, InvertLabPy, QueueLabPy, RankLabPy, StarLabPy,
+  BraceLabCpp, MapLabCpp, PointerLabCpp, SortRecordsLabCpp, TextLabCpp,
+  AskLabCpp, SwitchBoardLabCpp, GateLabCpp, JumpLabCpp, StreamLabCpp,
+  BuildDeskCpp, LookupLabCpp, ModeLabCpp, PlacesLabCpp,
+  GridLabCpp, HeadDeskCpp, RangeForLabCpp, ToolLabCpp, VectorLabCpp,
+  DoorLabCpp, LetterLabCpp, PatternLabCpp, StepSheetCpp, StopLabCpp,
+  BuildLabCpp, CabinLabCpp, ErrorDeskCpp, PartsLabCpp,
+  CharLabCpp, DeduceCpp, FitLabCpp, JoinLabCpp, NumberLabCpp,
+  BoardLabCpp, InputLabCpp, LineLabCpp,
+  CallLabSh, PermLabSh, ReturnLabSh, StopLabSh, XRayLabSh,
+  AnchorLabSh, MatchLabSh, RegexLabSh, TrimLabSh,
+  ArgsLabSh, AssignLabSh, CaptureLabSh, DivideLabSh, QuoteLabSh,
+  CutLabSh, FindLabSh, GrepLabSh, PipeLabSh, SortLabSh,
+  CaseLabSh, ChainLabSh, FileTestLabSh, SpaceLabSh,
+  CopyLabSh, RedirectLabSh, RemoveLabSh, SliceLabSh, GateSh, LoopLabSh, SplitLabSh,
   ErrorReaderSh, RelaySh, ScriptLabSh, WordsSh,
   CleanLabPy, CountLabPy, DictLabPy, FilterLabPy, SetLabPy, SplitLabPy,
+  CatchLabPy, PlaceLabPy, SignalLabPy, WayOutPy,
+  CallRouteCpp, OverloadLabCpp, ReferenceLabCpp, ReturnLabCpp, ScopeLabCpp,
   ArgumentLabPy, CallWalkPy, NameFinderPy, ReturnLabPy,
   CartLab, QuoteLab, RepairDesk, TwoPassLab,
   ConvertLabPy, JoinLabPy, LabelLabPy, NameLabPy, NumberLabPy,
@@ -70,6 +105,7 @@ const components = {
   Ask, ByteCounter, Check, Code, Compare, Deeper, Exercise, FeeChange, Finish, Interview, LetterBits, LoopLab, LoopMap, MemoryLab, MessageParts, NameCheck, NewlineLab, Note, Orders, OwnWords, Parts, Pipeline, Read, Runaway, Say, StoreLab, TinyComputer, Trace, Trap, Try,
   CounterLab, DivisionLab, MixLab, NoteDispenser, WhoGoesFirst,
   NextSignPy, RoundLabPy, SwapLabPy, VanLabPy,
+  BracketLabCpp, CastLabCpp, PlatformLabCpp, RoundLabCpp, StepLabCpp,
   CallLab, RowLab, SearchRace, TableLab,
   FormatLab, LeftoverLab, QueueLab, Talk,
   CallTrip, CopyLab, ReachLab, ReadDown, ReturnLab, TowerLab,
@@ -96,7 +132,8 @@ const components = {
   DayLabPy, PatternLabPy, ProbeLabPy, RangeLabPy, TraceSheetPy, WhileLabPy,
   GapLabPy, InputLabPy, PrintLabPy,
   GlobLabSh, LongLineSh, LsLabSh, WalkLabSh,
-  table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
+  CsvLabPy, JsonTripPy, ReadLabPy, SaveLabPy, WhereLabPy,
+  table: (p: ComponentProps<"table">) => <div className="table" role="group" aria-label="Table" tabIndex={0}><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,
 };

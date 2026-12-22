@@ -45,7 +45,7 @@ export function BitsLab() {
       <div className="pad">
         <p className="lead-in">Each button is one place of a byte. The small number is its value. A lit place is a 1.</p>
         <BitRow value={n} onFlip={press} label="The eight bits of a byte" />
-        <pre className="out" role="group" aria-label="The same number in three ways" aria-live="polite">{`decimal  ${n}\nbinary   ${bin8(n)}\nhex      ${hex2(n)}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="The same number in three ways" aria-live="polite">{`decimal  ${n}\nbinary   ${bin8(n)}\nhex      ${hex2(n)}`}</pre>
         <p className="lab-says">Add the values of the lit places, and you get the decimal number. Each hex digit stands for four bits.</p>
         <Goals items={BITS_GOALS} won={won} />
       </div>
@@ -83,7 +83,7 @@ export function OperatorLab() {
           {OPS.map((o) => <button key={o} type="button" className={`btn mono ${op === o ? "main" : ""}`} aria-pressed={op === o} onClick={() => update(b, o)}>{o}</button>)}
         </div>
         <BitRow value={b} onFlip={(i) => update(flip(b, i), op)} label="The bits of the second number" />
-        <pre className="out" role="group" aria-label="Result" aria-live="polite">{op === "~"
+        <pre tabIndex={0} className="out" role="group" aria-label="Result" aria-live="polite">{op === "~"
           ? `a   ${bin8(a)}  ${hex2(a)}\n~a  ${bin8(r)}  ${hex2(r)}   (${r})`
           : `a        ${bin8(a)}  ${hex2(a)}\nb        ${bin8(b)}  ${hex2(b)}\na ${op} b    ${bin8(r)}  ${hex2(r)}   (${r})`}</pre>
         <p className="lab-says">{op === "&" ? "Keeps a 1 only where both numbers have a 1."
@@ -140,7 +140,7 @@ export function StatusLab() {
           <button type="button" className="btn" onClick={() => go("assign")}>Wrong: assign</button>
           <button type="button" className="btn" onClick={() => { setStatus(0x05); setLine(""); }}>Start again</button>
         </div>
-        <pre className="out" role="group" aria-label="Status" aria-live="polite">{`${line || "(choose a flag and a move)"}\nstatus ${bin8(status)}  ${hex2(status)}\n${FLAGS.map((f) => `${bitOf(status, f.bit) ? "[x]" : "[ ]"} ${f.name}`).join("\n")}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Status" aria-live="polite">{`${line || "(choose a flag and a move)"}\nstatus ${bin8(status)}  ${hex2(status)}\n${FLAGS.map((f) => `${bitOf(status, f.bit) ? "[x]" : "[ ]"} ${f.name}`).join("\n")}`}</pre>
         <p className="lab-says">The flags start as CARD_INSIDE and STRIPE_DAMAGED. Watch that a good move changes exactly one place.</p>
         <Goals items={STATUS_GOALS} won={won} />
       </div>
@@ -196,7 +196,7 @@ export function EndianLab() {
         <div className="row" role="group" aria-label="How the reader reads it">
           {(["little", "big"] as const).map((o) => <button key={o} type="button" className={`btn ${readAs === o ? "main" : ""}`} aria-pressed={readAs === o} onClick={() => upd(value, size, order, o)}>Reads {o} endian</button>)}
         </div>
-        <pre className="out" role="group" aria-label="Memory" aria-live="polite">{`number   ${shown} (0x${shown.toString(16).toUpperCase()})\n${bytes.map((b, i) => `address +${i}   ${hex2(b)}`).join("\n")}\nread back: ${got}${got === shown ? "" : "   (not the same!)"}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Memory" aria-live="polite">{`number   ${shown} (0x${shown.toString(16).toUpperCase()})\n${bytes.map((b, i) => `address +${i}   ${hex2(b)}`).join("\n")}\nread back: ${got}${got === shown ? "" : "   (not the same!)"}`}</pre>
         <p className="lab-says">{order === "little" ? "Little endian puts the least significant byte, the smallest part of the number, at the lowest address." : "Big endian puts the most significant byte, the biggest part of the number, at the lowest address."}</p>
         <Goals items={ORDER_GOALS} won={won} />
       </div>

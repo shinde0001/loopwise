@@ -659,11 +659,11 @@ export function WarnLab() {
         <div className="row" role="group" aria-label="Program">
           {Object.keys(WARN_PROGRAMS).map((p) => <button key={p} type="button" className="btn" aria-pressed={prog === p} onClick={() => { setProg(p); look(p, on); }}>{p}</button>)}
         </div>
-        <pre className="out tw-src" aria-label="Source">{P.source.split("\n").slice(0, -1).map((l, i) => `${String(i + 1).padStart(2)}  ${l}`).join("\n")}</pre>
+        <pre tabIndex={0} className="out tw-src" aria-label="Source">{P.source.split("\n").slice(0, -1).map((l, i) => `${String(i + 1).padStart(2)}  ${l}`).join("\n")}</pre>
         <div className="row" role="group" aria-label="Flags">
           {WARN_FLAGS.map((f) => <button key={f} type="button" className="btn" aria-pressed={on.has(f)} onClick={() => toggle(f)}>{f}</button>)}
         </div>
-        <pre className="out" role="group" aria-label="What gcc prints" aria-live="polite">{`$ ${cmd}\n${r.text}${r.built ? (r.text ? "(the program is built, with warnings)" : "(built, no warnings)") : "(not built: -Werror turned every warning into an error)"}\n`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="What gcc prints" aria-live="polite">{`$ ${cmd}\n${r.text}${r.built ? (r.text ? "(the program is built, with warnings)" : "(built, no warnings)") : "(not built: -Werror turned every warning into an error)"}\n`}</pre>
         <Goals items={goals} won={won} />
       </div>
     </section>

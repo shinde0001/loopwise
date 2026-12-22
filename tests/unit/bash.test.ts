@@ -76,3 +76,19 @@ it("reads scripts without comments and fixed texts, but keeps what Bash fills in
   expect(plain).toContain("${#x}");
   expect(plain).not.toMatch(/while|me|\$a/);
 });
+
+it("awk, sed, arrays, traps and background jobs work", async () => {
+  const r = await runner.run({ language: "bash", stdin: "", code: `awk -F';' 'NR > 1 { d[$1] += $4 } END { print d["Amara"] > 0 }' loans.csv
+declare -A n; n[a]=1; echo "\${#n[@]}"
+trap 'echo clean' EXIT
+sleep 0.1 & wait "$!"; echo "$?"
+` });
+  expect(r).toMatchObject({ status: "ok", stdout: expect.stringMatching(/1\n0\nclean\n$/), stderr: "" });
+});
+
+it.each([
+  [`echo "Total: $((a + 1)) and $(basename "$f" .txt)" # sum`, `echo "$((a + 1)) $(basename "$f" .txt)"  `],
+  [`grep 'for x' "$file" | wc -l`, `grep '' "$file" | wc -l`],
+  [`echo "\${#n[@]} \\$no" ; # while`, `echo "\${#n[@]}" ;  `],
+  [`echo "it's $x"`, `echo "$x"`],
+])("only code is left of %s", (code, left) => expect(codeOnly(code, "bash")).toBe(left));

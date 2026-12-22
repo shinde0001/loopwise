@@ -1,3 +1,3 @@
 echo "one"
-echo (two)
+echo Doors (main)
 echo "three"

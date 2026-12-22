@@ -39,11 +39,11 @@ export function PrintLabPy() {
       <div className="head"><span>Gap and ending</span>{count(won, PRINT_GOALS)}</div>
       <div className="pad">
         <div className="settings">{pick("sep", SEPS)}{pick("end", ENDS)}</div>
-        <pre className="codeview" style={{ marginTop: "1rem" }}><code>{printCode(s)}</code></pre>
+        <pre tabIndex={0} className="codeview" style={{ marginTop: "1rem" }}><code>{printCode(s)}</code></pre>
         <p className="small muted">Every character that is written, one after another. ↵ is a line end, ⇥ is a tab, an empty tile is a space.</p>
         <div className="paper" role="img" aria-label={`Written: ${spoken(out)}`}>{[...out].map((c, i) => <Flap key={i} text={tile(c)} className={/\s/.test(c) ? "blank" : ""} />)}</div>
         <p className="small muted" style={{ marginTop: "1rem" }}>And this is what you see:</p>
-        <pre className="out">{out}</pre>
+        <pre tabIndex={0} className="out">{out}</pre>
         <p className="lab-says" aria-live="polite">{`Between two values: ${sep ? spoken(sep) : "nothing"}. After the last value: ${end ? spoken(end) : "nothing"}. `}{end.includes("\n") ? "The line is finished, so ready begins a new one." : "The line is not finished, so ready goes on in the same line."}</p>
         <Goals items={PRINT_GOALS} won={won} />
       </div>
@@ -114,9 +114,9 @@ export function InputLabPy() {
           {WAYS.map(({ way, code }) => {
             const r = sent === null ? null : readAs(way, sent);
             return <div key={way}>
-              <pre className="codeview"><code>{`${code}\nprint(a + a)`}</code></pre>
+              <pre tabIndex={0} className="codeview"><code>{`${code}\nprint(a + a)`}</code></pre>
               <p className="small">{r?.ok ? <>a is {way === "text" ? "the text" : way === "int" ? "the whole number" : "the number"} <code>{r.value}</code></> : r ? "a gets no value" : "a has no value yet"}</p>
-              <pre className="out">{r ? (r.ok ? r.twice : r.error) : " "}</pre>
+              <pre tabIndex={0} className="out">{r ? (r.ok ? r.twice : r.error) : " "}</pre>
             </div>;
           })}
         </div>
@@ -171,7 +171,7 @@ export function GapLabPy() {
           <label>After the point <select value={g.digits ?? ""} onChange={(e) => change({ digits: e.target.value === "" ? null : Number(e.target.value) })}><option value="">not given</option>{[1, 2, 3].map((d) => <option key={d} value={d}>.{d}f</option>)}</select></label>
         </div>
         <p className="build mono">print(f&quot;<b>{r.code}</b>&quot;)</p>
-        {r.shows === null ? <pre className="out">{r.error}</pre>
+        {r.shows === null ? <pre tabIndex={0} className="out">{r.error}</pre>
           : <div className="paper" role="img" aria-label={`Printed: ${spoken(r.shows)}`}>{[...r.shows].map((c, i) => <Flap key={i} text={c} className={c === " " ? "blank" : ""} />)}</div>}
         <p className="lab-says" aria-live="polite">{say}</p>
         <Goals items={GAP_GOALS} won={won} />

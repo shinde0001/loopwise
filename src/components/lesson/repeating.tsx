@@ -41,7 +41,7 @@ export function GateGame() {
       <div className="pad">
         <p className="lead-in">How often can a customer take the same amount? Four customers, one loop. At every test, you decide where the program goes.</p>
         <div className="tabs" role="group" aria-label="Choose a customer">{CUSTOMERS.map((c, i) => <button key={i} type="button" aria-pressed={i === n} onClick={() => choose(i)}>{c.balance} and {c.amount}</button>)}</div>
-        <pre className="codeview"><code>{`  int balance = ${balance};\n  int amount = ${amount};\n\n  while (balance >= amount) {\n      balance = balance - amount;\n  }`}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{`  int balance = ${balance};\n  int amount = ${amount};\n\n  while (balance >= amount) {\n      balance = balance - amount;\n  }`}</code></pre>
         <div className="two-places" style={{ marginTop: "1rem" }}><div><span className="mono">balance</span><Flap text={String(s.balance)} /></div><div><span className="mono">amount</span><Flap text={String(amount)} /></div></div>
         <p className="lab-says" aria-live="polite">{say}</p>
         {s.over ? <button type="button" className="btn" onClick={() => choose(n)}>Play it again</button>
@@ -66,7 +66,7 @@ export function TwoLoops() {
     setWon((w) => new Set([...w, ...goal]));
   };
   const side = (title: string, code: string, n: number) => (
-    <div><b>{title}</b><pre className="codeview"><code>{code}</code></pre><div className="paid-notes" aria-hidden>{Array.from({ length: n }, (_, i) => <Flap key={i} text={String(i + 1)} />)}{!n && <span className="muted">nothing</span>}</div><p className="small">{n} {n === 1 ? "note" : "notes"}</p></div>
+    <div><b>{title}</b><pre tabIndex={0} className="codeview"><code>{code}</code></pre><div className="paid-notes" aria-hidden>{Array.from({ length: n }, (_, i) => <Flap key={i} text={String(i + 1)} />)}{!n && <span className="muted">nothing</span>}</div><p className="small">{n} {n === 1 ? "note" : "notes"}</p></div>
   );
   return (
     <section className="box turn lab wide" aria-label="Two loops, one difference">
@@ -214,7 +214,7 @@ export function TraceTable() {
       <div className="head"><span>Your trace table</span><small className="muted">{solved.size} of {SHEETS.length} tables done</small></div>
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a program">{SHEETS.map((x, i) => <button key={x.name} type="button" aria-pressed={i === n} onClick={() => choose(i)}>{x.name}</button>)}</div>
-        <pre className="codeview"><code>{s.code}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{s.code}</code></pre>
         <p>One row for every time the test is asked. In the last row you need, the test is false, so there is no round and the third cell stays empty. Leave the rows empty that you do not need.</p>
         <div className="table"><table className="sheet">
           <thead><tr><th scope="col"><span className="sr">Row</span></th><th scope="col">{title.at}</th><th scope="col"><code>{title.test}</code></th><th scope="col">{title.after}</th></tr></thead>
@@ -251,7 +251,7 @@ export function BugHunt() {
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a program">{BUGS.map((x, i) => <button key={x.name} type="button" aria-pressed={i === n} onClick={() => { setN(i); setGuess(null); }}>Program {x.name}{found.has(i) && <span className="sr"> (found)</span>}</button>)}</div>
         <p className="lead-in"><b>It should print:</b> {b.should}.<br /><b>It prints:</b> {b.does}.</p>
-        <pre className="codeview"><code>{b.code}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{b.code}</code></pre>
         <p>Where is the mistake?</p>
         <div className="row" role="group" aria-label="Families of bugs">{FAMILIES.map((f, i) => <button key={f} type="button" className="btn" aria-pressed={guess === i} disabled={right} onClick={() => pick(i)}>{f}</button>)}</div>
         <div aria-live="polite">{guess !== null && <div className={`result${right ? " good" : ""}`}><b>{right ? "Found." : `Not "${FAMILIES[guess].toLowerCase()}".`}</b><p>{right ? b.say : "Compare the two outputs once more. How many rounds were there? Which values are right? What is the first wrong one?"}</p></div>}</div>

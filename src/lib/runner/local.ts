@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { filesProblem, FILE_MARK, splitFiles, wholeLine, type SourceFile } from "./files";
@@ -46,15 +46,17 @@ async function shellUser(dir: string): Promise<Record<string, string>> {
   const users = path.join(/*turbopackIgnore: true*/ dir, "passwd"), groups = path.join(/*turbopackIgnore: true*/ dir, "group");
   await writeFile(users, `student:x:${process.getuid?.()}:${process.getgid?.()}::${SHELL_HOME}:/bin/bash\n`);
   await writeFile(groups, `student:x:${process.getgid?.()}:\n`);
-  return { [users]: "/etc/passwd", [groups]: "/etc/group" };
+  // /usr/bin/awk is a link that leads through /etc, which the sandbox does not have.
+  const awk = await realpath("/usr/bin/awk").catch(() => null);
+  return { [users]: "/etc/passwd", [groups]: "/etc/group", ...(awk ? { [awk]: "/etc/alternatives/awk" } : {}) };
 }
 
 const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main.py", bash: "main.sh" })[l];
 
 interface Compiled { ok: boolean; diagnostics: Diagnostic[]; problem?: SandboxResult["killedBy"] }
 
-/** Many files in one text: only for C, and only when the first line is a `// file:` mark. */
-const filesOf = (language: Language, code: string) => (language === "c" ? splitFiles(code) : null);
+/** Many files in one text: only when the first line is a mark such as `// file: main.c`. */
+const filesOf = (language: Language, code: string) => (language === "bash" ? null : splitFiles(code));
 
 async function compile(dir: string, language: "c" | "cpp", code: string, mode: "run" | "trace"): Promise<Compiled> {
   await mkdir(path.join(/*turbopackIgnore: true*/ dir, "out"), { recursive: true });
@@ -68,7 +70,7 @@ async function compile(dir: string, language: "c" | "cpp", code: string, mode: "
     const src = path.join(/*turbopackIgnore: true*/ dir, "src");
     await mkdir(src);
     for (const f of files) await writeFile(path.join(/*turbopackIgnore: true*/ src, f.name), f.text);
-    sources = files.filter((f) => f.name.endsWith(".c")).map((f) => `/work/${f.name}`);
+    sources = files.filter((f) => /\.c(pp)?$/.test(f.name)).map((f) => `/work/${f.name}`);
     work = { [src]: "/work" };
   }
   const r = await runInSandbox({
@@ -117,7 +119,7 @@ export function parseGcc(text: string, files?: readonly SourceFile[] | null): Di
     if (twice?.[1].startsWith("__odr_asan")) continue; // AddressSanitizer's own echo of the same clash
     const m = missing ? `undefined reference to '${missing[1]}'` : twice ? `multiple definition of '${twice[1]}'` : null;
     if (!m || found.some((d) => d.message === m)) continue;
-    const where = files && line.match(/\/work\/([\w-]+\.[ch]):(\d+): (?:undefined reference|multiple definition)/);
+    const where = files && line.match(/\/work\/([\w-]+\.(?:c|h|cpp|hpp)):(\d+): (?:undefined reference|multiple definition)/);
     const at = where ? wholeLine(files, where[1], Number(where[2])) : undefined;
     found.push(at ? { severity: "error", message: m, line: at, file: where![1] } : { severity: "error", message: m });
   }
@@ -143,13 +145,13 @@ export function pointAtUnfinishedLine(diagnostics: Diagnostic[], code: string): 
 export function tidyStderr(text: string, files?: readonly SourceFile[] | null): string {
   const asan = text.match(/ERROR: AddressSanitizer: ([^\n]*)/);
   if (!asan) {
-    const ub = files && text.match(/\/work\/([\w-]+\.[ch]):(\d+):\d+: runtime error/);
+    const ub = files && (text.match(/\/work\/([\w-]+\.(?:c|h|cpp|hpp)):(\d+):\d+: runtime error/) ?? [...text.matchAll(/File "\/work\/([\w-]+\.py)", line (\d+)/g)].at(-1));
     const at = ub && wholeLine(files, ub[1], Number(ub[2]));
     return text.replaceAll("/work/", "").replaceAll("/app/", "") + (at ? `at line ${at} (${ub[1]}, line ${ub[2]})\n` : "");
   }
   const main = text.match(/\/work\/main\.c(?:pp)?:(\d+)/);
   // With many files, the first line of the student's own code, counted in the whole text.
-  const own = files && text.match(/\/work\/([\w-]+\.[ch]):(\d+)/);
+  const own = files && text.match(/\/work\/([\w-]+\.(?:c|h|cpp|hpp)):(\d+)/);
   const where = !files ? main?.[1] : own && `${wholeLine(files, own[1], Number(own[2]))} (${own[1]}, line ${own[2]})`;
   // The line of a variable is counted in its own file, which the report does not name.
   const variable = files ? null : text.match(/'([^']+)' \(line (\d+)\)[^\n]*<==/);
@@ -201,8 +203,18 @@ export class LocalRunner implements Runner {
         let argv: string[];
         let readOnly: Record<string, string>;
         if (language === "python") {
+          const files = filesOf(language, code), problem = files && filesProblem(files);
+          if (problem) return stdins.map(() => failed("compile_error", [{ severity: "error", message: `The program cannot be built: ${problem}` }]));
           argv = ["python3", "-B", "-s", "-u", "/app/main.py"];
           readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "main.py")]: "/app/main.py" };
+          if (files) {
+            // Every run gets its own copy, so that a program can also change its data files.
+            const src = path.join(/*turbopackIgnore: true*/ dir, "src");
+            await mkdir(src);
+            for (const f of files) await writeFile(path.join(/*turbopackIgnore: true*/ src, f.name), f.text);
+            argv = ["sh", "-c", "cp -r --no-preserve=mode /src/. /work && exec python3 -B -s -u /work/main.py"];
+            readOnly = { [src]: "/src" };
+          }
         } else if (language === "bash") {
           // Like a real terminal, the screen shows results and errors in the order in which they happen.
           argv = ["bash", "-c", `cp -r --no-preserve=mode /world/. "$HOME" && exec bash /app/main.sh 2>&1`];
@@ -244,6 +256,7 @@ export class LocalRunner implements Runner {
         };
         let argv: string[];
         let diagnostics: Diagnostic[] = [];
+        if (filesOf(req.language, req.code)) return empty("compile_error", [{ severity: "error", message: "Step through follows a program of one file only" }]);
         if (req.language === "python") {
           readOnly[path.join(SRC, "tracer", "trace_python.py")] = "/app/trace.py";
           argv = ["python3", "-B", "-s", "/app/trace.py"];
@@ -253,7 +266,6 @@ export class LocalRunner implements Runner {
           Object.assign(readOnly, await shellUser(dir));
           argv = ["python3", "-B", "-s", "/app/trace.py"];
         } else {
-          if (filesOf(req.language, req.code)) return empty("compile_error", [{ severity: "error", message: "Step through follows a program of one file only" }]);
           const c = await compile(dir, req.language, req.code, "trace");
           diagnostics = c.diagnostics;
           if (!c.ok) return empty("compile_error", diagnostics);

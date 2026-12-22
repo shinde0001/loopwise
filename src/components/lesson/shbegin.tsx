@@ -35,7 +35,7 @@ export function RelaySh() {
         <div className="row" role="group" aria-label="Who does the job?">{DOERS.map(([d, say]) => <button key={d} type="button" className="btn" aria-pressed={pick === d} onClick={() => answer(d)}>{say}</button>)}</div>
         <div aria-live="polite">
           {pick && !right && <p className="lab-says">Not this one. Press another answer. A hint: some commands are so small or so close to the shell that they are part of it, others are separate programs, and some words are neither.</p>}
-          {right && <><p className="lab-says">Right. {c.why} The terminal then shows:</p><pre className="out">{c.screen}</pre></>}
+          {right && <><p className="lab-says">Right. {c.why} The terminal then shows:</p><pre tabIndex={0} className="out">{c.screen}</pre></>}
         </div>
         <Goals items={RELAY_GOALS} won={won} />
       </div>
@@ -95,7 +95,7 @@ export function WordsSh() {
             <>
               <ul className="sh-words">{r.words.map((w, i) => <li key={i} className={roleOf(w, i)}><code>{w === "" ? "(empty)" : w}</code><small>{roleOf(w, i)}</small></li>)}</ul>
               <p className="lab-says">{r.words.length ? `${r.words.length} ${r.words.length === 1 ? "word" : "words"}: 1 command and ${r.words.length - 1} after it.` : "No words, so Bash does nothing with this line."}</p>
-              {r.words[0] === "echo" && <><p className="small">echo shows:</p><pre className="out">{echoSh(r.words) || " "}</pre></>}
+              {r.words[0] === "echo" && <><p className="small">echo shows:</p><pre tabIndex={0} className="out">{echoSh(r.words) || " "}</pre></>}
             </>
           )}
         </div>
@@ -145,7 +145,7 @@ export function ScriptLabSh() {
           </li>
         ))}</ol>
         <p className="small">The screen:</p>
-        <pre className="out" aria-live="polite">{screen.join("\n") || "(nothing)"}</pre>
+        <pre tabIndex={0} className="out" aria-live="polite">{screen.join("\n") || "(nothing)"}</pre>
         <Goals items={SCRIPT_GOALS} won={won} />
       </div>
     </section>
@@ -189,7 +189,7 @@ export function ErrorReaderSh() {
       <div className="pad">
         <p className="lead-in">Each script below ran and left a message. Answer by choosing a piece of the message itself.</p>
         <div className="row" role="group" aria-label="Choose a case">{ERRORS_SH.map((e, i) => <button key={e.id} type="button" className="btn" aria-pressed={i === n} onClick={() => choose(i)}>{e.name}</button>)}</div>
-        <pre className="codeview"><code>{c.script}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{c.script}</code></pre>
         <div className="sh-message" role="group" aria-label="The error message">{c.parts.map((p, i) => <button key={i} type="button" onClick={() => tap(i)}>{p}</button>)}</div>
         <div aria-live="polite">
           {!over && <p className="lab-says">{c.asks[step][0]}{miss && " Not that piece. Read the message once more, from left to right."}</p>}

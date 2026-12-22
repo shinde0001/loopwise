@@ -31,7 +31,7 @@ export function ForkLab() {
     <section className="box turn lab" aria-label="Fork loop lab">
       <div className="head"><span>Fork lab: a loop with fork</span>{count(won, FORK_GOALS)}</div>
       <div className="pad">
-        <pre className="mono small">{`for (int i = 0; i < ${turns}; i++) {\n    pid_t p = fork();${leave ? "\n    if (p == 0) { _exit(0); }" : ""}\n}\nprintf("x");`}</pre>
+        <pre tabIndex={0} className="mono small">{`for (int i = 0; i < ${turns}; i++) {\n    pid_t p = fork();${leave ? "\n    if (p == 0) { _exit(0); }" : ""}\n}\nprintf("x");`}</pre>
         <div className="row" role="group" aria-label="Settings">
           <button type="button" className="btn" disabled={turns === 0} onClick={() => set(turns - 1, leave)}>fewer turns</button>
           <span className="mono" aria-live="polite">{turns} turns</span>

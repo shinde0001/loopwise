@@ -1,0 +1,5 @@
+line = input()
+parts = line.split(";")
+cents = int(parts[0])
+people = int(parts[1])
+print(cents // people, "cents each,", cents % people, "left")

@@ -153,7 +153,7 @@ export function HeapLab({ focus = "bugs" }: { focus?: keyof typeof HEAP_GOALS })
             </li>)}
           </ul>
         </div>
-        {h.out && <pre className="out" role="group" aria-label="Screen">{h.out}</pre>}
+        {h.out && <pre tabIndex={0} className="out" role="group" aria-label="Screen">{h.out}</pre>}
         <p className="lab-says" aria-live="polite">{stop ?? say}</p>
         <div className="moves" role="group" aria-label="Orders">
           {HEAP_ORDERS.map((o) => <button key={o} type="button" className="btn mono" disabled={!!stop || (o === HEAP_ORDERS[0] && h.blocks.length >= 6)} onClick={() => run(o)}>{o}</button>)}

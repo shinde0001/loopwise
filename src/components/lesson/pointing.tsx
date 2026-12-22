@@ -54,7 +54,7 @@ export function PointerWalk() {
         <div className="chars" role="img" aria-label={`Four elements of type ${type}, ${size} bytes each, at the addresses ${[0, 1, 2, 3].map((k) => walkAddress(type, k)).join(", ")}. The place one past the end is ${walkAddress(type, 4)}. ${place === "out" ? "p is outside the array." : `p points to ${place === "end" ? "one past the end" : `a[${i}]`}.`}`}>
           {cells.map((c, k) => <span key={k} className="char"><small>{k < 4 ? `a[${k}]` : "end"}</small><Flap text={c} className={k === i ? (k < 4 ? "end" : "bad") : ""} /><small>{walkAddress(type, k)}</small></span>)}
         </div>
-        <pre className="out" role="group" aria-label="What p holds">{`p     = ${walkAddress(type, i)}\np - a = ${i}\n*p    = ${place === "in" ? WALK_VALUES[type][i] : place === "end" ? "not allowed: one past the end" : "undefined behaviour"}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="What p holds">{`p     = ${walkAddress(type, i)}\np - a = ${i}\n*p    = ${place === "in" ? WALK_VALUES[type][i] : place === "end" ? "not allowed: one past the end" : "undefined behaviour"}`}</pre>
         <p className="lab-says" aria-live="polite">{said}</p>
         <div className="moves" role="group" aria-label="Orders">{WALK_ORDERS.map((o) => <button key={o} type="button" className="btn mono" disabled={place === "out" && o !== "p = a;"} onClick={() => run(o)}>{o}</button>)}</div>
         <Goals items={WALK_GOALS} won={won} />
@@ -110,7 +110,7 @@ export function ConstLab() {
         <p className="build mono">int balance = 240; int limit = 500;<br />{decl} = &amp;balance;</p>
         <p><b>Read from right to left:</b> {CONST_READ[decl]}</p>
         <div className="moves" role="group" aria-label="Orders">{CONST_ORDERS.map((o) => <button key={o} type="button" className="btn mono" onClick={() => run(o)}>{o}</button>)}</div>
-        <pre className="out" role="group" aria-label="The compiler says">{!last ? "Choose an order. The compiler will answer." : last.error ? `error: ${last.error}` : last.order === "*p = 5;" ? "Compiles. balance is now 5." : last.order === "p = &limit;" ? "Compiles. p now points to limit." : "Compiles. It prints 240."}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="The compiler says">{!last ? "Choose an order. The compiler will answer." : last.error ? `error: ${last.error}` : last.order === "*p = 5;" ? "Compiles. balance is now 5." : last.order === "p = &limit;" ? "Compiles. p now points to limit." : "Compiles. It prints 240."}</pre>
         <p className="lab-says" aria-live="polite">{!last ? "" : last.error ? (last.order === "*p = 5;" ? "The const on the left of * protects the int at the end of the arrow. Nobody may change it through p." : "The const on the right of * protects p itself. It must point to balance for its whole life.") : last.order === "printf(\"%d\", *p);" ? "Reading is always allowed. const only forbids changes." : "Nothing in this declaration forbids it."}</p>
         <Goals items={CONST_GOALS} won={won} />
       </div>
@@ -158,7 +158,7 @@ export function ChainLab() {
           {row("a", "int", CHAIN_ADDRESS.a, String(m.a), m.p === "a")}
           {row("b", "int", CHAIN_ADDRESS.b, String(m.b), m.p === "b")}
         </div>
-        <pre className="out" role="group" aria-label="The chain">{`pp -> p -> ${m.p}\n*pp  is p, it holds ${CHAIN_ADDRESS[m.p]}\n**pp is ${m.p}, it holds ${m[m.p]}`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="The chain">{`pp -> p -> ${m.p}\n*pp  is p, it holds ${CHAIN_ADDRESS[m.p]}\n**pp is ${m.p}, it holds ${m[m.p]}`}</pre>
         <p className="lab-says" aria-live="polite">{say}</p>
         <div className="moves" role="group" aria-label="Orders">{CHAIN_ORDERS.map((o) => <button key={o} type="button" className="btn mono" disabled={Math.abs(m.a) > 998 || Math.abs(m.b) > 998} onClick={() => run(o)}>{o}</button>)}</div>
         <button type="button" className="btn quiet" onClick={() => { setM(CHAIN_START); setSay("a holds 10, b holds 99, and p points to a again."); }}>Start over</button>
@@ -210,7 +210,7 @@ export function SortLab() {
           <label>The list <select value={list} onChange={(e) => setList(e.target.value as SortList)}><option value="day">the day: {SORT_LISTS.day.join(", ")}</option><option value="extreme">extreme: {SORT_LISTS.extreme.join(", ")}</option></select></label>
           <label>The comparison <select className="mono" value={rule} onChange={(e) => setRule(e.target.value as SortRule)}>{Object.keys(SORT_RULES).map((x) => <option key={x}>{x}</option>)}</select></label>
         </div>
-        <pre className="out" role="group" aria-label="The comparison function">{`int ${rule}(const void *a, const void *b) {\n    const int *x = a;\n    const int *y = b;\n    ${SORT_RULES[rule]}\n}\n\nqsort(list, ${SORT_LISTS[list].length}, sizeof list[0], ${rule});`}</pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="The comparison function">{`int ${rule}(const void *a, const void *b) {\n    const int *x = a;\n    const int *y = b;\n    ${SORT_RULES[rule]}\n}\n\nqsort(list, ${SORT_LISTS[list].length}, sizeof list[0], ${rule});`}</pre>
         <div className="row"><button type="button" className="btn main" onClick={sort}>Run qsort</button></div>
         <p className="lab-says" aria-live="polite">{!done ? "Choose a list and a comparison, and let qsort call it."
           : done.out ? `qsort called ${done.rule} again and again, each time with the addresses of two elements. The result: ${done.out.join(", ")}.${done.rule === "minus" ? " It worked, because no subtraction left the range of an int. Try the extreme list." : ""}`

@@ -99,8 +99,8 @@ export function QuoteLab() {
         <p className="lead-in">Between the quotes:</p>
         <div className="tabs" role="group" aria-label="Choose what stands in the parentheses">{TEXTS.map((t) => <button key={t} type="button" aria-pressed={t === s.text} onClick={() => change({ text: t })}>{t}</button>)}</div>
         <div className="row" role="group" aria-label="Choose the quotes">{QUOTES.map((q) => <button key={q} type="button" className="btn" aria-pressed={q === s.quote} onClick={() => change({ quote: q })}>{q === "" ? "No quotes" : q === "'" ? "Single quotes '" : 'Double quotes "'}</button>)}</div>
-        <pre className="codeview"><code>{`  print(${s.quote}${s.text}${s.quote})`}</code></pre>
-        <pre className="out" role="group" aria-label="Screen" aria-live="polite">{r.shows}</pre>
+        <pre tabIndex={0} className="codeview"><code>{`  print(${s.quote}${s.text}${s.quote})`}</code></pre>
+        <pre tabIndex={0} className="out" role="group" aria-label="Screen" aria-live="polite">{r.shows}</pre>
         <p className="lab-says" aria-live="polite">{!r.good ? (s.quote ? "Python takes the second quote as the end of the text. It cannot make sense of what comes after it."
           : s.text === "Welcome" ? "Without quotes, Python thinks that Welcome is the name of something, and it does not know anything with that name."
           : "Without quotes around all of it, this is not text for Python. It tries to read it as code, and it fails.")
@@ -144,12 +144,12 @@ export function TwoPassLab() {
       <div className="pad">
         <div className="row" role="group" aria-label="Choose the mistake">{([["none", "No mistake"], ["quote", "A quote is missing"], ["name", "prnt instead of print"]] as const).map(([id, say]) => <button key={id} type="button" className="btn" aria-pressed={s.fault === id} onClick={() => change({ fault: id })}>{say}</button>)}</div>
         <div className="row" role="group" aria-label="Choose the line with the mistake" style={{ marginTop: "0.6rem" }}>{MORNING.map((_, i) => <button key={i} type="button" className="btn" disabled={s.fault === "none"} aria-pressed={s.fault !== "none" && s.line === i + 1} onClick={() => change({ line: i + 1 })}>Line {i + 1}</button>)}</div>
-        <pre className="codeview">{withFault(s.fault, s.line).map((l, i) => <span key={i} className={`ln${s.fault !== "none" && s.line === i + 1 ? " on" : ""}`}><span className="no">{i + 1}</span>{l}</span>)}</pre>
+        <pre tabIndex={0} className="codeview">{withFault(s.fault, s.line).map((l, i) => <span key={i} className={`ln${s.fault !== "none" && s.line === i + 1 ? " on" : ""}`}><span className="no">{i + 1}</span>{l}</span>)}</pre>
         <p>How many of the four texts will appear on the screen?</p>
         <div className="row" role="group" aria-label="Your prediction">{[0, 1, 2, 3, 4].map((n) => <button key={n} type="button" className="btn" disabled={guess !== null} aria-pressed={guess === n} onClick={() => pick(n)}>{n}</button>)}{guess !== null && <button type="button" className="btn quiet" onClick={() => setGuess(null)}>Predict again</button>}</div>
         <ol className="stations two" aria-label="What Python does">{["Read the whole file", "Carry out line by line"].map((t, i) => <li key={t} className={state(i === 0)}><b>{t}</b><span>{says[state(i === 0)]}</span></li>)}</ol>
         <div aria-live="polite">{guess !== null && <>
-          <pre className="out" role="group" aria-label="Screen">{[...MORNING.slice(0, r.printed), r.error].filter(Boolean).join("\n")}</pre>
+          <pre tabIndex={0} className="out" role="group" aria-label="Screen">{[...MORNING.slice(0, r.printed), r.error].filter(Boolean).join("\n")}</pre>
           <div className={`result${guess === r.printed ? " good" : ""}`}><b>{guess === r.printed ? "Right." : `Not quite. The answer is ${r.printed}.`}</b><p>{s.fault === "none" ? "The file can be read, and every line can be carried out."
             : s.fault === "quote" ? "Python could not read the file to its end. So it did not carry out a single line, wherever the mistake stands."
             : `The file can be read: prnt("...") has the right form. Only when Python wants to carry out line ${s.line}, it finds that nothing is called prnt. The lines above it have already run.`}</p></div>
@@ -188,9 +188,9 @@ export function RepairDesk() {
       <div className="head"><span>The repair desk</span><small className="muted">{done.size} of {REPAIRS.length} programs repaired</small></div>
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a program">{REPAIRS.map((x, i) => <button key={x.name} type="button" aria-pressed={i === n} onClick={() => choose(i)}>Program {x.name}{done.has(i) && <span className="sr"> (repaired)</span>}</button>)}</div>
-        <pre className="codeview">{p.code.map((l, i) => <span key={i} className={`ln${found && i + 1 === p.line ? " on" : ""}`}><span className="no">{i + 1}</span>{repaired && i + 1 === p.line ? p.put : l}</span>)}</pre>
+        <pre tabIndex={0} className="codeview">{p.code.map((l, i) => <span key={i} className={`ln${found && i + 1 === p.line ? " on" : ""}`}><span className="no">{i + 1}</span>{repaired && i + 1 === p.line ? p.put : l}</span>)}</pre>
         <p>The last line of the report:</p>
-        <pre className="out">{p.error}</pre>
+        <pre tabIndex={0} className="out">{p.error}</pre>
         <p>{found ? "Which change repairs it?" : "Which line of the program must be repaired?"}</p>
         {found ? <div className="row" role="group" aria-label="The repair">{p.fixes.map((f, i) => <button key={f} type="button" className="btn" aria-pressed={fix === i} disabled={repaired} onClick={() => mend(i)}>{f}</button>)}</div>
           : <div className="row" role="group" aria-label="The line">{p.code.map((_, i) => <button key={i} type="button" className="btn" aria-pressed={line === i + 1} onClick={() => setLine(i + 1)}>Line {i + 1}</button>)}</div>}

@@ -42,10 +42,41 @@ export function reveal(q: Question): string {
   }
 }
 
+/** A Bash script without comments and texts. What stands in $( ), ${ } and $name inside of double quotes is code, so it stays. */
+function bashCode(code: string): string {
+  let i = 0;
+  const read = (end: string): string => {
+    let out = "", depth = 0;
+    while (i < code.length) {
+      const c = code[i];
+      if (c === end && depth === 0) return out;
+      if (c === "\\") { out += code.slice(i, i + 2); i += 2; continue; }
+      if (end === ")" && c === "(") depth++;
+      if (end === ")" && c === ")") depth--;
+      if (c === "'") { const to = code.indexOf("'", i + 1); i = to < 0 ? code.length : to + 1; out += "''"; continue; }
+      if (c === "#" && /(^|[\s;(])$/.test(code.slice(0, i))) { while (i < code.length && code[i] !== "\n") i++; out += " "; continue; }
+      if (c === '"') { i++; out += `"${quoted()}"`; i++; continue; }
+      out += c; i++;
+    }
+    return out;
+  };
+  const quoted = (): string => {
+    const parts: string[] = [];
+    while (i < code.length && code[i] !== '"') {
+      if (code[i] === "\\") { i += 2; continue; }
+      if (code.startsWith("$(", i)) { i += 2; parts.push(`$(${read(")")})`); i++; continue; }
+      const m = code.slice(i).match(/^\$(?:\{[^{}]*\}|[\w@*#?!]+)/);
+      if (m) { parts.push(m[0]); i += m[0].length; } else i++;
+    }
+    return parts.join(" ");
+  };
+  return read("");
+}
+
 const PYTHON_NOISE = /[fFrRbBuU]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|#[^\n]*/g;
 /** Removes comments and text so "for" inside a comment does not count as a loop. In Python, // is a division. */
 export const codeOnly = (code: string, language: Language = "c") => language === "bash"
-  ? code.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(^|\s)#[^\n]*/g, (m) => (m[0] === "'" ? "''" : m[0] === '"' ? `"${(m.match(/\$\([^()]*\)|\$\{[^{}]*\}|\$[\w@*#?]+/g) ?? []).join(" ")}"` : " "))
+  ? bashCode(code)
   : language === "python"
   ? code.replace(PYTHON_NOISE, (m) => (m[0] === "#" ? " " : /^[a-zA-Z]*[fF]/.test(m) ? `""${[...m.matchAll(/\{([^{}]*)\}/g)].map((x) => ` ${x[1]}`).join("")}` : '""'))
   : code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "/" ? " " : '""'));

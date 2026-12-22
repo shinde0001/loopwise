@@ -12,9 +12,9 @@ const DATA = `data/e2e-${PORT}`;
 const LEVEL_OF = new Map<string, string>();
 /** The course the running test is about. Tests for one lesson or page use C. */
 let LANG = "c";
-const EXT: Record<string, string> = { c: "c", python: "py", bash: "sh" };
+const EXT: Record<string, string> = { c: "c", cpp: "cpp", python: "py", bash: "sh" };
 /** Every course the robot goes through. */
-const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"]] as const;
+const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["bash", "intermediate"], ["cpp", "intermediate"]] as const;
 const courseName = (language: string, level: string) => (language === "c" ? level : `${language} ${level}`);
 test.beforeEach(() => { LANG = "c"; });
 const dirOf = (lesson: string) => `content/${LANG}/${LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner"}/${lesson}`;
@@ -63,7 +63,8 @@ function openLesson(lesson: string, data = DATA, level = LEVEL_OF.get(`${LANG}/$
   d.close();
 }
 async function answer(box: Locator, q: Question) {
-  if (q.type === "choice") await box.getByRole("radio", { name: plain(q.options.find((o) => o.correct)!.text), exact: true }).click();
+  // Two options can differ only by spaces, which a name does not keep. So the option is taken by its place.
+  if (q.type === "choice") await box.getByRole("radio").nth(q.options.findIndex((o) => o.correct)).click();
   if (q.type === "output") await box.getByRole("textbox").fill(q.answer);
   if (q.type === "blank") await box.getByRole("textbox").fill(q.accept[0]);
   if (q.type === "bug") await box.getByRole("button", { name: new RegExp(`^Line ${q.line}:`) }).click();
@@ -103,12 +104,13 @@ async function complete(page: Page, lesson: string) {
   const check = page.getByRole("region", { name: "Lesson check" });
   for (const q of data.check) {
     const part = check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) });
-    if (q.type === "choice") await part.getByRole("radio", { name: plain(q.options.find((o) => !o.correct)!.text), exact: true }).click();
+    if (q.type === "choice") await part.getByRole("radio").nth(q.options.findIndex((o) => !o.correct)).click();
+    else if (q.type === "output" || q.type === "blank") await part.getByRole("textbox").fill("no");
     else await answer(part, q);
   }
   await check.getByRole("button", { name: "Check my answers" }).click();
   await expect(check.getByText(/You need 80%/)).toBeVisible();
-  for (const q of data.check.filter((x) => x.type === "choice")) await answer(check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) }), q);
+  for (const q of data.check.filter((x) => ["choice", "output", "blank"].includes(x.type))) await answer(check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) }), q);
   await check.getByRole("button", { name: "Check my answers" }).click();
   await expect(check.getByText("You scored 100%.")).toBeVisible();
   await next.click();
@@ -154,7 +156,7 @@ for (const [language, level] of COURSES) test(`a student can go through every ${
     const d = dataOf(lesson);
     expect(html).toContain(d.exercises[0].title);
     // The lesson may teach a fact in the same words. Only words that stand nowhere in its text would be a leak.
-    const text = readFileSync(`${dirOf(lesson)}/lesson.mdx`, "utf8") + JSON.stringify([...d.asks, ...d.check].map((q) => (q.type === "choice" ? q.options.map((o) => o.text) : "")));
+    const text = readFileSync(`${dirOf(lesson)}/lesson.mdx`, "utf8") + JSON.stringify((d as { example?: unknown }).example ?? "") + JSON.stringify([...d.asks, ...d.check].map((q) => (q.type === "choice" ? q.options.map((o) => o.text) : "")));
     const secret = (words: string, id: string) => { if (!text.includes(words)) expect(html, id).not.toContain(words); };
     for (const e of d.exercises) secret(e.solutionNotes.slice(0, 40), e.id);
     for (const q of [...d.asks, ...d.check]) secret(q.explain.slice(0, 35), q.id);

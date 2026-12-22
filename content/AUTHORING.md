@@ -103,6 +103,16 @@ Everything above is valid for Python too, with these differences. Where the C le
 - `mustUse` patterns: comments and texts are removed, but the parts in `{...}` of an f-string stay.
 - References: docs.python.org/3.10 (tutorial and library), Wikipedia, peps.python.org, realpython.com only if nothing else fits.
 
+### Python Intermediate
+
+- The student has finished Python Beginner (content/maps/python-beginner.yaml) and nothing more. The office has grown: twelve stations, data in files, colleagues who use the student's code. **Noor** and **Sam** stay. New: **Priyanka**, who will maintain the code after the student (asks "how will I know that this still works?").
+- The bar is higher: say why an idea exists, what it costs, when it is wrong. Show the program before and after. Exercises are small real tasks, with bad data in the tests.
+- Classes, comprehensions and type hints are allowed from the lesson that teaches them.
+- **Files:** a program can bring its files. The first line is `# file: main.py`, then its text, then `# file: trips.csv` (also `.txt`, `.json`, `.py`) and its text. The program starts in `main.py`, in a folder where it may read and write. Every run begins again with fresh files. Say this to the student. `<Trace>` works only for a program without such marks. A data file has no explanations, so keep the files of `example.py` out of it if you can: write the file at the start of the program, or use a demo.
+- Tests of an exercise give only standard input and compare the screen. The starter holds the files, and the student's text contains them too.
+- No network, no `pip install`, no third-party packages in a program that runs. Show `python3 -m venv` and `pip` as text in the environments lesson.
+- An own exception ends in `Error`. Never catch everything with a bare `except:`.
+
 ## Bash lessons
 
 Everything above is valid for Bash too, with these differences. Where the C lessons say "compile", think again: Bash reads a script and carries it out line by line.
@@ -121,3 +131,39 @@ Everything above is valid for Bash too, with these differences. Where the C less
 - The step view (`<Trace>`) shows the current line and the variables of the script. Commands inside a pipe are not shown one by one.
 - `mustUse` patterns: comments and texts in quotes are removed before the pattern is tried. Test it with your solution and with another correct one.
 - References: the Bash manual (gnu.org/software/bash/manual), GNU coreutils and grep manuals (gnu.org), man7.org, shellcheck.net/wiki, Wikipedia.
+
+### Bash Intermediate
+
+- The student has finished Bash Beginner (content/maps/bash-beginner.yaml) and nothing more. The library has opened two branches (Harbour and Hill). **Ines** and **Bo** stay. New: **Tariq**, who runs the student's scripts at the Hill branch (asks "what happens if I start it twice?").
+- The bar is higher: say why an idea exists, what it costs, when it is wrong. Show what breaks first: a name with a space, an empty file, a missing folder, a second start. Exercises are small real tasks with such data in the tests.
+- The practice folder is the same. If a lesson needs other files, the script makes them at its start (`cat > file <<'END'`). Exercises bring them in the starter.
+- `awk` is mawk: no `gensub`, no `asort`, no `length(array)`. The order of `for (k in a)` is not fixed: pipe into `sort`. The order of the keys of an associative array is not fixed either.
+- Background jobs finish in any order: collect the results and print them after `wait`. `sleep` at most 0.3 seconds. A run may take 5 seconds.
+- No process ids, dates of now or random names on the screen. `mktemp` works. `cron`, `ssh` and `systemd` are shown as text only.
+- Every script of an exercise passes shellcheck. A shellcheck number may be switched off only in a demo that explains why.
+
+## C++ lessons
+
+Everything above is valid for C++ too, with these differences.
+
+- Files end in `.cpp`. Programs are compiled with g++ 11, C++20, `-Wall -Wextra` and memory checks, one file per program. No `std::format`, `std::print` or modules: g++ 11 does not have them.
+- **Modern C++ from the first day:** `std::string`, `std::vector`, `std::cout`. Never `printf`, `scanf`, `malloc`, `char[]` texts, arrays in `[ ]`, `NULL` or `new`. Always write `std::`, never `using namespace std;` (explain once why other books do). Give every variable a value when it is made. `"\n"` instead of `std::endl` (explain once).
+- **Story:** the student joins the control room of a cable car on a mountain. **Edda** is the chief engineer (exact, warm, never in a hurry). **Rafael** works in the control room (asks what the student would ask). They/them for everybody. Not a bank, not bike hire, not a library: those are the other courses.
+- The student has never coded. Do not compare with C or other languages, except in a short `Deeper`.
+- `v.size()` has no sign: compare it with `std::size_t`, or use a range `for`. Programs must compile without any warning.
+- `v[i]` outside of the vector is undefined: never say what it does. Here the memory check stops the program and says so. `v.at(i)` always stops it with an exception.
+- The step view (`<Trace>`) shows `std::string`, `std::vector`, `std::map` and structs as the student wrote them.
+- Usual lines (`#include <iostream>`, `int main() {`, `return 0;`) need an explanation only in the first module; the content check knows which ones.
+- Order questions run as a complete program when their lines hold `int main`; otherwise give complete lines and check them yourself in a program.
+- References: en.cppreference.com, isocpp.org (C++ Core Guidelines: isocpp.github.io), learncpp.com, Wikipedia.
+
+### C++ Intermediate
+
+- The student has finished C++ Beginner (content/maps/cpp-beginner.yaml) and nothing more. The company has bought a second mountain, the Northern Peak. **Edda** and **Rafael** stay. New: **Kofi**, who maintains the software at the Northern Peak (asks "what stops me from using this wrongly?").
+- The bar is higher: say why an idea exists, what it costs, when it is wrong. Show the program before and after. Follow the C++ Core Guidelines: rule of zero first, no owning raw pointers, `explicit` for constructors with one value, `override` always, member names end in `_`.
+- **Several files:** the first line is `// file: main.cpp`, then its text, then `// file: fees.hpp` and so on (`.hpp`, `.cpp`, `.h`). All `.cpp` files are compiled together. `#pragma once` in every header. `<Trace>` works only for a program without such marks.
+- A program may read and write files in its folder, but it cannot bring data files: write the file at the start of the program, and say so. Every run begins with an empty folder.
+- The memory check finds use after free, double free and positions outside of a container. It does **not** report memory that is never freed: say this honestly.
+- The step view shows smart pointers with the object they own, and the members of base classes.
+- `new` and `delete` appear only in the lessons that explain why not to write them.
+- Do not print addresses, `sizeof` of library types or `typeid` names. The order of `std::unordered_map` is not fixed.

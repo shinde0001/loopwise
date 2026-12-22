@@ -32,7 +32,7 @@ export function CleanLabPy() {
     <section className="box turn lab" aria-label="Text laundry">
       <div className="head"><span>Text laundry</span>{count(won, CLEAN_GOALS)}</div>
       <div className="pad">
-        <div className="kept" style={{ marginTop: 0 }}><span>The name <b className="mono">text</b> refers to</span><pre className="out">{quoted(s.text)}</pre></div>
+        <div className="kept" style={{ marginTop: 0 }}><span>The name <b className="mono">text</b> refers to</span><pre tabIndex={0} className="out">{quoted(s.text)}</pre></div>
         <div className="row pk-gap" role="group" aria-label="What happens with the result"><button type="button" className="btn" aria-pressed={!keep} onClick={() => setKeep(false)}>Only call the method</button><button type="button" className="btn" aria-pressed={keep} onClick={() => setKeep(true)}>Keep the result with =</button></div>
         <div className="moves pk-lines" role="group" aria-label="Methods">{METHODS.map((m, i) => <button key={m} type="button" className="btn" onClick={() => run(i)}>{keep ? "text = " : ""}text.{m}</button>)}</div>
         <p className="lab-says" aria-live="polite">{s.say}</p>
@@ -71,9 +71,9 @@ export function SplitLabPy() {
       <div className="pad">
         <div className="line"><label>line = &quot;<input type="text" className="mono long" aria-label="The text of the line" value={s.text} maxLength={30} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => change({ text: e.target.value })} />&quot;</label></div>
         <div className="line pk-gap"><span>parts = line.split(</span><select className="word" aria-label="The separator" value={SEPS.indexOf(s.sep as never)} onChange={(e) => change({ sep: SEPS[Number(e.target.value)] })}>{SEPS.map((x, i) => <option key={i} value={i}>{x === null ? "nothing" : quoted(x)}</option>)}</select><span>)</span></div>
-        <div className="kept"><span>parts, a list with {parts.length} {parts.length === 1 ? "item" : "items"}</span><pre className="out">{pyList(parts)}</pre></div>
+        <div className="kept"><span>parts, a list with {parts.length} {parts.length === 1 ? "item" : "items"}</span><pre tabIndex={0} className="out">{pyList(parts)}</pre></div>
         <div className="line pk-gap"><select className="word" aria-label="The text between the parts" value={s.glue} onChange={(e) => change({ glue: e.target.value })}>{GLUES.map((x) => <option key={x} value={x}>{quoted(x)}</option>)}</select><span>.join(parts)</span></div>
-        <div className="kept"><span>The new text</span><pre className="out">{quoted(parts.join(s.glue))}</pre></div>
+        <div className="kept"><span>The new text</span><pre tabIndex={0} className="out">{quoted(parts.join(s.glue))}</pre></div>
         <p className="lab-says" aria-live="polite">{s.sep === null ? "Without a separator, a gap of any number of spaces is one cut, and spaces at the ends are ignored."
           : cuts === 0 ? "The separator does not stand in the text. So nothing is cut, and the whole text is the only part."
           : `The separator stands there ${cuts === 1 ? "once" : `${cuts} times`}, so there are ${parts.length} parts.${parts.includes("") ? " Where nothing stands before, after or between separators, the part is an empty text." : ""}`}</p>
@@ -161,7 +161,7 @@ export function CountLabPy() {
       <div className="pad">
         <div className="tabs" role="group" aria-label="Choose a list">{TALLIES.map((x, i) => <button key={x.name} type="button" aria-pressed={i === t} onClick={() => start(i)}>{x.name}</button>)}</div>
         <ol className="pk-queue" aria-label="The list">{items.map((x, i) => <li key={i} className={i === n ? "on" : i < n ? "done" : ""} aria-current={i === n || undefined}>{x}</li>)}</ol>
-        <pre className="codeview"><code>{"  counts[name] = counts.get(name, 0) + 1"}</code></pre>
+        <pre tabIndex={0} className="codeview"><code>{"  counts[name] = counts.get(name, 0) + 1"}</code></pre>
         <ul className="pk-entries" aria-label="The dictionary counts">{counts.map(([k, v]) => <li key={k}><b>{quoted(k)}</b><span>{v}</span></li>)}{!counts.length && <li className="none">{"{}"}, an empty dictionary</li>}</ul>
         <p className="lab-says" aria-live="polite">{say}</p>
         {n < items.length ? <div className="row" role="group" aria-label={`What does counts.get(${quoted(now)}, 0) give?`}><span className="mono">get({quoted(now)}, 0) gives</span>{[0, 1, 2, 3].map((a) => <button key={a} type="button" className="btn mono" onClick={() => answer(a)}>{a}</button>)}</div>
@@ -198,7 +198,7 @@ export function SetLabPy() {
         <p className="lead-in">Choose who came on which day. A marked name is in the set.</p>
         {day("monday")}{day("tuesday")}
         <div className="line pk-gap"><span>sorted(monday</span><select aria-label="Operator" value={s.op} onChange={(e) => change({ op: e.target.value as SetOp })}>{SET_OPS.map((o) => <option key={o}>{o}</option>)}</select><span>tuesday)</span></div>
-        <div className="kept"><span>The result</span><pre className="out">{pyList(r)}</pre></div>
+        <div className="kept"><span>The result</span><pre tabIndex={0} className="out">{pyList(r)}</pre></div>
         <p className="lab-says" aria-live="polite">{s.op === "&" ? "Those who are in both sets." : s.op === "|" ? "Those who are in at least one of the sets. Who is in both appears only once." : "Those who are in monday, without those who are in tuesday."} {r.length === 0 ? "Nobody is left: the result is an empty set." : `That is ${r.length} of ${PEOPLE.length}.`}</p>
         <Goals items={SET_GOALS} won={won} />
       </div>

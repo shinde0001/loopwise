@@ -198,8 +198,8 @@ export function RedirectLabSh() {
         <div className="line">{pick("Command", command, COMMANDS, setCommand)}{pick("Arrow", arrow, ARROWS, setArrow)}{arrow !== "no arrow" && pick("File", file, FILES, setFile)}<button type="button" className="btn main" onClick={run}>Run</button></div>
         <div aria-live="polite">
           <p className="small muted">The screen</p>
-          <pre className="out">{ran ? ran.screen || <span className="none">nothing appears</span> : <span className="none">not run yet</span>}</pre>
-          <div className="side-by-side">{FILES.map((f) => <div key={f}><b>{f}</b><pre className="out">{now[f] ?? <span className="none">does not exist</span>}{now[f] === "" && <span className="none">empty</span>}</pre></div>)}</div>
+          <pre tabIndex={0} className="out">{ran ? ran.screen || <span className="none">nothing appears</span> : <span className="none">not run yet</span>}</pre>
+          <div className="side-by-side">{FILES.map((f) => <div key={f}><b>{f}</b><pre tabIndex={0} className="out">{now[f] ?? <span className="none">does not exist</span>}{now[f] === "" && <span className="none">empty</span>}</pre></div>)}</div>
         </div>
         <Goals items={ARROW_GOALS} won={won} />
       </div>

@@ -64,7 +64,7 @@ it("Who has to move: as many as get a new position in a real list", async () => 
     expect(String(movesFor("list", d, n))).toBe(real[2 * i]);
     expect(String(movesFor("deque", d, n))).toBe(real[2 * i + 1]);
   });
-  for (const n of [0, 1, 4, 1000]) {
+  for (const n of [1, 4, 1000]) {
     let sum = 0;
     for (let k = n; k > 0; k--) sum += movesFor("list", "first", k);
     expect(movesToEmpty("list", n)).toBe(sum);

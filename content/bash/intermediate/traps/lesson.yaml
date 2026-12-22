@@ -1,0 +1,276 @@
+id: traps
+title: "Cleaning up with trap"
+tagline: "Code that runs on every way out: the end, an error, or Ctrl+C."
+minutes: 30
+concepts: [exit-trap, signal-trap, cleanup-function, trap-quoting]
+requires: [strict-mode, safe-scripts, functions, arrays]
+goals:
+  - Run cleanup code on every way out of a script
+  - React to INT and TERM and still report the right status
+  - Keep one cleanup function when there are several things to undo
+  - Say what no trap can do
+example:
+  output: "Amara\nChen\nwork folder removed"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment for people."
+    "3": "Stop on failures, unknown names and failing pipes."
+    "5": "The name of the folder, written once."
+    "6": "The function that tidies up."
+    "7": "Removes the folder and all inside. -f is content when it is not there."
+    "8": "A message, so that you can see it happen."
+    "9": "End of the function."
+    "10": "Makes the folder. If it exists already, mkdir fails and the script stops, before any trap could remove it."
+    "11": "From now on, cleanup runs whenever the script ends."
+    "12": "The work: a sorted copy in the folder."
+    "13": "Shows the first two names. After this line the script ends, and cleanup runs."
+demos:
+  goes-on: { output: "I heard INT\nand I go on\n" }
+  inside: { output: "copied\n" }
+  leftover: { output: "cp: cannot create regular file 'bakcup/members.txt': No such file or directory\n" }
+  on-exit: { output: "working\ndone\ngoodbye, status 0\n--- second run\nworking\ncp: cannot stat 'nothing.txt': No such file or directory\ngoodbye, status 1\n" }
+  one-cleanup: { output: "end of the script\nundo: work folder\nundo: lock\n" }
+  quotes: { output: "trap -- 'echo double quotes: first.tmp' EXIT\ndouble quotes: first.tmp\n", warns: true }
+  signals: { output: "EXIT trap, status 0\nTerminated\ncaller sees 143\n---\nEXIT trap, status 143\ncaller sees 143\n" }
+  two-traps: { output: "end of the script\nremove the lock\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: exit-trap
+    prompt: "The cleaning line stands at the bottom of a script with `set -e`. A command above it fails. What happens to the cleaning line?"
+    options:
+      - { text: "It never runs, because the script has ended", correct: true }
+      - { text: "Bash runs the last line before it stops", why: "Bash does not know that your last line is special.", mistake: last-line-always-runs }
+      - { text: "It runs first, because it removes things", why: "Lines run from top to bottom, whatever they do.", mistake: commands-reorder }
+    explain: "set -e ends the script at the failing line. Everything below is skipped."
+  - id: exit-output
+    type: output
+    concept: exit-trap
+    prompt: "What does this print?"
+    code: |
+      trap 'echo B' EXIT
+      echo A
+      exit 0
+      echo C
+    answer: "A\nB"
+    hint: "When does the trap run?"
+    explain: "The trap runs when the script ends, here at exit. The line after exit is never reached."
+  - id: trap-status
+    type: output
+    concept: exit-trap
+    prompt: "What does this print? (The missing-file message of `cp` is thrown away.)"
+    code: |
+      set -e
+      trap 'echo "status $?"' EXIT
+      cp nothing.txt x 2> /dev/null
+      echo end
+    answer: "status 1"
+    hint: "Inside an EXIT trap, $? tells how the script is ending."
+    explain: "cp fails, set -e ends the script, and the trap sees status 1. echo end is skipped."
+  - id: fill-trap
+    type: blank
+    concept: exit-trap
+    prompt: "Fill the gap with one word so that `cleanup` runs on every way out."
+    code: |
+      trap cleanup ____
+    accept: ["EXIT", "0"]
+    hint: "The name of the moment when the script ends."
+    explain: "EXIT is not a real signal. It is Bash's name for: the script is ending."
+  - id: quote-choice
+    type: choice
+    concept: trap-quoting
+    prompt: "Why write `trap 'rm -r \"$dir\"' EXIT` with single quotes outside?"
+    options:
+      - { text: "So that `$dir` is read when the trap runs", correct: true }
+      - { text: "So that the trap runs faster at the end", why: "Speed does not change. Think about when the variable gets its value.", mistake: quotes-speed }
+      - { text: "Because `trap` refuses double quotes", why: "Double quotes are accepted. They only fill in the variable at once.", mistake: trap-refuses-quotes }
+    explain: "With double quotes, $dir is replaced at the moment trap is set, when it may still be empty or old."
+  - id: replace-output
+    type: output
+    concept: cleanup-function
+    prompt: "What does this print?"
+    code: |
+      trap 'echo one' EXIT
+      trap 'echo two' EXIT
+      echo go
+    answer: "go\ntwo"
+    hint: "How many commands can one moment hold?"
+    explain: "A second trap for the same moment replaces the first. It does not add to it."
+  - id: term-status
+    type: choice
+    concept: signal-trap
+    prompt: "A script has only an EXIT trap. It is ended by the signal TERM. What does `$?` show inside the trap in Bash 5.1?"
+    options:
+      - { text: "Possibly 0, as if all had gone well", correct: true }
+      - { text: "Always 143, the number for TERM", why: "The caller sees 143. Inside the trap, $? still belongs to the last command that finished.", mistake: status-known-in-trap }
+      - { text: "Nothing, because the trap does not run", why: "Bash does run the EXIT trap here.", mistake: exit-trap-skips-signals }
+    explain: "$? holds the status of the last command before the signal. To report the truth, catch TERM with its own trap that calls exit 143."
+  - id: goes-on-output
+    type: output
+    concept: signal-trap
+    prompt: "`kill -INT $$` sends INT to the script itself. What is printed?"
+    code: |
+      trap 'echo caught' INT
+      kill -INT $$
+      echo after
+    answer: "caught\nafter"
+    hint: "Does the trap end the script?"
+    explain: "A signal trap replaces the usual ending. Without exit inside it, the script carries on."
+  - id: kill-choice
+    type: choice
+    concept: signal-trap
+    prompt: "Which ending can no trap answer?"
+    options:
+      - { text: "`kill -KILL`, or the power going off", correct: true }
+      - { text: "Ctrl+C typed at the keyboard", why: "That sends INT, which a script can catch.", mistake: int-uncatchable }
+      - { text: "A plain `kill` from another terminal", why: "Plain kill sends TERM, which a script can catch.", mistake: term-uncatchable }
+    explain: "KILL cannot be caught by any program. So a cleanup is never a promise."
+  - id: early-bug
+    type: bug
+    concept: trap-quoting
+    prompt: "The folder `tmp-list` is never removed. Which line is wrong?"
+    code: |
+      set -e
+      dir=""
+      trap "rm -rf $dir" EXIT
+      dir=tmp-list
+      mkdir "$dir"
+    line: 3
+    hint: "When is $dir replaced?"
+    explain: "Double quotes fill in the empty $dir at once. The trap holds rm -rf with nothing after it. Use single quotes, and quotes around \"$dir\"."
+  - id: build-trap
+    type: order
+    concept: cleanup-function
+    prompt: "Build a script that removes its folder even when the copy fails. One line does not belong."
+    lines: ["set -e", "mkdir work", "trap 'rm -rf work' EXIT", "cp members.txt work/", "echo ok"]
+    extra: ["rm -rf work && exit"]
+    hint: "Make the thing, promise to remove it, then work."
+    explain: "The trap is set right after the folder is made, before anything that can fail."
+exercises:
+  - id: always-tidy
+    title: Tidy on every way out
+    level: warm-up
+    concept: exit-trap
+    story: "Ines finds a folder called work in the home folder every Monday."
+    task: "The script writes `job.sh` and runs it with the file name that arrives on standard input. Change `job.sh` so that the folder `work` is gone after every run, also when sort fails. Use trap."
+    hints:
+      - "Which command promises something for later?"
+      - "Set the trap inside job.sh, for the moment EXIT, before the folder is made."
+      - "`trap 'rm -rf work' EXIT` above `mkdir work`."
+    mustUse: [{ pattern: "trap", say: "The output is right. Now let a trap do the cleaning." }]
+    tests:
+      - { stdin: "members.txt\n", expect: "Amara\njob: ok", about: "a good file" }
+      - { stdin: "nobody.txt\n", expect: "job: failed", about: "a missing file" }
+      - { stdin: "books\n", expect: "job: failed", hidden: true, about: "something that cannot be sorted" }
+    solutionNotes: "The trap stands before mkdir, and rm -rf is content when there is nothing to remove, so it works at every moment."
+  - id: say-how
+    title: Say how it ended
+    level: core
+    concept: cleanup-function
+    story: "Tariq wants one last line from the job that says whether it worked."
+    task: "In `job.sh`, add an EXIT trap with a function. At the end it prints `job ok`, or `job FAILED with N` where N is the status. Keep `set -e`."
+    hints:
+      - "Where can the trap find the status?"
+      - "Store $? in the first line of the function, before another command changes it."
+      - "`local status=$?` then `if (( status == 0 ))`."
+    mustUse: [{ pattern: "trap", say: "The output is right. Now report it from a trap." }]
+    tests:
+      - { stdin: "members.txt\n", expect: "start\ncopied\njob ok", about: "a good file" }
+      - { stdin: "nobody.txt\n", expect: "start\njob FAILED with 1", about: "a missing file" }
+      - { stdin: "books\n", expect: "start\njob FAILED with 1", hidden: true, about: "cp cannot copy this" }
+    solutionNotes: "$? is read first, because every later command overwrites it. One function then covers success and every kind of failure."
+  - id: stop-signal
+    title: Stopped from outside
+    level: stretch
+    required: false
+    concept: signal-trap
+    story: "The computer shuts down while the job runs, and the log claims status 0."
+    task: "The signal name (`INT` or `TERM`) arrives on standard input. Make the EXIT message show the right status: 130 for INT and 143 for TERM, both inside the job and for the caller."
+    hints:
+      - "What does $? hold when the signal arrives?"
+      - "Catch each signal with its own trap that ends the script with the right number."
+      - "`trap 'exit 130' INT` and `trap 'exit 143' TERM`."
+    mustUse: [{ pattern: "trap", say: "Use traps for the signals." }]
+    tests:
+      - { stdin: "TERM\n", expect: "working\ncleaned, status 143\ncaller sees 143", about: "TERM" }
+      - { stdin: "INT\n", expect: "working\ncleaned, status 130\ncaller sees 130", about: "INT" }
+    solutionNotes: "The signal trap calls exit with 128 plus the signal's number. That ends the script, so the EXIT trap runs and sees the right status."
+ownWords:
+  prompt: "Explain to Tariq how your script cleans up, and when it cannot."
+  model: "I set a trap for EXIT right after I make something temporary. Bash then runs my cleanup on every way out: the last line, exit, a failure under set -e, and also after INT or TERM. In the trap $? shows the status, and for signals I catch them and call exit with the right number. KILL and a power cut cannot be caught, so the next run must cope with leftovers."
+check:
+  - id: c-when
+    type: choice
+    concept: exit-trap
+    prompt: "When does `trap cleanup EXIT` run `cleanup`?"
+    options:
+      - { text: "Only after a failing command", why: "The name of the moment says more than failure.", mistake: exit-trap-only-errors }
+      - { text: "Whenever the script ends", correct: true }
+      - { text: "At once, when Bash reads the line", why: "trap only notes something down for later.", mistake: trap-runs-now }
+    explain: "Success, exit, or a failure under set -e: the script ends, so the trap runs."
+  - id: c-order
+    type: output
+    concept: signal-trap
+    prompt: "What does this print?"
+    code: |
+      trap 'echo E' EXIT
+      trap 'echo T; exit 143' TERM
+      kill -TERM $$
+      echo after
+    answer: "T\nE"
+    hint: "The signal trap runs first. What does its exit cause?"
+    explain: "The TERM trap prints T and calls exit, which starts the EXIT trap."
+  - id: c-status
+    type: blank
+    concept: cleanup-function
+    prompt: "Fill the gap so that the function remembers the status of the script."
+    code: |
+      cleanup() {
+        local status=____
+        rm -rf work
+      }
+    accept: ["$?", "\"$?\""]
+    hint: "The variable that holds the status of the last command."
+    explain: "Read $? first. rm would overwrite it."
+  - id: c-quote
+    type: bug
+    concept: trap-quoting
+    prompt: "The message should show the final count, 3. It shows 0. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      count=0
+      trap "echo copied $count" EXIT
+      count=3
+    line: 3
+    hint: "When is $count filled in?"
+    explain: "Double quotes fill in the value when the trap is set. Single quotes wait until it runs."
+  - id: c-two
+    type: choice
+    concept: cleanup-function
+    prompt: "A script must remove a folder and a lock at the end. What is the sound way?"
+    options:
+      - { text: "One function that does both, in one trap", correct: true }
+      - { text: "Two `trap` lines for EXIT, one for each", why: "What does the second trap line do to the first?", mistake: traps-add-up }
+      - { text: "Two cleaning lines at the bottom", why: "Which ways out never reach the bottom?", mistake: last-line-always-runs }
+    explain: "A moment holds one command line. Put all cleaning into one function."
+  - id: c-kill
+    type: choice
+    concept: signal-trap
+    prompt: "What must a script expect, even with good traps?"
+    options:
+      - { text: "Leftovers from a run that was killed hard", correct: true }
+      - { text: "That EXIT runs twice after Ctrl+C", why: "The EXIT trap runs once.", mistake: exit-trap-twice }
+      - { text: "That traps stop working under `set -u`", why: "set -u does not switch traps off.", mistake: setting-disables-trap }
+    explain: "KILL and power cuts skip every trap."
+  - id: c-fnorder
+    type: order
+    concept: exit-trap
+    prompt: "Put the lines in order: the function, the trap, the work."
+    lines: ["cleanup() {", "  rm -rf work", "}", "trap cleanup EXIT", "mkdir work"]
+    hint: "A function must exist before it is named in a trap that may run."
+    explain: "Define, promise, then make the thing to be removed."
+references:
+  - { title: "Bash manual: Bourne Shell Builtins (trap)", url: "https://www.gnu.org/software/bash/manual/html_node/Bourne-Shell-Builtins.html" }
+  - { title: "Bash manual: Signals", url: "https://www.gnu.org/software/bash/manual/html_node/Signals.html" }
+  - { title: "man7.org: signal(7)", url: "https://man7.org/linux/man-pages/man7/signal.7.html" }

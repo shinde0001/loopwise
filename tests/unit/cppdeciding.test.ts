@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { ask, board, boardCode, carry, gate, gateCode, jump, ORDERS, SIGNS, STOPS, why, type Order, type Stream } from "@/components/lesson/cppdeciding";
+import { explainRun } from "@/lib/diagnostics/explain";
 import { runner } from "@/lib/runner";
 
 const run = async (body: string) => {
@@ -49,4 +50,13 @@ it("std::cin reads, fails and recovers in the same way", async () => {
     return `${seen}[${s.waiting}]`;
   });
   expect(real.split("@").slice(0, -1)).toEqual(mine);
+}, 60_000);
+
+it.each([
+  ["print-comparison", "int wind = 70; std::cout << wind > 60;"], ["print-comparison", "int wind = 70; std::cout << wind == 60;"],
+  ["comparison-form", "int a = 1; std::cout << (a => 2);"], ["comparison-form", "int a = 1; std::cout << (a > = 2);"], ["comparison-form", "int a = 1; std::cout << (a > 0 && < 2);"],
+  ["missing-paren", "int w = 10; if w > 60 { w = 0; }"], ["ternary-form", "int c = 1; switch (c) { case 1; c = 2; break; }"],
+])("explains %s", async (mistake, body) => {
+  const found = explainRun(await runner.run({ language: "cpp", stdin: "", code: `#include <iostream>\nint main() {\n${body}\n}\n` }));
+  expect(found[0]?.mistake, JSON.stringify(found)).toBe(mistake);
 }, 60_000);

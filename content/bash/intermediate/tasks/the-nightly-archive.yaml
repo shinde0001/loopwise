@@ -1,0 +1,606 @@
+id: the-nightly-archive
+kind: project
+title: The nightly archive
+tagline: An archive job that is allowed to fail, but never to leave half an archive behind.
+minutes: 130
+after: logging
+context:
+- Every night, the desk files are packed into one archive file. Tonight nobody watches, and tomorrow somebody may need it.
+- 'Each input line stands for one night: the names of the files to keep that night.'
+rules:
+- Each line has one or more file names, separated by single spaces. A name has no space and no `/`. Every line ends with a new line.
+- A name is either one of the files that the starter makes or a file that does not exist.
+starter: |+
+  #!/bin/bash
+  # The files of the library desk. Leave these lines as they are.
+  echo 'open 9 to 17' > hours.txt
+  echo 'room 1: chess club' > rooms.txt
+  echo 'order new chairs' > plan.txt
+
+stages:
+- id: pack
+  title: Pack the files
+  level: warm-up
+  concept: strict-mode-and-arrays
+  story: 'Ines: "Start strict, then make it do the job."'
+  task: 'Put `set -euo pipefail` at the top and make the folder `archive`. For each night, write `archive/night.txt` anew: for every file a line `== NAME ==` and then its content. A file that does not exist gives `missing: NAME` on the error stream and is left out. Then print `night 1: 2 files`, with the night number and the number of files packed. After the last night, show `archive/night.txt`.'
+  hints:
+  - How do you get the names of one line into an array?
+  - '`read -ra names <<< "$line"`, then `for name in "${names[@]}"`.'
+  - Test with `[[ -f $name ]]` before `cat`, or `set -e` ends the whole script.
+  mustUse:
+  - pattern: set\s+-[a-z]*e[a-z]*o?\s*pipefail|set\s+-o\s+errexit
+    say: Start with `set -euo pipefail`.
+  tests:
+  - stdin: |
+      hours.txt rooms.txt
+      hours.txt plan.txt
+    expect: |
+      night 1: 2 files
+      night 2: 2 files
+      == hours.txt ==
+      open 9 to 17
+      == plan.txt ==
+      order new chairs
+    about: two good nights
+  - stdin: |
+      hours.txt menu.txt plan.txt
+    expect: |
+      missing: menu.txt
+      night 1: 2 files
+      == hours.txt ==
+      open 9 to 17
+      == plan.txt ==
+      order new chairs
+    about: a file that does not exist
+  - stdin: |
+      plan.txt rooms.txt hours.txt
+    expect: |
+      night 1: 3 files
+      == plan.txt ==
+      order new chairs
+      == rooms.txt ==
+      room 1: chess club
+      == hours.txt ==
+      open 9 to 17
+    about: one night, three files
+    hidden: true
+  solution: |
+    #!/bin/bash
+    # The files of the library desk. Leave these lines as they are.
+    echo 'open 9 to 17' > hours.txt
+    echo 'room 1: chess club' > rooms.txt
+    echo 'order new chairs' > plan.txt
+
+    set -euo pipefail
+    mkdir -p archive
+    n=0
+    while IFS= read -r line; do
+      read -ra names <<< "$line"
+      n=$((n + 1))
+      count=0
+      : > archive/night.txt
+      for name in "${names[@]}"; do
+        if [[ ! -f $name ]]; then
+          echo "missing: $name" >&2
+          continue
+        fi
+        { echo "== $name =="; cat "$name"; } >> archive/night.txt
+        count=$((count + 1))
+      done
+      echo "night $n: $count files"
+    done
+    cat archive/night.txt
+  wrong:
+  - find: '  : > archive/night.txt
+
+      '
+    put: ''
+    why: the archive grows from night to night
+  - find: '      continue
+
+      '
+    put: ''
+    why: a missing file stops the script
+  solutionNotes: With `set -e`, a failing `cat` would end everything. A test that comes first decides what should happen instead.
+- id: whole
+  title: All or nothing
+  level: core
+  concept: atomic-replace
+  story: Half an archive is worse than yesterday's archive, because it looks like a good one.
+  task: 'Build each night in a temporary file made with `mktemp` **inside** `archive`, and move it over `night.txt` only when every file was there. Then print `night 1: stored 2 files`. If a file is missing, print `night 2: missing menu.txt, archive kept` to the error stream (name the first missing one) and leave `night.txt` as it is. A `trap` removes the temporary file at the end. After the last night, run `ls archive` and show `night.txt` if there is one.'
+  hints:
+  - At which moment does the old archive disappear? It should be as late and as short as possible.
+  - Write everything into `"$tmp"`. Only `mv "$tmp" archive/night.txt` touches the archive.
+  - After the `mv`, the temporary file is gone, so make a new one for the next night. Remove the last one before `ls`.
+  mustUse:
+  - pattern: \bmktemp\b
+    say: Make the temporary file with `mktemp`.
+  - pattern: \btrap\b
+    say: Clean up with a `trap`.
+  - pattern: \bmv\b
+    say: Put the finished file in place with `mv`.
+  tests:
+  - stdin: |
+      hours.txt rooms.txt
+      plan.txt menu.txt
+    expect: |
+      night 1: stored 2 files
+      night 2: missing menu.txt, archive kept
+      night.txt
+      == hours.txt ==
+      open 9 to 17
+      == rooms.txt ==
+      room 1: chess club
+    about: a bad night keeps the old archive
+  - stdin: |
+      menu.txt
+    expect: |
+      night 1: missing menu.txt, archive kept
+    about: the first night already fails
+  - stdin: |
+      hours.txt
+      nothing.txt hours.txt
+      plan.txt
+    expect: |
+      night 1: stored 1 files
+      night 2: missing nothing.txt, archive kept
+      night 3: stored 1 files
+      night.txt
+      == plan.txt ==
+      order new chairs
+    about: a good night after a bad one
+    hidden: true
+  solution: |
+    #!/bin/bash
+    # The files of the library desk. Leave these lines as they are.
+    echo 'open 9 to 17' > hours.txt
+    echo 'room 1: chess club' > rooms.txt
+    echo 'order new chairs' > plan.txt
+
+    set -euo pipefail
+    mkdir -p archive
+    tmp=$(mktemp archive/tmp.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    n=0
+    while IFS= read -r line; do
+      read -ra names <<< "$line"
+      n=$((n + 1))
+      bad=""
+      : > "$tmp"
+      for name in "${names[@]}"; do
+        if [[ ! -f $name ]]; then
+          bad=$name
+          break
+        fi
+        { echo "== $name =="; cat "$name"; } >> "$tmp"
+      done
+      if [[ -n $bad ]]; then
+        echo "night $n: missing $bad, archive kept" >&2
+      else
+        mv "$tmp" archive/night.txt
+        tmp=$(mktemp archive/tmp.XXXXXX)
+        echo "night $n: stored ${#names[@]} files"
+      fi
+    done
+    rm -f "$tmp"
+    ls archive
+    if [[ -f archive/night.txt ]]; then
+      cat archive/night.txt
+    fi
+  wrong:
+  - find: "    tmp=$(mktemp archive/tmp.XXXXXX)\n    echo"
+    put: "    tmp=archive/night.txt\n    echo"
+    why: the next night writes straight into the archive
+  - find: |-
+      rm -f "$tmp"
+      ls
+    put: ls
+    why: a temporary file stays in the archive
+  solutionNotes: '`mv` within one folder swaps the file in one step. A reader sees the old archive or the new one, never a half.'
+- id: again
+  title: Safe to run again
+  level: core
+  concept: idempotence
+  story: 'Tariq: "What happens if I start it twice?"'
+  task: 'If the new archive is the same as the old one, do not replace it: print `night 2: unchanged`. If any night failed, the script ends with status 1, else 0. The `trap` on `EXIT` now also prints `exit status: N` as the last line.'
+  hints:
+  - Which command compares two files and can stay silent?
+  - '`cmp -s "$tmp" archive/night.txt` succeeds when they are equal. It fails when there is no archive yet, which is what you want.'
+  - 'In the function that the trap calls, save the status first: `local status=$?`. The command `rm` would change `$?`.'
+  mustUse:
+  - pattern: \b(cmp|diff)\b
+    say: Compare old and new with `cmp` or `diff`.
+  - pattern: \btrap\b
+    say: Clean up with a `trap`.
+  tests:
+  - stdin: |
+      hours.txt rooms.txt
+      hours.txt rooms.txt
+    expect: |
+      night 1: stored 2 files
+      night 2: unchanged
+      night.txt
+      == hours.txt ==
+      open 9 to 17
+      == rooms.txt ==
+      room 1: chess club
+      exit status: 0
+    about: the same job twice
+  - stdin: |
+      hours.txt
+      plan.txt
+      menu.txt
+      plan.txt
+    expect: |
+      night 1: stored 1 files
+      night 2: stored 1 files
+      night 3: missing menu.txt, archive kept
+      night 4: unchanged
+      night.txt
+      == plan.txt ==
+      order new chairs
+      exit status: 1
+    about: a change, then a failure
+  - stdin: |
+      rooms.txt
+      rooms.txt plan.txt
+    expect: |
+      night 1: stored 1 files
+      night 2: stored 2 files
+      night.txt
+      == rooms.txt ==
+      room 1: chess club
+      == plan.txt ==
+      order new chairs
+      exit status: 0
+    about: every night is good
+    hidden: true
+  - stdin: ''
+    expect: |
+      exit status: 0
+    about: no nights at all
+  solution: |
+    #!/bin/bash
+    # The files of the library desk. Leave these lines as they are.
+    echo 'open 9 to 17' > hours.txt
+    echo 'room 1: chess club' > rooms.txt
+    echo 'order new chairs' > plan.txt
+
+    set -euo pipefail
+    mkdir -p archive
+    tmp=$(mktemp archive/tmp.XXXXXX)
+    failed=0
+    finish() {
+      local status=$?
+      rm -f "$tmp"
+      echo "exit status: $status"
+    }
+    trap finish EXIT
+    n=0
+    while IFS= read -r line; do
+      read -ra names <<< "$line"
+      n=$((n + 1))
+      bad=""
+      : > "$tmp"
+      for name in "${names[@]}"; do
+        if [[ ! -f $name ]]; then
+          bad=$name
+          break
+        fi
+        { echo "== $name =="; cat "$name"; } >> "$tmp"
+      done
+      if [[ -n $bad ]]; then
+        echo "night $n: missing $bad, archive kept" >&2
+        failed=1
+      elif cmp -s "$tmp" archive/night.txt; then
+        echo "night $n: unchanged"
+      else
+        mv "$tmp" archive/night.txt
+        tmp=$(mktemp archive/tmp.XXXXXX)
+        echo "night $n: stored ${#names[@]} files"
+      fi
+    done
+    rm -f "$tmp"
+    ls archive
+    if [[ -f archive/night.txt ]]; then
+      cat archive/night.txt
+    fi
+    exit "$failed"
+  wrong:
+  - find: |-
+      local status=$?
+        rm -f "$tmp"
+    put: |-
+      rm -f "$tmp"
+        local status=$?
+    why: the trap reports the status of `rm`
+  - find: '    failed=1
+
+      '
+    put: ''
+    why: a failed night ends with status 0
+  solutionNotes: Running a job twice should leave the same result as running it once. Here the second run notices that there is nothing to do.
+- id: log
+  title: Write it down
+  level: core
+  concept: logging
+  story: At eight in the morning, the screen of the night is long gone.
+  task: 'Write a function `log LEVEL MESSAGE` that adds a line to `night.log` in the format `%-5s %s`. Start with an empty log. The three kinds of night lines now go **only** into the log: `INFO` with `night 1: stored 2 files` or `night 2: unchanged`, and `ERROR` with `night 3: missing menu.txt`. After the last night print `--- log ---`, the log, `--- archive ---` and the archive (if there is one), instead of `ls`. The exit status line stays last.'
+  hints:
+  - What do all three messages have in common? Put that in one function.
+  - '`printf ''%-5s %s\n'' "$1" "$2" >> night.log`'
+  - 'Empty the log at the start with `: > night.log`.'
+  mustUse:
+  - pattern: \blog\s*\(\)|function\s+log\b
+    say: Write a function `log`.
+  tests:
+  - stdin: |
+      hours.txt rooms.txt
+      hours.txt rooms.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 2 files
+      INFO  night 2: unchanged
+      --- archive ---
+      == hours.txt ==
+      open 9 to 17
+      == rooms.txt ==
+      room 1: chess club
+      exit status: 0
+    about: the same job twice
+  - stdin: |
+      hours.txt
+      plan.txt
+      menu.txt
+      plan.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 1 files
+      INFO  night 2: stored 1 files
+      ERROR night 3: missing menu.txt
+      INFO  night 4: unchanged
+      --- archive ---
+      == plan.txt ==
+      order new chairs
+      exit status: 1
+    about: a change, then a failure
+  - stdin: |
+      hours.txt rooms.txt
+      plan.txt menu.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 2 files
+      ERROR night 2: missing menu.txt
+      --- archive ---
+      == hours.txt ==
+      open 9 to 17
+      == rooms.txt ==
+      room 1: chess club
+      exit status: 1
+    about: a bad night keeps the old archive
+  - stdin: ''
+    expect: |
+      --- log ---
+      --- archive ---
+      exit status: 0
+    about: no nights at all
+    hidden: true
+  solution: |
+    #!/bin/bash
+    # The files of the library desk. Leave these lines as they are.
+    echo 'open 9 to 17' > hours.txt
+    echo 'room 1: chess club' > rooms.txt
+    echo 'order new chairs' > plan.txt
+
+    set -euo pipefail
+    mkdir -p archive
+    tmp=$(mktemp archive/tmp.XXXXXX)
+    failed=0
+    finish() {
+      local status=$?
+      rm -f "$tmp"
+      echo "exit status: $status"
+    }
+    trap finish EXIT
+    log() {
+      printf '%-5s %s\n' "$1" "$2" >> night.log
+    }
+    : > night.log
+    n=0
+    while IFS= read -r line; do
+      read -ra names <<< "$line"
+      n=$((n + 1))
+      bad=""
+      : > "$tmp"
+      for name in "${names[@]}"; do
+        if [[ ! -f $name ]]; then
+          bad=$name
+          break
+        fi
+        { echo "== $name =="; cat "$name"; } >> "$tmp"
+      done
+      if [[ -n $bad ]]; then
+        log ERROR "night $n: missing $bad"
+        failed=1
+      elif cmp -s "$tmp" archive/night.txt; then
+        log INFO "night $n: unchanged"
+      else
+        mv "$tmp" archive/night.txt
+        tmp=$(mktemp archive/tmp.XXXXXX)
+        log INFO "night $n: stored ${#names[@]} files"
+      fi
+    done
+    rm -f "$tmp"
+    echo "--- log ---"
+    cat night.log
+    echo "--- archive ---"
+    if [[ -f archive/night.txt ]]; then
+      cat archive/night.txt
+    fi
+    exit "$failed"
+  wrong:
+  - find: '>> night.log'
+    put: '> night.log'
+    why: only the last message stays
+  - find: log ERROR
+    put: log INFO
+    why: a failure looks like normal news
+  solutionNotes: One function means one place to change the format of every message.
+- id: previous
+  title: Keep yesterday
+  level: stretch
+  required: false
+  concept: keeping-a-generation
+  story: Somebody deleted a line from a file, and the next night archived the mistake.
+  task: Before a new archive replaces an old one, copy the old one to `archive/previous.txt`. After the archive, if `previous.txt` exists, print `--- previous ---` and its content. A failed or unchanged night must not touch it.
+  hints:
+  - In which of the three branches of your `if` is the old archive about to disappear?
+  - Only just before the `mv`, and only if there is something to copy.
+  - '`if [[ -f archive/night.txt ]]; then cp archive/night.txt archive/previous.txt; fi`'
+  tests:
+  - stdin: |
+      hours.txt
+      plan.txt
+      menu.txt
+      plan.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 1 files
+      INFO  night 2: stored 1 files
+      ERROR night 3: missing menu.txt
+      INFO  night 4: unchanged
+      --- archive ---
+      == plan.txt ==
+      order new chairs
+      --- previous ---
+      == hours.txt ==
+      open 9 to 17
+      exit status: 1
+    about: a change, then a failure
+  - stdin: |
+      rooms.txt
+      rooms.txt plan.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 1 files
+      INFO  night 2: stored 2 files
+      --- archive ---
+      == rooms.txt ==
+      room 1: chess club
+      == plan.txt ==
+      order new chairs
+      --- previous ---
+      == rooms.txt ==
+      room 1: chess club
+      exit status: 0
+    about: every night is good
+    hidden: true
+  - stdin: |
+      hours.txt rooms.txt
+      hours.txt rooms.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 2 files
+      INFO  night 2: unchanged
+      --- archive ---
+      == hours.txt ==
+      open 9 to 17
+      == rooms.txt ==
+      room 1: chess club
+      exit status: 0
+    about: the same job twice
+  - stdin: |
+      hours.txt rooms.txt
+      plan.txt menu.txt
+    expect: |
+      --- log ---
+      INFO  night 1: stored 2 files
+      ERROR night 2: missing menu.txt
+      --- archive ---
+      == hours.txt ==
+      open 9 to 17
+      == rooms.txt ==
+      room 1: chess club
+      exit status: 1
+    about: a bad night keeps the old archive
+  solution: |
+    #!/bin/bash
+    # The files of the library desk. Leave these lines as they are.
+    echo 'open 9 to 17' > hours.txt
+    echo 'room 1: chess club' > rooms.txt
+    echo 'order new chairs' > plan.txt
+
+    set -euo pipefail
+    mkdir -p archive
+    tmp=$(mktemp archive/tmp.XXXXXX)
+    failed=0
+    finish() {
+      local status=$?
+      rm -f "$tmp"
+      echo "exit status: $status"
+    }
+    trap finish EXIT
+    log() {
+      printf '%-5s %s\n' "$1" "$2" >> night.log
+    }
+    : > night.log
+    n=0
+    while IFS= read -r line; do
+      read -ra names <<< "$line"
+      n=$((n + 1))
+      bad=""
+      : > "$tmp"
+      for name in "${names[@]}"; do
+        if [[ ! -f $name ]]; then
+          bad=$name
+          break
+        fi
+        { echo "== $name =="; cat "$name"; } >> "$tmp"
+      done
+      if [[ -n $bad ]]; then
+        log ERROR "night $n: missing $bad"
+        failed=1
+      elif cmp -s "$tmp" archive/night.txt; then
+        log INFO "night $n: unchanged"
+      else
+        if [[ -f archive/night.txt ]]; then
+          cp archive/night.txt archive/previous.txt
+        fi
+        mv "$tmp" archive/night.txt
+        tmp=$(mktemp archive/tmp.XXXXXX)
+        log INFO "night $n: stored ${#names[@]} files"
+      fi
+    done
+    rm -f "$tmp"
+    echo "--- log ---"
+    cat night.log
+    echo "--- archive ---"
+    if [[ -f archive/night.txt ]]; then
+      cat archive/night.txt
+    fi
+    if [[ -f archive/previous.txt ]]; then
+      echo "--- previous ---"
+      cat archive/previous.txt
+    fi
+    exit "$failed"
+  wrong:
+  - find: '      cp archive/night.txt archive/previous.txt
+
+      '
+    put: '      cp "$tmp" archive/previous.txt
+
+      '
+    why: the copy is of the new archive, not the old one
+  solutionNotes: One older copy protects against one bad night. Real systems keep more of them, with dates in their names.
+debrief:
+  idea: '**Prepare aside, then swap.** Do the risky work in a temporary file, and touch the real one only with a single `mv` when everything went well.'
+  cost: The archive is built every night, even when nothing changed. That is cheap here and buys a simple, certain comparison.
+  other:
+  - title: tar
+    text: A real archive job would use `tar`, which keeps folders and permissions. It comes later in this course, and the same build-then-move habit works with it.
+  mistakes:
+  - Writing straight into the file that must survive.
+  - Reading `$?` after another command has changed it.
+  - Believing `set -e` replaces your own checks.
+  spot: 'Exports, caches, configuration files, web pages: anything that others read while you replace it.'

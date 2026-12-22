@@ -132,7 +132,7 @@ const compileRules: Rule[] = [
     why: "The first word says what comes back from the function. C++ does not guess it.",
     fix: `Write the type of the result, such as int, or void if nothing comes back: void ${m[1]}(...).`,
   })],
-  [new RegExp(`^cannot bind non-const lvalue reference of type ${q}(.+?)&${q} to`), (m) => ({
+  [new RegExp(`^cannot bind non-const lvalue reference of type ${q}(.+?)&${q}(?: \\{aka .+?\\})? to`), (m) => ({
     mistake: "reference-needs-variable", title: "This reference needs a variable of exactly this type",
     why: `A parameter with & becomes a second name for a variable, so that the function can change it. A plain value, a result, or a variable of another type cannot be changed as ${m[1].replace(/std::(?:__cxx11::)?basic_string<char>|std::string/, "std::string")}.`,
     fix: "Hand over a variable of the same type. If the function only reads the value, use const and & together, or no & at all.",
@@ -263,9 +263,6 @@ const compileRules: Rule[] = [
   })],
   [/^expected .\(. before/, () => ({
     mistake: "missing-paren", title: "The question needs parentheses", why: "After if and switch, C++ expects an opening parenthesis.", fix: "Put the whole question into parentheses: if (wind > 60).",
-  })],
-  [/^expected .:. before .;. token/, () => ({
-    mistake: "case-colon", title: "A colon is missing here", why: "case 1: only marks a place, so it ends with a colon and not with a semicolon. The short if, question ? yes : no, needs a colon too.", fix: "In a switch, write case 1: with a colon. In a short if, add : and the second value.",
   })],
   // Module "Talking to users" of the C++ course (cpptalking.tsx).
   [new RegExp(`^no match for ${q}operator>>${q} \\(operand types are .*istream.* and ${q}const char \\[\\d+\\]${q}`), () => ({
@@ -700,7 +697,7 @@ const compileRules: Rule[] = [
   [/^expected .:. before/, () => ({
     mistake: "ternary-form", title: "The short if needs a colon and a second value",
     why: "It always has three parts: question ? value for yes : value for no.",
-    fix: "Add : and the value for the other case.",
+    fix: "Add : and the value for the other case. If this line begins with case, write a colon in place of the semicolon: case 1:",
   })],
   /* Text and addresses */
   [/^assignment to expression with array type/, () => ({
@@ -943,6 +940,7 @@ export function explainDiagnostic(d: Diagnostic): Explanation | null {
 
 /** Matched against the last line of the error report, in this order. */
 const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">][] = [
+  [/^StopIteration/, { mistake: "no-next-item", title: "There was no next item", why: "next() asked an iterator that has nothing left to give. A used-up iterator stays used up.", fix: "Use a for loop, or give next() a second value to return instead: next(items, None)." }],
   [/^ZeroDivisionError/, { mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing by zero has no answer.", fix: "Check that the number is not 0 before dividing." }],
   [/^UnboundLocalError/, { mistake: "local-before-value", title: "A name inside the function has no value yet", why: "The function gives this name a value somewhere, so Python treats it as the function's own name. It is used before that value exists.", fix: "Give the name a value at the start of the function, or pass the value in as a parameter." }],
   [/^NameError/, { mistake: "undeclared-name", title: "Python does not know this name", why: "A name exists only after a value has been given to it. Upper and lower case are different. Text needs quotes, otherwise Python takes it for a name.", fix: "Check the spelling and the quotes, and check that the value is set before this line." }],
@@ -977,6 +975,7 @@ const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">]
   [/^TypeError: unhashable type/, { mistake: "unhashable", title: "This value cannot be a key", why: "The keys of a dictionary and the items of a set must be values that never change. A list, a dictionary or a set can change.", fix: "Use a text, a number or a tuple as the key. For two values together, write (a, b) and not [a, b]." }],
   [/^TypeError: (Object of type \w+ is not JSON serializable|keys must be str, int)/, { mistake: "not-json", title: "JSON cannot hold this kind of value", why: "JSON knows only objects with text keys, lists, texts, numbers, true, false and null. A set, a date or a file is none of these.", fix: "Turn the value into one of them first, for example sorted(my_set) or str(my_date)." }],
   [/^TypeError: exceptions must derive from BaseException/, { mistake: "raise-text", title: "Only an exception can be raised", why: "After raise stands something that is not an exception, for example a plain text.", fix: "Put the text into an exception: raise ValueError(\"...\")." }],
+  [/^TypeError: Can't instantiate abstract class/, { mistake: "abstract-object", title: "This class is abstract, so there can be no object of it", why: "It still has a method marked with @abstractmethod that no class has written. The message names what is missing.", fix: "Write the named method in your class, with exactly this name." }],
   [/^TypeError/, { mistake: "wrong-type", title: "This kind of value does not fit here", why: "The operation needs another type of value.", fix: "Read the types in the message, and check what the names on this line really hold." }],
   [/^AttributeError: 'NoneType'/, { mistake: "none-value", title: "The value is None, which means \"nothing\"", why: "Some functions, such as .sort() and .append(), change a list and return None. If you store what they return, you lose the list.", fix: "Find the line that gave this name its value. Do not write x = x.sort(). Write x.sort() alone." }],
   [/^AttributeError/, { mistake: "no-such-method", title: "This value cannot do that", why: "What stands after the dot must exist for this type of value. A list has .append, a text does not.", fix: "Check the spelling after the dot, and check the type of the value." }],

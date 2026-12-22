@@ -1,0 +1,358 @@
+id: designing-for-errors
+title: Where to catch an error
+tagline: Catch where you can act, and let the rest pass.
+minutes: 35
+concepts: [catch-place, narrow-except, log-and-continue, exit-code]
+requires: [raising-errors]
+goals:
+  - Put a `try` where the program can do something useful about the error
+  - Let errors pass that you did not expect, so that bugs stay visible
+  - Go on after bad data, and report exactly what was left out
+  - End a program honestly, with an exit code that other programs understand
+example:
+  output: |
+    Skipped line 2: invalid literal for int() with base 10: '4x'
+    Skipped line 3: not enough values to unpack (expected 2, got 1)
+    Total: 50
+    2 of 4 lines skipped
+  lines:
+    "1": "`sys` is a module that comes with Python. The program needs it for its last line."
+    "4": "The innermost function knows one line of text and nothing else."
+    "5": "Raises a ValueError if there are not exactly two parts."
+    "6": "Raises a ValueError if the minutes are not a whole number. There is no `try` here: the function does not know what a bad line means for the day."
+    "9": "This function knows the whole day."
+    "10": "Here the good trips are collected."
+    "11": "And here everything that was left out. Nothing disappears silently."
+    "12": "`enumerate` counts along from 1, so that a problem has an address."
+    "13": "Inside the loop: one bad line costs one round, and not the day."
+    "14": "The call that may fail."
+    "15": "Only the kind of error that bad data causes. A misspelled name would raise a NameError and pass."
+    "16": "Notes the number of the line and the reason."
+    "17": "Gives back both lists. The caller decides what to do with them."
+    "20": "Four lines, two of them damaged."
+    "21": "Goes through the notes."
+    "22": "One line for each problem."
+    "23": "The sum of the good trips, with a comprehension that takes only the minutes."
+    "24": "A total without this line would be only half of the truth."
+    "25": "A rule of the office: more bad lines than good ones means that something bigger is wrong."
+    "26": "Says so to the person at the screen. With this data, the line is not reached."
+    "27": "Ends the program with the code 1, which tells other programs: this did not work."
+demos:
+  total-zero: { output: "Bad line: Mira;42\nBad line: Jo;8\nBad line: Ana;30\nTotal: 0\n" }
+  honest: { fails: undeclared-name }
+  inside: { output: "Total: 50\nNo total for this day\n" }
+  pass-on: { fails: bad-number }
+  exit-code: { output: "No trips today, so there is no report\n" }
+  bare: { output: "42\nBad text: stop\n8\nStill running\n" }
+  write-it: { fails: bad-number }
+asks:
+  - id: open-guess
+    type: choice
+    concept: narrow-except
+    prompt: "All three lines look fine. What is the real problem?"
+    options:
+      - { text: "The `;` in the lines is not the right character", why: "`split(\";\")` looks for exactly this character. Read the function letter by letter.", mistake: blame-data }
+      - { text: "A misspelled name in `read_trip`, and nobody is told about it", correct: true }
+      - { text: "`total` is set back to 0 in every round", why: "Where does `total = 0` stand: inside the loop or above it?", mistake: reset-in-loop }
+    explain: "`minuts` does not exist, so each round raises a NameError. `except Exception` takes it and blames the data. The message is wrong, and the cause is hidden."
+  - id: who-can-act
+    type: choice
+    concept: catch-place
+    prompt: "`read_trip` gets one line and finds a bad number. Who can decide that the line is skipped?"
+    options:
+      - { text: "`int()`, because it is the first to notice the problem", why: "It notices the text. Does it know that there are trips, or even lines?", mistake: catch-at-source }
+      - { text: "`read_trip`, because it knows how a line is built", why: "It has to give back a trip. What would it give back if it skips?", mistake: catch-at-source }
+      - { text: "The loop over all lines, because it can go on with the next one", correct: true }
+    explain: "Skipping means: go on with the next line. Only the loop has a next line."
+  - id: narrow-output
+    type: output
+    concept: narrow-except
+    prompt: "What does this print?"
+    code: |
+      def read(text):
+          return int(text)
+
+      def total(texts):
+          result = 0
+          for text in texts:
+              try:
+                  result = result + read(text)
+              except ValueError:
+                  print("skip", text)
+          return result
+
+      print(total(["5", "x", "1"]))
+    answer: "skip x\n6"
+    hint: "The error begins in `read`, and there is no `try`. Where does it go from there?"
+    explain: "The error leaves `read`, and the loop catches it. So one round is lost, and the total is 5 + 1."
+  - id: how-many-left
+    type: choice
+    concept: catch-place
+    prompt: "In the step view, the line `Ben;x` fails. How many functions are left before an `except` is found?"
+    options:
+      - { text: "None, because the `except` runs inside `read_trip`", why: "Where is the `except` written? Is it in this function?", mistake: catch-at-source }
+      - { text: "One, only `read_trip`", why: "Who called `read_trip`? Is there a `try` in that function?", mistake: one-level }
+      - { text: "Two, `read_trip` and `day_total`", correct: true }
+    explain: "Both functions end without a result. The 30 of Ana, already in `total`, is lost with them, because `total` belongs to `day_total`."
+  - id: fill-exit
+    type: blank
+    concept: exit-code
+    prompt: "Fill the gap, so that the program ends here and reports a failure to other programs."
+    code: |
+      import sys
+
+      trips = []
+      if not trips:
+          print("no data")
+          ____
+      print("average:", sum(trips) / len(trips))
+    accept: ["sys.exit(1)", "sys.exit(2)", "raise SystemExit(1)"]
+    hint: "A function of the module `sys`. Which number means that all went well, and which one does not?"
+    explain: "`sys.exit(1)` ends the program with the code 1. Every code except 0 means: this did not work."
+  - id: exit-code-meaning
+    type: choice
+    concept: exit-code
+    prompt: "The nightly job runs your report and sends it only after a success. The report finds no data, prints a message, and simply ends. What happens?"
+    options:
+      - { text: "The job reads the message and sends nothing", why: "The job is a program. What does it look at: sentences or numbers?", mistake: exit-message }
+      - { text: "The job sends the empty report, because the code is 0", correct: true }
+      - { text: "The job sends nothing, because there was no total", why: "Who would tell the job about the total?", mistake: exit-message }
+    explain: "A program that simply reaches its end reports 0, which means success. The message is for people. The code is for programs."
+  - id: predict-pass
+    type: choice
+    concept: narrow-except
+    prompt: "How does this program end?"
+    code: |
+      prices = {"city": 15}
+
+      def cost(kind, text):
+          return prices[kind] * int(text)
+
+      for kind, text in [("city", "2"), ("city", "x"), ("tandem", "2")]:
+          try:
+              print(cost(kind, text))
+          except ValueError:
+              print("bad number")
+      print("end")
+    options:
+      - { text: "`30`, `bad number`, and then a KeyError", correct: true }
+      - { text: "`30`, `bad number`, `bad number`, `end`", why: "What is wrong in the third round: the number or the kind of bike?", mistake: except-catches-all }
+      - { text: "`30`, and then a ValueError", why: "The `try` stands around the call. Does it matter that the error begins inside the function?", mistake: catch-only-local }
+    explain: "Nobody planned for an unknown kind of bike. So the program stops and shows it. Now you can decide: is the data wrong, or is a price missing?"
+  - id: predict-place
+    type: output
+    concept: catch-place
+    prompt: "The same error, but the `try` stands elsewhere. What does this print?"
+    code: |
+      total = 0
+      try:
+          for text in ["5", "x", "1"]:
+              total = total + int(text)
+      except ValueError:
+          print("stop")
+      print(total)
+    answer: "stop\n5"
+    hint: "The `try` stands around the whole loop. Can the loop go on after the `except`?"
+    explain: "The error leaves the loop, and the loop is over. The 1 is never added."
+  - id: order-log
+    type: order
+    concept: log-and-continue
+    prompt: "Build a program that prints `6` and then `1 skipped`. Two lines do not belong."
+    lines: ["total, skipped = 0, 0", 'for text in ["5", "x", "1"]:', "    try:", "        total = total + int(text)", "    except ValueError:", "        skipped = skipped + 1", "print(total)", 'print(skipped, "skipped")']
+    extra: ["except ValueError:", "        skipped = 0"]
+    hint: "The loop must go on after the bad text. So where does the `try` stand, and how far to the right?"
+    explain: "The `try` stands inside the loop, and the counter remembers what was left out."
+  - id: bug-wide
+    type: bug
+    concept: narrow-except
+    prompt: "A misspelled name was hidden for a week. Choose the line that hid it."
+    code: |
+      def load(line):
+          name, minutes = line.split(";")
+          return int(minuts)
+
+      for line in ["Mira;42", "Jo;8"]:
+          try:
+              print(load(line))
+          except Exception:
+              print("Bad line:", line)
+    line: 8
+    hint: "The misspelled name is the bug. But which line kept Python's report away from you?"
+    explain: "With `except ValueError`, the NameError would have stopped the program in the first minute, with the number of the line."
+  - id: raise-again
+    type: choice
+    concept: catch-place
+    prompt: "What does the line `raise` do in the program above, without anything behind it?"
+    options:
+      - { text: "It raises the same error again, so that it goes on to the caller", correct: true }
+      - { text: "It raises a new, empty error without a message", why: "Read the end of the error report. Is the message empty?", mistake: raise-empty }
+      - { text: "It goes back into the `try` and starts the line again", why: "Then it would fail again and again. How often do you see `Stopped in line 3`?", mistake: raise-retries }
+    explain: "You may add something useful, here the number of the line, and still leave the decision to others."
+  - id: skip-or-stop
+    type: choice
+    concept: log-and-continue
+    prompt: "The file with the prices cannot be read. The report needs a price for every trip. What should the program do?"
+    options:
+      - { text: "Use the price 0 and go on, so that there is a report", why: "Who would believe this report, and who would find the mistake?", mistake: magic-value }
+      - { text: "Skip all trips, one after the other, with a message for each", why: "What would be left at the end, except for 900 messages?", mistake: skip-everything }
+      - { text: "Say what is missing, and end with a code that is not 0", correct: true }
+    explain: "One bad trip is a small loss. Without prices, nothing in the report would be true. If there is no way to do the job, stop early and say why."
+exercises:
+  - id: let-it-show
+    title: The error that nobody saw
+    level: warm-up
+    concept: narrow-except
+    story: "This is a program of a colleague. Every line is bad, it says. Priyanka does not believe it."
+    task: "Find the bug and repair it. Then make sure that such a bug can never hide again: the program should catch only the errors that bad data causes. The program reads how many lines there are, then lines in the form `name;minutes`. For a damaged line it prints for example `Bad line: Jo;4x`, and at the end `Total: 50`."
+    hints:
+      - "Which line keeps the real error away from you? What happens if you make it narrower and run the program?"
+      - "Bad data raises a ValueError here: a text that is not a number, or not exactly two parts. What does a misspelled name raise?"
+      - "Write `except ValueError:`, run it, and read the NameError. One letter is missing in `read_minutes`."
+    mustUse:
+      - { pattern: "^(?![\\s\\S]*\\bexcept\\s*:)(?![\\s\\S]*\\bexcept\\b[^:\\n]*\\b(Base)?Exception\\b)[\\s\\S]*\\bexcept\\b[^:]*\\bValueError\\b", say: "The output is right. Now catch only the ValueError, and nothing wider." }
+    tests:
+      - { stdin: "3\nMira;42\nJo;4x\nBen;8", expect: "Bad line: Jo;4x\nTotal: 50", about: "one damaged line" }
+      - { stdin: "2\nAna\nMira;10", expect: "Bad line: Ana\nTotal: 10", about: "a line without minutes" }
+      - { stdin: "1\nBen;7", expect: "Total: 7", hidden: true, about: "only good data" }
+    solutionNotes: "Two repairs. The missing letter is the smaller one. The wide `except` would have hidden the next bug as well. When a program says that everything is wrong, doubt the program first."
+  - id: day-report
+    title: A report with a conscience
+    level: core
+    concept: log-and-continue
+    story: "Noor accepts a total without the damaged lines, on one condition: the report must say which lines they are and how many."
+    task: "Complete the program. It reads how many lines there are, then lines in the form `name;minutes`. A line is bad if it does not have exactly two parts, if the minutes are not a whole number, or if they are below 1. For each bad line, print for example `Line 2 skipped: Jo;4x`. At the end, print for example `Total: 50 minutes` and `1 of 3 lines skipped`. The function that reads one line should refuse, and the loop should decide."
+    hints:
+      - "Which two of the three rules does Python check already? What can `read_minutes` do about the third one?"
+      - "In `read_minutes`, raise a ValueError if the number is below 1. In the loop, catch it, print and count."
+      - "Inside the loop: `try:` with the line that adds, and `except ValueError:` with the message and `skipped = skipped + 1`."
+    mustUse:
+      - { pattern: "\\braise\\b", say: "The output is right. Now let `read_minutes` refuse numbers below 1 with `raise`." }
+      - { pattern: "\\bfor\\b[\\s\\S]*\\btry\\s*:[\\s\\S]*\\bexcept\\b", say: "The output is right. Now catch the error in the loop." }
+    tests:
+      - { stdin: "3\nMira;42\nJo;4x\nBen;8", expect: "Line 2 skipped: Jo;4x\nTotal: 50 minutes\n1 of 3 lines skipped", about: "minutes that are not a number" }
+      - { stdin: "3\nAna\nMira;0\nBen;-5", expect: "Line 1 skipped: Ana\nLine 2 skipped: Mira;0\nLine 3 skipped: Ben;-5\nTotal: 0 minutes\n3 of 3 lines skipped", about: "nothing but bad lines" }
+      - { stdin: "2\nMira;5;7\nJo;1", expect: "Line 1 skipped: Mira;5;7\nTotal: 1 minutes\n1 of 2 lines skipped", hidden: true, about: "a part too many, and the smallest trip" }
+      - { stdin: "0", expect: "Total: 0 minutes\n0 of 0 lines skipped", hidden: true, about: "a day without lines" }
+    solutionNotes: "All three rules end in a ValueError, so the loop needs one `except`. The function knows what a good line is. The loop knows the number of the line and can go on. Each of them does the part that it knows."
+  - id: good-enough
+    title: Good enough, or not?
+    level: stretch
+    required: false
+    concept: exit-code
+    story: "Some damaged lines are normal. But last month, a whole file was damaged, and the bill for the city was calculated from the two lines that were left."
+    task: "Read the price per minute, then how many lines there are, then the minutes, one number per line. If the price is not a whole number, print `The price is not a number.` and end the program at once. Lines that are not whole numbers are left out. If more than half of the lines are bad, print for example `Too many bad lines: 3 of 4` and end. Otherwise print for example `Cost: 250 cents` and `Skipped: 1`. If the program cannot do its job, it should end with the code 1. The number of lines is always right."
+    hints:
+      - "For which of the two errors can the program go on, and for which not?"
+      - "Two separate `try` blocks: one for the price, one inside the loop. How do you test \"more than half\" without a fraction?"
+      - "`if bad * 2 > count:` then print and `sys.exit(1)`. For this, `import sys` stands at the top."
+    mustUse:
+      - { pattern: "\\bexit\\s*\\(|\\bSystemExit\\b", say: "The output is right. Now end the program with `sys.exit(1)` when it cannot do its job." }
+      - { pattern: "\\bexcept\\b[^:]*\\bValueError\\b", say: "The output is right. Now catch the ValueError for bad texts." }
+    tests:
+      - { stdin: "5\n3\n42\n4x\n8", expect: "Cost: 250 cents\nSkipped: 1", about: "one bad line of three" }
+      - { stdin: "5\n4\nx\n10\ny\nz", expect: "Too many bad lines: 3 of 4", about: "three bad lines of four" }
+      - { stdin: "five\n1\n10", expect: "The price is not a number.", about: "a bad price" }
+      - { stdin: "2\n4\nx\n10\ny\n5", expect: "Cost: 30 cents\nSkipped: 2", hidden: true, about: "exactly half of the lines are bad" }
+      - { stdin: "5\n0", expect: "Cost: 0 cents\nSkipped: 0", hidden: true, about: "no lines" }
+    solutionNotes: "The same kind of error, a ValueError, gets two different answers, because it means different things. A bad line costs one line. A bad price makes the whole result worthless. No rule of Python can tell you this. It comes from the work."
+ownWords:
+  prompt: "Priyanka finds a `try` with `except Exception` around every function of a program. Explain to them why this is a problem, and how you decide where a `try` belongs."
+  model: "except Exception also catches errors that come from bugs, for example a misspelled name. Then the program blames the data, and nobody finds the bug. I catch only the kind of error that I expect. I put the try where the program can do something useful, for example in the loop, because it can go on with the next line. Everything else I let pass. Then the program stops with a report that shows me the place. If I skip something, I write down what and how many."
+check:
+  - id: c-where
+    type: choice
+    concept: catch-place
+    prompt: "What is the best question for finding the right place for a `try`?"
+    options:
+      - { text: "Where does the error happen?", why: "Often the error happens deep inside a small function. Can this function also decide what to do?", mistake: catch-at-source }
+      - { text: "Where can the program do something useful about it?", correct: true }
+      - { text: "Where can one `try` cover the most lines?", why: "And which one answer would be right for all these lines?", mistake: big-try }
+    explain: "Something useful can be: go on with the next line, ask again, take another way, or end with a clear message."
+  - id: c-output
+    type: output
+    concept: catch-place
+    prompt: "Two functions, one `try`. What does this print?"
+    code: |
+      def inner(n):
+          if n == 0:
+              raise ValueError("zero")
+          return n
+
+      def outer(n):
+          value = inner(n)
+          print("outer", value)
+          return value
+
+      for n in [1, 0]:
+          try:
+              outer(n)
+          except ValueError as error:
+              print("caught", error)
+    answer: "outer 1\ncaught zero"
+    hint: "In the second round, does `outer` ever come to its `print`?"
+    explain: "The error leaves `inner`, then `outer`, in the middle of its first line. The main part catches it."
+  - id: c-bare
+    type: choice
+    concept: narrow-except
+    prompt: "What is special about `except:` without any kind of error behind it?"
+    options:
+      - { text: "It catches everything, even `sys.exit()` and Ctrl+C", correct: true }
+      - { text: "It catches only errors that have no name", why: "Every exception has a type. What does leaving the type out mean?", mistake: bare-unnamed }
+      - { text: "It is the same as `except ValueError:`", why: "Would Python guess which kind you had in mind?", mistake: bare-value }
+    explain: "`sys.exit()` works with an exception too, and a bare `except` swallows it. So a person may not even be able to stop the program."
+  - id: c-code
+    type: choice
+    concept: exit-code
+    prompt: "A program ends with the code 0. What does this tell the program that started it?"
+    options:
+      - { text: "It has printed nothing", why: "The code has nothing to do with the screen.", mistake: exit-message }
+      - { text: "It has found 0 trips", why: "The code does not carry a result. What does it answer?", mistake: exit-result }
+      - { text: "It says that all went well", correct: true }
+    explain: "0 stands for success, and any other number for a failure. This is a convention of all common systems, not only of Python."
+  - id: c-bug
+    type: bug
+    concept: log-and-continue
+    prompt: "The total is right, but nobody will ever learn that a line is missing. Choose the line that must do more."
+    code: |
+      total = 0
+      for text in ["42", "4x", "8"]:
+          try:
+              total = total + int(text)
+          except ValueError:
+              continue
+      print("Total:", total)
+    line: 6
+    hint: "Going on is right. But what should happen before it?"
+    explain: "Print the text, note it in a list, or count it. An error may be skipped, but not silently."
+  - id: c-blank
+    type: blank
+    concept: catch-place
+    prompt: "Fill the gap with one word, so that the error is shown and then goes on to the caller, which prints `caller: no 5`."
+    code: |
+      def check(n):
+          try:
+              if n > 4:
+                  raise ValueError(f"no {n}")
+          except ValueError:
+              print("noted")
+              ____
+
+      try:
+          check(5)
+      except ValueError as error:
+          print("caller:", error)
+    accept: ["raise"]
+    hint: "You need no kind and no message. The error is already there."
+    explain: "`raise` alone, inside an `except`, sends the same error on."
+  - id: c-order
+    type: order
+    concept: catch-place
+    prompt: "Build a program that prints `skipped x` and then `day done`. Two lines do not belong."
+    lines: ["def read(text):", "    return int(text)", 'for text in ["x"]:', "    try:", "        print(read(text))", "    except ValueError:", '        print("skipped", text)', 'print("day done")']
+    extra: ["    except NameError:", "        return 0"]
+    hint: "The small function has no `try`. The loop knows what to do, so it catches."
+    explain: "The error begins in `read`, and the loop deals with it. After the loop, the day goes on normally."
+references:
+  - { title: "Python tutorial: Errors and Exceptions", url: "https://docs.python.org/3.10/tutorial/errors.html" }
+  - { title: "Python documentation: sys.exit", url: "https://docs.python.org/3.10/library/sys.html#sys.exit" }
+  - { title: "Wikipedia: Exit status", url: "https://en.wikipedia.org/wiki/Exit_status" }

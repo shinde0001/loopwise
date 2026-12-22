@@ -1,0 +1,387 @@
+id: the-monthly-report
+kind: project
+title: The monthly report
+tagline: Turn a list of loans into the page that Ines takes to the meeting.
+minutes: 110
+after: awk-reports
+context:
+- 'At the end of each month, Ines wants numbers for the three branches: what is late, how long books stay out, and which branch is busiest.'
+- 'The loans arrive on the input, one per line: `branch,member,title,days`.'
+rules:
+- Until stage 4, every line has exactly these four fields, and `days` is a whole number.
+- No field contains a comma. Every line ends with a new line.
+- A loan is late when it is out for more than 14 days.
+starter: |
+  #!/bin/bash
+stages:
+- id: late
+  title: The late loans
+  level: warm-up
+  concept: awk-condition
+  story: Bo needs the names first, to send friendly notes.
+  task: 'Print one line for each late loan, in the order of the input: `Luis: Blue Hour (31 days)`.'
+  hints:
+  - Which part of an awk rule chooses the lines, and which part says what to print?
+  - '`-F,` splits at commas. The days are in `$4`.'
+  - '`awk -F, ''$4 > 14 { print $2 ": " $3 " (" $4 " days)" }''`'
+  mustUse:
+  - pattern: \b(awk|while)\b
+    say: Go through the lines with `awk` or a loop.
+  tests:
+  - stdin: |
+      Hill,Amara,Water,12
+      Harbour,Luis,Blue Hour,31
+      Hill,Chen,The Night Sky,15
+    expect: |
+      Luis: Blue Hour (31 days)
+      Chen: The Night Sky (15 days)
+    about: two branches, two late loans
+  - stdin: |
+      Harbour,Dana,Ten Bridges,14
+      Harbour,Emil,Salt,3
+    expect: ''
+    about: 'nothing late: 14 days is still in time'
+  - stdin: |
+      Centre,Farah,Maps,40
+      Hill,Gus,Old Roads,20
+      Centre,Hana,Seeds,2
+      Harbour,Ivo,Tides,16
+      Centre,Jon,Glass,7
+    expect: |
+      Farah: Maps (40 days)
+      Gus: Old Roads (20 days)
+      Ivo: Tides (16 days)
+    about: three branches
+    hidden: true
+  solution: |
+    #!/bin/bash
+    awk -F, '$4 > 14 { print $2 ": " $3 " (" $4 " days)" }'
+  wrong:
+  - find: $4 > 14
+    put: $4 >= 14
+    why: a loan of 14 days is called late
+  - find: '-F, '
+    put: ''
+    why: the lines are not split at commas
+  solutionNotes: awk reads every line by itself, so the script needs no loop.
+- id: totals
+  title: The totals
+  level: core
+  concept: awk-end
+  story: 'Ines: "And how many in all?"'
+  task: 'After the late lines, print three lines: `loans: N`, `late: M` and `average: D` (the average number of days, with one decimal). With no loans at all, print only `no loans`.'
+  hints:
+  - The input can only be read once. How can two commands use it?
+  - Save it first with `cat > loans.txt`. Count in awk and print in `END`.
+  - In `END`, test `NR == 0` before you divide. `late + 0` shows 0 when nothing was counted.
+  tests:
+  - stdin: |
+      Hill,Amara,Water,12
+      Harbour,Luis,Blue Hour,31
+      Hill,Chen,The Night Sky,15
+    expect: |
+      Luis: Blue Hour (31 days)
+      Chen: The Night Sky (15 days)
+      loans: 3
+      late: 2
+      average: 19.3
+    about: two branches, two late loans
+  - stdin: |
+      Harbour,Dana,Ten Bridges,14
+      Harbour,Emil,Salt,3
+    expect: |
+      loans: 2
+      late: 0
+      average: 8.5
+    about: 'nothing late: 14 days is still in time'
+  - stdin: |
+      Centre,Farah,Maps,40
+      Hill,Gus,Old Roads,20
+      Centre,Hana,Seeds,2
+      Harbour,Ivo,Tides,16
+      Centre,Jon,Glass,7
+    expect: |
+      Farah: Maps (40 days)
+      Gus: Old Roads (20 days)
+      Ivo: Tides (16 days)
+      loans: 5
+      late: 3
+      average: 17.0
+    about: three branches
+    hidden: true
+  - stdin: ''
+    expect: |
+      no loans
+    about: no loans at all
+  solution: |
+    #!/bin/bash
+    cat > loans.txt
+    awk -F, '$4 > 14 { print $2 ": " $3 " (" $4 " days)" }' loans.txt
+    awk -F, '$4 > 14 { late++ } { sum += $4 }
+      END {
+        if (NR == 0) { print "no loans"; exit }
+        print "loans: " NR
+        print "late: " late + 0
+        printf "average: %.1f\n", sum / NR
+      }' loans.txt
+  wrong:
+  - find: late + 0
+    put: late
+    why: an empty field is printed instead of 0
+  - find: '%.1f'
+    put: '%d'
+    why: the decimal is lost
+  solutionNotes: An average over nothing has no value, and dividing by zero stops awk. The empty file must be handled first.
+- id: branches
+  title: Branch by branch
+  level: core
+  concept: awk-arrays
+  story: The meeting is about branches, not about single books.
+  task: 'Replace the list of late loans with one line per branch, sorted by name: `Hill: 2 loans, 1 late`. The three total lines (or `no loans`) stay below.'
+  hints:
+  - What would you use as the key of an awk array here?
+  - '`n[$1]++` counts per branch. In `END`, go through the keys with `for (b in n)`.'
+  - The order of `for (b in n)` is not fixed, so pipe the output of awk into `sort`.
+  tests:
+  - stdin: |
+      Hill,Amara,Water,12
+      Harbour,Luis,Blue Hour,31
+      Hill,Chen,The Night Sky,15
+    expect: |
+      Harbour: 1 loans, 1 late
+      Hill: 2 loans, 1 late
+      loans: 3
+      late: 2
+      average: 19.3
+    about: two branches, two late loans
+  - stdin: |
+      Harbour,Dana,Ten Bridges,14
+      Harbour,Emil,Salt,3
+    expect: |
+      Harbour: 2 loans, 0 late
+      loans: 2
+      late: 0
+      average: 8.5
+    about: 'nothing late: 14 days is still in time'
+  - stdin: |
+      Centre,Farah,Maps,40
+      Hill,Gus,Old Roads,20
+      Centre,Hana,Seeds,2
+      Harbour,Ivo,Tides,16
+      Centre,Jon,Glass,7
+    expect: |
+      Centre: 3 loans, 1 late
+      Harbour: 1 loans, 1 late
+      Hill: 1 loans, 1 late
+      loans: 5
+      late: 3
+      average: 17.0
+    about: three branches
+    hidden: true
+  - stdin: ''
+    expect: |
+      no loans
+    about: no loans at all
+  solution: |
+    #!/bin/bash
+    cat > loans.txt
+    awk -F, '{ n[$1]++ } $4 > 14 { late[$1]++ }
+      END { for (b in n) print b ": " n[b] " loans, " late[b] + 0 " late" }' loans.txt | sort
+    awk -F, '$4 > 14 { late++ } { sum += $4 }
+      END {
+        if (NR == 0) { print "no loans"; exit }
+        print "loans: " NR
+        print "late: " late + 0
+        printf "average: %.1f\n", sum / NR
+      }' loans.txt
+  wrong:
+  - find: ' | sort
+
+      '
+    put: '
+
+      '
+    why: the order of the branches is left to chance
+  - find: late[b] + 0
+    put: late[b]
+    why: a branch with nothing late shows no number
+  solutionNotes: The group lines and the totals come from two separate awk runs, so that only the group lines are sorted.
+- id: table
+  title: A table for the meeting
+  level: core
+  concept: printf-and-bad-data
+  story: Somebody at a branch types `soon` where the days belong.
+  task: |-
+    Now a line can be broken. Skip every line that does not have exactly 4 fields, or whose days are not a whole number. Print a table and then `skipped: K`:
+
+    ```
+    Branch   Loans Late Average
+    Harbour      1    1    31.0
+    Hill         2    1    13.5
+    Total        3    2    19.3
+    ```
+
+    The format of a row is `%-8s %5d %4d %7.1f`. The branches are sorted, `Total` comes last, and with no good loans the total is all zeros. The late list and the other total lines are gone.
+  hints:
+  - 'Where is the best place to remove broken lines: in every awk, or once at the start?'
+  - '`NF == 4 && $4 ~ /^[0-9]+$/` keeps the good lines.'
+  - Print the header with the same widths, using `%s`. In the total, divide only when `NR` is not 0.
+  tests:
+  - stdin: |
+      Hill,Amara,Water,12
+      Hill,Luis,Blue Hour
+      Harbour,Chen,Salt,soon
+
+      Harbour,Dana,Maps,22
+    expect: |
+      Branch   Loans Late Average
+      Harbour      1    1    22.0
+      Hill         1    0    12.0
+      Total        2    1    17.0
+      skipped: 3
+    about: broken lines among good ones
+  - stdin: |
+      Hill,Amara,Water,12
+      Harbour,Luis,Blue Hour,31
+      Hill,Chen,The Night Sky,15
+    expect: |
+      Branch   Loans Late Average
+      Harbour      1    1    31.0
+      Hill         2    1    13.5
+      Total        3    2    19.3
+      skipped: 0
+    about: two branches
+  - stdin: |
+      Centre,Farah,Maps,40
+      Hill,Gus,Old Roads,20
+      Centre,Hana,Seeds,2
+      Harbour,Ivo,Tides,16
+      Centre,Jon,Glass,7
+    expect: |
+      Branch   Loans Late Average
+      Centre       3    1    16.3
+      Harbour      1    1    16.0
+      Hill         1    1    20.0
+      Total        5    3    17.0
+      skipped: 0
+    about: three branches
+    hidden: true
+  - stdin: ''
+    expect: |
+      Branch   Loans Late Average
+      Total        0    0     0.0
+      skipped: 0
+    about: no loans at all
+  solution: |
+    #!/bin/bash
+    cat > all.txt
+    awk -F, 'NF == 4 && $4 ~ /^[0-9]+$/' all.txt > loans.txt
+    printf '%-8s %5s %4s %7s\n' Branch Loans Late Average
+    awk -F, '{ n[$1]++; s[$1] += $4 } $4 > 14 { late[$1]++ }
+      END { for (b in n) printf "%-8s %5d %4d %7.1f\n", b, n[b], late[b], s[b] / n[b] }' loans.txt | sort
+    awk -F, '{ sum += $4 } $4 > 14 { late++ }
+      END { printf "%-8s %5d %4d %7.1f\n", "Total", NR, late, NR ? sum / NR : 0 }' loans.txt
+    echo "skipped: $(( $(wc -l < all.txt) - $(wc -l < loans.txt) ))"
+  wrong:
+  - find: ' && $4 ~ /^[0-9]+$/'
+    put: ''
+    why: a line with `soon` as its days is counted
+  - find: ' | sort
+
+      '
+    put: '
+
+      '
+    why: the order of the branches is left to chance
+  solutionNotes: Filtering once, at the start, means that the rest of the script can trust its data.
+- id: limit
+  title: Another limit
+  level: stretch
+  required: false
+  concept: awk-v
+  story: In December, the library allows longer loans.
+  task: 'The **first input line** is now the limit in days, for example `21`. The loan lines follow. A loan is late when its days are more than the limit. Do not paste the number into the text of the awk program: pass it with `-v`.'
+  hints:
+  - Which Bash command takes one line from the input and leaves the rest?
+  - '`read -r limit` first, then `cat > all.txt` gets the remaining lines.'
+  - '`awk -v limit="$limit" ''$4 > limit ...''`'
+  mustUse:
+  - pattern: awk\b.*-v\b
+    say: Pass the limit to awk with `-v`.
+  tests:
+  - stdin: |
+      21
+      Centre,Farah,Maps,40
+      Hill,Gus,Old Roads,20
+      Centre,Hana,Seeds,2
+      Harbour,Ivo,Tides,16
+      Centre,Jon,Glass,7
+    expect: |
+      Branch   Loans Late Average
+      Centre       3    1    16.3
+      Harbour      1    0    16.0
+      Hill         1    0    20.0
+      Total        5    1    17.0
+      skipped: 0
+    about: a limit of 21
+  - stdin: |
+      10
+      Hill,Amara,Water,12
+      Harbour,Luis,Blue Hour,31
+      Hill,Chen,The Night Sky,15
+    expect: |
+      Branch   Loans Late Average
+      Harbour      1    1    31.0
+      Hill         2    2    13.5
+      Total        3    3    19.3
+      skipped: 0
+    about: a limit of 10
+  - stdin: |
+      30
+    expect: |
+      Branch   Loans Late Average
+      Total        0    0     0.0
+      skipped: 0
+    about: no loans
+    hidden: true
+  - stdin: |
+      21
+      Hill,Amara,Water,12
+      Hill,Luis,Blue Hour
+      Harbour,Chen,Salt,soon
+
+      Harbour,Dana,Maps,22
+    expect: |
+      Branch   Loans Late Average
+      Harbour      1    1    22.0
+      Hill         1    0    12.0
+      Total        2    1    17.0
+      skipped: 3
+    about: broken lines
+  solution: |
+    #!/bin/bash
+    read -r limit
+    cat > all.txt
+    awk -F, -v limit="$limit" 'NF == 4 && $4 ~ /^[0-9]+$/' all.txt > loans.txt
+    printf '%-8s %5s %4s %7s\n' Branch Loans Late Average
+    awk -F, -v limit="$limit" '{ n[$1]++; s[$1] += $4 } $4 > limit { late[$1]++ }
+      END { for (b in n) printf "%-8s %5d %4d %7.1f\n", b, n[b], late[b], s[b] / n[b] }' loans.txt | sort
+    awk -F, -v limit="$limit" '{ sum += $4 } $4 > limit { late++ }
+      END { printf "%-8s %5d %4d %7.1f\n", "Total", NR, late, NR ? sum / NR : 0 }' loans.txt
+    echo "skipped: $(( $(wc -l < all.txt) - $(wc -l < loans.txt) ))"
+  wrong:
+  - find: $4 > limit { late[$1]++ }
+    put: $4 > 14 { late[$1]++ }
+    why: the branches still use 14 days
+  solutionNotes: '`-v` hands a value to awk as data. Pasting it into the program would let the input change the program itself.'
+debrief:
+  idea: '**Filter first, then count, then format.** When each step has one job, a change in one does not break the others.'
+  cost: The list is read a few times. For a month of loans that is nothing; for millions of lines, one awk run would be better.
+  other:
+  - title: One awk program
+    text: All of it can live in one awk program with the output of the loop piped to `sort` from inside awk. It reads the data once, and it is harder to read.
+  mistakes:
+  - Dividing by zero on an empty file.
+  - Trusting the order of `for (k in a)`.
+  - Pasting a shell value into the awk program.
+  spot: 'Sales per shop, hours per person, errors per server: any table that needs totals by group.'

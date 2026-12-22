@@ -4,6 +4,6 @@ def minutes_of(trip):
 
 
 trips = [("Mira", 42), ("Jo", 8), ("Ben", 65)]
-trips.sort(key=minutes_of)
-first = trips[0]
+ranking = sorted(trips, key=minutes_of)
+first = ranking[0]
 print(first)

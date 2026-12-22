@@ -1,0 +1,270 @@
+id: temporary-files
+title: "Temporary files and safe replacing"
+tagline: "A name that nobody else has, and a new file that appears all at once."
+minutes: 30
+concepts: [mktemp, temporary-folder, write-then-rename, same-filesystem]
+requires: [traps, strict-mode, redirecting]
+goals:
+  - Make temporary files and folders with mktemp
+  - Say why redirecting onto the input file destroys it
+  - Replace a file by writing a new one and renaming it
+  - Keep the temporary file on the same filesystem as its target
+example:
+  output: "Amara\nChen"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment for people."
+    "3": "Stop on failures, unknown names and failing pipes."
+    "5": "The file to put in order."
+    "6": "Makes an empty file with a new name, in the same folder. XXXXXX is replaced by random letters and digits."
+    "7": "Whatever happens, no leftover stays. After mv the name is gone, and rm -f is content."
+    "9": "The result goes into the new file. The old one is only read."
+    "10": "mktemp made the file for its owner alone. This gives it the usual rights."
+    "11": "Renames the new file over the old one, in one step."
+    "12": "Shows the start of the new list."
+demos:
+  emptied: { output: "before: 6 lines\nafter: 0 lines\n", warns: true }
+  folder: { output: "Luis\ndrwx------\n" }
+  half: { output: "list.txt holds 1 of 2 lines\n" }
+  inside: { output: "members: 5\n" }
+  own-name: { output: "two new files, with two different names\nwho may do what: -rw-------\n" }
+  replace: { output: "while writing, readers see: old list\nnew list, line 1\nnew list, line 2\n" }
+  rights: { output: "after mv:    -rw-------\nafter chmod: -rw-r--r--\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: write-then-rename
+    prompt: "What does `sort members.txt > members.txt` leave in the file?"
+    options:
+      - { text: "Nothing: the file is empty afterwards", correct: true }
+      - { text: "The same names, now in alphabetical order", why: "Which happens first: opening the target of `>`, or running sort?", mistake: redirect-after-command }
+      - { text: "The old names and then the sorted names", why: "That would need `>>`, and even then think about the order.", mistake: redirect-appends }
+    explain: "Bash opens and empties the target of > before sort starts. Sort then reads an empty file."
+  - id: why-mktemp
+    type: choice
+    concept: mktemp
+    prompt: "What does `mktemp` do?"
+    options:
+      - { text: "Creates an empty file and prints its name", correct: true }
+      - { text: "Prints a name, and leaves creating it to you", why: "Then somebody else could take the name in between.", mistake: mktemp-only-names }
+      - { text: "Empties the folder for temporary files", why: "It never removes anything.", mistake: mktemp-cleans }
+    explain: "Creating and naming happen together, so no other program gets the same file. You remove it yourself."
+  - id: fill-d
+    type: blank
+    concept: temporary-folder
+    prompt: "Fill the gap (a command with its option) so that `work` holds the name of a new temporary folder."
+    code: |
+      work=$(____)
+    accept: ["mktemp -d", "mktemp --directory"]
+    hint: "The same command as for a file, with one letter for directory."
+    explain: "mktemp -d makes a folder that only you may enter."
+  - id: template
+    type: choice
+    concept: mktemp
+    prompt: "What does `mktemp report.XXXXXX` make?"
+    options:
+      - { text: "A new file in this folder, the X replaced", correct: true }
+      - { text: "A file in `/tmp` with exactly that name", why: "A template with a name is taken as you wrote it, relative to here.", mistake: template-goes-to-tmp }
+      - { text: "Six files, one for each X", why: "The X are places for characters.", mistake: x-counts-files }
+    explain: "With a template, the file is made where the template points. The X become random characters."
+  - id: truncate-output
+    type: output
+    concept: write-then-rename
+    prompt: "What does this print?"
+    code: |
+      printf 'b\na\n' > f
+      cat f > f 2> /dev/null
+      wc -c < f
+    answer: "0"
+    hint: "What happens to f before cat starts?"
+    explain: "The > empties f first. cat finds nothing to copy. (wc -c counts bytes.)"
+  - id: mv-output
+    type: output
+    concept: write-then-rename
+    prompt: "What does this print?"
+    code: |
+      echo old > f
+      echo new > f.part
+      cat f
+      mv f.part f
+      cat f
+    answer: "old\nnew"
+    hint: "The target changes only at the mv."
+    explain: "Writing f.part leaves f alone. mv then puts the finished file under the name f."
+  - id: atomic
+    type: choice
+    concept: write-then-rename
+    prompt: "While `mv f.part f` runs on one filesystem, what can another program find under the name `f`?"
+    options:
+      - { text: "The whole old file or the whole new one", correct: true }
+      - { text: "A part of the new file, still growing", why: "Renaming does not copy the content.", mistake: mv-copies }
+      - { text: "Nothing, because the old one is removed first", why: "The rename switches the name in one step.", mistake: rename-has-gap }
+    explain: "Within one filesystem, a rename replaces the name in one step. There is no moment without the file."
+  - id: other-fs
+    type: choice
+    concept: same-filesystem
+    prompt: "The temporary file is in `/tmp`, and the target is on another disk. What does `mv` do?"
+    options:
+      - { text: "It copies the content, so half a file can be seen", correct: true }
+      - { text: "It refuses with an error message", why: "mv tries to do what you asked.", mistake: mv-refuses-across }
+      - { text: "It renames in one step, as always", why: "A rename cannot move data to another disk.", mistake: mv-always-atomic }
+    explain: "Across filesystems, mv copies and then deletes. So make the temporary file next to the target."
+  - id: rights
+    type: choice
+    concept: mktemp
+    prompt: "A web page is replaced with a file from `mktemp` and `mv`. Afterwards other users cannot read it. Why?"
+    options:
+      - { text: "The new file is for its owner only", correct: true }
+      - { text: "`mv` removes all rights from a file", why: "mv keeps the rights of the file that it moves.", mistake: mv-drops-rights }
+      - { text: "Files from `mktemp` are removed after a minute", why: "Nothing removes them by itself at once.", mistake: tmp-self-deletes }
+    explain: "mktemp gives rights 600. The renamed file keeps them. Set the rights before mv."
+  - id: tmp-bug
+    type: bug
+    concept: same-filesystem
+    prompt: "This replaces `/srv/www/index.html`, and `/srv` is its own disk. Which line spoils the safe replacing?"
+    code: |
+      set -e
+      page=/srv/www/index.html
+      new=$(mktemp)
+      build-page > "$new"
+      mv "$new" "$page"
+    line: 3
+    hint: "Where is that file made?"
+    explain: "mktemp alone makes the file in /tmp. Write mktemp \"$page.XXXXXX\" so that both are on one filesystem."
+  - id: build-replace
+    type: order
+    concept: write-then-rename
+    prompt: "Replace `list.txt` with a sorted copy, safely. One line does not belong."
+    lines: ["new=$(mktemp list.txt.XXXXXX)", "trap 'rm -f \"$new\"' EXIT", "sort list.txt > \"$new\"", "mv \"$new\" list.txt"]
+    extra: ["sort list.txt > list.txt"]
+    hint: "Make, promise to remove, write, rename."
+    explain: "The old file is only read until the new one is complete."
+exercises:
+  - id: sort-in-place
+    title: The list that vanished
+    level: warm-up
+    concept: write-then-rename
+    story: "Ines ran a script to sort a list, and the list was gone."
+    task: "Names arrive on standard input and are stored in `list.txt`. Sort the file, without doubles, and print it. Use mktemp and mv."
+    hints:
+      - "Why is the file empty when sort reads it?"
+      - "Write the result somewhere else first, then rename."
+      - "`new=$(mktemp list.txt.XXXXXX)`, `sort -u list.txt > \"$new\"`, `mv \"$new\" list.txt`."
+    mustUse: [{ pattern: "mktemp", say: "The output is right. Make the new file with mktemp." }]
+    tests:
+      - { stdin: "Luis\nAmara\nLuis\n", expect: "Amara\nLuis", about: "a double name" }
+      - { stdin: "Zed\n", expect: "Zed", about: "one name" }
+      - { stdin: "c\nb\na\n", expect: "a\nb\nc", hidden: true, about: "reverse order" }
+    solutionNotes: "The old file is read completely into sort, the result goes to a new file, and mv puts it in place. (sort -o can also sort in place, but the pattern works with every command.)"
+  - id: all-or-nothing
+    title: Keep the old report
+    level: core
+    concept: write-then-rename
+    story: "When the source is missing, the report is left with only its heading."
+    task: "Change `job.sh` so that `report.txt` is replaced only when everything worked. When the job fails, the old report must stay, and no extra file may remain."
+    hints:
+      - "Which file is emptied the moment the block starts?"
+      - "Write into a temporary file next to the report, and rename at the end."
+      - "`new=$(mktemp report.txt.XXXXXX)`, a trap that removes it, and `mv \"$new\" report.txt` as the last line."
+    mustUse: [{ pattern: "mktemp", say: "Write into a file from mktemp first." }]
+    tests:
+      - { stdin: "members.txt\n", expect: "Report\nAmara\nLuis\nChen\nDana\nEmil\nFarah\nreport.txt", about: "a good source" }
+      - { stdin: "gone.txt\n", expect: "job failed\nold report\nreport.txt", about: "a missing source" }
+      - { stdin: "books\n", expect: "job failed\nold report\nreport.txt", hidden: true, about: "a source that cannot be read as a file" }
+    solutionNotes: "set -e ends the job at the failing cat, before mv. The trap removes the unfinished file."
+  - id: not-empty
+    title: Refuse an empty list
+    level: stretch
+    required: false
+    concept: write-then-rename
+    story: "A broken export once replaced the member list with nothing."
+    task: "Lines arrive on standard input. Without the blank ones they are the new `list.txt`. If nothing is left, keep the old list and print `refused: the new list is empty`. Then print the list."
+    hints:
+      - "Success of the commands is not the same as a good result."
+      - "Check the new file before the rename. A test on [[ ]] says whether a file has content."
+      - "`if [[ -s $new ]]; then mv \"$new\" list.txt; else echo ...; fi`"
+    mustUse: [{ pattern: "-s|wc|grep -c", say: "Check the new file before you replace the old one." }]
+    tests:
+      - { stdin: "Chen\n\nDana\n", expect: "Chen\nDana", about: "a normal export" }
+      - { stdin: "\n  \n", expect: "refused: the new list is empty\nAmara\nLuis", about: "only blank lines" }
+      - { stdin: "", expect: "refused: the new list is empty\nAmara\nLuis", hidden: true, about: "nothing at all" }
+    solutionNotes: "-s is true for a file that exists and has a size above 0. A check of the result belongs between writing and renaming."
+ownWords:
+  prompt: "Explain to Bo why the script writes a second file instead of changing the first."
+  model: "If I write straight into the old file, it is emptied or half written while the script works, and a failure leaves it broken. So I make a new file with mktemp next to the old one, write everything there, check it and set its rights, and rename it over the old one with mv. The rename happens in one step, so a reader sees the old file or the new file."
+check:
+  - id: c-empty
+    type: choice
+    concept: write-then-rename
+    prompt: "Why does `grep -v x f > f` lose the content of `f`?"
+    options:
+      - { text: "`>` empties the file before grep reads it", correct: true }
+      - { text: "grep removes the file that it has read", why: "grep only reads.", mistake: grep-deletes }
+      - { text: "`-v` turns all the content into nothing", why: "-v keeps the lines that do not match.", mistake: v-removes-all }
+    explain: "The shell prepares the redirection first."
+  - id: c-tmpl
+    type: blank
+    concept: same-filesystem
+    prompt: "Fill the gap so that the temporary file is made next to the file in `$target`."
+    code: |
+      new=$(mktemp "$target.____")
+    accept: ["XXXXXX", "XXXX", "XXX", "XXXXXXXX"]
+    hint: "The places that mktemp fills with random characters."
+    explain: "At least three X are needed at the end. Six is usual."
+  - id: c-trap
+    type: output
+    concept: temporary-folder
+    prompt: "What does this print?"
+    code: |
+      d=$(mktemp -d)
+      echo hi > "$d/a"
+      rm -rf "$d"
+      [[ -e $d ]] || echo gone
+    answer: "gone"
+    hint: "What does -e ask?"
+    explain: "rm -rf removes the folder with everything in it."
+  - id: c-order
+    type: order
+    concept: write-then-rename
+    prompt: "Put the steps of a safe replacement in order."
+    lines: ["new=$(mktemp data.XXXXXX)", "build > \"$new\"", "[[ -s $new ]]", "chmod 644 \"$new\"", "mv \"$new\" data"]
+    hint: "Make, write, check, set rights, rename."
+    explain: "Everything that can fail happens before the rename."
+  - id: c-bug
+    type: bug
+    concept: mktemp
+    prompt: "Two copies of this script run at once and disturb each other. Which line is the cause?"
+    code: |
+      #!/bin/bash
+      set -e
+      new=/tmp/report.part
+      date > "$new"
+      mv "$new" report.txt
+    line: 3
+    hint: "Which name do both copies use?"
+    explain: "A fixed name is shared by every run. mktemp gives each run its own."
+  - id: c-fs
+    type: choice
+    concept: same-filesystem
+    prompt: "When is `mv a b` a rename in one step?"
+    options:
+      - { text: "When both are on the same filesystem", correct: true }
+      - { text: "When the file is smaller than 1 MB", why: "Size does not matter for a rename.", mistake: atomic-by-size }
+      - { text: "When the script uses `set -e`", why: "A setting of the shell does not change how mv works.", mistake: setting-makes-atomic }
+    explain: "Only inside one filesystem can the name be switched without copying."
+  - id: c-own
+    type: output
+    concept: mktemp
+    prompt: "What does this print?"
+    code: |
+      a=$(mktemp)
+      [[ -s $a ]] && echo full || echo empty
+      rm "$a"
+    answer: "empty"
+    hint: "What is in a new file from mktemp?"
+    explain: "mktemp creates the file with no content."
+references:
+  - { title: "GNU coreutils: mktemp", url: "https://www.gnu.org/software/coreutils/manual/html_node/mktemp-invocation.html" }
+  - { title: "man7.org: rename(2)", url: "https://man7.org/linux/man-pages/man2/rename.2.html" }
+  - { title: "Bash manual: Redirections", url: "https://www.gnu.org/software/bash/manual/html_node/Redirections.html" }

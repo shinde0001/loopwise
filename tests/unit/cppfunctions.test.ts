@@ -77,6 +77,7 @@ it.each([
   ["declared-twice", "int f(int n) {\nint n = 1;\nreturn n;\n}\n" + main("f(1);")],
   ["unused-variable", "void f(int n) {\n}\n" + main("f(1);")], ["missing-type", "f() {\nreturn 1;\n}\n" + main("f();")],
   ["reference-needs-variable", "void f(int& n) {\nn = 1;\n}\n" + main("f(5);")], ["reference-needs-variable", "void f(int& n) {\nn = 1;\n}\n" + main("double d = 1.5;\nf(d);")],
+  ["reference-needs-variable", "void f(std::string& s) {\ns += \"x\";\n}\n" + main("f(\"a\");")],
   ["const-change", "void f(int& n) {\nn = 1;\n}\n" + main("const int x = 1;\nf(x);")], ["const-change", "void f(const int& n) {\nn = 1;\n}\n" + main("f(1);")],
   ["reference-empty", main("int& r;")], ["dangling", "int& f() {\nint x = 5;\nreturn x;\n}\n" + main("f();")],
   ["number-as-text", "void f(const std::string& s) {\nstd::cout << s;\n}\n" + main("f(5);")],

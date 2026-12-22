@@ -1,0 +1,209 @@
+=== open | Backup complete, says the script
+
+The nightly backup of the library printed `Backup complete.` every night for a month. Today Ines needed it.
+
+<Code name="half" title="Last night's backup" />
+
+One name is wrong (`loan.csv`), `cp` said so, and the script walked on and claimed success. Nobody reads the screen at 2 o'clock at night.
+
+<Say who="Ines" role="system administrator">A backup may fail. It may not fail and then say that it worked.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Three settings, and their edges
+
+You met `set -e` and `set -u` before. Many scripts start with all three:
+
+```bash
+set -euo pipefail
+```
+
+| Setting | It means | It catches |
+|---|---|---|
+| `-e` (errexit) | stop when an untested command fails | a failed `cp` |
+| `-u` (nounset) | an unset name is an error | a typing mistake in a name |
+| `-o pipefail` | a pipe fails when any part fails | a failure in the middle of a pipe |
+
+The same script with `-e`:
+
+<Code name="strict" title="It stops at the failure" />
+
+<Ask id="e-default" />
+
+### -e: only for failures that nobody tests
+
+`set -e` acts when a command fails **and nothing asks about its status**. If something asks, the failure is an answer, not an accident:
+
+| Here a failure does not stop | Example |
+|---|---|
+| condition of `if`, `while`, `until` | `if cp a b; then` |
+| left of `&&` or `||` | `cp a b \|\| echo no` |
+| after `!` | `! cp a b` |
+| in a pipe, not last (without pipefail) | `cp a b \| cat` |
+
+<Ask id="and-list" />
+
+The surprise is in **functions**. When a function is called in one of those places, `-e` is off for **every line inside it**:
+
+<Code name="quiet-holes" title="The hole inside a function" />
+
+<Ask id="in-function" />
+
+### The status that `local` swallows
+
+`local rows=$(cat loan.csv)` is a call of the command `local`. Its status says whether `local` worked, not `cat`:
+
+<Code name="local-hides" title="Together, and on two lines" />
+
+<Ask id="local-status" />
+
+<Ask id="order-check" />
+
+=== inside | Status by status
+
+Every command ends with a number from 0 to 255. `set -e` is a rule that looks at that number. Some commands use 1 to say **no**, not **broken**:
+
+| Command | 0 | 1 | 2 |
+|---|---|---|---|
+| `grep` | found | nothing found | error, such as no file |
+| `diff` | same | different | trouble |
+| `(( x ))` | value is not 0 | value is 0 | |
+
+So with `-e`, a quiet night can end a script:
+
+<Code name="grep-one" title="No fire is not an error" />
+
+The script ends after `Counting...` without any message. That is the price of `-e`.
+
+<Ask id="fill-or" />
+
+<Ask id="inc-trap" />
+
+### -o pipefail
+
+A pipe normally takes the status of its **last** command. With `pipefail` it takes the status of the last command that **failed**.
+
+<Ask id="pipe-status" />
+
+<Ask id="head-141" />
+
+### -u and arrays
+
+In Bash 5.1, an array that got `files=()` exists and is empty. An array that was only announced with `declare -a` counts as unset:
+
+<Code name="nounset-array" title="Empty is not the same as missing" />
+
+<Ask id="array-bug" />
+
+<StrictLabSh />
+
+<Deeper title="For the curious: old and new versions">
+
+Bash versions before 4.4 stop on `"${files[@]}"` of an empty array under `set -u`. Old computers, and macOS with its Bash 3.2, still do. There people write `${files[@]+"${files[@]}"}`.
+
+</Deeper>
+
+=== read | A report with all three
+
+<Read />
+
+Run it, then step through a longer one:
+
+<Trace name="inside" />
+
+=== predict | Stop or go on?
+
+<Ask id="unset-arg" />
+
+Cover the answer, name the rule, then check.
+
+=== write | Test the holes yourself
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. `check` reaches its last line, although `false` failed.
+- Change the last call to a plain `check`. Where does it stop?
+- Put `check || echo` back, and change `false` into `false || return 1`.
+- Add `n=0` and `((n++))` above the last line.
+
+</Try>
+
+=== solve | Make them honest
+
+<Exercise id="keep-going" />
+
+<Exercise id="honest-copy" />
+
+<Exercise id="optional-word" />
+
+=== judge | Use it well
+
+Switch the settings on in scripts that run without a watcher. Then still check the steps that matter, with your own message. A check of your own says **what** went wrong; `-e` only stops.
+
+For a short script that you read line by line at the keyboard, the settings add little, and some scripts that expect failures (a long search with many empty results) become harder with them.
+
+<Trap title="Trusting set -e alone">
+
+A function in a condition runs to its end after a failure.
+
+</Trap>
+
+<Trap title="local or export with $( )">
+
+`local x=$(cmd)` reports the status of `local`. Declare first, assign after.
+
+</Trap>
+
+<Trap title="|| true everywhere">
+
+It hides the real errors together with the harmless ones. Put it behind one command, and only when you can say which status you expect.
+
+</Trap>
+
+<Trap title="An error message is not a stop">
+
+Without `-e` or a check, the message is printed and the next line runs.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Build services** run steps with such settings and fail the whole build at the first status that is not 0.
+- **Code review** often asks: what happens if this command fails?
+- **Containers** that run a start script must end with a status that tells the system to restart or to report.
+
+### Interview questions
+
+<Interview q="Does set -e stop the script after every failed command?">
+No. Not in conditions, before && or ||, after !, or inside functions called there, and in a pipe only the last command counts unless pipefail is on.
+</Interview>
+
+<Interview q="Why split local x and x=$(cmd)?">
+The status of the combined line is that of local, so a failing command goes unnoticed.
+</Interview>
+
+<Interview q="What surprise does pipefail bring?">
+grep with no match, or a program that is cut off by head, now fails the whole pipe.
+</Interview>
+
+### What this connects to
+
+Exit status, functions, arrays and pipes are old friends. New is the exact rule for when a status ends a script.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | It stopped, and left a mess
+
+<Say who="Tariq" role="Hill branch">Now it stops at the first failure. Good. But it leaves its half-made helper files lying around, every time.</Say>
+
+A script that stops early never reaches its cleaning lines at the bottom.
+
+**Next time:** `trap`, so that the cleaning happens on every way out.
+
+<Finish />

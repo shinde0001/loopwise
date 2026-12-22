@@ -50,7 +50,7 @@ describe("hostile programs end cleanly", () => {
   const hog: Record<Language, string> = {
     c: c("while(1){char*p=malloc(1<<20); if(!p) return 1; memset(p,1,1<<20);}"),
     cpp: "#include <vector>\nint main(){std::vector<char> v; while(1) v.insert(v.end(), 1<<20, 'x');}",
-    python: "x=[]\nwhile True: x.append(bytearray(1<<20))", bash: "x=aaaaaaaa; while true; do x=$x$x; done",
+    python: "x=[]\nwhile True: x.append(bytearray(1<<20))", bash: "x=$(head -c 400000000 /dev/zero | tr '\\0' a)",
   };
   const home: Record<Language, string> = {
     c: c('printf("%d %d", access("/home",F_OK), access("/etc/passwd",F_OK));'),

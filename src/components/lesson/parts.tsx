@@ -61,7 +61,7 @@ export function Read() {
     <section className="box" aria-label="Read the program line by line">
       <div className="head"><span>Choose a line</span></div>
       <CodeView code={view.example.code} language={view.ref.language} active={line} onLine={setLine} />
-      <p className="say-step" aria-live="polite">{line ? <><b>Line {line}.</b> <Inline>{text ?? usualLine(view.example.code.split("\n")[line - 1] ?? "")}</Inline></> : "The explanation appears here."}</p>
+      <p className="say-step" aria-live="polite">{line ? <><b>Line {line}.</b> <Inline>{text ?? usualLine(view.example.code.split("\n")[line - 1] ?? "", view.ref.language)}</Inline></> : "The explanation appears here."}</p>
     </section>
   );
 }

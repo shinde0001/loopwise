@@ -66,6 +66,7 @@ async function question(l: Lesson, where: string, q: Question) {
     for (const a of q.accept) outputs.add(await prints(l, `${where} (${a})`, q.code.replace("____", a), q.stdin));
     ok(outputs.size === 1, `${where}: accepted answers behave differently: ${JSON.stringify([...outputs])}`);
   }
+  if (q.type === "order" && l.language === "python") await prints(l, where, q.lines.join("\n"), q.stdin);
   if (q.type === "order" && l.language !== "python" && q.lines.some((x) => x.trim().endsWith(";"))) {
     const body = q.lines.join("\n");
     await prints(l, where, body.includes("int main") ? body : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
@@ -92,7 +93,7 @@ async function lesson(l: Lesson) {
 
   const count = l.exampleCode.split("\n").length;
   for (const n of Object.keys(l.example.lines)) ok(Number(n) <= count && !!l.exampleCode.split("\n")[Number(n) - 1].trim(), `${at}: explanation for empty line ${n}`);
-  l.exampleCode.trimEnd().split("\n").forEach((x, i) => ok(!!(l.example.lines[String(i + 1)] || usualLine(x)), `${at}: line ${i + 1} of the example has no explanation: ${x.trim()}`));
+  l.exampleCode.trimEnd().split("\n").forEach((x, i) => ok(!!(l.example.lines[String(i + 1)] || usualLine(x, l.language)), `${at}: line ${i + 1} of the example has no explanation: ${x.trim()}`));
   await prints(l, `${at} example`, l.exampleCode, l.example.stdin, l.example.output);
   for (const [n, d] of Object.entries(l.demos)) {
     if (!d.fails) { await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, d.warns); continue; }

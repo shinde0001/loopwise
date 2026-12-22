@@ -84,3 +84,21 @@ Tested with the real runner (`tests/unit/advanced-runner.test.ts`). C programs a
 - Sockets: the loopback `127.0.0.1` is up inside the sandbox. `socket`/`bind`/`listen`/`accept`/`connect` work between threads or between parent and child of one program (bind port 0 and use `getsockname` to find the port). There is no way to the internet or the host: `connect` to an outside address fails at once with "Network is unreachable".
 - SQLite: `":memory:"` and a file under `/work` (for example `/work/t.db`) both work. The file is thrown away after the run.
 - Time limits are as for all programs (15 s wall time, 12 s CPU, 900 MB memory). Keep `sleep` short.
+
+## Python lessons
+
+Everything above is valid for Python too, with these differences. Where the C lessons say "compile", think again: Python has no such step for the student.
+
+- Files end in `.py`: `example.py`, `demos/<name>.py`, `exercises/<id>.starter.py`, `exercises/<id>.solution.py`. Programs run with Python 3.10, standard library only, no network. Do not use anything newer than 3.10.
+- Follow PEP 8: 4 spaces, `lower_case` names, two empty lines around functions in longer programs. No type hints, classes or comprehensions in Beginner.
+- **Story:** the student joins the small office team of a city's bike hire service. **Noor** leads the data work (calm, precise, dry humour). **Sam** works at the hire desk (asks what the student would ask). They/them for everybody. Prices are plain numbers and "cents", without a currency name. No bank and no cash machine: that is the story of the C course.
+- The student has never coded. Do not compare with C or other languages, except in a short `Deeper`.
+- Words: a **name** refers to a **value** (also say "variable"). Avoid "box" as a picture for a variable: it goes wrong with lists. A label on a value is right. `list` positions start at 0.
+- Every line of `example.py` that is not empty needs an explanation. There are no usual lines.
+- A `fails:` demo names a mistake from `pythonRules` in `src/lib/diagnostics/explain.ts`. A program that Python cannot even read (missing colon) also counts as failing when it runs, so the student sees no output at all from it.
+- Order questions run as a complete program, so the lines must work together, including their spaces at the start. If two orders work, change the question.
+- Never print a `set` directly, and never print memory addresses: the order or number changes. Use `sorted(...)`. No `random` without a fixed seed, no dates or times of now.
+- `input("text")` prints its text without a new line, so the expected output has the prompts and the answers glued together on one line. In exercises, use `input()` without a prompt and say so.
+- The step view (`<Trace>`) shows lists and dictionaries with their items, and says when two names share one list. Loops of comprehensions are not shown.
+- `mustUse` patterns: comments and texts are removed, but the parts in `{...}` of an f-string stay.
+- References: docs.python.org/3.10 (tutorial and library), Wikipedia, peps.python.org, realpython.com only if nothing else fits.

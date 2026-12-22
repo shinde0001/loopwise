@@ -5,13 +5,15 @@ import { CodeView, type Hues } from "./CodeView";
 import { Flap } from "./Flap";
 
 type Names = Map<string, string>;
+/** The name of one part: a[2], ages['Mira'] or point.x. */
+const part = (whole: string, name: string) => (/^(-?\d+$|['"(])/.test(name) ? `${whole}[${name}]` : `${whole}.${name}`);
 const HUES = 6;
 
 /** Address -> readable name, so a pointer shows "points to a[1]" instead of 0x7ffc... */
 function nameAddresses(step: TraceStep): Names {
   const names: Names = new Map();
   const visit = (name: string, v: TraceValue) => {
-    v.children?.forEach((c) => visit(/^\d+$/.test(c.name) ? `${name}[${c.name}]` : `${name}.${c.name}`, c.value));
+    v.children?.forEach((c) => visit(part(name, c.name), c.value));
     if (v.addr && !names.has(v.addr)) names.set(v.addr, name);
   };
   for (const v of step.globals) visit(v.name, v.value);
@@ -40,16 +42,17 @@ function cellInUse(line: string, step: TraceStep): Map<string, number> {
 const show = (v: TraceValue, names: Names) =>
   v.target && !v.text.startsWith('"') ? `points to ${names.get(v.target) ?? "other memory"}` : v.text;
 
-function Var({ v, before, names, hue, used }: { v: TraceVar; before?: TraceVar; names: Names; hue: number; used?: number }) {
+function Var({ v, before, names, hue, used, twin }: { twin?: string; v: TraceVar; before?: TraceVar; names: Names; hue: number; used?: number }) {
   const fresh = !before || !!before.unset;
   const isNew = (now: TraceValue, old?: TraceValue) => !v.unset && (fresh || JSON.stringify(old) !== JSON.stringify(now));
   const kids = v.unset ? undefined : v.value.children;
   return (
     <div className={`var h${hue}`}>
       <span className="name">{v.name}</span>
-      <span className="type">{v.value.type}</span>
+      <span className="type">{v.value.type}{twin && `, the same one as ${twin}`}</span>
       <span className="place">
         {v.unset ? <span className="empty">no value yet</span>
+          : kids?.length === 0 ? <span className="empty">empty</span>
           : kids?.[0]?.value.children ? <span className="table-cells">{kids.map((row, r) => (
             <span key={r} className="table-row"><small>{row.name}</small>{(row.value.children ?? []).map((c, i) => (
               <Flap key={i} text={show(c.value, names)} className={isNew(c.value, before?.value.children?.[r]?.value.children?.[i]?.value) ? "changed" : ""} />
@@ -69,7 +72,7 @@ function Var({ v, before, names, hue, used }: { v: TraceVar; before?: TraceVar; 
 
 /** Every single place of a value, by name: total, a[2] or t[1][3]. */
 function places(name: string, v: TraceValue, out = new Map<string, TraceValue>()) {
-  if (v.children && !v.text.startsWith('"')) v.children.forEach((c) => places(/^\d+$/.test(c.name) ? `${name}[${c.name}]` : `${name}.${c.name}`, c.value, out));
+  if (v.children && !v.text.startsWith('"')) v.children.forEach((c) => places(part(name, c.name), c.value, out));
   else out.set(name, v);
   return out;
 }
@@ -77,6 +80,15 @@ function places(name: string, v: TraceValue, out = new Map<string, TraceValue>()
 /** Two variables may share a name, so the address decides. */
 const find = (s: TraceStep | undefined, frame: number, v: TraceVar) =>
   s?.frames[frame]?.vars.find((x) => x.name === v.name && (!x.value.addr || !v.value.addr || x.value.addr === v.value.addr));
+
+/** The first other name of the same list, dictionary or object: a change through one name shows under both. */
+const twins = (s: TraceStep, frame: number, v: TraceVar) => {
+  if (!v.value.same) return undefined;
+  for (const [i, f] of s.frames.entries()) for (const x of f.vars) {
+    if (i === frame && x.name === v.name) return undefined;
+    if (x.value.same === v.value.same) return i === frame ? x.name : `${x.name} in ${f.name}`;
+  }
+};
 
 /** Says in words what the last executed line did. */
 export function narrate(steps: TraceStep[], at: number, stdout: string): string {
@@ -93,8 +105,10 @@ export function narrate(steps: TraceStep[], at: number, stdout: string): string 
       else if (v.value.children && !v.value.text.startsWith('"')) {
         const was = places(v.name, old.value);
         const moved = [...places(v.name, v.value)].filter(([n, x]) => was.get(n)?.text !== x.text);
-        if (moved.length > 3) parts.push(`${moved.length} places of ${v.name} changed.`);
-        else for (const [n, x] of moved) parts.push(`${n} changed from ${was.has(n) ? show(was.get(n)!, nameAddresses(before)) : "?"} to ${show(x, nameAddresses(now))}.`);
+        const left = [...was.keys()].filter((n) => !places(v.name, v.value).has(n)).length;
+        if (left) parts.push(`${v.name} now has ${v.value.children.length} item${v.value.children.length === 1 ? "" : "s"}.`);
+        else if (moved.length > 3) parts.push(`${moved.length} places of ${v.name} changed.`);
+        else for (const [n, x] of moved) parts.push(was.has(n) ? `${n} changed from ${show(was.get(n)!, nameAddresses(before))} to ${show(x, nameAddresses(now))}.` : `${n} is new: ${show(x, nameAddresses(now))}.`);
       }
       else if (old.value.text !== v.value.text) parts.push(text(v, now).startsWith("points") ? `${v.name} now ${text(v, now)}.` : `${v.name} changed from ${text(old, before)} to ${text(v, now)}.`);
     }));
@@ -162,7 +176,7 @@ export function Machine({ trace, code, language, say, auto = false }: Props) {
           {step.frames.map((f, i) => (
             <div key={i} className={`frame${i === step.frames.length - 1 ? " top-frame" : ""}`}>
               {step.frames.length > 1 && <h5>{f.name}</h5>}
-              {f.vars.length ? f.vars.map((v) => <Var key={`${v.name}${v.value.addr ?? ""}`} v={v} hue={hues.get(v.name) ?? 0} before={find(before, i, v)} names={names} used={i === step.frames.length - 1 ? used.get(v.name) : undefined} />) : <p className="none">Memory is still empty.</p>}
+              {f.vars.length ? f.vars.map((v) => <Var key={`${v.name}${v.value.addr ?? ""}`} v={v} hue={hues.get(v.name) ?? 0} before={find(before, i, v)} names={names} twin={twins(step, i, v)} used={i === step.frames.length - 1 ? used.get(v.name) : undefined} />) : <p className="none">Memory is still empty.</p>}
             </div>
           ))}
           <div className="screen"><span>Screen</span><pre>{printed || " "}</pre></div>

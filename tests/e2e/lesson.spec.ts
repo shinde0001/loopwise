@@ -513,7 +513,7 @@ test("without accounts the platform opens directly and remembers progress", asyn
 
 test("every language and level has a page", async ({ page }) => {
   for (const l of ["c", "cpp", "python"]) for (const path of ["", "/beginner", "/intermediate", "/advanced"]) {
-    expect((await page.goto(`http://127.0.0.1:3101/learn/${l}${path}`))!.status(), l + path).toBe(200);
+    expect((await page.goto(`http://127.0.0.1:${LOCAL}/learn/${l}${path}`))!.status(), l + path).toBe(200);
   }
   expect((await page.goto(`http://127.0.0.1:${LOCAL}/learn/java`))!.status()).toBe(404);
 });
@@ -521,7 +521,7 @@ test("every language and level has a page", async ({ page }) => {
 test("only the student can stop the runaway machine, and the loop lab counts goals", async ({ page }) => {
   await page.goto(`http://127.0.0.1:${LOCAL}/learn/c/beginner`);
   openLesson("for-loops", `${DATA}/local`);
-  await page.goto(`http://127.0.0.1:3101${URL}`);
+  await page.goto(`http://127.0.0.1:${LOCAL}${URL}`);
   await page.getByRole("button", { name: "The problem" }).click();
   const machine = page.getByRole("group", { name: /cash machine/ });
   await expect(machine.getByText("The customer asked for 5. The machine does not stop.")).toBeVisible({ timeout: 10_000 });

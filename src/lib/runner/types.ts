@@ -38,6 +38,8 @@ export interface RunRequest {
 }
 
 export interface TraceValue {
+  /** Python: two names with the same number hold one and the same list, dictionary or object. */
+  same?: string;
   type: string;
   /** Short text form. For arrays/structs, `children` holds the parts. */
   text: string;

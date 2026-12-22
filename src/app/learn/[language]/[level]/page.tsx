@@ -88,7 +88,7 @@ export default async function LevelPage({ params, searchParams }: Props) {
         )}
         {!course && (
           <section>
-            <div className="about"><h2>The plan</h2><p>These lessons are not written yet. This is what you will learn, in this order.</p>{(language !== "c" || level !== "beginner") && <Link className="btn" href="/learn/c/beginner">See C Beginner, which has started</Link>}</div>
+            <div className="about"><h2>The plan</h2><p>These lessons are not written yet. This is what you will learn, in this order.</p>{(language !== "c" || level !== "beginner") && <Link className="btn" href="/learn/c/beginner">See C Beginner, which is ready</Link>}</div>
             <ol>{plan.topics.map((t) => <li key={t} className="planned"><div><h3>{t}</h3></div></li>)}</ol>
           </section>
         )}

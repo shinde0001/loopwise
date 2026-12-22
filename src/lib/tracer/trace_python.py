@@ -43,7 +43,10 @@ def emit(rec):
 
 
 def ser(v, depth=0):
-    res = {"type": type(v).__name__, "addr": hex(id(v))}
+    # Names in Python are labels on values. Only for values that can change does it matter which one it is.
+    res = {"type": type(v).__name__}
+    if isinstance(v, (list, set, dict, bytearray)) or (type(v).__module__ == "__main__" and not isinstance(v, type)):
+        res["same"] = hex(id(v))
     try:
         if isinstance(v, (list, tuple, set, frozenset, dict)):
             res["text"] = "%d item%s" % (len(v), "" if len(v) == 1 else "s")
@@ -77,6 +80,9 @@ def variables(d):
 def tracer(frame, event, arg):
     global count
     if frame.f_code.co_filename != SOURCE:
+        return None
+    # The hidden functions of comprehensions and lambdas would only confuse.
+    if frame.f_code.co_name.startswith("<") and frame.f_code.co_name != "<module>":
         return None
     if event == "line":
         if count >= MAX_STEPS:

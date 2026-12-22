@@ -46,7 +46,7 @@ export async function judge(language: Language, code: string, exercise: Pick<Exe
         : { about: t.about, hidden: false, stdin: t.stdin, expected, got, note: r.status === "ok" ? compareNote(expected, got) : undefined },
     };
   }
-  const plain = codeOnly(code);
+  const plain = codeOnly(code, language);
   const broken = exercise.mustUse.find((m) => !new RegExp(m.pattern).test(plain));
   if (broken) return { ...base, status: "rule", rule: broken.say };
   return { ...base, status: "passed", explanations: explainRun(results[0]) };

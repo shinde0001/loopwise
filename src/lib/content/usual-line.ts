@@ -1,6 +1,7 @@
 /** Lines that look the same in every program need no explanation of their own in the lesson. */
-export function usualLine(code: string) {
+export function usualLine(code: string, language: "c" | "cpp" | "python" = "c") {
   const line = code.trim();
+  if (language === "python") return line ? "" : "An empty line. Python ignores it. It only makes the program easier to read.";
   if (!line) return "An empty line. C ignores it. It only makes the program easier to read.";
   if (/^#include\s*<stdio\.h>$/.test(line)) return "Announces the tools for input and output, such as `printf`.";
   if (/^int main\(void\)\s*\{?$/.test(line)) return "The program begins here.";

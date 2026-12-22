@@ -13,6 +13,8 @@ export interface SandboxOptions {
   maxTasks: number;
   maxOutputBytes: number;
   env?: Record<string, string>;
+  /** The folder in which the program starts, empty and writable. */
+  home?: string;
 }
 
 export interface SandboxResult {
@@ -33,7 +35,7 @@ export function runInSandbox(o: SandboxOptions): Promise<SandboxResult> {
   const binds: string[] = [];
   for (const [host, inside] of Object.entries(o.readOnly ?? {})) binds.push("--ro-bind", host, inside);
   for (const [host, inside] of Object.entries(o.writable ?? {})) binds.push("--bind", host, inside);
-  const env = { PATH: "/usr/bin", HOME: "/work", LANG: "C.UTF-8", TMPDIR: "/tmp", ...o.env };
+  const env = { PATH: "/usr/bin", HOME: o.home ?? "/work", LANG: "C.UTF-8", TMPDIR: "/tmp", ...o.env };
 
   const args = [
     "--user", "--scope", "-q", "--collect",
@@ -43,9 +45,9 @@ export function runInSandbox(o: SandboxOptions): Promise<SandboxResult> {
     ...Object.entries(env).flatMap(([k, v]) => ["--setenv", k, v]),
     "--ro-bind", "/usr", "/usr",
     "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/work",
+    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/work", ...(o.home ? ["--tmpfs", o.home] : []),
     ...binds,
-    "--chdir", "/work",
+    "--chdir", o.home ?? "/work",
     "--", "/usr/bin/prlimit", `--cpu=${o.cpuSeconds}:${o.cpuSeconds + 2}`, "--fsize=33554432", "--core=0", "--nofile=64",
     "--", ...o.argv,
   ];

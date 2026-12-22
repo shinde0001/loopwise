@@ -96,7 +96,7 @@ export function Workbench({ title, language, start, draftKey, stdin = "", editab
         {run && (
           <>
             <Tips items={run.explanations} />
-            {run.status !== "compile_error" && run.status !== "busy" && <pre className="out" aria-label="Output">{run.stdout || <span className="none">The program ran and printed nothing.</span>}</pre>}
+            {run.status !== "compile_error" && run.status !== "busy" && <pre className="out" role="group" tabIndex={0} aria-label="Output">{run.stdout || <span className="none">The program ran and printed nothing.</span>}</pre>}
             {run.status === "ok" && run.exitCode !== 0 && <p className="small muted pad">The program ended with code {run.exitCode}. 0 means that all went well.</p>}
           </>
         )}

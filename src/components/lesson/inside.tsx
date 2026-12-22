@@ -293,7 +293,7 @@ export function UbLab() {
         </div>
         <pre className="mf-code" aria-label="Program">{ubProgram(sn, SNIPPETS[sn].inputs[inp])}</pre>
         <p className="mono small">gcc -std=c17 {SETTINGS[st].flags.join(" ")} bank.c</p>
-        <pre className="out" aria-label="Output">{shown}</pre>
+        <pre className="out" role="group" aria-label="Output">{shown}</pre>
         <p className="lab-says" aria-live="polite">
           {shown.includes("runtime error") ? "The sanitizer saw the overflow while the program ran, and told us. The number below the report is what this build printed afterwards."
             : inp === 0 ? "No overflow happens. Every build agrees. This is what a correct program looks like."

@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 const C_WORDS = "auto|break|case|char|const|continue|default|do|double|else|enum|float|for|if|int|long|return|short|signed|sizeof|static|struct|switch|typedef|unsigned|void|while|bool|class|using|namespace|new|delete|public|private|template|std";
 const PY_WORDS = "and|as|break|class|continue|def|elif|else|except|False|finally|for|from|if|import|in|is|lambda|None|not|or|pass|raise|return|True|try|while|with|yield";
 
+const SH_WORDS = "if|then|elif|else|fi|for|in|while|until|do|done|case|esac|function|local|export|readonly|declare|return|exit|break|continue";
+
 /** Variable name -> colour number. The same colour is used for its place in memory. */
 export type Hues = Map<string, number>;
 
@@ -13,8 +15,8 @@ function names(text: string, hues: Hues | undefined, at: number): ReactNode {
 
 function tokens(line: string, language: string, hues?: Hues): ReactNode[] {
   if (language === "text") return [line];
-  const py = language === "python";
-  const re = new RegExp(`(${py ? "#.*" : "//.*|/\\*.*?\\*/"})|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|<\\w+(?:\\.h)?>(?=\\s*$))|\\b(\\d[\\w.]*)\\b|(${py ? "" : "^\\s*#\\w+|"}\\b(?:${py ? PY_WORDS : C_WORDS})\\b)`, "g");
+  const py = language === "python", sh = language === "bash";
+  const re = new RegExp(`(${sh ? "(?<=^|\\s)#.*" : py ? "#.*" : "//.*|/\\*.*?\\*/"})|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|<\\w+(?:\\.h)?>(?=\\s*$))|\\b(\\d[\\w.]*)\\b|(${py || sh ? "" : "^\\s*#\\w+|"}\\b(?:${sh ? SH_WORDS : py ? PY_WORDS : C_WORDS})\\b)`, "g");
   const out: ReactNode[] = [];
   let at = 0;
   for (const m of line.matchAll(re)) {

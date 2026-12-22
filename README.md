@@ -1,6 +1,6 @@
 # Loopwise
 
-A place to learn C, C++ and Python by understanding, not by clicking Next.
+A place to learn C, C++, Python and Bash by understanding, not by clicking Next.
 
 **Ready now:** the complete C course: Beginner (41 lessons), Intermediate (35) and Advanced (31), with 12 projects and 5 logic challenges. C++ and Python have a plan, but no lessons yet. Their code already runs in the playground.
 

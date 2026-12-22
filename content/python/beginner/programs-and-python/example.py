@@ -1,0 +1,5 @@
+print("Good morning")
+print("We are open until 18")
+print("12 bikes are ready")
+print("Please ring the bell")
+print("Have a good ride")

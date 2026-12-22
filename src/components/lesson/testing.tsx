@@ -48,7 +48,7 @@ export function CheckLab() {
         <div className="row" role="group" aria-label="Checks in main">
           {LAB_CHECKS.map(([a, e], i) => <button key={i} type="button" className="btn" aria-pressed={on.has(i)} onClick={() => flip(i)}>CHECK_INT({e}, fee_for({a}))</button>)}
         </div>
-        <pre className="out" aria-label="What the program prints">{[...r.fails, r.summary].join("\n")}</pre>
+        <pre className="out" role="group" aria-label="What the program prints">{[...r.fails, r.summary].join("\n")}</pre>
         <p className="lab-says" aria-live="polite">
           {on.size === 0 ? "No check ran, and nothing failed. A green summary can mean: nobody looked."
             : r.fails.length === 0 ? (edge === "lt" ? "All checks pass, but the code is wrong for 100. The checks never asked." : "All checks pass, and the code is right for these amounts.")
@@ -149,7 +149,7 @@ export function ClockLab() {
             <input type="range" min={6} max={16} value={day} aria-label="Month of the real clock" onChange={(e) => { const d = Number(e.target.value); setDay(d); look(true, d, fake, version); }} /></label>
           : <label className="small">The test sets the clock to {monthName(fake)}
             <input type="range" min={6} max={16} value={fake} aria-label="Month of the fake clock" onChange={(e) => { const f = Number(e.target.value); setFake(f); look(false, day, f, version); }} /></label>}
-        <pre className="out" aria-label="Test result">{ok ? `ok: card valid in ${monthName(now)}` : `FAIL: expected valid, got expired (clock: ${monthName(now)})`}</pre>
+        <pre className="out" role="group" aria-label="Test result">{ok ? `ok: card valid in ${monthName(now)}` : `FAIL: expected valid, got expired (clock: ${monthName(now)})`}</pre>
         <p className="lab-says" aria-live="polite">
           {real ? (ok ? "It passes today. Come back after December, and the same test fails, although nobody touched the code." : "The same test passed a few months ago. Nobody changed the code: only the clock.")
             : version === "ge" && fake === EXPIRY ? "In the last month the card is still valid. The version with >= says expired, and the test with the fake clock catches it, on any day of the year."

@@ -66,7 +66,7 @@ export function MacroLab() {
           <label>The call <select className="mono" value={call} onChange={(e) => setCall(Number(e.target.value))}>{FEE_CALLS.map((x, i) => <option key={i} value={i}>{callText(x)}</option>)}</select></label>
         </div>
         <div className="row" style={{ marginTop: "0.9rem" }}><button type="button" className="btn main" onClick={paste}>Paste the text</button></div>
-        <pre className="out" aria-label="What the compiler receives">{text ?? " "}</pre>
+        <pre className="out" role="group" aria-label="What the compiler receives">{text ?? " "}</pre>
         <p className="lab-says" aria-live="polite">
           {!did ? "Nothing pasted yet. The compiler never sees the name FEE: it only sees the text that the preprocessor leaves."
             : got === want ? `The compiler calculates ${got}, and ${got} is the right result.${did.body < 2 ? " This time. The same definition can still fail in another call." : ""}`
@@ -160,7 +160,7 @@ export function BuildLab() {
         <ol className="pp-lines mono" aria-label="main.c, as the preprocessor hands it on">
           {BUILD_SOURCE.map((l, i) => <li key={i} className={k[i] ? "" : l.trim().startsWith("#") ? "directive" : "gone"}>{l}{!k[i] && <span className="sr">{l.trim().startsWith("#") ? " (read by the preprocessor)" : " (removed)"}</span>}</li>)}
         </ol>
-        <pre className="out" aria-label="Output">{out.join("\n")}</pre>
+        <pre className="out" role="group" aria-label="Output">{out.join("\n")}</pre>
         <p className="lab-says" aria-live="polite">
           {`The compiler receives ${k.filter(Boolean).length} of ${BUILD_SOURCE.length} lines.${level === null ? " LEVEL is not defined, so #if counts it as 0." : ""} ${debug ? "-DDEBUG works like #define DEBUG 1 at the top of the file." : "Without -DDEBUG, #ifndef DEBUG is true."}`}
         </p>

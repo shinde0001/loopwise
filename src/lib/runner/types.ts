@@ -1,4 +1,4 @@
-export const LANGUAGES = ["c", "cpp", "python"] as const;
+export const LANGUAGES = ["c", "cpp", "python", "bash"] as const;
 export type Language = (typeof LANGUAGES)[number];
 
 export interface Diagnostic {

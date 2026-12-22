@@ -11,6 +11,7 @@ const GOAL = [
   ["c", "C", "Understand how computers really work", "C shows you what happens in memory, with nothing hidden."],
   ["cpp", "C++", "Make games or very fast software", "Many large game engines are written in C++."],
   ["python", "Python", "Work with data, websites or everyday tasks", "Python does a lot with few lines."],
+  ["bash", "Bash", "Manage files, servers and repeated jobs", "Bash is how people talk to servers, and it turns many clicks into one line."],
   ["c", "C", "I do not know yet", "Many other languages borrowed their ideas and their look from C, so what you learn here helps you everywhere."],
 ] as const;
 

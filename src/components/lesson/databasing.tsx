@@ -60,8 +60,8 @@ export function QueryLab() {
         <div className="row" role="group" aria-label="What to show">{SHAPES.map((s) => <button key={s} type="button" className="btn" aria-pressed={shape === s} onClick={() => pick(filter, s === "rows" ? order : "", s)}>{s === "rows" ? "the rows" : s === "count" ? "how many" : s === "sum" ? "the total" : "total per account"}</button>)}</div>
         <div className="row" role="group" aria-label="Which rows">{FILTERS.map((f) => <button key={f} type="button" className="btn" aria-pressed={filter === f} onClick={() => pick(f, order, shape)}>{f ? `WHERE ${f}` : "all rows"}</button>)}</div>
         <div className="row" role="group" aria-label="Order">{ORDERS.map((o) => <button key={o} type="button" className="btn" disabled={shape !== "rows"} aria-pressed={order === o && shape === "rows"} onClick={() => pick(filter, o, shape)}>{o ? `ORDER BY ${o}` : "no order given"}</button>)}</div>
-        <pre className="out" aria-label="The question">{questionSql(filter, order, shape)}</pre>
-        <pre className="out" aria-label="The answer">{rows.length ? rows.join("\n") : "(no rows)"}</pre>
+        <pre className="out" role="group" aria-label="The question">{questionSql(filter, order, shape)}</pre>
+        <pre className="out" role="group" aria-label="The answer">{rows.length ? rows.join("\n") : "(no rows)"}</pre>
         <p className="lab-says" aria-live="polite">{shape === "rows" && order === "" ? "No ORDER BY: SQLite may give the rows in any order. Here you see the order of the ids, but nobody promises it." : shape !== "rows" ? "An answer with COUNT, SUM or GROUP BY is built from many rows. Sorting single rows has no meaning here, so the order buttons are off." : `The rows come sorted by ${order.split(" ")[0]}.`}</p>
         <Goals items={QUERY_GOALS} won={won} />
       </div>
@@ -107,14 +107,14 @@ export function InjectionLab() {
         <div className="row" role="group" aria-label="Examples">{NAMES.map((n) => <button key={n} type="button" className="btn" aria-pressed={name === n} onClick={() => change(n)}>{n}</button>)}</div>
         <label className="small">The name: <input className="mono" value={name} onChange={(e) => change(e.target.value)} aria-label="The name that the customer types" size={34} /></label>
         <p className="mono small"><strong>Glued with snprintf:</strong></p>
-        <pre className="out" aria-label="The glued SQL">{glue(name)}</pre>
+        <pre className="out" role="group" aria-label="The glued SQL">{glue(name)}</pre>
         <p className="lab-says" aria-live="polite">
           {r.kind === "value" ? `SQLite reads the whole name as one value: "${name}". Here it works.`
             : r.kind === "unterminated" ? "The quote in the name ends the value early, and then a quote is left over. SQLite stops with an error. An honest name did this."
             : `The quote ends the value after "${r.data}". SQLite reads this as SQL, and not as a value: ${r.rest.trim().replace(/;$/, "") || "(nothing)"}`}
         </p>
         <p className="mono small"><strong>With a parameter:</strong></p>
-        <pre className="out" aria-label="The prepared SQL">{`SELECT cents FROM ledger WHERE account = ?;\n?1 = "${name}"`}</pre>
+        <pre className="out" role="group" aria-label="The prepared SQL">{`SELECT cents FROM ledger WHERE account = ?;\n?1 = "${name}"`}</pre>
         <p className="lab-says" aria-live="polite">The question is the same for every customer. The name is one value, always: {boundCount(name)} {boundCount(name) === 1 ? "entry matches" : "entries match"}.</p>
         <Goals items={INJECT_GOALS} won={won} />
       </div>
@@ -172,7 +172,7 @@ export function TransferLab() {
           <button type="button" className="btn" aria-pressed={!useTx} onClick={() => { setUseTx(false); look(amount, false); }}>Two plain statements</button>
           <button type="button" className="btn" aria-pressed={useTx} onClick={() => { setUseTx(true); look(amount, true); }}>BEGIN ... COMMIT or ROLLBACK</button>
         </div>
-        <pre className="out" aria-label="What the program did">{o.steps.join("\n")}</pre>
+        <pre className="out" role="group" aria-label="What the program did">{o.steps.join("\n")}</pre>
         <p className="mono small" aria-live="polite">Nora {o.nora}, Omar {o.omar}, together {total}</p>
         <p className="lab-says" aria-live="polite">{total !== before ? `${before - total} cents are gone. The debit was kept, and the credit was refused. Nobody has them.` : o.steps.some((s) => s.includes("failed")) ? (useTx ? "A step failed, and ROLLBACK took back everything since BEGIN. It is as if nothing had happened." : "The first step failed, so nothing was changed yet. Without a transaction, this is luck, not safety.") : "Both steps worked, and the total is the same as before."}</p>
         <Goals items={MONEY_GOALS} won={won} />

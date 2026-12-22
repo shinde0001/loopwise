@@ -1,8 +1,9 @@
 "use client";
 import { cpp } from "@codemirror/lang-cpp";
 import { python } from "@codemirror/lang-python";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { indentWithTab } from "@codemirror/commands";
-import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
@@ -45,9 +46,9 @@ export function CodeEditor({ value, language, label, problems, onChange, onRun }
         doc: value,
         extensions: [
           keymap.of([{ key: "Mod-Enter", run: () => { latest.current.onRun?.(); return true; } }, indentWithTab]),
-          basicSetup, language === "python" ? python() : cpp(), indentUnit.of("    "), EditorState.tabSize.of(4),
+          basicSetup, language === "python" ? python() : language === "bash" ? StreamLanguage.define(shell) : cpp(), indentUnit.of("    "), EditorState.tabSize.of(4),
           syntaxHighlighting(colors), problemLines,
-          EditorView.contentAttributes.of({ "aria-label": `${label}. Press Escape and then Tab to leave the editor.` }),
+          EditorView.contentAttributes.of({ tabindex: "0", "aria-label": `${label}. Press Escape and then Tab to leave the editor.` }),
           EditorView.updateListener.of((u) => { if (u.docChanged) latest.current.onChange(u.state.doc.toString()); }),
         ],
       }),

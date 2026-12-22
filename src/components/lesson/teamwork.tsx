@@ -663,7 +663,7 @@ export function WarnLab() {
         <div className="row" role="group" aria-label="Flags">
           {WARN_FLAGS.map((f) => <button key={f} type="button" className="btn" aria-pressed={on.has(f)} onClick={() => toggle(f)}>{f}</button>)}
         </div>
-        <pre className="out" aria-label="What gcc prints" aria-live="polite">{`$ ${cmd}\n${r.text}${r.built ? (r.text ? "(the program is built, with warnings)" : "(built, no warnings)") : "(not built: -Werror turned every warning into an error)"}\n`}</pre>
+        <pre className="out" role="group" aria-label="What gcc prints" aria-live="polite">{`$ ${cmd}\n${r.text}${r.built ? (r.text ? "(the program is built, with warnings)" : "(built, no warnings)") : "(not built: -Werror turned every warning into an error)"}\n`}</pre>
         <Goals items={goals} won={won} />
       </div>
     </section>

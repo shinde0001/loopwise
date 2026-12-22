@@ -6,7 +6,7 @@ const data = `data/e2e-${port}`;
 const build = process.env.E2E_BUILT ? "" : "npx next build && ";
 export default defineConfig({
   testDir: "tests/e2e", timeout: 120_000, workers: 1, reporter: "list", outputDir: `test-results/run-${port}`,
-  use: { baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure", actionTimeout: 20_000 },
+  use: { baseURL: `http://127.0.0.1:${port}`, trace: process.env.E2E_ROBOT === "1" ? "off" : "retain-on-failure", actionTimeout: 20_000 },
   webServer: [{
     // A separate throwaway database, so tests never touch real progress.
     command: `rm -rf ${data} && ${build}npx next start -H 127.0.0.1 -p ${port}`,

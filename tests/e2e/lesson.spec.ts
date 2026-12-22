@@ -10,13 +10,20 @@ import type { LessonData, Question, TaskData } from "../../src/lib/content/schem
 const PORT = Number(process.env.E2E_PORT ?? 3100), LOCAL = PORT + 1;
 const DATA = `data/e2e-${PORT}`;
 const LEVEL_OF = new Map<string, string>();
-const dirOf = (lesson: string) => `content/c/${LEVEL_OF.get(lesson) ?? "beginner"}/${lesson}`;
+/** The course the running test is about. Tests for one lesson or page use C. */
+let LANG = "c";
+const EXT: Record<string, string> = { c: "c", python: "py", bash: "sh" };
+/** Every course the robot goes through. */
+const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"]] as const;
+const courseName = (language: string, level: string) => (language === "c" ? level : `${language} ${level}`);
+test.beforeEach(() => { LANG = "c"; });
+const dirOf = (lesson: string) => `content/${LANG}/${LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner"}/${lesson}`;
 const dataOf = (lesson: string) => parse(readFileSync(`${dirOf(lesson)}/lesson.yaml`, "utf8")) as LessonData;
-const solutionOf = (lesson: string, id: string) => readFileSync(`${dirOf(lesson)}/exercises/${id}.solution.c`, "utf8");
+const solutionOf = (lesson: string, id: string) => readFileSync(`${dirOf(lesson)}/exercises/${id}.solution.${EXT[LANG]}`, "utf8");
 /** Every written lesson of a level, in course order. */
 const lessonsOf = (level: string) => {
-  const map = parse(readFileSync(`content/maps/c-${level}.yaml`, "utf8")) as { modules: { lessons: { id: string }[] }[] };
-  return map.modules.flatMap((m) => m.lessons.map((l) => l.id)).filter((id) => { LEVEL_OF.set(id, level); return existsSync(dirOf(id)); });
+  const map = parse(readFileSync(`content/maps/${LANG}-${level}.yaml`, "utf8")) as { modules: { lessons: { id: string }[] }[] };
+  return map.modules.flatMap((m) => m.lessons.map((l) => l.id)).filter((id) => { LEVEL_OF.set(`${LANG}/${id}`, level); return existsSync(dirOf(id)); });
 };
 const FIRST = lessonsOf("beginner");
 /** E2E_PART=2/3 takes the second third of a level. Without it, all lessons. */
@@ -47,12 +54,12 @@ async function signUp(page: Page) {
   }).toPass({ timeout: 40_000 });
 }
 /** Marks every lesson before this one as complete, for the newest student. */
-function openLesson(lesson: string, data = DATA, level = LEVEL_OF.get(lesson) ?? "beginner") {
+function openLesson(lesson: string, data = DATA, level = LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner") {
   const d = new Database(`${data}/loopwise.db`, { fileMustExist: true });
   const { id } = d.prepare("select id from user order by created_at desc, rowid desc limit 1").get() as { id: string };
   const add = d.prepare("insert or replace into lesson_progress(user_id, lesson_id, furthest_step, check_score, completed_at, updated_at) values(?, ?, 9, 100, ?, ?)");
   const all = lessonsOf(level);
-  for (const l of (all.includes(lesson) ? all.slice(0, all.indexOf(lesson)) : all)) add.run(id, `c/${level}/${l}`, 1, 1);
+  for (const l of (all.includes(lesson) ? all.slice(0, all.indexOf(lesson)) : all)) add.run(id, `${LANG}/${level}/${l}`, 1, 1);
   d.close();
 }
 async function answer(box: Locator, q: Question) {
@@ -127,7 +134,8 @@ test("a student can complete the whole lesson", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-for (const level of ["beginner", "intermediate", "advanced"]) test(`a student can go through every ${level} lesson, one after the other`, async ({ page }) => {
+for (const [language, level] of COURSES) test(`a student can go through every ${courseName(language, level)} lesson, one after the other`, async ({ page }) => {
+  LANG = language;
   const all = lessonsOf(level), LESSONS = part(all);
   test.setTimeout(3_600_000);
   const errors: string[] = [];
@@ -137,7 +145,7 @@ for (const level of ["beginner", "intermediate", "advanced"]) test(`a student ca
   openLesson(LESSONS[0]);
   for (const lesson of LESSONS) {
     const after = all[all.indexOf(lesson) + 1];
-    await page.goto(`/learn/c/${level}`);
+    await page.goto(`/learn/${LANG}/${level}`);
     // The lesson after this one is still closed, so nobody skips ahead by accident.
     if (after) await expect(page.locator(`a[href$="/${after}"]`)).toHaveCount(0);
     await page.locator(`li a[href$="/${lesson}"]`).first().click();
@@ -145,15 +153,19 @@ for (const level of ["beginner", "intermediate", "advanced"]) test(`a student ca
     const html = await (await page.request.get(page.url())).text();
     const d = dataOf(lesson);
     expect(html).toContain(d.exercises[0].title);
-    for (const e of d.exercises) expect(html, e.id).not.toContain(e.solutionNotes.slice(0, 40));
-    for (const q of [...d.asks, ...d.check]) expect(html, q.id).not.toContain(q.explain.slice(0, 35));
+    // The lesson may teach a fact in the same words. Only words that stand nowhere in its text would be a leak.
+    const text = readFileSync(`${dirOf(lesson)}/lesson.mdx`, "utf8") + JSON.stringify([...d.asks, ...d.check].map((q) => (q.type === "choice" ? q.options.map((o) => o.text) : "")));
+    const secret = (words: string, id: string) => { if (!text.includes(words)) expect(html, id).not.toContain(words); };
+    for (const e of d.exercises) secret(e.solutionNotes.slice(0, 40), e.id);
+    for (const q of [...d.asks, ...d.check]) secret(q.explain.slice(0, 35), q.id);
     await complete(page, lesson);
   }
   expect(errors).toEqual([]);
 
 });
 
-for (const level of ["beginner", "intermediate", "advanced"]) test(`every ${level} lesson fits its screen and is open to everybody`, async ({ page }) => {
+for (const [language, level] of COURSES) test(`every ${courseName(language, level)} lesson fits its screen and is open to everybody`, async ({ page }) => {
+  LANG = language;
   test.setTimeout(3_600_000);
   const LESSONS = part(lessonsOf(level));
   await signUp(page);
@@ -163,7 +175,7 @@ for (const level of ["beginner", "intermediate", "advanced"]) test(`every ${leve
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate((t) => localStorage.setItem("theme", t), theme);
     for (const lesson of LESSONS) {
-      await page.goto(`/learn/c/${level}/${lesson}`);
+      await page.goto(`/learn/${LANG}/${level}/${lesson}`);
       for (const label of ["The problem", "The idea", "Look inside", "Read it", "Predict it", "Write it", "Solve it", "Use it well", "Prove it", "What comes next"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         await page.waitForTimeout(100);

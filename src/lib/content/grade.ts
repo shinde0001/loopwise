@@ -1,3 +1,4 @@
+import type { Language } from "@/lib/runner/types";
 import type { Question } from "./schema";
 
 export interface Graded { correct: boolean; feedback: string; mistake?: string }
@@ -43,6 +44,8 @@ export function reveal(q: Question): string {
 
 const PYTHON_NOISE = /[fFrRbBuU]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|#[^\n]*/g;
 /** Removes comments and text so "for" inside a comment does not count as a loop. In Python, // is a division. */
-export const codeOnly = (code: string, language: "c" | "cpp" | "python" = "c") => language === "python"
+export const codeOnly = (code: string, language: Language = "c") => language === "bash"
+  ? code.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(^|\s)#[^\n]*/g, (m) => (m[0] === "'" ? "''" : m[0] === '"' ? `"${(m.match(/\$\([^()]*\)|\$\{[^{}]*\}|\$[\w@*#?]+/g) ?? []).join(" ")}"` : " "))
+  : language === "python"
   ? code.replace(PYTHON_NOISE, (m) => (m[0] === "#" ? " " : /^[a-zA-Z]*[fF]/.test(m) ? `""${[...m.matchAll(/\{([^{}]*)\}/g)].map((x) => ` ${x[1]}`).join("")}` : '""'))
   : code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "/" ? " " : '""'));

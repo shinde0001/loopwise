@@ -1,6 +1,10 @@
+import type { Language } from "@/lib/runner/types";
+
 /** Lines that look the same in every program need no explanation of their own in the lesson. */
-export function usualLine(code: string, language: "c" | "cpp" | "python" = "c") {
+export function usualLine(code: string, language: Language = "c") {
   const line = code.trim();
+  if (language === "bash" && line === "#!/bin/bash") return "Says which program should read this file: bash.";
+  if (language === "bash") return line ? "" : "An empty line. Bash ignores it. It only makes the script easier to read.";
   if (language === "python") return line ? "" : "An empty line. Python ignores it. It only makes the program easier to read.";
   if (!line) return "An empty line. C ignores it. It only makes the program easier to read.";
   if (/^#include\s*<stdio\.h>$/.test(line)) return "Announces the tools for input and output, such as `printf`.";

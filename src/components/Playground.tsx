@@ -6,6 +6,7 @@ import { Workbench } from "./Workbench";
 const START: Record<Language, { name: string; code: string }> = {
   c: { name: "C", code: '#include <stdio.h>\n\nint main(void) {\n    printf("Hello! This is my first program.\\n");\n    return 0;\n}\n' },
   cpp: { name: "C++", code: '#include <iostream>\n\nint main() {\n    std::cout << "Hello! This is my first program.\\n";\n    return 0;\n}\n' },
+  bash: { name: "Bash", code: 'echo "Hello! This is my first script."\nls\n' },
   python: { name: "Python", code: 'print("Hello! This is my first program.")\n' },
 };
 

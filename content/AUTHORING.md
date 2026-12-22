@@ -102,3 +102,22 @@ Everything above is valid for Python too, with these differences. Where the C le
 - The step view (`<Trace>`) shows lists and dictionaries with their items, and says when two names share one list. Loops of comprehensions are not shown.
 - `mustUse` patterns: comments and texts are removed, but the parts in `{...}` of an f-string stay.
 - References: docs.python.org/3.10 (tutorial and library), Wikipedia, peps.python.org, realpython.com only if nothing else fits.
+
+## Bash lessons
+
+Everything above is valid for Bash too, with these differences. Where the C lessons say "compile", think again: Bash reads a script and carries it out line by line.
+
+- Files end in `.sh`: `example.sh`, `demos/<name>.sh`, `exercises/<id>.starter.sh`, `exercises/<id>.solution.sh`. Programs run with Bash 5.1 and the usual GNU tools. No network, no `sudo`, no editor or other program that waits for keys (`vim`, `less`, `top`).
+- **Practice folder:** every run starts in a fresh copy of `src/lib/runner/world/` (the home folder `/home/student`, user `student`). Read those files before you write. A script can create, change and remove files, and the next run has everything back. Say this to the student: nothing can be broken.
+- **Screen:** error messages appear on the screen together with the normal output, as in a real terminal. A script whose command fails goes on with the next line, and the run still counts as a run: tests compare only what is on the screen.
+- **Story:** the student helps to look after the computer of a city library. **Ines** is the system administrator (calm, careful, dry humour). **Bo** works at the library desk (asks what the student would ask). They/them for everybody. No bank (C course) and no bike hire (Python course).
+- The student has never typed a command. Do not compare with other languages, except in a short `Deeper`. In a real terminal you type one command after another; on Loopwise you write them into a script and run it. Say this early and keep the words "command" and "script" apart.
+- Every line of `example.sh` that is not empty needs an explanation. There are no usual lines.
+- A `fails:` demo names a mistake from `bashRules` in `src/lib/diagnostics/explain.ts`.
+- Order questions run as a complete script, so the lines must work together. If two orders work, change the question.
+- Nothing that changes from run to run: no date or time of now, `$RANDOM`, process ids, `ls -l` dates, sizes of folders. `find` and unsorted globs: pipe into `sort` when the order matters. Sorting uses the `C.UTF-8` order (capitals come before small letters).
+- Tests give only text on standard input. A script that is taught with arguments can write a second script into a file and run it, or use `set -- one two` to show what `$1` is.
+- The content check runs `shellcheck` on every example, demo and solution (warnings and errors). Quote variables (`"$name"`) everywhere, also before quoting has its own lesson. A demo that shows a bad habit on purpose sets `warns: true`.
+- The step view (`<Trace>`) shows the current line and the variables of the script. Commands inside a pipe are not shown one by one.
+- `mustUse` patterns: comments and texts in quotes are removed before the pattern is tried. Test it with your solution and with another correct one.
+- References: the Bash manual (gnu.org/software/bash/manual), GNU coreutils and grep manuals (gnu.org), man7.org, shellcheck.net/wiki, Wikipedia.

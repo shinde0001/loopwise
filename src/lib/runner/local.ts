@@ -37,7 +37,19 @@ async function withWorkspace<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   }
 }
 
-const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main.py" })[l];
+/** The practice folder of the Bash course. Every run starts with a fresh copy. */
+const WORLD = path.join(SRC, "runner", "world");
+const SHELL_HOME = "/home/student";
+const SHELL_ENV = { USER: "student", TERM: "dumb" };
+/** The sandbox has no user database of its own. Without one, whoami and ls -l cannot name the user. */
+async function shellUser(dir: string): Promise<Record<string, string>> {
+  const users = path.join(/*turbopackIgnore: true*/ dir, "passwd"), groups = path.join(/*turbopackIgnore: true*/ dir, "group");
+  await writeFile(users, `student:x:${process.getuid?.()}:${process.getgid?.()}::${SHELL_HOME}:/bin/bash\n`);
+  await writeFile(groups, `student:x:${process.getgid?.()}:\n`);
+  return { [users]: "/etc/passwd", [groups]: "/etc/group" };
+}
+
+const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main.py", bash: "main.sh" })[l];
 
 interface Compiled { ok: boolean; diagnostics: Diagnostic[]; problem?: SandboxResult["killedBy"] }
 
@@ -160,6 +172,18 @@ function toResult(r: SandboxResult, diagnostics: Diagnostic[], files: SourceFile
   };
 }
 
+/**
+ * A shell goes on after an error, and "exit 1" is an ordinary answer. So a script counts as run,
+ * and its error lines, which are also on the screen, are kept apart for the explanations.
+ */
+function shellResult(r: SandboxResult): RunResult {
+  const stdout = tidyShell(r.stdout);
+  return { ...toResult({ ...r, signal: r.killedBy || ["SIGXCPU", "SIGKILL"].includes(r.signal ?? "") ? r.signal : null }, [], null), stdout, stderr: shellErrors(stdout) };
+}
+const tidyShell = (s: string) => s.replaceAll("/app/main.sh: ", "main.sh: ").replaceAll("/work/main.sh: ", "main.sh: ");
+/** Lines such as "main.sh: line 3: lss: command not found" and "ls: cannot access 'x': No such file or directory". */
+export const shellErrors = (s: string) => s.split("\n").filter((l) => /^main\.sh: |^(ls|cat|cp|mv|rm|mkdir|rmdir|touch|head|tail|grep|sort|uniq|cut|wc|find|sed|awk|chmod|diff|tr|date|sleep|basename|dirname|du|ln|tee|xargs|kill|bash): .+/.test(l)).join("\n");
+
 const failed = (status: RunResult["status"], diagnostics: Diagnostic[] = []): RunResult => ({
   status, stdout: "", stderr: "", exitCode: null, signal: null, durationMs: 0, diagnostics,
 });
@@ -179,6 +203,10 @@ export class LocalRunner implements Runner {
         if (language === "python") {
           argv = ["python3", "-B", "-s", "-u", "/app/main.py"];
           readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "main.py")]: "/app/main.py" };
+        } else if (language === "bash") {
+          // Like a real terminal, the screen shows results and errors in the order in which they happen.
+          argv = ["bash", "-c", `cp -r --no-preserve=mode /world/. "$HOME" && exec bash /app/main.sh 2>&1`];
+          readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "main.sh")]: "/app/main.sh", [WORLD]: "/world", ...await shellUser(dir) };
         } else {
           const c = await compile(dir, language, code, "run");
           diagnostics = c.diagnostics;
@@ -188,11 +216,12 @@ export class LocalRunner implements Runner {
         }
         const results: RunResult[] = [];
         for (const stdin of stdins) {
-          results.push(toResult(await runInSandbox({
-            argv, stdin, readOnly,
+          const raw = await runInSandbox({
+            argv, stdin, readOnly, home: language === "bash" ? SHELL_HOME : undefined,
             wallMs: 5_000, cpuSeconds: 3, memoryMb: 256, maxTasks: 24, maxOutputBytes: MAX_OUTPUT,
-            env: { ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never" },
-          }), diagnostics, filesOf(language, code)));
+            env: { ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never", ...(language === "bash" ? SHELL_ENV : {}) },
+          });
+          results.push(language === "bash" ? shellResult(raw) : toResult(raw, diagnostics, filesOf(language, code)));
         }
         return results;
       }));
@@ -218,6 +247,11 @@ export class LocalRunner implements Runner {
         if (req.language === "python") {
           readOnly[path.join(SRC, "tracer", "trace_python.py")] = "/app/trace.py";
           argv = ["python3", "-B", "-s", "/app/trace.py"];
+        } else if (req.language === "bash") {
+          readOnly[path.join(SRC, "tracer", "trace_bash.py")] = "/app/trace.py";
+          readOnly[WORLD] = "/world";
+          Object.assign(readOnly, await shellUser(dir));
+          argv = ["python3", "-B", "-s", "/app/trace.py"];
         } else {
           if (filesOf(req.language, req.code)) return empty("compile_error", [{ severity: "error", message: "Step through follows a program of one file only" }]);
           const c = await compile(dir, req.language, req.code, "trace");
@@ -230,7 +264,7 @@ export class LocalRunner implements Runner {
         }
         const r = await runInSandbox({
           argv, readOnly, wallMs: 15_000, cpuSeconds: 12, memoryMb: 512, maxTasks: 64,
-          maxOutputBytes: 6 * 1024 * 1024, env: { SOURCE: `/work/${file}` },
+          maxOutputBytes: 6 * 1024 * 1024, home: req.language === "bash" ? SHELL_HOME : undefined, env: { SOURCE: `/work/${file}`, ...(req.language === "bash" ? SHELL_ENV : {}) },
         });
         const steps: TraceStep[] = [];
         let stdout = "";
@@ -239,7 +273,7 @@ export class LocalRunner implements Runner {
           if (!line.startsWith("@LW ")) continue;
           try {
             const rec = JSON.parse(line.slice(4));
-            if (typeof rec.out === "string") stdout += rec.out;
+            if (typeof rec.out === "string") stdout += req.language === "bash" ? tidyShell(rec.out) : rec.out;
             if (rec.step) steps.push({ ...rec.step, outLen: stdout.length });
             if (rec.end) end = rec.end;
           } catch { /* last line can be cut off when a limit is hit */ }

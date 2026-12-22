@@ -1,0 +1,5 @@
+print("Morning check")
+print("Lights: on")
+print("Door: open")
+print(12 + 9)
+print("Check finished")

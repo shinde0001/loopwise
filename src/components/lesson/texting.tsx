@@ -63,7 +63,7 @@ export function EndMarkLab() {
           </div>
           <Row title="char pin[5]" cells={PIN_CELLS} mark={(i) => (i + 6 < text.length ? "bad" : "")} />
         </div>
-        <pre className="out" aria-label="Screen">{text || " "}</pre>
+        <pre className="out" role="group" aria-label="Screen">{text || " "}</pre>
         <p className="lab-says" aria-live="polite">
           {leak ? `printf finds no end mark in name, so it does not stop. It walks into the neighbour and shows ${text}. Here the PIN stands directly behind the name. In a real program, nobody knows what stands there: this is undefined behaviour.`
             : text === "" ? "The very first place holds the end mark. The text is empty, and its length is 0. The other letters are still in memory, but nobody looks at them."

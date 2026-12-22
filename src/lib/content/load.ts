@@ -2,13 +2,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { cache } from "react";
 import { parse } from "yaml";
+import type { Language } from "@/lib/runner/types";
 import { courseSchema, languagesSchema, lessonSchema, STEPS, taskSchema, type Course, type LessonData, type StepId, type TaskData } from "./schema";
 
 const ROOT = path.join(process.cwd(), "content");
 const safe = (s: string) => /^[a-z0-9-]+$/.test(s);
 
 export interface Lesson extends LessonData {
-  language: "c" | "cpp" | "python";
+  language: Language;
   level: string;
   exampleCode: string;
   demoCode: Record<string, string>;
@@ -37,7 +38,7 @@ export function readLesson(language: string, level: string, id: string): Lesson 
   if (!existsSync(path.join(dir, "lesson.yaml"))) return null;
   const read = (f: string) => readFileSync(path.join(dir, f), "utf8");
   const data = lessonSchema.parse(parse(read("lesson.yaml")));
-  const ext = { c: "c", cpp: "cpp", python: "py" }[language as Lesson["language"]];
+  const ext = { c: "c", cpp: "cpp", python: "py", bash: "sh" }[language as Lesson["language"]];
   const each = (names: string[], file: (n: string) => string) => Object.fromEntries(names.map((n) => [n, read(file(n))]));
   const ids = data.exercises.map((e) => e.id);
   return {

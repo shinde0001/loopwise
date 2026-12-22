@@ -2,7 +2,9 @@
  * Proves that the content is true: every example compiles and prints what the
  * lesson says, every answer is right, and every exercise can be solved.
  */
-import { spawn } from "node:child_process";
+import { compile } from "@mdx-js/mdx";
+import remarkGfm from "remark-gfm";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
@@ -11,6 +13,7 @@ import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/
 import { explainRun } from "../src/lib/diagnostics/explain";
 import { judge } from "../src/lib/runner/judge";
 import { runner } from "../src/lib/runner";
+import { LANGUAGES } from "../src/lib/runner/types";
 import { usualLine } from "../src/lib/content/usual-line";
 import { makeDemos, makeMistakes } from "./demo.mjs";
 import { parse } from "yaml";
@@ -36,12 +39,23 @@ if (part === null && process.argv.length === 2) {
 let turn = 0;
 const mine = () => part === null || turn++ % PARTS === part;
 
+/** The labs and parts that the lesson page knows. A lesson that uses another one does not open at all. */
+const page = readFileSync("src/app/learn/[language]/[level]/[lesson]/page.tsx", "utf8");
+const parts = new Set(page.slice(page.indexOf("const components = {"), page.indexOf("  table:")).match(/\b[A-Z]\w+/g));
+
 const problems: string[] = [];
+/** Bash programs that the course shows as good ones must also satisfy shellcheck. */
+function lint(language: string, where: string, code: string) {
+  if (language !== "bash") return;
+  const r = spawnSync("shellcheck", ["-s", "bash", "-S", "warning", "-f", "gcc", "-"], { input: code, encoding: "utf8" });
+  ok(r.status === 0, `${where}: shellcheck: ${r.stdout || r.error?.message}`);
+}
 let checks = 0;
 const ok = (good: boolean, say: string) => { checks++; if (!good) problems.push(say); };
 
 async function prints(l: Lesson, where: string, code: string, stdin: string, output?: string, allowWarnings = false) {
   const r = await runner.run({ language: l.language, code, stdin });
+  if (!allowWarnings) lint(l.language, where, code);
   ok(r.status === "ok", `${where}: ${r.status} ${r.diagnostics.map((d) => `${d.line}: ${d.message}`).join("; ")} ${r.stderr}`);
   if (!allowWarnings) ok(r.diagnostics.length === 0, `${where}: compiler warning: ${r.diagnostics.map((d) => d.message).join("; ")}`);
   if (output !== undefined) ok(normalizeOutput(r.stdout) === normalizeOutput(output), `${where}: prints ${JSON.stringify(r.stdout)}, lesson says ${JSON.stringify(output)}`);
@@ -66,8 +80,8 @@ async function question(l: Lesson, where: string, q: Question) {
     for (const a of q.accept) outputs.add(await prints(l, `${where} (${a})`, q.code.replace("____", a), q.stdin));
     ok(outputs.size === 1, `${where}: accepted answers behave differently: ${JSON.stringify([...outputs])}`);
   }
-  if (q.type === "order" && l.language === "python") await prints(l, where, q.lines.join("\n"), q.stdin);
-  if (q.type === "order" && l.language !== "python" && q.lines.some((x) => x.trim().endsWith(";"))) {
+  if (q.type === "order" && (l.language === "python" || l.language === "bash")) await prints(l, where, q.lines.join("\n"), q.stdin);
+  if (q.type === "order" && l.language !== "python" && l.language !== "bash" && q.lines.some((x) => x.trim().endsWith(";"))) {
     const body = q.lines.join("\n");
     await prints(l, where, body.includes("int main") ? body : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
   }
@@ -77,6 +91,13 @@ async function lesson(l: Lesson) {
   const at = `${l.language}/${l.level}/${l.id}`;
   ok(JSON.stringify(l.steps.map((s) => s.id)) === JSON.stringify(STEPS), `${at}: steps must be ${STEPS.join(", ")}`);
   const mdx = l.steps.map((s) => s.mdx).join("\n");
+  for (const s of l.steps) {
+    try {
+      const js = String(await compile(s.mdx, { remarkPlugins: [remarkGfm] }));
+      for (const [, name] of js.matchAll(/_missingMdxReference\("(\w+)"/g)) ok(parts.has(name), `${at}: <${name}> is not registered in the lesson page`);
+      checks++;
+    } catch (e) { ok(false, `${at}: step "${s.id}" does not compile: ${(e as Error).message}`); }
+  }
   const used = (tag: string, attr: string) => [...mdx.matchAll(new RegExp(`<${tag}\\s+${attr}="([^"]+)"`, "g"))].map((m) => m[1]);
   const same = (a: string[], b: string[], what: string) => {
     for (const x of b.filter((y) => !a.includes(y))) ok(false, `${at}: ${what} "${x}" is written but never shown`);
@@ -99,13 +120,14 @@ async function lesson(l: Lesson) {
     if (!d.fails) { await prints(l, `${at} demo ${n}`, l.demoCode[n], d.stdin, d.output, d.warns); continue; }
     const r = await runner.run({ language: l.language, code: l.demoCode[n], stdin: "" });
     const e = explainRun(r)[0];
-    ok(["compile_error", "runtime_error", "timeout", "output_limit"].includes(r.status) && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
+    ok((l.language === "bash" || ["compile_error", "runtime_error", "timeout", "output_limit"].includes(r.status)) && e?.mistake === d.fails, `${at} demo ${n}: should fail with "${d.fails}", got ${r.status} "${e?.mistake}"`);
   }
   for (const q of [...l.asks, ...l.check]) await question(l, `${at} question ${q.id}`, q);
 
   for (const e of l.exercises) {
     const where = `${at} exercise ${e.id}`;
     const v = await judge(l.language, l.solutions[e.id], e);
+    lint(l.language, where, l.solutions[e.id]);
     ok(v.status === "passed", `${where}: the solution fails: ${JSON.stringify(v)}`);
     ok(v.explanations.length === 0, `${where}: the solution has warnings`);
     const s = await judge(l.language, l.starters[e.id], e);
@@ -126,6 +148,7 @@ async function task(t: Task) {
   for (const s of t.stages) {
     const where = `${at} stage ${s.id}`;
     const v = await judge(t.language, s.solution, s);
+    lint(t.language, where, s.solution);
     ok(v.status === "passed" && !v.explanations.length, `${where}: the solution fails or warns: ${JSON.stringify(v)}`);
     const b = await judge(t.language, before, s);
     ok(["failed", "rule"].includes(b.status), `${where}: the code from before must compile and not pass (got ${b.status})`);
@@ -152,7 +175,7 @@ for (const f of readdirSync(path.join(root, "maps")).filter((x) => x !== "langua
 /** Lesson ids given on the command line. Without any, every lesson is checked. */
 const only = part === null ? process.argv.slice(2) : [];
 let lessons = 0;
-for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
+for (const language of LANGUAGES) for (const level of ["beginner", "intermediate", "advanced"]) {
   const dir = path.join(root, language, level);
   if (!existsSync(dir)) continue;
   for (const id of readdirSync(dir).filter((x) => (!only.length || only.includes(x)) && mine())) {
@@ -171,7 +194,7 @@ for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", 
   }
 }
 let tasks = 0;
-for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
+for (const language of LANGUAGES) for (const level of ["beginner", "intermediate", "advanced"]) {
   try { for (const t of getTasks(language, level)) if (!only.length || only.includes(t.id) || only.includes("tasks")) if (mine()) { tasks++; await task(t); } }
   catch (e) { ok(false, `${language}/${level}/tasks: ${(e as Error).message}`); }
 }

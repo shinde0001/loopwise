@@ -1,0 +1,5 @@
+print("City bikes")
+print("Open from 18 to 9")
+print("Bikes ready:")
+print("12 + 9")
+print("Dont forget your helmet")

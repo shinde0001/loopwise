@@ -1,0 +1,2 @@
+rm -r old
+ls

@@ -1,0 +1,6 @@
+print("25".isdigit())
+print("007".isdigit())
+print("-5".isdigit())
+print("2.5".isdigit())
+print("1 000".isdigit())
+print("".isdigit())

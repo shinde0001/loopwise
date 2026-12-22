@@ -13,7 +13,7 @@ const made = z.object({
   tests: z.array(z.object({ about: z.string().min(2).max(100), stdin: z.string().max(1_000), expect: z.string().min(1).max(2_000) })).min(1).max(5),
 });
 
-const NAME = { c: "C (C17, one file, gcc -Wall -Wextra without any warning)", cpp: "C++20 (one file, no warnings)", python: "Python 3.10 (standard library only)" };
+const NAME = { c: "C (C17, one file, gcc -Wall -Wextra without any warning)", cpp: "C++20 (one file, no warnings)", python: "Python 3.10 (standard library only)", bash: "Bash 5.1 script (GNU coreutils, grep, sed, awk; errors also count as output)" };
 const SYSTEM = `You write one small programming exercise for a student of Loopwise, a course for graduates and adults who are not technical.
 Rules:
 - Simple English: short sentences, common words. Adult situations from work or daily life, never childish.

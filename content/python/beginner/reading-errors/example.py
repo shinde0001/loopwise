@@ -1,0 +1,6 @@
+print("City bikes")
+print("Don't forget your helmet")
+print('Look for the "Blue Bike" sign')
+print("Bikes: 21")
+print(12 + 9)
+print("Check finished")

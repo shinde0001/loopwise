@@ -105,7 +105,7 @@ export function ParamLab() {
       <div className="head"><span>Parameter lab</span>{count(won, PARAM_GOALS)}</div>
       <div className="pad">
         <div className="settings">{lists.map(([title, list], k) => <label key={title}>{title}<select className="mono" value={pick[k]} onChange={(e) => choose(k, Number(e.target.value))}>{list.map((x, i) => <option key={x} value={i}>{x}</option>)}</select></label>)}</div>
-        <pre className="out" aria-label="The program">{`void pay(${PARAMS[pick[0]]}) {\n    ${BODIES[pick[1]]}\n}\n\n// in main, nora has 240 cents\n${CALLS[pick[2]]}\nprintf("%d\\n", nora.balance);`}</pre>
+        <pre className="out" role="group" aria-label="The program">{`void pay(${PARAMS[pick[0]]}) {\n    ${BODIES[pick[1]]}\n}\n\n// in main, nora has 240 cents\n${CALLS[pick[2]]}\nprintf("%d\\n", nora.balance);`}</pre>
         <p className="lab-says" aria-live="polite">{r.ok ? (r.balance === 240 ? "It compiles, and prints 240. The function received a copy of all members, took 40 from the copy, and the copy was thrown away at the closing brace." : "It compiles, and prints 200. The function received the address of nora, and -> went there. Only 8 bytes were copied: the address.") : PARAM_SAYS[r.mistake]}</p>
         <Goals items={PARAM_GOALS} won={won} />
       </div>
@@ -144,7 +144,7 @@ export function SwitchCoverLab() {
           {STATES.map((s, i) => <button key={s} type="button" className="btn mono" aria-pressed={cases.has(i)} onClick={() => toggle(i)}>case {s}:</button>)}
           <button type="button" className="btn mono" aria-pressed={hasDefault} onClick={() => { setDefault(!hasDefault); check(cases, !hasDefault); }}>default:</button>
         </div>
-        <pre className="out" aria-label="What the compiler says">{r.missing.length ? r.missing.map((m) => `warning: enumeration value '${m}' not handled in switch`).join("\n") : "No warning."}</pre>
+        <pre className="out" role="group" aria-label="What the compiler says">{r.missing.length ? r.missing.map((m) => `warning: enumeration value '${m}' not handled in switch`).join("\n") : "No warning."}</pre>
         <ul className="cover-runs" aria-label="What happens for each value">
           {TRIES.map((v, i) => <li key={v}><span className="mono">s = {v < STATES.length ? (STATES as readonly string[])[v] : v}</span><b className={r.runs[i] ? "" : "none"}>{r.runs[i] ? (r.runs[i] === "default" ? "default runs" : `case ${r.runs[i]} runs`) : "nothing runs"}</b></li>)}
         </ul>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LANGUAGES } from "@/lib/runner/types";
 
 /** Every lesson must contain these steps, in this order. */
 export const STEPS = ["open", "understand", "inside", "read", "predict", "write", "solve", "judge", "prove", "next"] as const;
@@ -114,7 +115,7 @@ export const lessonSchema = z.object({
 export type LessonData = z.infer<typeof lessonSchema>;
 
 export const courseSchema = z.object({
-  language: z.enum(["c", "cpp", "python"]), level: z.string(), title: z.string(), intro: z.string(),
+  language: z.enum(LANGUAGES), level: z.string(), title: z.string(), intro: z.string(),
   modules: z.array(z.object({
     title: z.string(), work: z.string(),
     lessons: z.array(z.object({ id: z.string(), title: z.string() })),
@@ -127,6 +128,6 @@ export const LEVELS = ["beginner", "intermediate", "advanced"] as const;
 export const LEVEL_NAMES = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" } as const;
 const level = z.object({ say: z.string(), topics: z.array(z.string()).min(5) });
 export const languagesSchema = z.array(z.object({
-  id: z.enum(["c", "cpp", "python"]), name: z.string(), say: z.string(), born: z.string(), choose: z.string(), uses: z.array(z.string()).min(3),
+  id: z.enum(LANGUAGES), name: z.string(), say: z.string(), born: z.string(), choose: z.string(), uses: z.array(z.string()).min(3),
   levels: z.object({ beginner: level, intermediate: level, advanced: level }),
 }));

@@ -82,7 +82,7 @@ export function FgetsLab() {
             : last.endsWith("\n") ? `fgets copied "${show(last)}": ${last.length} signs, and stopped after the Enter. It put the end mark behind them. The bookmark now stands at sign ${r.pos}.`
             : `fgets copied "${last}" and stopped, because line has ${size} places and the end mark needs the last one. The rest of this line waits in the file for the next call.`}
         </p>
-        <pre className="out" aria-label="What printf(&quot;%s&quot;, line) after each call has shown">{pieces.join("") || " "}</pre>
+        <pre className="out" role="group" aria-label="What printf(&quot;%s&quot;, line) after each call has shown">{pieces.join("") || " "}</pre>
         <div className="row">
           <button type="button" className="btn main" disabled={last === null} onClick={call}>Call fgets</button>
           <button type="button" className="btn" disabled={last === undefined} onClick={() => restart(size)}>Start again</button>
@@ -141,7 +141,7 @@ export function FailLab() {
           <ol className="fail-steps mono" aria-label="The calls">
             {steps.map((c) => <li key={c.step} className={c.ok ? "ok" : "bad"}>{c.code} <span>returns {c.result}</span></li>)}
           </ol>
-          <pre className="out" aria-label="What perror writes to stderr">{`${s.path}: ${s.message}`}</pre>
+          <pre className="out" role="group" aria-label="What perror writes to stderr">{`${s.path}: ${s.message}`}</pre>
         </>}
         <p className="lab-says" aria-live="polite">
           {!s ? "Nothing is chosen yet."

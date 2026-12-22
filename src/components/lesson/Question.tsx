@@ -21,7 +21,9 @@ export function QuestionBody({ q, value, onChange, disabled }: { q: PublicQuesti
     setPicked(ids);
     onChange(ids.map((id) => q.choices![id].text).join("\n"));
   };
-  const codeLines = q.type === "order" && q.choices!.some((c) => /[;{}]\s*$/.test(c.text));
+  // Lines of a program keep the code font and their spaces; sentences to put in order do not.
+  const code = view.ref.language === "python" || view.ref.language === "bash" ? /^\s|:\s*$|[()=$|>]| -[a-zA-Z]|[;{}]\s*$/ : /[;{}]\s*$/;
+  const codeLines = q.type === "order" && q.choices!.some((c) => code.test(c.text));
   return (
     <div className="ask">
       <p className="prompt" id={promptId}><Inline>{q.prompt}</Inline></p>

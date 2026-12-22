@@ -174,7 +174,7 @@ export function DebuggerDesk() {
             <p className="small">The buttons are the frames. Choose a frame, and you see its line and its variables, like gdb after <code>up</code>. A <code>?</code> means: no value was stored yet, so the place holds a leftover.</p>
           </div>
         )}
-        <pre className="out" aria-label="Output of the program">{cur.out || " "}</pre>
+        <pre className="out" role="group" aria-label="Output of the program">{cur.out || " "}</pre>
         <Goals items={DESK_GOALS} won={won} />
       </div>
     </section>

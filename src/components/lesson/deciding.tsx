@@ -201,7 +201,7 @@ export function SwitchLab() {
           {KEYS.map((c, i) => <div key={c.label} className={ran.includes(i) ? "ran" : ""}><code>{c.label}</code><code>printf(&quot;{c.say}\n&quot;);</code>{i < 3 && <button type="button" className={`btn mono${breaks[i] ? "" : " gone"}`} aria-pressed={breaks[i]} aria-label={`break after ${c.label.replace(":", "")}`} onClick={() => { setKey(null); setBreaks(breaks.map((b, k) => (k === i ? !b : b))); }}>{breaks[i] ? "break;" : "no break"}</button>}</div>)}
           <code>{"}"}</code></div>
         <div className="row signs" role="group" aria-label="Keys of the machine">{[1, 2, 3, 7].map((k) => <button key={k} type="button" className="btn mono digit" aria-pressed={key === k} onClick={() => press(k)}>{k}</button>)}</div>
-        <div aria-live="polite"><pre className="out" aria-label="Output">{key === null ? <span className="none">Press a key. Guess first what appears.</span> : ran.map((i) => KEYS[i].say).join("\n")}</pre></div>
+        <div aria-live="polite"><pre className="out" role="group" aria-label="Output">{key === null ? <span className="none">Press a key. Guess first what appears.</span> : ran.map((i) => KEYS[i].say).join("\n")}</pre></div>
         <Goals items={SWITCH_GOALS} won={won} />
       </div>
     </section>

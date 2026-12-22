@@ -146,7 +146,7 @@ export function NewlineLab() {
       <div className="head"><span>New line lab</span>{count(won, NEWLINE_GOALS)}</div>
       <div className="pad">
         {PIECES.map((p, i) => <div key={p} className="line newline"><span>printf("{p}</span><button type="button" className="btn" aria-pressed={ends[i]} aria-label={`New line after ${p}`} onClick={() => flip(i)}>{ends[i] ? "\\n" : "nothing"}</button><span>");</span></div>)}
-        <pre className="out" aria-label="Screen" aria-live="polite">{printed(ends)}</pre>
+        <pre className="out" role="group" aria-label="Screen" aria-live="polite">{printed(ends)}</pre>
         <Goals items={NEWLINE_GOALS} won={won} />
       </div>
     </section>

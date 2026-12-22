@@ -59,7 +59,7 @@ export function NodeWalk() {
           <button type="button" className="btn" disabled={w.crashed} onClick={() => go("advance")}>{WALK_CODE.advance}</button>
           <button type="button" className="btn" onClick={() => { setW(WALK_START); setLog([]); }}>Start again</button>
         </div>
-        <pre className="out" aria-label="Screen">{w.shown.join(" ") || " "}</pre>
+        <pre className="out" role="group" aria-label="Screen">{w.shown.join(" ") || " "}</pre>
         <p className="lab-says" aria-live="polite">
           {w.crashed ? "cur holds NULL, and this order follows it. The real program is stopped here: reading a member through NULL is undefined behaviour, and our runner reports it. Press Start again."
             : w.at === TICKETS.length ? "cur holds NULL now. The chain is over. Showing or moving from here would follow NULL."

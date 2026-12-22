@@ -483,6 +483,12 @@ const compileRules: Rule[] = [
     why: "To find row 1, the program must know how long row 0 is. Only the first pair of brackets may stay empty.",
     fix: "Write the number of columns: int t[][4].",
   })],
+  /* Software design: a type whose body is hidden */
+  [/^(?:invalid use of incomplete typedef|invalid application of .sizeof. to incomplete type|storage size of .[^ ]+. isn.t known|dereferencing pointer to incomplete type)/, () => ({
+    mistake: "hidden-type", title: "This file is not allowed to look inside this type",
+    why: "The header only says that the type exists. Its members are written in the .c file of the module, so other files can keep the pointer but cannot see the inside, or its size.",
+    fix: "Use the functions of the module (create, get, change, destroy). If you really need something new, add a function to the module.",
+  })],
   /* Your own types */
   [/^invalid operands to binary [=!]= \(have .(?:struct|union) /, () => ({
     mistake: "struct-compare", title: "C cannot compare two structs with ==",

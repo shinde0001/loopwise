@@ -1,0 +1,246 @@
+=== open | The report that takes ages
+
+C Advanced has taught you to count the cost of a method and to see how memory order changes the speed. Today the bank has a different kind of problem: **the morning report is slow**. Every branch of the bank gets a list of all accounts and their balances each morning, and the list is late.
+
+<Say who="Tomas" role="customer support">The branch managers call me. They say the report "takes ages". I told them that we are looking at it.</Say>
+
+<Say who="Mira" role="senior engineer">"Ages" is not a number. Before anybody touches the code, I want to know how long it takes, and how long it takes after our change. Without that we only have opinions.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">The surprise is that measuring time is harder than it looks. A program can tell you a number that is simply wrong, and it looks as serious as a correct one. So we first learn the tool, and then its traps.</Say>
+
+=== understand | A stopwatch in the program
+
+### Counting and timing
+
+In Module 1 you counted steps. A count is exact and it is the same on every computer, and it tells how the work **grows**. A clock shows something else: what really happens on **this** machine, with its memory, its compiler and its other programs. Two methods with the same number of steps can differ a lot in time, as you saw with the cache.
+
+<Ask id="count-vs-time" />
+
+### Which clock
+
+C and the operating system give you several clocks. They measure different things:
+
+| Function | Measures | Unit | Use it for |
+|---|---|---|---|
+| `time()` | the date and time of day | whole seconds | the date on a report, never for short times |
+| `clock()` | **processor time** of your program | ticks, divided by `CLOCKS_PER_SEC` | how much computing the program did |
+| `clock_gettime(CLOCK_MONOTONIC, ...)` | **wall time**: what passed on the wall clock | seconds and nanoseconds | how long something took for a person who waits |
+
+**Wall time** is the time of a clock on the wall. **Processor time** counts only the time in which the processor works for your program. When the program waits (for a disk, a network, another program), the wall clock goes on, and the processor time does not. The command `time` of the terminal shows both. Here it is, on this machine, for a program that only sleeps for one second:
+
+```
+$ time sleep 1
+real	0m1.002s
+user	0m0.000s
+sys	0m0.001s
+```
+
+`real` is wall time. `user` and `sys` are processor time, in the program and in the operating system. The program waited a second and worked for almost nothing. The next program does the same with `clock_gettime` and `clock()`. It prints verdicts and no times (you will see why in a moment):
+
+<Code name="cpu-and-wall" title="Wall time and processor time" edit />
+
+`nanosleep` makes the program wait for the given time. It does not compute while it waits.
+
+<Ask id="which-clock" />
+
+<Ask id="wall-vs-cpu" />
+
+### The timespec
+
+`clock_gettime` is not a part of the C standard. It comes from POSIX, the standard of Unix-like systems, so a strict `-std=c17` build needs the line `#define _POSIX_C_SOURCE 200809L` before the first `#include`. It fills a `struct timespec`, a struct as you know from C Intermediate:
+
+- `tv_sec`: whole seconds,
+- `tv_nsec`: the nanoseconds in addition, from 0 to 999,999,999. A **nanosecond** is a billionth of a second. (A **millisecond**, "ms", is a thousandth of a second, so one millisecond is a million nanoseconds.)
+
+The numbers have no meaning alone: they count from some moment in the past. Only the **difference** of two readings is a time.
+
+<Ask id="timespec-carry" />
+
+<Ask id="clocks-per-sec" />
+
+=== inside | Why one number is not a measurement
+
+### Noise
+
+Run the same function twice and you get two different times. The reason is not in your code. Other programs use the processor. The operating system interrupts you. The processor changes its speed. The data that you read is in the cache sometimes and sometimes not (the cache lesson). The first run often pays for things that later runs do not: the program loads pages of memory, and the cache is empty.
+
+All of these things **add** time. None of them can make your code faster than it is. So the common practice is: run it several times, and take the **best** run as the estimate of what the code needs. Add the **median** (the middle run after sorting), because it shows how disturbed the machine was.
+
+<Ask id="why-best" />
+
+<Code name="best-of" title="Seven runs, the best one" edit />
+
+<Ask id="smallest-time" />
+
+### A very short thing
+
+Reading the clock costs time too, usually some tens of nanoseconds. If the function that you measure is as short as the clock reading, the number tells you mostly about the clock. The remedy: call the function many times between two readings, and divide.
+
+<Ask id="overhead" />
+
+### Benchmarks that lie
+
+A program that measures the speed of other code is a **benchmark**. A benchmark can lie in many ways, and these are the ones to know:
+
+1. **The compiler deletes your work.** With optimization (the last lesson of this module teaches it), a compiler removes code whose result nobody uses. Here is a function with a loop that adds up many numbers and throws the sum away:
+
+```c
+long work(int n) {
+    long sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum += i % 7;
+    }
+    return 0;
+}
+```
+
+   This is what `gcc -O2` makes of the whole function, quoted from a real run on this machine (the instructions of the machine, one for each line):
+
+```
+work:
+	xorl	%eax, %eax
+	ret
+```
+
+   Two instructions: set the answer to 0 and return. The loop is gone, and a stopwatch around it would show nothing. Without optimization (`-O0`) the same function has 29 instructions and the loop stays.
+
+2. **You time the setup.** Building the list, reading the file or printing is not the code that you wanted to measure (the bug question below).
+3. **The first run is special.** Warm up: run the code once without timing it, or throw the first run away.
+4. **The build is not the real one.** The runner of this course compiles without optimization and with sanitizers. That is the right tool for finding bugs, and a bad tool for measuring speed, because the checks slow different code by different amounts.
+5. **The input is not the real one.** A sorted list, a tiny list or the same number again and again can be much faster or slower than the real data.
+
+<Ask id="zero-seconds" />
+
+Try point 1 yourself. The lab shows the machine code that `gcc` really makes for the same loop in eight cases. It is a table of real results, made with the compiler of this machine:
+
+<BenchLab />
+
+<Ask id="bug-timed-part" />
+
+<Deeper title="For the curious: how a compiler decides that work is useless">
+
+A compiler follows how values flow through the code. The sum in the loop is needed only if someone reads it. If nobody does, and the loop has no other effect (no printing, no write to memory that is read later), the rules of C say the program behaves the same without the loop. C only defines what a program does that you can **see**: the output, the files, and `volatile` variables. The loop does nothing of this kind, so the compiler may remove it. A `volatile` variable tells the compiler "every access matters", so the loop stays.
+
+</Deeper>
+
+=== read | A fair comparison
+
+This program compares two ways to find out whether a list of 3,000 customer numbers holds a number twice. The first way compares all pairs. The second way marks every number in an array and looks if the place was already marked. Look for the four habits of a fair benchmark: both methods get the same data, the answers are compared, the fast method is repeated and the best run is taken, and the printed result is a verdict, so that it is the same in every run.
+
+<Read />
+
+<Code name="example" title="Pairs against marks" edit />
+
+Run it a few times: the output is always the same, although the times inside are not. The gap is so large (far more than 20 times, in the debug build of this runner) that "more than 20 times slower" holds every time.
+
+=== predict | What will it say
+
+<Ask id="sandbox-numbers" />
+
+<Ask id="why-verdict" />
+
+Both questions are about how far a measured number can be trusted. The first answer is: not very far, and further when the gap is large. The second one is a rule of this course: **never print the time itself, print a claim that stays true**.
+
+=== write | Time your own searches
+
+<Code name="write-it" title="Linear and binary search, timed" edit />
+
+<Try>
+
+- Change the 50 in the last line to 5000. What does the verdict say? Is a gap of 5,000 times still safe to claim?
+- Change `N` to 100 (a small list). Does the verdict stay yes? What is the lesson about small lists from Module 1?
+- Run the program five times. Does the output ever change? What changes inside, and why do you not see it?
+- Add a third timing for 300 searches that **find** their number (use `list[k]` as the wanted number). Which one is faster, and by how much? Is that gap safe to claim?
+
+</Try>
+
+=== solve | From readings to a verdict
+
+<Exercise id="elapsed" />
+
+<Exercise id="best-and-median" />
+
+<Exercise id="clear-winner" />
+
+=== judge | Use it well
+
+### When to measure, and how
+
+- Measure **before** you change code for speed, and **after**. Use the same input, the same build and the same machine.
+- Run several times. Report the best, the median and the number of runs.
+- Check that the answer is the same as before. A faster program with a wrong answer is a bug, not a gain.
+- Look at the build: for numbers that count, compile as the customers get it (with optimization, without the sanitizers).
+
+### Mistakes nearly everyone makes
+
+<Trap title="One run, one number">
+
+A single run says very little. If two measurements of the same code differ by 30 percent, then a change that "makes it 10 percent faster" is not seen at all. Repeat, and compare **ranges**, as in the last exercise: only when the runs of the two versions do not overlap, you have a result.
+
+</Trap>
+
+<Trap title="The optimizer deletes the benchmark">
+
+<Code name="use-the-result" title="A benchmark whose work is used" edit />
+
+The sum is printed, so the loop must run, in every build. The time is only meaningful because the work has an effect that can be seen. In your own benchmarks, print a **checksum** of what the code computed (one number that depends on all results, for example their sum), or return it to a caller that uses it.
+
+</Trap>
+
+<Trap title="Timing more than you meant to">
+
+Printing, reading a file, `malloc` of a big block and building the test data all take time. Put the stopwatch around the one thing that you want to know, and keep everything else outside of it. If you want to know the cost of a whole report, time the whole report, and then say so.
+
+</Trap>
+
+<Trap title="Trusting the wrong clock">
+
+`time()` has a resolution of one second and follows the date of the computer. `clock()` does not count the time in which the program waits. The wall clock of `CLOCK_REALTIME` can jump when somebody changes the date. For "how long did this take", use `CLOCK_MONOTONIC`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Games:** every picture of a game is a time budget. 60 pictures a second leave about 16 milliseconds for each, and the engine measures every part against it.
+- **Websites:** a page that needs one second more loses visitors. Teams measure the "time to answer" and look at the median and at the slowest few requests.
+- **Sport:** a sprint is timed with a machine, never with the feeling of the trainer, for the same reason as here.
+
+### Interview questions
+
+<Interview q="What is the difference between wall time and CPU time?">
+Wall time is the time that passes on a clock on the wall. CPU time is the time in which the processor works for the program. A program that waits for a disk or a network has a large wall time and a small CPU time, and then a faster loop does not help.
+</Interview>
+
+<Interview q="How do you benchmark a small function reliably?">
+Call it many times between two clock readings and divide, so that the clock's own cost is small. Warm up first, repeat the whole measurement and report the best or the median. Use the result so that the compiler cannot remove the work, and build as in production.
+</Interview>
+
+<Interview q="Your benchmark prints 0 seconds. What do you suspect?">
+That the compiler removed the code under test, because its result is never used. I would look at the machine code or use the result, for example print a checksum, and measure again.
+</Interview>
+
+### What this connects to
+
+**Measuring cost** gave you the counts that say how the work grows. This lesson gave you the clock for what the machine really does, and the habits that keep the number honest. **Cache and speed** explained why equal counts can have different times. The next lesson answers the next question: when the whole program is slow, **which part** is it?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can put a stopwatch into a program, choose the right clock, repeat the measurement, and keep a benchmark honest. Mira runs the report in the real build, with the timer around the whole of it, and she tells Tomas the first number: for the largest branch the report needs **far** longer than a manager will wait.
+
+<Say who="Tomas" role="customer support">Good, so now we know that it is slow. Can you tell me why?</Say>
+
+<Say who="Mira" role="senior engineer">Not yet. A stopwatch around the whole program says that it is slow. It does not say where. If I guess, I will probably improve the part that I like best, and not the part that costs the most. There are tools that tell where the time goes.</Say>
+
+**Next time:** profilers, and the hot spots that they find.
+
+<Finish />

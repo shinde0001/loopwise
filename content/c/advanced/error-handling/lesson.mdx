@@ -1,0 +1,235 @@
+=== open | A failure that nobody can explain
+
+The cash machine opens a **session** for each customer: a record, a buffer for the journal and a buffer for the work. Three blocks of memory. Mira wrote `session_open`, and she wrote it the way most people do on the first day: when something fails, return `NULL` at once.
+
+Tomas has two complaints. First, when the screen says "Cannot open a session", he cannot tell customers why. Second, a machine in a small branch got slower and slower over a month. Here is a small copy of the function. The third step fails, as when the memory is full.
+
+<Code name="leaky-create" title="What is allocated after a failure?" />
+
+<Say who="Tomas" role="customer support">It says "failed" and it says 2 are still allocated. Failed means nothing happened, right? Why is anything left?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Failing is not the problem. Everything fails sometimes. The problem is the state that a failure leaves behind. Today we make a function that fails cleanly.</Say>
+
+=== understand | Three ways to say "it did not work"
+
+A function can fail for a reason that is nobody's fault: a file is missing, a customer typed letters, the memory is full. These are **errors**. The function must tell its caller, and the caller decides what to do. There are three common ways to tell. Real programs mix them, so you must know all three.
+
+### 1. A special return value
+
+The function returns its result, and one value that cannot be a result means failure: `NULL` for a pointer, `-1` for a count. You know `fopen` (NULL) and `scanf` (a count). It is short, and the caller must check. But it says **that** it failed, not **why**. And it only works when there is a value that cannot be a normal result.
+
+<Ask id="which-style" />
+
+### 2. A status code, and the result in an out-parameter
+
+The function returns a **status**: a number or an enum value that says what happened. The result, if there is one, goes through a pointer that the caller gives. A parameter that carries a result back is called an **out-parameter**. The status can have many values, each with a name and a message.
+
+```c
+AmountStatus amount_parse(const char *text, int *out);
+```
+
+Read the whole program. Notice that `*out` is written only when the status is `AMOUNT_OK`. A good rule: on failure, leave the out-parameter untouched, so the caller never gets a half result.
+
+<Code name="example" title="Status codes with a message for each" edit />
+
+<Ask id="blank-out" />
+
+### 3. A global error variable: errno
+
+The standard library has a third way. Many functions, such as `fopen` and `strtol`, set a global variable `errno` (from `errno.h`) to a number that says what went wrong, and `strerror(errno)` turns it into text. You met it in the module on files. The rules:
+
+- `errno` is meaningful **only right after a call that reported failure** by its return value. A successful call does not set it back to 0. Nothing in the standard library does.
+- So the function you check first must be the one that failed. If you call `printf` in between, `printf` may change `errno`.
+- For functions that can succeed and still set `errno`, such as `strtol`, you set `errno = 0` before the call. The example does that.
+
+<Code name="errno-stale" title="errno after a good call" edit />
+
+<Ask id="errno-stale" />
+
+Do not build this third way into your own library without a good reason. A global variable that every function may change makes reading harder, and it is shared by all code. (In the standard library, each thread has its own `errno`. Threads came in an earlier module.) For your own modules, a status code is the clearer choice.
+
+<Ask id="errno-when" />
+
+### A library reports, the application decides
+
+Look at `amount_parse` again. It does not print, it does not stop the program. It only says what happened. The screen code can show a message, the batch job can write a log line, and the test can check the status. If the library had called `exit(1)`, none of them could do anything.
+
+<Ask id="lib-prints" />
+
+### Errors and mistakes are not the same
+
+An **error** is something that can really happen at run time, in a correct program: a wrong PIN, a missing file. The caller handles it with a status. A **mistake of the programmer** is a call that breaks the promise of the function: passing `NULL` where the header says it must not be. That is what `assert` is for, as you know from the module on assertions. A customer who types `12x` must never trigger an `assert`.
+
+<Ask id="assert-or-error" />
+
+=== inside | A failure must leave nothing behind
+
+Back to the open program. `session_open` takes three blocks. When the third fails, the function returns, and it holds two blocks that nobody else knows about. The pointers die with the function, and nobody can free them. That is a **leak**, and a cash machine that opens a million sessions leaks a million times.
+
+<Ask id="leak-count" />
+
+The rule has two sides:
+
+- **On success**, the caller owns what the function gives. The caller frees it, with the destroy function that belongs to it.
+- **On failure**, the function owns nothing and has given nothing. Everything that it took is returned **before** it returns.
+
+Here is the cleanup written the safe way. When a step fails, the function jumps to one place at the end that undoes what is done, using `goto`. You saw `goto` in the beginner course as something to avoid, and for jumping around inside a program it is. But "jump forward to the cleanup at the end of this function" is a pattern that many large C programs use, because the alternative is to copy the cleanup into every `if`.
+
+<CleanupLab />
+
+Look at this version. The record is made first, with both members set to `NULL`, so that the close function can free a half-built session. If a step fails, the code jumps to `fail`, which calls the close function and returns `NULL`:
+
+<Code name="goto-create" title="Create with one place for cleanup" edit />
+
+<Trace name="goto-create" />
+
+Step through to the third `grab`. It returns `NULL`, the code goes to `fail`, and `session_close` frees the journal, skips the work (it is `NULL`, and freeing `NULL` is allowed), and frees the record. That is why `session_close` accepts `NULL` and partly filled sessions: **the destroy function is the cleanup**.
+
+A second pattern, when a function has several local resources and no object, is a ladder of labels in the **reverse order** of acquiring. Each label frees one more thing:
+
+<Code name="ladder" title="A ladder of labels, in reverse order" edit />
+
+The jump from step 3 goes to `free_b`, then the code falls down through `free_a` and `done`. Success follows the same path down, after the work is done. Read the labels from the bottom: the last thing reserved is the first thing freed.
+
+<Ask id="ladder-bug" />
+
+<Deeper title="For the curious: why goto, and how Linux code uses it">
+
+The `goto cleanup` pattern is common in the Linux kernel, which has its own coding style document that recommends it for exactly this: functions that leave from many places and must do the same cleanup. C has no `defer`, no destructors and no `finally`, as other languages have. A single label at the end is the simplest way to say "whatever happened, do this before leaving".
+
+Rules that keep it safe: jump only **forward**, to the end of the same function. Set every pointer to `NULL` at the top, before the first jump. Free in reverse order. Never use `goto` to jump into a loop or around the code, to build a flow that you cannot read.
+
+</Deeper>
+
+=== read | Read the pieces
+
+<Read />
+
+Read the example once more. How many different outcomes can `amount_parse` have, and which line leaves `*out` alone on every failure? Then read `goto-create` from the bottom, and say which line sets the pointers to `NULL` and why that matters for `session_close`.
+
+<Ask id="who-owns" />
+
+<Ask id="null-first" />
+
+=== predict | What will the program do
+
+<Ask id="no-return" />
+
+<Ask id="ignored-return" />
+
+<Ask id="fix-line" />
+
+=== write | Make your own status
+
+<Code name="write-it" title="Add a status" edit />
+
+<Try>
+
+- Add the input `"-50"` to the list. What does the program print? Should a negative amount be an error of parsing, or an error of the account? Where would you put the check?
+- Add a status `AMOUNT_ZERO` for an amount of 0, and a line in `amount_message`. If you forget the new `case`, which warning do you see?
+- Make a call with `NULL` as the text. Which status do you get?
+- Move `errno = 0;` after the call to `strtol`. Try `"99999999999999999999"`. What changes, and why?
+- Print the `errno` number of a failure with `printf("%d", errno)`. Would you show this number to a customer?
+
+</Try>
+
+=== solve | Report cleanly, and clean up
+
+<Exercise id="pin-status" />
+
+<Exercise id="open-session" />
+
+<Exercise id="report-build" />
+
+=== judge | Use it well
+
+### What to choose
+
+- **A special value** (`NULL`, `-1`) when there is only one way to fail, or the reason does not matter. `malloc` is the model.
+- **A status code with an out-parameter** when there are several reasons, or when every value can be a result. This is the default for your own modules.
+- **errno** when you wrap or call the standard library. Read it right after the failure, and copy it if you need it later.
+- In every case: write in the header what each function returns on failure, and who owns what.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The status that nobody reads">
+
+<Code name="ignored" title="The refusal is ignored" edit />
+
+`withdraw` says -1, and `main` does not look. The customer is told "Paid 600" for a balance of 100. Every status must be read. In gcc and clang you can write `__attribute__((warn_unused_result))` before a function: the compiler then warns when a caller ignores the result. It is an extension, not standard C before C23, which adds `[[nodiscard]]`.
+
+</Trap>
+
+<Trap title="The success path falls into the cleanup">
+
+<Code name="no-return" title="Where is the return before the label?" edit />
+
+All three steps worked, and the program says "failed". The function has no `return s;` before `fail:`, so the success path runs into the cleanup, closes the session, and returns `NULL`. After the last step of the happy path, always leave before the label.
+
+</Trap>
+
+<Trap title="Cleaning up a pointer that was never set">
+
+If you declare `char *b;` after a `goto`, and the jump happens before that line, `b` holds an indeterminate value. The cleanup then calls `free` on garbage, and the program may crash or damage memory, and every run may behave differently. That is why the examples set every pointer to `NULL` before the first possible jump (or declare them all at the top).
+
+</Trap>
+
+<Trap title="Freeing the thing you just gave away">
+
+On success the pointer goes to the caller. If the cleanup code frees it too, the caller holds a dangling pointer. In `report_build` of the last exercise, the function sets `result = NULL` after handing it over, so that the shared cleanup has nothing to free. The shared cleanup frees only what the function still owns.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The C library:** `fopen` returns `NULL` and sets `errno`. `strtol` uses `errno` and an end pointer. `malloc` returns `NULL`.
+- **SQLite:** every function gives a status code (`SQLITE_OK` and many others), and `sqlite3_errmsg` gives text for the last one.
+- **POSIX system calls:** `read`, `open` and the others return -1 and set `errno`.
+- **Other languages:** Python and Java use exceptions, Go returns an error value next to the result. In C, the status code is the same idea, written by hand.
+
+### Interview questions
+
+<Interview q="How can a C function report an error? Compare the ways.">
+By a special return value (short, but without a reason), by a status code with the result in an out-parameter (clear and with many reasons), or by setting `errno` (used by the standard library, but global and easy to overwrite). A library should only report, and let the caller decide what to do.
+</Interview>
+
+<Interview q="What is the `goto cleanup` pattern, and why is it used?">
+When a function reserves several resources and can fail at many places, every failure jumps forward to one block at the end that releases them in reverse order. It avoids repeating the cleanup in every `if`, and it makes it hard to forget one path. All pointers are `NULL` at the start, so that freeing something that was never reserved is harmless.
+</Interview>
+
+<Interview q="What must a create function guarantee when it fails halfway?">
+That nothing it reserved stays reserved, and that it gives back an error (such as `NULL`). On failure the function owns nothing and has handed nothing to the caller.
+</Interview>
+
+### What this connects to
+
+**File errors** gave you `errno` and `perror`, **memory ownership** gave you the question "who frees?", and **assertions** drew the line between mistakes and errors. Last lesson's create and destroy pair is what the cleanup uses. The next lesson puts all of it to use: reading a module that somebody else wrote, and finding what is wrong with its design.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+`session_open` has a clean failure now, and a status that says why. Mira's machine in the small branch does not slow down any more, because failed sessions do not keep memory. Tomas's screen can show "Card reader not ready" or "Not enough memory" for different statuses.
+
+<Say who="Tomas" role="customer support">I read the header today, and I could understand what every function does when it fails. It never happened before.</Say>
+
+<Say who="Mira" role="senior engineer">That is the real test of a design: a person who did not write it can understand it. Next time you will review a module that fails this test, and you will make it better.</Say>
+
+You can now:
+
+- choose between a special value, a status with an out-parameter, and `errno`
+- make a library that reports errors and leaves the decision to its caller
+- write create functions and cleanup with `goto`, so that a failure leaks nothing
+- say who owns what, on success and on failure
+
+**Next time:** you receive a small module with problems that you can feel but not yet name. You will learn to read a design critically, and to refactor it step by step.
+
+<Finish />

@@ -1,0 +1,270 @@
+=== open | Two people, one file
+
+The cash machine team has eight people now, and today three of them need to change `fees.c`. Mira wants to raise the fee for small withdrawals. Priya from the other team wants to change how large amounts are charged. Tomas only wants to try a new message text.
+
+<Say who="Tomas" role="customer support">If I change the file while Mira changes the file, whose version wins? Last week I lost an hour of work, because somebody saved over my file.</Say>
+
+With a history in git, nothing is lost: every commit stays. But **one line of history** has a problem: all commits stand in a row, one after the other. If three people work at the same time, they have to take turns, or one of them will be working on a version that is already out of date.
+
+<Ask id="open-guess" />
+
+<Say who="Mira" role="senior engineer">Everybody works on their own line of history. When the work is done, we join the lines. Git is very good at that, and it only asks us when it cannot decide alone.</Say>
+
+=== understand | A line of work, and a way to join it
+
+A **branch** is a line of work: a name that points to one commit. When you make a new commit on the branch, the name moves forward to it. Your colleagues' branches do not move.
+
+```text
+  e34b89c --- 6c4f556 --- 4f8a644     <- rate
+                  \
+                   +----- 2456dbb     <- main
+```
+
+The picture shows two lines of work that started from the same commit. `main` has one new commit, and `rate` has another one. They do not disturb each other, because each name points to its own commit.
+
+<Ask id="branch-is-name" />
+
+**HEAD** is the name of the branch you are working on right now. `git switch rate` moves HEAD to `rate`, and changes the files in your folder to match the last commit of `rate`. (`git checkout rate` does the same, and is the older command. HEAD can also point straight to a commit, which is called a detached HEAD, and is not part of this lesson.)
+
+<Ask id="head" />
+
+### The commands of this lesson
+
+```text
+git branch                  list the branches (the * marks HEAD)
+git branch rate             make a branch at the commit you are on
+git switch rate             go to a branch
+git switch -c rate          make a branch and go to it
+git merge rate              bring the branch `rate` into the branch you are on
+git merge --abort           stop a merge that has conflicts
+git branch -d rate          delete a branch that is merged
+```
+
+### Two kinds of merge
+
+Suppose that you are on `main` and run `git merge rate`.
+
+- If `main` has **no new commits** since `rate` started, the history of `main` is a part of the history of `rate`. Git does not need to join anything: it moves the name `main` forward. This is a **fast-forward**, and no new commit is made.
+- If **both** have new commits, git makes a new commit, called a **merge commit**, with two parents: the last commit of each branch. Its snapshot has the work of both.
+
+<Ask id="why-ff" />
+
+<Ask id="merge-parents" />
+
+### How git joins two versions of a file
+
+For a file that both branches changed, git needs to know **who changed what**. For that, it finds the **merge base**: the newest commit that is in the history of both branches. It compares the base with each branch:
+
+| Base | Ours | Theirs | Result |
+|---|---|---|---|
+| 10 | 10 | 12 | only they changed it: **12** |
+| 10 | 11 | 10 | only we changed it: **11** |
+| 10 | 11 | 11 | the same change: **11** |
+| 10 | 11 | 12 | both changed it, differently: **conflict** |
+
+This is a *three-way merge*: base, ours, theirs. With only two versions you could see a difference, but never whose change it is.
+
+<Trace name="trace-decide" />
+
+<Ask id="decide-output" />
+
+<Ask id="decide-conflict" />
+
+### The lab
+
+Play with it. The lab starts with two commits on `main`. Try a fast-forward, a clean merge, and a conflict. (It is a **model of git** with a few commands. Its output was compared with real git.)
+
+<GitLab lab="team" />
+
+=== inside | What a merge really does
+
+Look at what happens to the pointers. The program below keeps a history as an array. Branches are only integers: places in the array. To "make a branch" is to copy an integer. To commit is to add a commit and move one integer. And "can this be a fast-forward?" is one question: is the tip of `main` an ancestor of the tip of `fix`?
+
+<Trace name="fast-forward" />
+
+After the first question the answer is 1: `fix` is `main` plus one commit. Then `main` gets a commit of its own, and the answer is 0. The history has separated, and git needs a merge commit.
+
+### Conflicts
+
+A conflict is git saying: *I cannot decide*. It stops the merge in the middle and puts both versions into the file, between three marker lines. Here is a real conflict, made with git 2.34 (the same two commits as in the lab, and one more on each branch):
+
+```text
+$ git merge rate
+Auto-merging fees.c
+CONFLICT (content): Merge conflict in fees.c
+Automatic merge failed; fix conflicts and then commit the result.
+$ cat fees.c
+int fee_for(int amount) {
+    if (amount <= 100) {
+<<<<<<< HEAD
+        return 4;
+=======
+        return 3;
+>>>>>>> rate
+    }
+    if (amount > 1000) {
+        return 50;
+    }
+    return amount / 20;
+}
+```
+
+The top part (up to `=======`) is the version of `HEAD`, the branch you are on. The bottom part is the version of the branch that you merge in. A **person** must edit the file so that it holds the final text, and delete the three marker lines. Then they tell git that the file is ready, and commit:
+
+```text
+$ git add fees.c
+$ git commit
+[main 07d9272] Merge branch 'rate'
+$ git log --oneline --graph
+*   07d9272 Merge branch 'rate'
+|\
+| * 4f8a644 Raise the small fee to 3
+* | a196045 Raise the small fee to 4
+|/
+* 6c4f556 Limit the fee to 50
+* e34b89c Add the fee rule
+```
+
+(`git commit` opens an editor with a prepared message. Close it to accept. The ids are those of this session.)
+
+<Ask id="marker-read" />
+
+<Ask id="resolve-order" />
+
+<Deeper title="For the curious: what a conflict looks like inside">
+
+While a merge is stopped, git keeps three versions of the file (base, ours, theirs) in the staging area, and puts a mix with markers in your folder. `git status` says `both modified`. Running `git add fees.c` replaces the three versions with the one from your folder. That is all `add` means here: "this one is the answer".
+
+Git also has `git merge --abort`, which throws the half-done merge away. And it has settings for merge tools that show the three versions in three columns. They all end in the same two commands, `git add` and `git commit`.
+
+</Deeper>
+
+=== read | Read a merge in C
+
+The toy below merges a six-line file the way git does in the easy cases. For every line it knows the base, ours and theirs. Read it, run it, and find the conflict.
+
+<Read />
+
+Our branch changed the fee of small amounts to 4. Their branch changed the same line to 3, and **also** changed the divisor from 20 to 25. The second change is alone on its line: nobody else touched it, so it goes in without a question.
+
+=== predict | Think it through
+
+<Ask id="keep-markers" />
+
+<Ask id="abort" />
+
+<Ask id="clean-but-broken" />
+
+<Ask id="ff-output" />
+
+=== write | Change the story
+
+<Code name="write-it" title="One line, three versions" edit />
+
+<Try>
+
+- Change `ours` so that it is the same as `base`. What does the program print now?
+- Make `ours` and `theirs` both `"return 3;"`. Is that a conflict?
+- Change `theirs` to `"return 2;"`, the same as the base. Whose change wins?
+- In the lab: make `main` and `rate` change the **same** line (any number), merge, and open the file in the lab. Find the three marker lines.
+
+</Try>
+
+<Code name="neighbours" title="The toy and the neighbours" edit />
+
+The toy above decides line by line. In the file `a b c`, we changed line 2, and they changed line 3, and the toy merges them without a question. Real git would report a conflict here, because the changed lines touch. Our toy is simpler than git, and real git is more careful.
+
+=== solve | Merge it yourself
+
+<Exercise id="merge-one" />
+
+<Exercise id="merge-lines" />
+
+<Exercise id="merge-base" />
+
+=== judge | Use it well
+
+### How teams use branches
+
+- **One branch per task**: a bug, a feature. Short, and with a clear name, such as `fix-fee-limit`.
+- **`main` always works.** People merge into it only when the work is tested.
+- **Bring `main` into your branch often** (`git merge main` while you are on your branch). Small conflicts are easy; a month of conflicts is a bad day.
+- **A remote** is a copy of the repository on a server, so that people share their work. `git push` sends your commits there, `git pull` fetches the commits of others and merges them in, and `git clone` makes your first copy. A **pull request** (on a site such as GitHub or GitLab) is a request to merge your branch, with a discussion. The site adds it; it is not a command of git itself.
+
+<Ask id="short-branches" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Working on the wrong branch">
+
+You edit `fees.c` and only then notice that you are on `main`, not on your branch. Check with `git status` or `git branch` **before** you start. The first line of `git status` says `On branch ...`. If you have not committed yet, `git switch -c my-branch` takes your changes along to a new branch.
+
+</Trap>
+
+<Trap title="Markers in the code">
+
+Look again at what `git add` means: *the file is resolved*. Git does not read the file. If the markers are still there, your colleagues get a program that does not compile. Search for `<<<<<<<` before you add, and build the program.
+
+</Trap>
+
+<Trap title="No conflict, but broken">
+
+Two branches can change different places, and git merges them in silence. But if one renames a function and the other uses the old name, the merged code does not compile (or worse, it compiles and does the wrong thing). **Always build and test after a merge.**
+
+</Trap>
+
+<Trap title="Rewriting shared history">
+
+Commands that change old commits (`git rebase`, `git commit --amend`, `git push --force`) make new commits with new ids, as you saw in the last lesson. If somebody has already built on the old ones, their work no longer fits. Rewrite only commits that nobody else has.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Open source projects**: thousands of branches at the same time, merged by a few maintainers.
+- **Documents**: Google Docs and Word "track changes" solve the same problem, with a merge that runs all the time.
+- **Databases**: when two copies of a record change, the system needs a rule like our table.
+
+### Interview questions
+
+<Interview q="What is the difference between a fast-forward merge and a merge commit?">
+A fast-forward only moves the branch name, when the current branch has no commits of its own: no new commit is made. A merge commit is made when both branches have new commits. It has two parents, and joins both lines of work.
+</Interview>
+
+<Interview q="Why does git need the merge base to merge?">
+With the base, git can tell which side changed a line. A line that only one side changed is taken from that side. Without the base, two different versions would always look like a conflict.
+</Interview>
+
+<Interview q="How do you resolve a merge conflict?">
+Open the file, choose the final text between the markers, and delete the three marker lines. Then `git add` the file and `git commit`. Build and test before you push. If it goes wrong, `git merge --abort` returns to the state before the merge.
+</Interview>
+
+### What this connects to
+
+**Pointers** gave you the idea of a name that points to a place, and a branch is exactly that. **Linked lists** gave you the chain of parents. **The last lesson** told you why ids depend on the whole history, and this lesson uses it: every commit on a branch is a link in a chain that git can compare. **The next lesson** is about what happens before the merge: the compiler tells you about mistakes, so that the reviewer does not have to.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+Mira merges the work of three people before lunch. The log shows three lines coming together, and one conflict that took two minutes.
+
+<Say who="Tomas" role="customer support">It all merged. But yesterday somebody's merge broke the build, and nobody knew until the morning. Can the compiler tell us before the commit?</Say>
+
+<Say who="Mira" role="senior engineer">It can. It sees things that people overlook: a variable that is never used, a number compared with the wrong type, a path where nothing is returned. We only have to ask it to speak.</Say>
+
+You can now:
+
+- make, switch and merge branches, and tell a fast-forward from a merge commit
+- explain how git uses the merge base to merge, and when it reports a conflict
+- read conflict markers, resolve them, and stop a merge with `--abort`
+
+**Next time:** the compiler as a reviewer. Warnings, `-Wall -Wextra -Werror`, and the static analyzer.
+
+<Finish />

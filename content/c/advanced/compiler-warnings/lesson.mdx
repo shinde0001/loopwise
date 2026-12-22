@@ -1,0 +1,253 @@
+=== open | The merge that compiled
+
+The merge from yesterday finished without a conflict, and the program builds. But today a customer with a debt of -1 (an overdraft of one unit) is told that the debt is **not** smaller than the cash in the machine. Priya's change looks harmless:
+
+<Code name="sign-compare" title="Priya's check" edit />
+
+<Ask id="open-guess" />
+
+Run it, and look at the list under the editor: the runner shows a warning. gcc saw the problem when it built the program, two days ago. The warning was in the build log, between two hundred other lines, and nobody read it.
+
+<Say who="Tomas" role="customer support">So the computer knew? And it built the program anyway?</Say>
+
+<Say who="Mira" role="senior engineer">It knew. The code is valid C, so it compiles. A warning means: I will do what you wrote, but I think you did not mean it. Today we learn to listen, and to make the build fail when it says so.</Say>
+
+=== understand | A reviewer that never sleeps
+
+A **warning** is a message of the compiler about code that is **legal** but **suspicious**. An **error** stops the build, a warning does not. You choose how many warnings the compiler gives with **flags**, the words that start with `-` in the compile command.
+
+### How to read one
+
+```text
+fees_warn.c: In function ‘main’:
+fees_warn.c:13:11: warning: comparison of integer expressions of different signedness: ‘int’ and ‘size_t’ {aka ‘long unsigned int’} [-Wsign-compare]
+   13 |     if (i < count) {
+      |           ^
+```
+
+Read it from left to right: the **file**, the **line** and the **column**, the word `warning`, the **message**, and in square brackets the **flag** that produced it. Under it gcc prints the line of code and a `^` under the place. Start with the first warning of a build: later ones are often only consequences of it.
+
+<Ask id="read-warning" />
+
+### The flags that a team uses
+
+| Flag | What it does |
+|---|---|
+| `-std=c17` | Use the rules of the C17 standard (as our runner does). |
+| `-Wall` | A big set of warnings that most programmers find useful: unused variables, wrong formats, missing returns, `=` in a condition, switch without a case. |
+| `-Wextra` | More of them: signed against unsigned, unused parameters, missing `break` in a `switch`. |
+| `-Wpedantic` | Warn about everything that is not in the chosen standard, for example `0b101` in C17. |
+| `-Werror` | Make every warning an error, so that the build fails. |
+| `-fanalyzer` | Switch on the static analyzer of gcc (below). |
+
+`-Wall` does **not** mean all warnings. The name is old, and gcc has a lot more.
+
+<Ask id="wall-name" />
+
+<Ask id="warning-vs-error" />
+
+### The flag lab
+
+Here is a program with five problems, and a second one for the analyzer. Choose flags, and read what **gcc 11 really printed** (the lab replays the real output, it does not run the compiler). Find out which flags are needed for each warning.
+
+<WarnLab />
+
+You may have seen that one warning, about `%d` and `long`, appears even when you choose no flag. This gcc 11 comes from Ubuntu, and Ubuntu switches on `-Wformat` by default. A gcc from another source may need `-Wall` for it. And `-Wunused-parameter` needs `-Wall` **and** `-Wextra` together. A flag's manual page tells you the rules.
+
+<Ask id="werror-flag" />
+
+<Ask id="pedantic" />
+
+=== inside | Why is a warning not an error?
+
+Look at what the compiler does with the line `debt < cash`. The two numbers have different types, and C has a rule for this: both are converted to a common type. A `size_t` cannot hold a negative number, so the `int` is converted to `size_t`, and `-1` becomes the largest number of that type.
+
+<Trace name="trace-convert" />
+
+Step through it and look at `converted`: 18446744073709551615 on this 64-bit machine. That is the number the program compares with 3. Nothing in the language says that this is wrong, but it is almost never what the programmer meant. That is the kind of thing that a warning is: **legal, and probably a mistake**.
+
+<Ask id="cast-hides" />
+
+<Ask id="convert-output" />
+
+### Other warnings that point at real bugs
+
+Each of these programs runs, and each warning is true. Run them one by one.
+
+<Code name="assign-in-if" title="= in a condition (-Wparentheses)" edit />
+
+<Code name="missing-return" title="A path without return (-Wreturn-type)" edit />
+
+<Code name="switch-enum" title="A missing case (-Wswitch)" edit />
+
+The first stores 100 in `amount` and is always true. The second is fine for 80, but for an amount above 1000, `fee_for` ends without a value, and using it is **undefined behaviour**. The third gives `-1` for a transfer, only because we added the last line.
+
+### The analyzer: a tool that follows paths
+
+Warnings look at one place. **Static analysis** checks code without running it, and follows the **paths** through the program: from the `malloc` through a branch to the end of the function, even through other functions. gcc has a static analyzer, `-fanalyzer`. It finds leaks, double frees, use after free, and null pointers on a path. Here are the real notes of gcc 11 for a small program:
+
+```text
+$ gcc -std=c17 -Wall -Wextra -fanalyzer -fdiagnostics-path-format=separate-events -fno-diagnostics-show-caret -c leaky.c
+In function ‘remember’:
+leaky.c:9:5: warning: leak of ‘p’ [CWE-401] [-Wanalyzer-malloc-leak]
+leaky.c:5:15: note: (1) allocated here
+leaky.c:6:8: note: (2) assuming ‘p’ is non-NULL
+leaky.c:6:8: note: (3) following ‘false’ branch (when ‘p’ is non-NULL)...
+leaky.c:9:5: note: (4) ...to here
+leaky.c:9:5: note: (5) ‘p’ leaks here; was allocated at (1)
+In function ‘forget’:
+leaky.c:14:5: warning: double-‘free’ of ‘p’ [CWE-415] [-Wanalyzer-double-free]
+leaky.c:13:5: note: (1) first ‘free’ here
+leaky.c:14:5: note: (2) second ‘free’ here; first ‘free’ was at (1)
+```
+
+The notes tell a story: allocated at (1), the branch taken, and the place where the last pointer disappears. The same two bugs you saw at run time in the module on memory, found before the program ever ran. (The flag lab has this program, `leaky.c`.)
+
+<Ask id="analyzer-leak" />
+
+The analyzer is much slower than normal warnings, and the gcc manual says that it may stop silently when the code is too complicated. It can have false alarms, and it can miss real bugs. In gcc 11 it was new, and later versions of gcc improved it. Other tools do the same job, for example `clang-tidy` and `cppcheck`.
+
+<Ask id="analyzer-limits" />
+
+<Deeper title="For the curious: uninitialised variables and the optimiser">
+
+`int x; printf("%d", x);` gets `'x' is used uninitialized` from gcc with `-Wall`. But for a variable that is set only on **some** paths, gcc 11.4 did not warn in the tests for this lesson (with `-O0`, `-O1` and `-O2`): the optimiser may choose the path where the value is set. Warnings that need the optimiser (`-Wmaybe-uninitialized`) depend on the optimisation level, so a team that builds in two modes sees different warnings. Do not use a quiet build as a reason to skip the sanitizers and the tests.
+
+</Deeper>
+
+=== read | A clean program
+
+Here is a small program that passes `-std=c17 -Wall -Wextra -Wpedantic` and the analyzer without a single message. Read it with the warnings in mind: for each line, which warning would appear if the line were written differently?
+
+<Read />
+
+The `switch` handles every kind, and has a `return` after it. The counter has the type of `count`. And the format of the last line matches the `long`. Compare it with the tour, where the same ideas are broken:
+
+<Code name="warnings-tour" title="Five warnings in one program (the runner shows four)" edit />
+
+<Code name="tour-fixed" title="The same program, fixed" edit />
+
+The runner uses `-Wall -Wextra`, so it shows four of the five: the `0b101` is only reported with `-Wpedantic`. And look at the first output line: `total 705032704`. The real total is 5000000000. The `%d` format printed only the lower 32 bits, so a warning here was a bug report.
+
+=== predict | Which flag?
+
+<Ask id="unused-param" />
+
+<Ask id="bug-parentheses" />
+
+<Ask id="format-blank" />
+
+=== write | Fix them one by one
+
+<Code name="write-it" title="Three warnings" edit />
+
+<Try>
+
+- Run the program and read each warning. Which flags produced them?
+- Remove the unused variable `rate`. Run again: one warning less.
+- Fix the unused parameter `branch` with `(void)branch;`. Which is better: this, or removing the parameter? Who calls the function?
+- Fix the comparison `used < limit` without a cast that hides the problem. (Hint: both numbers are non-negative here. Why is a cast to `int` or `size_t` safe in this case? What if `used` could be negative?)
+- Make a mistake on purpose, for example a missing `return` in a function, and see what the runner says.
+
+</Try>
+
+=== solve | Warnings that were bugs
+
+<Exercise id="limit-check" />
+
+<Exercise id="sign-trap" />
+
+<Exercise id="all-warnings" />
+
+=== judge | Use it well
+
+### A strict build
+
+A team writes the flags once, in the Makefile (the Intermediate module on many files showed one), so that everyone builds in the same way:
+
+```make
+CFLAGS = -std=c17 -Wall -Wextra -Wpedantic -Werror -g
+```
+
+And on the machine that checks every merge, they add a second build with `-fsanitize=address,undefined` and one with `-fanalyzer`. This is where the three lessons of this module meet: **git** keeps the history, a **branch** is checked before it is merged, and the **compiler** is the first reviewer.
+
+- **Warnings first, then tests, then people.** The compiler is the cheapest reviewer.
+- **Zero warnings.** Warnings are only useful when the build log is empty: a new one stands out at once.
+- **Fix the cause, do not silence the message.** Use `-Wno-...` or a cast only when you know why, and write a comment.
+- **Warnings are not proof.** They miss bugs, and the analyzer can be wrong in both directions.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The silencing cast">
+
+`(size_t)debt` makes the warning go away and keeps the bug. A cast is a promise to the compiler. Make sure that the promise is true: test the sign **before** you convert.
+
+</Trap>
+
+<Trap title="'It only warns'">
+
+Every serious bug of this lesson was only a warning. A build log with 200 warnings hides the one that matters. Either fix them, or accept that nobody reads the log.
+
+</Trap>
+
+<Trap title="-Werror in a build for others">
+
+If you give your code to others, a newer compiler may add warnings that make `-Werror` fail on code that works. Use `-Werror` in your own build and in your tests, and do not force it on people who just want to compile your program.
+
+</Trap>
+
+<Trap title="Trust in a silent analyzer">
+
+No output from `-fanalyzer` means: on the paths it looked at, nothing was found. It may stop on code that is too complicated. Keep the sanitizers and the tests.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every large C and C++ project** builds with strict warnings. The Linux kernel and many libraries do.
+- **Other languages**: the Rust compiler, TypeScript with `strict`, and Python linters (`pylint`, `ruff`) do the same work with other names.
+- **Safety standards**: car and aircraft software often follows rules such as MISRA C, and a static analysis tool checks them on every build.
+
+### Interview questions
+
+<Interview q="What do -Wall and -Wextra do, and is that all the warnings?">
+They switch on large sets of useful warnings: unused variables, wrong formats, missing returns, signed against unsigned and more. They are not all warnings: other flags such as `-Wpedantic`, `-Wconversion` and `-fanalyzer` find different problems.
+</Interview>
+
+<Interview q="Why do teams build with -Werror?">
+So that a warning cannot be ignored: the build fails, and the problem is fixed before it is merged. The price is that a new compiler version can break old code that works, so many projects switch it on only for their own builds.
+</Interview>
+
+<Interview q="What is the problem with comparing a signed and an unsigned number?">
+C converts the signed number to unsigned, so a negative value becomes a huge positive one. `-1 < 3u` is false. The fix is to check the sign first, or to use the same signed type on both sides.
+</Interview>
+
+### What this connects to
+
+**Type conversions** from the first levels are the cause of the warning in this lesson. **The sanitizers** in the debugging module find the same bugs while the program runs, and **assertions** and **tests** check behaviour. **Git and branches** (the two lessons before) are where the build with warnings runs for every change. **The next module** is about the design of the code: interfaces, errors and review, so that warnings are the last line of defence and not the first.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The team builds with `-Wall -Wextra -Wpedantic -Werror`, and the build log is empty. Priya's sign bug is found in the same minute that she writes it.
+
+<Say who="Tomas" role="customer support">The build is clean, and nothing breaks any more when somebody merges. But I looked at the code. The fee rule, the printing and the card reader are all in one file, and everybody has to change it.</Say>
+
+<Say who="Mira" role="senior engineer">Yes. A clean build tells you that the code is correct C, and not that it is easy to change. For that, you design parts, with clear borders between them.</Say>
+
+You can now:
+
+- read a gcc warning and find its flag, its line and its cause
+- build with `-Wall -Wextra -Wpedantic -Werror`, and fix the cause instead of hiding the message
+- say what static analysis finds, and why a silent tool is not a proof
+
+**Next time:** software design. How to cut a program into parts with a clear interface, so that a team of eight can change it without breaking each other's code.
+
+<Finish />

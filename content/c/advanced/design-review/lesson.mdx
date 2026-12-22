@@ -1,0 +1,273 @@
+=== open | A module that nobody dares to touch
+
+A colleague has left the team, and the cash machine now has a rule to change: the fee for a withdrawal. The module that handles the money is called `cashbox`, and nobody on the team has written it. Mira gives it to you, and asks for something that is not code.
+
+<Say who="Mira" role="senior engineer">Before you change a line, review it. Read it as a stranger who must live with it for five years. Tell me what will hurt.</Say>
+
+Here are the three files: the header, the implementation and a `main` that uses it. The program works. It prints the new balance, and it refuses a withdrawal that is too large.
+
+<Code name="example" title="The cashbox module, as it was left" edit />
+
+<Say who="Tomas" role="customer support">It runs and it gives the right numbers. Why do we have to look at anything? "If it works, do not touch it", my father says.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Reading a design
+
+A **design** is the set of decisions about a program: which parts there are, what each part knows, and how the parts talk to each other. A **design review** is reading these decisions critically, ideally before code is written, and again when somebody must change it. You do not look for bugs first. You look for things that will make the next change hard or dangerous.
+
+Four questions are enough to start. Ask them in this order.
+
+### 1. Can I use it from the header alone?
+
+A good header answers: what does each function do, what do the parameters mean, what comes back, what happens on failure, and who frees what. Try it with `process(int a, int b, int c)`.
+
+<Ask id="what-call" />
+
+Names matter more than most people think. A function name should say **what it does**, with a verb and a noun: `withdraw`, `format_balance`. `process`, `handle`, `do_it`, `data`, `util` say nothing. And the same thing should always have the same name: if one place says `balance` and another says `amount_left`, the reader has to guess if they are the same.
+
+<Ask id="name-fix" />
+
+Three more things that make a call unreadable:
+
+- **Many parameters of the same type.** `transfer(int from, int to, int amount)` compiles when you swap two of them, and moves the wrong money.
+- **A flag parameter.** The `1` at the end of `process(1, 100, 1)` means "with fee". At the call, nobody can see it. Two functions with names (`withdraw` and `withdraw_with_fee`) read much better than one function with a flag.
+- **Magic numbers.** `a == 1` means "pay out" and `a == 2` means "deposit", but only the author knows.
+
+<Ask id="flag-param" />
+
+### 2. What does each part know about the others?
+
+**Coupling** is how much one part must know about another. Strong coupling means: when one part changes, others must change with it. The `cashbox` module has strong coupling in two places: `balance` and `err` are global variables that **every** file can read and write, and `main` even sets `balance = 500` itself. To understand what `process` does, you must find every other place that touches `balance`.
+
+<Ask id="globals" />
+
+Try the lab: six files belong to the machine. Choose how the account is built, and see how many files a change reaches.
+
+<CouplingLab />
+
+<Ask id="lab-why" />
+
+There is a second kind of coupling that is easy to miss: **order**. If a module only works after you call `bank_init()` first, the compiler cannot help you when you forget. A design where `create` gives you the object removes this problem, because you cannot use the object before you have it.
+
+<Ask id="init-order" />
+
+### 3. Does it do one thing?
+
+**Cohesion** is how well the things in one module belong together. A module called `fees` that holds everything about fees has good cohesion. A module called `utils` that holds a fee rule, a PIN check and a string trim has bad cohesion: nobody knows where to look, and a change for one reason touches code that has nothing to do with it.
+
+<Ask id="cohesion" />
+
+### 4. What will surprise a user?
+
+A surprise is something that the call does not say. In `cashbox` there are four:
+
+- `process` **prints** a message. A library that prints decides for its callers, and you know from the last lesson why this is wrong.
+- `process` returns 1 for success and 0 for failure, while the other modules of this course return 0 for success. Two opposite conventions in one program will cause mistakes.
+- `text` returns a pointer to a `static` buffer. The next call writes into the same buffer. The first answer is gone.
+- Failure is reported by the global `err`, with the number 3 that has no name.
+
+Look at the third one with your own eyes:
+
+<Code name="static-buffer" title="Two calls, one buffer" edit />
+
+<Ask id="static-out" />
+
+A hidden side effect is the same kind of surprise: a function that looks like it only reads, and changes its argument. You will find one below, and another in the last exercise.
+
+=== inside | Changing it safely
+
+The reviewer's list is ready. Now you improve the design without breaking the behaviour. This is called **refactoring**: changing how the code is built, without changing what it does. The method is simple, and everything depends on following it:
+
+1. **Make a safety net first.** Write checks (as in the unit test lessons) that capture what the module does today, including the strange cases. Run them. They must pass.
+2. **Change one thing.** Rename, or hide a global, or replace a number with a name. Not three things.
+3. **Run the checks.** If something fails, you know exactly which step broke it.
+4. **Repeat.**
+
+<Ask id="refactor-first" />
+
+Here is what happens without the net. This version looks like the cleaned module, but one line changed meaning when the code was moved: the fee is checked after the withdrawal and not before. It prints the balance after a fee withdrawal of 499 from 500:
+
+<Code name="slip" title="A refactoring that changed the behaviour" edit />
+
+The old code refused: 499 plus the fee of 2 is more than 500. The new one allows it, and the balance is **-1**. Nobody typed a wrong character, and the compiler said nothing. A single check, `withdraw_with_fee(499)` on 500 must be refused, would have caught it. That is the work of the safety net.
+
+Now compare the two modules. Both do the same job. On the right, the design has the answers to the four questions:
+
+<Compare>
+
+<Code name="example" title="Before: globals, magic numbers, a static buffer" />
+
+<Code name="after" title="After: a hidden struct and named functions" edit />
+
+</Compare>
+
+Go through the four questions with the right side:
+
+1. **Header alone:** the names say what they do. `cashbox_withdraw_with_fee` has no flag. Comments in the header say who owns the object and what each function does when it fails.
+2. **Coupling:** the balance lives inside a hidden struct, so only `cashbox.c` can change it (the lesson on hidden data). There are no globals. `main` cannot set the balance, it must call a function.
+3. **Cohesion:** everything in the module is about one thing, the cash box.
+4. **Surprises:** nothing prints. A status enum with a text function replaces the numbers. The caller gives the buffer and its size to `cashbox_format`, so no `static` buffer is shared.
+
+<Ask id="after-which" />
+
+The review has a price. The new module has more lines, and every user must change: `main` calls other functions now. That is why you do a refactoring in steps, with the net, and why you do it early: the more code uses the old interface, the more it costs.
+
+<Deeper title="For the curious: when not to refactor">
+
+A design review is not a reason to rewrite everything. Code that works, is understood, and will never change again can stay as it is, even if it is not nice. Rewriting also has a risk, because the old code contains many small decisions (like the fee check) that nobody remembers. A good rule: improve the code you are about to change anyway, in small steps, with checks. Leave the rest.
+
+And the opposite danger exists: too much design. A module for one function, with three layers of calls, is also hard to read. A design should be as simple as the problem allows.
+
+</Deeper>
+
+=== read | Read the review
+
+<Read />
+
+Read the example from the top, as a reviewer. Write down every place where you stop and have to guess. Then compare your list with the four groups in this lesson: names, coupling, cohesion, surprises. Which group did you find the most in?
+
+=== predict | Spot the problem
+
+<Ask id="swap-args" />
+
+<Ask id="magic-return" />
+
+<Ask id="side-effect" />
+
+=== write | Review it yourself
+
+<Code name="write-it" title="The improved module, to explore" edit />
+
+<Try>
+
+- Imagine that deposits need a fee too. Would you add a flag to `cashbox_deposit`, or a new function? Write the new function, and say why.
+- Change the fee from 2 to 5 in `cashbox.c`. How many files need to change? Compare with the old module, where the `2` is inside `process`.
+- In `main.c`, try `box->balance = 100;`. What does the compiler say?
+- Make `cashbox_format` fail: use a buffer of 4 characters. What does it give back, and what does it do with the buffer?
+- Write three checks for the module (use the CHECK macro of the unit test lesson) that would catch the slip of this lesson.
+
+</Try>
+
+=== solve | Refactor
+
+<Exercise id="name-the-numbers" />
+
+<Exercise id="rebuild-module" />
+
+<Exercise id="top-two" />
+
+=== judge | Use it well
+
+### A short checklist for a review
+
+- Can I use each function from the header alone?
+- Does every name say what it does, and is the same thing always named the same?
+- Who can change the data? Is there a global that many files touch?
+- Does one module do one thing?
+- Is there anything the call does not say: printing, a hidden buffer, a changed argument, a required order?
+- On failure: what does the caller get, and who owns what?
+
+### Mistakes nearly everyone makes
+
+<Trap title="Refactoring without a net">
+
+The `slip` demo above is the typical case. A change that is only "moving code" changes behaviour, and nobody sees it. Never refactor code that has no checks. If there are none, write them first, even rough ones.
+
+</Trap>
+
+<Trap title="Many changes in one step">
+
+Rename, hide the struct, change the error handling and fix a bug, all in one go. When a check fails, you do not know which change did it. One small step, then run, then the next.
+
+</Trap>
+
+<Trap title="A comment that explains a bad name">
+
+`/* a: 1 = pay out, 2 = deposit */` is a sign that the code needs a better design, not a comment. The comment is not checked by the compiler, and it will be wrong after the next change. Put the information into names the compiler knows: an enum, a function.
+
+</Trap>
+
+<Trap title="A review that only criticises style">
+
+Where the brace stands and how long a line is matter little. A review finds what makes the **next change** costly or dangerous. Say what will go wrong, and why, and what you suggest.
+
+</Trap>
+
+<Ask id="review-comment" />
+
+### Where you meet it outside this lesson
+
+- **Code review at work:** most teams read each other's changes before they join the code. The four questions of this lesson are what good reviewers ask.
+- **Libraries you use:** a good library, such as SQLite or the C library itself, has small interfaces and hidden insides. A bad one makes you read its source.
+- **Other fields:** an editor reads a text for structure before the grammar. An architect reads the plan before the paint.
+
+### Interview questions
+
+<Interview q="What do you look at first when you review unknown code?">
+At the interface, that is the header: names, parameters, return values, errors and ownership. If I cannot use a function from its declaration, the design has a problem. Then I look for shared state (globals), hidden side effects, and modules that do several unrelated things.
+</Interview>
+
+<Interview q="What is coupling, and why is it a problem?">
+How much one part of a program must know about another. With strong coupling, a change in one part forces changes in others, and it is hard to understand a part alone. Typical causes are global variables, a struct that everybody reads directly, and a required order of calls.
+</Interview>
+
+<Interview q="How do you refactor a function that has no tests?">
+First write checks that record what it does now, including the strange cases. Then change one thing at a time and run the checks after each step. If I cannot test it, I make it testable in the smallest step, for example by passing a value in as a parameter and not reading a global.
+</Interview>
+
+### What this connects to
+
+**Interfaces and hidden data** and **error handling** are the two ideas that the reviewer looks for. **Unit tests** and **testing hard code** give you the net, and **Git** lets you take every step back. The review is where they meet.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | The end of C Advanced, and of the C course
+
+You started with a program that printed one line. Today you read a module that somebody else wrote, and you could say what is wrong with it, and how to make it better in small safe steps. That is not a beginner's skill.
+
+<Say who="Tomas" role="customer support">I asked what an "interface" was in your first week. Today I read the header of the new module, and I understood what it does without asking you. That is what you meant.</Say>
+
+<Say who="Mira" role="senior engineer">That is the whole job. Not to write code that only you can read. Code that others can use, check and change. The cash machine is ready for the next team.</Say>
+
+### What you can do now
+
+- **Write C programs** that read input, decide, repeat, store and report, with functions, arrays, strings, structs, files and your own types.
+- **Work with memory**: pointers, `malloc` and `free`, ownership, and the bugs that go with it, and find them with a debugger and sanitizers.
+- **Build the classic data structures** (lists, trees, hash tables, heaps) and know what each one costs.
+- **Understand the machine**: the stack and the heap, caches, and undefined behavior.
+- **Run work side by side**: processes, threads, mutexes, and talk over sockets.
+- **Keep data in a database** with SQLite, and protect it against injection.
+- **Test, measure and ship**: unit tests, timing, profiling, Git and compiler warnings.
+- **Design for other people**: hidden data, clear errors, and reviews.
+
+### What this course does not teach
+
+C is a large field, and this course is a path through it, not all of it. Topics that you have not learned, or only met briefly:
+
+- **Atomic operations and the memory model**, the finer points of programs with many threads. You have seen the names, not the theory.
+- **Text beyond bytes:** Unicode and other languages. C strings are bytes, and real names and receipts need more care.
+- **Less common parts of the language:** variadic functions (`stdarg.h`), `setjmp` and `longjmp`, memory-mapped files.
+- **Programs for tiny devices** and for a specific operating system's own interfaces (Windows, for example).
+- **Bigger build systems** such as CMake, and the habits of very large projects.
+- **Experience.** Reading other people's C code and writing a project of your own teach what no lesson can.
+
+### What comes next
+
+The platform plans courses for **C++** and **Python**. They are **not written yet**, and there is no date. They will not appear in this lesson, and nothing here depends on them.
+
+What waits for you now is the capstone project of this course, **The cash machine core**. It is the last item on the course map, and the place to use this module's ideas (hidden data, clear errors and a review) on a larger program.
+
+You can now:
+
+- review a design with four questions: header, coupling, cohesion, surprises
+- refactor in small steps, with checks as a safety net
+- say what you can do in C, and what you still have to learn
+
+<Finish />

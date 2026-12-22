@@ -1,0 +1,435 @@
+id: error-handling
+title: Handling errors in a library
+tagline: Report a failure clearly, and leave nothing behind.
+minutes: 30
+concepts: [status-code, out-parameter, errno, cleanup, failure-ownership]
+requires: []
+goals:
+  - Choose between a special return value, a status code with an out-parameter, and errno
+  - Write a library function that reports errors and leaves the decision to its caller
+  - Clean up with goto, so that a failure halfway leaks nothing
+  - Say who owns what, on success and on failure
+example:
+  output: |
+    "250" -> 250
+    "" -> error: nothing was typed
+    "12x" -> error: not a whole number
+    "99999999999" -> error: number too big
+  lines:
+    "1": "`errno` and `ERANGE` come from here."
+    "2": "`INT_MAX` and `INT_MIN`, the limits of an int."
+    "4": "`strtol` comes from here."
+    "6": "One name for every outcome."
+    "7": "The first value is 0, and it means that it worked."
+    "8": "The customer typed nothing."
+    "9": "The text is not a whole number."
+    "10": "The number does not fit into an int."
+    "11": "The name of the type, so that a header can talk about it."
+    "13": "A function that turns a status into a sentence. Every user of the module gets the same text."
+    "14": "A `switch` on an enum: the compiler warns when a value has no case."
+    "15": "The text for a status that worked."
+    "16": "The text for an empty input."
+    "17": "The text for letters in the amount."
+    "18": "The text for an amount that is too large."
+    "20": "The compiler cannot be sure that every case returned, so there is a last answer."
+    "23": "The status is the return value. The result goes into `*out`."
+    "24": "No text, or empty text, is an error. The out-parameter is not touched."
+    "25": "`end` will show where the number stopped."
+    "26": "`strtol` sets `errno` on overflow. We clear it first, so that an old value cannot be mistaken for a new one."
+    "27": "Read the number in base 10."
+    "28": "Nothing was read, or characters are left after the number: not a whole number."
+    "29": "Out of range for a long (`errno == ERANGE`), or for an int: too big."
+    "30": "Only now is the result written for the caller."
+    "31": "Success."
+    "35": "Four inputs: a good one, an empty one, a bad one, and a huge one."
+    "36": "Go through all four."
+    "37": "A fresh amount for each input, so that an old value cannot hide an error."
+    "38": "The call, with the address of `amount` for the result."
+    "39": "A status of OK means that `amount` has a value."
+    "40": "Show the amount."
+    "41": "The other case."
+    "42": "Anything else: ask the module for the message, and show it."
+demos:
+  leaky-create: { output: "failed, still allocated: 2\n" }
+  goto-create: { output: "failed, still allocated: 0\nafter close: 0\n" }
+  ladder: { output: "status -1, still allocated: 0\n" }
+  errno-stale: { output: "fopen failed: No such file or directory\na good call gave 42, and errno is still set: yes\n" }
+  ignored: { output: "Paid 600, balance left: 100\n" }
+  no-return: { output: "failed, still allocated: 0\n" }
+  write-it: { output: "\"250\" -> 250\n\"\" -> error: nothing was typed\n\"12x\" -> error: not a whole number\n\"99999999999\" -> error: number too big\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: failure-ownership
+    prompt: "The third step of `session_open` fails. What must the function do before it returns `NULL`?"
+    options:
+      - { text: "Nothing: the caller will see NULL and know that it failed", why: "The caller sees only NULL. Does the caller know about the record and the journal buffer?", mistake: failure-needs-no-cleanup }
+      - { text: "Free the two blocks that it has already reserved", correct: true }
+      - { text: "End the whole program with `exit(1)`", why: "The memory would be returned, but so would the cash machine. Who should decide that a failed session stops everything?", mistake: failure-needs-no-cleanup }
+    explain: "A function that fails owns the blocks that it took, and nobody else knows them. It must give them back before it returns."
+  - id: which-style
+    type: choice
+    concept: status-code
+    prompt: "`int balance_of(int card)` gives the balance in cents, which may be negative. It can fail when the database is offline. Why is `-1` a bad signal for failure?"
+    options:
+      - { text: "Because `-1` is too small to be a number", why: "It is an ordinary int. Is it possible for it to appear as a real result?", mistake: special-value-clash }
+      - { text: "Because `-1` can be a real balance, so the caller cannot tell", correct: true }
+      - { text: "Because functions are not allowed to return negative numbers", why: "Plenty of functions do. What was special about this one?", mistake: special-value-clash }
+    explain: "A special value works only when no real result can take it. Here, every int can be a real balance, so a status plus an out-parameter is needed."
+  - id: blank-out
+    type: blank
+    concept: out-parameter
+    prompt: "Complete the call, so that the result of the parse goes into `amount`."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int parse(const char *text, int *out) {
+          char *end;
+          long v = strtol(text, &end, 10);
+          if (end == text || *end != '\0') return -1;
+          *out = (int)v;
+          return 0;
+      }
+
+      int main(void) {
+          int amount = 0;
+          if (parse("250", ____) == 0) {
+              printf("%d", amount);
+          }
+          return 0;
+      }
+    answer: "&amount"
+    accept: ["&amount"]
+    hint: "The function wants the address of a place where it may write the result."
+    explain: "An out-parameter is a pointer. The function writes through it, and the caller reads the variable after the call."
+  - id: errno-stale
+    type: output
+    concept: errno
+    prompt: "The first `strtol` fails with a number that is too big (`ERANGE`). What does the program print?"
+    code: |
+      #include <errno.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          errno = 0;
+          strtol("99999999999999999999", NULL, 10);
+          long v = strtol("7", NULL, 10);
+          printf("%d %ld", errno == ERANGE, v);
+          return 0;
+      }
+    answer: "1 7"
+    hint: "Does a successful call put `errno` back to 0?"
+    explain: "No library function sets `errno` to 0. The old value stays, so you may read `errno` only right after a call that reported a failure."
+  - id: errno-when
+    type: choice
+    concept: errno
+    prompt: "When may you trust the value of `errno`?"
+    options:
+      - { text: "At any time: it always holds the last error of the program", why: "Which call would set it back when everything works? Can you remember one?", mistake: errno-always }
+      - { text: "Right after a call that told you by its return value that it failed", correct: true }
+      - { text: "Only after a call that returned 0", why: "A 0 usually means success. What would an error number mean after a success?", mistake: errno-always }
+    explain: "The return value says whether to look. `errno` then says why, until some other call changes it."
+  - id: lib-prints
+    type: choice
+    concept: status-code
+    prompt: "A library function cannot open a file. Which is better design?"
+    options:
+      - { text: "Print a message with `printf` and call `exit(1)`", why: "The library does not know who uses it. A message on the screen of a cash machine, a test run, a server?", mistake: library-decides }
+      - { text: "Return a status that says what happened, and let the caller decide", correct: true }
+      - { text: "Ignore the problem and go on with whatever there is", why: "What would the next lines work on?", mistake: library-decides }
+    explain: "The library knows what went wrong, and the caller knows what to do about it. A status carries the first to the second."
+  - id: assert-or-error
+    type: choice
+    concept: status-code
+    prompt: "Which of these should be handled with a **status code** and not with `assert`?"
+    options:
+      - { text: "A customer types `12x` for the amount", correct: true }
+      - { text: "An internal function receives `NULL`, although its header says that it never may", why: "That is a mistake of the programmer, a broken promise. Who typed it, a customer or a developer?", mistake: assert-for-input }
+      - { text: "A table index that the code computes itself is larger than the table", why: "The customer has no influence here. It is a bug in the code. Which tool is for bugs?", mistake: assert-for-input }
+    explain: "Input from people, files and networks is expected to be wrong sometimes. That is an error to report. A broken promise inside the program is a bug, and `assert` is made for that."
+  - id: leak-count
+    type: output
+    concept: cleanup
+    prompt: "The second step fails (`grab(2)` gives `NULL`). How many blocks are still allocated after the call?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      static int allocated = 0;
+
+      static void *grab(int step) {
+          if (step == 2) return NULL;
+          allocated++;
+          return malloc(8);
+      }
+
+      int make(void) {
+          char *a = grab(1);
+          if (a == NULL) return -1;
+          char *b = grab(2);
+          if (b == NULL) return -1;
+          free(b);
+          free(a);
+          allocated = 0;
+          return 0;
+      }
+
+      int main(void) {
+          make();
+          printf("%d", allocated);
+          return 0;
+      }
+    answer: "1"
+    hint: "Step 1 worked and reserved a block. Where does the early return leave it?"
+    explain: "The first block is still reserved, and the pointer `a` is gone with the function. That is one leaked block."
+  - id: ladder-bug
+    type: bug
+    concept: cleanup
+    prompt: "This function leaks a block when the third step fails. Choose the line with the mistake."
+    code: |
+      char *a = grab(1, 50);
+      if (a == NULL) goto done;
+      char *b = grab(2, 50);
+      if (b == NULL) goto free_a;
+      char *c = grab(3, 50);
+      if (c == NULL) goto free_a;
+      status = 0;
+      drop(c);
+      free_b:
+      drop(b);
+      free_a:
+      drop(a);
+      done:
+      return status;
+    line: 6
+    hint: "When step 3 fails, which blocks does the function hold? Which label frees them all?"
+    explain: "When the third step fails, `a` and `b` are reserved. `goto free_a` frees only `a`, and jumps over the free of `b`. The jump must go to `free_b`, which frees `b` and then falls on to `free_a`."
+  - id: who-owns
+    type: choice
+    concept: failure-ownership
+    prompt: "`session_open` has reserved the record and the journal buffer, and then it fails and returns `NULL`. Who is responsible for those two blocks?"
+    options:
+      - { text: "`session_open`, which must free them before it returns", correct: true }
+      - { text: "The caller, who got NULL", why: "The caller holds NULL. Can it free blocks that it has no address for?", mistake: caller-frees-failed }
+      - { text: "Nobody, because blocks without a pointer are freed by the system at once", why: "The system frees them when the program ends. How long does a cash machine program run?", mistake: caller-frees-failed }
+    explain: "On failure the function owns nothing that it gave out, so everything it took, it must give back."
+  - id: null-first
+    type: choice
+    concept: cleanup
+    prompt: "In `goto-create`, why are `journal` and `work` set to `NULL` right after the record is reserved?"
+    options:
+      - { text: "So that the close function can free a half-built session: freeing NULL does nothing", correct: true }
+      - { text: "Because `malloc` needs a pointer that is NULL", why: "`grab` gives a new address. The old value is overwritten. What if the jump happens before that?", mistake: null-needed-by-malloc }
+      - { text: "To save memory", why: "A pointer has the same size with or without a value. What else could the value matter for?", mistake: null-needed-by-malloc }
+    explain: "If the jump comes before the second `grab`, `journal` has not been set yet. With NULL in it, the close function can simply call free on it."
+  - id: no-return
+    type: output
+    concept: cleanup
+    prompt: "What does this program print? (The label `fail` is an ordinary place in the code.)"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int ok = 1;
+          if (!ok) goto fail;
+          printf("opened ");
+      fail:
+          printf("closed");
+          return 0;
+      }
+    answer: "opened closed"
+    hint: "A label only marks a place. What does the code do after the line `printf(\"opened \");`?"
+    explain: "A label does nothing by itself. After the success line, the program runs on into the code below the label. That is why the happy path needs a `return` before the cleanup."
+  - id: ignored-return
+    type: bug
+    concept: status-code
+    prompt: "The function returns a status and writes the amount only on success. Choose the line that uses the result too early."
+    code: |
+      int amount = 0;
+      AmountStatus status = amount_parse(text, &amount);
+      printf("Paying %d\n", amount);
+      if (status != AMOUNT_OK) {
+          return;
+      }
+    line: 3
+    hint: "Which line tells you whether `amount` has a meaning?"
+    explain: "The status must be checked before the result is used. Here the screen would show `Paying 0` for a failed parse."
+  - id: fix-line
+    type: choice
+    concept: failure-ownership
+    prompt: "Mira's first `session_open` leaks when step 3 fails and returns `NULL`. Where can the leak be repaired?"
+    options:
+      - { text: "In `main`, after the call: free what the session holds", why: "`main` got NULL. Which address could it free?", mistake: repair-in-caller }
+      - { text: "Inside `session_open`, before it returns NULL", correct: true }
+      - { text: "Nowhere: it is the price of using malloc", why: "Other C programs run for years. Would they accept such a price?", mistake: repair-in-caller }
+    explain: "Only the function that took the blocks still has their addresses. The repair has to happen there."
+check:
+  - id: c-style
+    type: choice
+    concept: status-code
+    prompt: "What is the main advantage of a status code with an out-parameter over a special return value such as `NULL` or `-1`?"
+    options:
+      - { text: "It is faster to write", why: "Compare the number of lines. Which one has more?", mistake: status-is-shorter }
+      - { text: "It can tell several reasons apart, and every possible result stays usable", correct: true }
+      - { text: "It makes the function immune to memory leaks", why: "A status says what happened. Does it free anything?", mistake: status-is-shorter }
+    explain: "The status carries the reason, and the result has its own channel, so no value of the result is taken away."
+  - id: c-errno
+    type: output
+    concept: errno
+    prompt: "`fopen` fails and sets `errno` to a non-zero number. What does this program print?"
+    code: |
+      #include <errno.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      int main(void) {
+          FILE *f = fopen("/work/does-not-exist.txt", "r");
+          long v = strtol("5", NULL, 10);
+          printf("%d %ld", f == NULL, v);
+          printf(" %d", errno != 0);
+          return 0;
+      }
+    answer: "1 5 1"
+    hint: "`f` is NULL. And does the good `strtol` call put errno back to zero?"
+    explain: "`f == NULL` is 1, `v` is 5. The successful call does not clear `errno`, so it is still non-zero."
+  - id: c-order
+    type: choice
+    concept: cleanup
+    prompt: "A function reserves a, then b, then c. In which order does the cleanup free them?"
+    options:
+      - { text: "a, b, c: the order of reserving", why: "If c depended on b, what would happen when b has gone first?", mistake: cleanup-same-order }
+      - { text: "c, b, a: the reverse order", correct: true }
+      - { text: "Any order: it makes no difference", why: "Think of a resource that points into another one. Is any order safe?", mistake: cleanup-same-order }
+    explain: "Later things may depend on earlier ones. Giving back in reverse order is safe when they do, and it is the order that the ladder of labels gives."
+  - id: c-bug
+    type: bug
+    concept: out-parameter
+    prompt: "The rule of this module: on failure, the out-parameter stays untouched. Choose the line that breaks it."
+    code: |
+      AmountStatus amount_parse(const char *text, int *out) {
+          char *end;
+          *out = (int)strtol(text, &end, 10);
+          if (end == text || *end != '\0') return AMOUNT_BAD_TEXT;
+          return AMOUNT_OK;
+      }
+    line: 3
+    hint: "When is `*out` written, and when do you know that the text was good?"
+    explain: "`*out` is written before the check, so a failed parse leaves a half result for the caller. Parse into a local variable, check, and write `*out` last."
+  - id: c-owner
+    type: choice
+    concept: failure-ownership
+    prompt: "`report_build` succeeds and gives the caller a new text through `*out`. Which rule is right?"
+    options:
+      - { text: "The cleanup at the end of `report_build` frees the text, because the function made it", why: "Then the caller has a pointer to freed memory. What does the caller get?", mistake: free-what-was-given }
+      - { text: "The caller owns the text and frees it, and the cleanup of the function must not free it", correct: true }
+      - { text: "Nobody frees it, because it is returned through a pointer", why: "Memory from malloc stays until somebody frees it, however it is passed on.", mistake: free-what-was-given }
+    explain: "On success, ownership moves to the caller. The function forgets the pointer (set it to NULL), so the shared cleanup has nothing to free."
+  - id: c-cleanup
+    type: output
+    concept: cleanup
+    prompt: "The second step fails. What does the program print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      static int allocated = 0;
+
+      static void *grab(int step) {
+          if (step == 2) return NULL;
+          allocated++;
+          return malloc(8);
+      }
+
+      static void drop(void *p) {
+          if (p != NULL) {
+              allocated--;
+              free(p);
+          }
+      }
+
+      int main(void) {
+          char *a = grab(1);
+          char *b = NULL;
+          if (a == NULL) goto done;
+          b = grab(2);
+          if (b == NULL) goto done;
+      done:
+          drop(b);
+          drop(a);
+          printf("%d", allocated);
+          return 0;
+      }
+    answer: "0"
+    hint: "Which blocks exist when the jump to `done` happens? What does `drop(NULL)` do?"
+    explain: "`a` is reserved and `b` is NULL. The cleanup frees `a` and does nothing for `b`, so no block is left."
+  - id: c-assert
+    type: choice
+    concept: status-code
+    prompt: "Which statement about `assert` and status codes is right?"
+    options:
+      - { text: "Use `assert` for input from customers, because it stops bad input at once", why: "What happens to a build with `NDEBUG`, and to a customer after the stop?", mistake: assert-for-input }
+      - { text: "Use a status for things that can go wrong in a correct program, and `assert` for broken promises inside the code", correct: true }
+      - { text: "Use a status only for file errors and `assert` for everything else", why: "A customer's typing is not a file error. Does it belong to the bugs of the program?", mistake: assert-for-input }
+    explain: "Errors are expected, and the program must go on. A failed assert says that the code itself is wrong."
+exercises:
+  - id: pin-status
+    title: Say why the PIN is wrong
+    level: warm-up
+    concept: status-code
+    story: The screen always says "wrong PIN", even when the customer types only three digits or a letter. Tomas wants two different messages.
+    task: "Write `pin_parse`. A PIN is exactly 4 characters. If the length is not 4, return `PIN_WRONG_LENGTH`. If a character is not a digit, return `PIN_NOT_DIGITS`. Otherwise store the number in `*out` and return `PIN_OK`. `main` is finished."
+    hints:
+      - "There are three outcomes, so there are three returns. Check the length first."
+      - "A loop over the 4 characters: a digit is between '0' and '9'. Build the value as `value * 10 + (c - '0')`."
+      - "`if (strlen(text) != 4) return PIN_WRONG_LENGTH;` then the loop with `return PIN_NOT_DIGITS;` for a bad character, and after it `*out = value; return PIN_OK;`."
+    mustUse:
+      - { pattern: "\\*\\s*out\\s*=", say: "The status is right, but the number never reaches `main`. Write it through the out-parameter on success." }
+    tests:
+      - { stdin: "1234", expect: "pin ok, value 1234", about: "a good PIN" }
+      - { stdin: "12", expect: "wrong length", about: "too short" }
+      - { stdin: "12a4", expect: "digits only", about: "a letter inside" }
+      - { stdin: "0042", expect: "pin ok, value 42", hidden: true, about: "leading zeros are digits" }
+      - { stdin: "123456", expect: "wrong length", hidden: true, about: "too long" }
+    solutionNotes: "The out-parameter is written only on success. A wrong length is checked first, because a short text should not be searched for digits."
+  - id: open-session
+    title: Open a session that fails cleanly
+    level: core
+    concept: cleanup
+    story: This is Mira's function from the start of the lesson. The counter shows what it leaves behind after a failure.
+    task: "Change `session_open`, so that after any failure nothing stays allocated, and it still returns `NULL`. After success, the caller owns the session and closes it. `session_close` is given, and it accepts a half-built session. The program reads the number of the step that fails (0 for none)."
+    hints:
+      - "When a step fails, which blocks have already been reserved? Who has their addresses?"
+      - "Set `journal` and `work` to NULL right after the record is made. On a failed step, call `session_close(s)` and return NULL."
+      - "After `s->work = grab(3, 100);` write `if (s->work == NULL) goto fail;`, and at the end: `return s; fail: session_close(s); return NULL;`. Do the same after the journal step."
+    tests:
+      - { stdin: "0", expect: "opened, still allocated: 3\nafter close: 0", about: "nothing fails" }
+      - { stdin: "1", expect: "failed, still allocated: 0", about: "the record itself fails" }
+      - { stdin: "3", expect: "failed, still allocated: 0", about: "the last step fails" }
+      - { stdin: "2", expect: "failed, still allocated: 0", hidden: true, about: "the middle step fails" }
+    solutionNotes: "The close function is the cleanup. It works for a half-built session because the members were set to NULL before the first jump."
+  - id: report-build
+    title: Hand the result to the caller
+    level: stretch
+    required: false
+    concept: failure-ownership
+    story: "A report is built from two parts, and the result is given to the caller. Every failure must leave nothing behind, and success must leave exactly one block: the result."
+    task: "Rewrite `report_build` with one cleanup at the end (`goto done` or a similar design). The two part blocks are always freed. The result block is freed only when something failed. On success, hand it over through `*out` and make sure the cleanup does not free it. On failure, `*out` stays NULL."
+    hints:
+      - "Three pointers, all NULL at the start. Which ones does the function still own when it leaves?"
+      - "After success, set `*out = result;` and then `result = NULL;`, so that the cleanup at the end finds nothing to free for it."
+      - "Cleanup at the label `done`: `drop(result); drop(body); drop(head); return status;`. Every failed `grab` jumps to `done` with the status `REPORT_NO_MEMORY`."
+    tests:
+      - { stdin: "0", expect: "ok: head+body, still allocated: 1\nafter free: 0", about: "success: only the result remains" }
+      - { stdin: "1", expect: "no memory, still allocated: 0, out is NULL", about: "the first part fails" }
+      - { stdin: "2", expect: "no memory, still allocated: 0, out is NULL", about: "the second part fails" }
+      - { stdin: "3", expect: "no memory, still allocated: 0, out is NULL", hidden: true, about: "the result block fails" }
+    solutionNotes: "Every pointer starts as NULL, so the cleanup may free all of them. On success, ownership of the result moves to the caller, and the function forgets it with `result = NULL`."
+ownWords:
+  prompt: "Explain to a colleague: how should a library function tell its caller that it failed, and what must it do with the memory that it had already reserved?"
+  model: "A library should only report what happened and let the caller decide. For that it returns a status code, often an enum with a message function, and gives the result through an out-parameter that it writes only on success. A special value such as NULL is fine when there is one reason. errno is how the standard library does it, and you read it right after a failure only. When the function has reserved several things and a later step fails, it must free what it took before it returns, usually with one cleanup at the end that is reached by goto. On failure the function owns nothing, on success the caller owns the result."
+references:
+  - { title: "cppreference: errno", url: "https://en.cppreference.com/w/c/error/errno" }
+  - { title: "cppreference: strtol", url: "https://en.cppreference.com/w/c/string/byte/strtol" }
+  - { title: "Linux kernel coding style: centralized exiting of functions", url: "https://www.kernel.org/doc/html/latest/process/coding-style.html" }

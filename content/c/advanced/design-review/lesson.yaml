@@ -1,0 +1,368 @@
+id: design-review
+title: Reviewing a design
+tagline: Read a module as a stranger, find what will hurt, and fix it in small safe steps.
+minutes: 35
+concepts: [design-review, coupling, cohesion, refactoring, surprise]
+requires: []
+goals:
+  - "Review a module with four questions: header, coupling, cohesion and surprises"
+  - Name the problems of a poor module, such as globals, magic numbers and hidden buffers
+  - Refactor in small steps, with checks as a safety net
+  - Say what you can do in C now, and what you still have to learn
+example:
+  output: |
+    balance: 398
+    not enough
+    error 3
+  lines:
+    "2": "The guard of the header."
+    "3": "The second line of the guard."
+    "4": "The balance is a global variable. Every file that includes this header may read and write it."
+    "5": "An error number, also global, and with no names."
+    "6": "The only way to change the money. The three numbers have no names."
+    "7": "Gives back a text for a number. It does not say who owns the text."
+    "8": "The end of the guard."
+    "10": "`printf` and `snprintf` come from here."
+    "11": "The module includes its own header."
+    "13": "The real balance. It starts at 0."
+    "14": "The last error. Nobody resets it."
+    "16": "`a` is the operation: 1 pays out and 2 deposits. `b` is the amount. `c` is a flag: 1 means that a fee is added."
+    "17": "Operation 1: pay out."
+    "18": "The fee of 2 is added to the amount. The number 2 has no name, and `b` now means something else."
+    "19": "Is the amount (with fee) more than the balance?"
+    "20": "Remember the reason as the number 3."
+    "21": "The module prints a message itself. The caller cannot decide."
+    "22": "0 means failure here. In the other modules, 0 meant success."
+    "24": "Take the money out."
+    "25": "1 means that it worked."
+    "27": "Operation 2: deposit."
+    "28": "Add the money. There is no check of the amount, so a negative deposit is possible."
+    "29": "Success again."
+    "31": "Any other operation: remember the error 1."
+    "32": "And report failure."
+    "35": "Makes a text from a number."
+    "36": "A `static` buffer: it exists once, and every call to this function uses the same one."
+    "37": "Write the text into the buffer. At most 32 characters fit, and a longer text would be cut."
+    "38": "Gives back the address of the buffer. The next call writes into it again."
+    "41": "`printf` comes from here."
+    "42": "main uses the module through its header."
+    "44": "The start of main."
+    "45": "main sets the balance itself. The module cannot stop it."
+    "46": "Pay out 100 with the fee: operation 1, amount 100, flag 1. The result is not looked at."
+    "47": "Show the balance as text."
+    "48": "Try 450. It does not work, because 450 is more than what is left."
+    "49": "Look at the global error number."
+    "50": "End of the branch."
+demos:
+  before: { output: "balance: 398\nnot enough\nerror 3\n" }
+  after: { output: "balance: 398\nnot enough\n" }
+  static-buffer: { output: "balance: 250 | balance: 250\n" }
+  slip: { output: "balance after a fee withdrawal of 499: -1\nbalance: -1\n" }
+  write-it: { output: "balance: 398\nnot enough\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: design-review
+    prompt: "The code works. What is the best reason to review it before you change it?"
+    options:
+      - { text: "The company has a rule that says so", why: "A rule without a reason is soon ignored. What does the review give you in the next hour?", mistake: review-is-rule }
+      - { text: "Changing code that you do not understand is risky, and the review shows what a change could break", correct: true }
+      - { text: "A review makes the program shorter", why: "Reviews often make code longer. What do they make easier?", mistake: review-is-rule }
+    explain: "Code that works today can be broken by the next change. The review tells you where the dangerous places are, before you are standing in one."
+  - id: what-call
+    type: choice
+    concept: design-review
+    prompt: "A reader sees only the call `process(1, 100, 1)`. What can the reader tell?"
+    options:
+      - { text: "It pays out 100 with a fee", why: "Where does it say that 1 means pay out, or that the last 1 is a fee? Only the person who wrote the function knows.", mistake: call-is-readable }
+      - { text: "It deposits 100 for a customer", why: "Why not? The first 1 could mean anything. Where would the reader look?", mistake: call-is-readable }
+      - { text: "Nothing sure: the numbers have no names, so the reader must open the .c file", correct: true }
+    explain: "A good call can be read without opening the implementation. Names (an enum, a function) carry the meaning that the numbers hide."
+  - id: name-fix
+    type: choice
+    concept: design-review
+    prompt: "The function `char *text(int x)` writes `balance: 398` for 398. Which new name tells most?"
+    options:
+      - { text: "`do_text`", why: "`do` says nothing: every function does something. What does this one do exactly?", mistake: vague-name }
+      - { text: "`balance`", why: "That is the name of the variable. Would a reader think of a function that makes text?", mistake: vague-name }
+      - { text: "`format_balance`", correct: true }
+    explain: "A verb and a noun: it formats, and it formats a balance. The name also tells what the function is not: it does not print."
+  - id: flag-param
+    type: choice
+    concept: design-review
+    prompt: "Which call can a reader understand without opening the module?"
+    options:
+      - { text: "`cashbox_withdraw(box, 100, 1)`", why: "What does the last 1 mean? A fee, a limit, a test mode? Only the header or the code knows.", mistake: flag-is-readable }
+      - { text: "`cashbox_withdraw_with_fee(box, 100)`", correct: true }
+      - { text: "`cashbox_op(box, 1, 100, 1)`", why: "Two numbers without names. How many things must the reader remember?", mistake: flag-is-readable }
+    explain: "A flag hides a decision behind a number. Two functions with different names put the decision into the name."
+  - id: globals
+    type: choice
+    concept: coupling
+    prompt: "Why is the global `balance` a problem for the next person who changes `process`?"
+    options:
+      - { text: "Global variables are slower than local ones", why: "Speed is not the issue here. What must the reader do to understand `process`?", mistake: global-is-slow }
+      - { text: "Any file can change it, so to understand `process` you must find every other place that touches `balance`", correct: true }
+      - { text: "Global variables use more memory", why: "One int is one int. What would hurt a reader much more than memory?", mistake: global-is-slow }
+    explain: "A global ties together every file that uses it. The reader cannot see the whole story in one place."
+  - id: lab-why
+    type: choice
+    concept: coupling
+    prompt: "In the lab, the hidden design reaches only one file for each change. Why?"
+    options:
+      - { text: "The other files are smaller", why: "The size of a file has nothing to do with it. What do the other files use from `account.c`?", mistake: lab-is-size }
+      - { text: "The other files call functions, and the functions keep the same names and meaning when the inside changes", correct: true }
+      - { text: "The compiler skips files that did not change", why: "That is an idea of make, and it is about build speed. The question is about which files must be edited.", mistake: lab-is-size }
+    explain: "The interface is the only thing the other files depend on. The inside can be rebuilt without them noticing."
+  - id: init-order
+    type: choice
+    concept: coupling
+    prompt: "A module works only after the caller has called `bank_init()`. What is the risk?"
+    options:
+      - { text: "`bank_init` is slow, so the program starts late", why: "That is possible but not the danger. What happens in a place that forgot the call?", mistake: init-is-speed }
+      - { text: "A caller can forget it, and the compiler does not notice", correct: true }
+      - { text: "`bank_init` may only be called once, so it is a risk of its own", why: "Even a function that is safe to call twice has the problem. What if it is never called?", mistake: init-is-speed }
+    explain: "A rule about the order of calls is a coupling that the compiler cannot check. A create function that gives you the object removes the rule: no object, no call."
+  - id: cohesion
+    type: choice
+    concept: cohesion
+    prompt: "Which module has the best cohesion?"
+    options:
+      - { text: "`utils.c`: the fee rule, the PIN check and a function that trims text", why: "Would a person who must change the fee rule think of looking here? Do the three belong together?", mistake: utils-is-cohesive }
+      - { text: "`fees.c`: everything about how fees are worked out", correct: true }
+      - { text: "`main.c`: everything, so that nothing is hard to find", why: "Everything in one file is easy to find, and nothing can be changed alone. What does a change in one thing touch?", mistake: utils-is-cohesive }
+    explain: "Cohesion means that the contents belong together for one reason. A change for that reason touches one module."
+  - id: static-out
+    type: output
+    concept: surprise
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      char *text(int x) {
+          static char buf[32];
+          snprintf(buf, sizeof buf, "balance: %d", x);
+          return buf;
+      }
+
+      int main(void) {
+          char *first = text(100);
+          char *second = text(250);
+          printf("%s | %s\n", first, second);
+          return 0;
+      }
+    answer: "balance: 250 | balance: 250"
+    hint: "`first` and `second` hold the same address. What is in that buffer after the second call?"
+    explain: "There is only one buffer. The second call overwrote what the first call wrote, and both pointers show the newest text."
+  - id: refactor-first
+    type: choice
+    concept: refactoring
+    prompt: "You will refactor a function that has no tests. What is the right first step?"
+    options:
+      - { text: "Start with the renaming, because it is safe", why: "Even a rename can break a call that was missed. How would you notice?", mistake: refactor-without-net }
+      - { text: "Write checks that record what the function does now, and run them", correct: true }
+      - { text: "Rewrite the whole function in the way you would have written it", why: "The old function contains many small decisions. How would you know that the new one has kept them?", mistake: refactor-without-net }
+    explain: "Refactoring means that the behaviour stays the same. Only a check can tell you that it did."
+  - id: after-which
+    type: choice
+    concept: surprise
+    prompt: "`text` returned a pointer to a static buffer. `cashbox_format(char *buf, size_t size, ...)` takes a buffer instead. Why is that safer?"
+    options:
+      - { text: "Each caller writes into its own memory, so two results cannot overwrite each other", correct: true }
+      - { text: "It is faster, because no `static` variable is needed", why: "Speed is not what changes. What happens when two callers use the old function one after the other?", mistake: buffer-is-speed }
+      - { text: "`snprintf` cannot be used with a `static` buffer", why: "It can: the old function did exactly that. What was wrong with it?", mistake: buffer-is-speed }
+    explain: "The caller owns the buffer and says how big it is. The function cannot write beyond it, and nothing is shared between calls."
+  - id: swap-args
+    type: choice
+    concept: design-review
+    prompt: "`int transfer(int from, int to, int amount)` gets called as `transfer(7, 3, 50)`, and should be `transfer(3, 7, 50)`. What helps most?"
+    options:
+      - { text: "More comments in the code of `transfer`", why: "The comment is inside the function. The caller never reads it. What does the compiler check at the call?", mistake: comment-fixes-swap }
+      - { text: "Different types for accounts and amounts, such as `Account *from, Account *to, int amount`", correct: true }
+      - { text: "Calling the function more slowly", why: "That is not a programming idea. Think of what a compiler could notice.", mistake: comment-fixes-swap }
+    explain: "With the same type for all three, the compiler cannot see a swap. With different types, a wrong order is often a compile error."
+  - id: magic-return
+    type: choice
+    concept: surprise
+    prompt: "`process` returns 1 for success and 0 for failure. The rest of the program returns 0 for success and -1 for failure. What is the danger?"
+    options:
+      - { text: "None: each function can have its own idea", why: "A reader moves between modules every hour. What does `if (!f())` mean in each?", mistake: conventions-are-free }
+      - { text: "A caller can use the opposite meaning by habit, and the compiler does not notice", correct: true }
+      - { text: "0 and 1 cannot be returned together with -1", why: "They are all ints. Is there a type problem?", mistake: conventions-are-free }
+    explain: "A convention helps only when it is the same everywhere. Two opposite ones in one program guarantee mistakes."
+  - id: side-effect
+    type: bug
+    concept: surprise
+    prompt: "`largest` should only find the biggest amount. Choose the line that surprises its caller."
+    code: |
+      int largest(int *a, int n) {
+          qsort(a, n, sizeof *a, compare_ints);
+          return a[n - 1];
+      }
+    line: 2
+    hint: "Which line changes something that belongs to the caller?"
+    explain: "`qsort` sorts the caller's array in place. The caller's list of amounts is in a new order after a call that was meant to read. The function should scan, or sort a copy, and take `const int *`."
+  - id: review-comment
+    type: choice
+    concept: design-review
+    prompt: "Which review comment is the most useful?"
+    options:
+      - { text: "I prefer the brace on the next line", why: "That is style. Does it change how risky the next change is?", mistake: review-is-style }
+      - { text: "`text` returns a shared static buffer, so the second call overwrites the first. Let the caller give a buffer", correct: true }
+      - { text: "This is not how I would have done it", why: "What should the author change? Which problem does the comment name?", mistake: review-is-style }
+    explain: "A good comment names the problem, says what will go wrong, and suggests a way out."
+check:
+  - id: c-coupling
+    type: choice
+    concept: coupling
+    prompt: "What is **coupling**?"
+    options:
+      - { text: "How much one part of a program must know about another part", correct: true }
+      - { text: "How many lines a module has", why: "Lines count the size. Would a short module with a global be weakly coupled?", mistake: coupling-is-size }
+      - { text: "How closely the functions of a module belong together", why: "That is the idea of cohesion, the next question of a review. Coupling is about the **links between** parts.", mistake: coupling-is-size }
+    explain: "Strong coupling means that a change in one part forces changes in the others."
+  - id: c-cohesion
+    type: choice
+    concept: cohesion
+    prompt: "A module `helpers.c` has a fee rule, a PIN check, a text trimmer and a date printer. What is the main problem?"
+    options:
+      - { text: "It has too few functions", why: "Four unrelated functions. Is the number the problem, or the reason that they are together?", mistake: cohesion-is-count }
+      - { text: "Nothing in it belongs together, so nobody knows where to look, and unrelated changes meet in one file", correct: true }
+      - { text: "Its name is too long", why: "The name is short. What does it say about the content?", mistake: cohesion-is-count }
+    explain: "Low cohesion: the things are together by chance, not for one reason."
+  - id: c-output
+    type: output
+    concept: surprise
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+      #include <stddef.h>
+
+      int format(char *buf, size_t size, int x) {
+          return snprintf(buf, size, "n=%d", x);
+      }
+
+      int main(void) {
+          char a[16];
+          char b[16];
+          format(a, sizeof a, 1);
+          format(b, sizeof b, 2);
+          printf("%s %s", a, b);
+          return 0;
+      }
+    answer: "n=1 n=2"
+    hint: "Each call writes into its own array. Does the second call touch `a`?"
+    explain: "The caller owns two separate buffers, so both results stay."
+  - id: c-bug
+    type: bug
+    concept: surprise
+    prompt: "`cashbox_balance` should only read. Choose the line that breaks that promise."
+    code: |
+      int cashbox_balance(Cashbox *b) {
+          if (b->balance < 0) {
+              b->balance = 0;
+          }
+          return b->balance;
+      }
+    line: 3
+    hint: "Which line writes to the cashbox in a function that looks like a reader?"
+    explain: "A getter that repairs the data makes the first call different from the second. Reading must not change anything. (`const Cashbox *b` would turn this into a compile error.)"
+  - id: c-flag
+    type: choice
+    concept: design-review
+    prompt: "`cashbox_withdraw(box, amount, with_fee)` takes `1` or `0` for the last parameter. What is the improvement that this lesson suggests?"
+    options:
+      - { text: "Two functions with names that say the difference", correct: true }
+      - { text: "A comment next to each call", why: "Comments are not checked, and they are written once. What is better: a comment, or something the compiler knows?", mistake: flag-comment }
+      - { text: "A third value for the flag", why: "That makes the flag harder to read, not easier. Where does the meaning of the number live?", mistake: flag-comment }
+    explain: "A name that the compiler knows says what the comment would say, and it cannot become wrong."
+  - id: c-net
+    type: choice
+    concept: refactoring
+    prompt: "You rename, hide a global and change an error code, all in one step, and a check fails. What is the problem with that way of working?"
+    options:
+      - { text: "You do not know which of the three changes broke it", correct: true }
+      - { text: "Checks cannot run after more than one change", why: "They can. What would they tell you in this case?", mistake: big-steps }
+      - { text: "Refactoring may change only the names", why: "It may change the structure too, as long as the behaviour is the same. What was wrong with the working method?", mistake: big-steps }
+    explain: "One small step and one run of the checks show you which step caused a failure."
+  - id: c-review
+    type: choice
+    concept: design-review
+    prompt: "Which of these findings is about **surprises**?"
+    options:
+      - { text: "Functions in the module have no common prefix", why: "That is naming. Would a user be surprised by what a call does?", mistake: surprise-is-naming }
+      - { text: "A library function prints a message to the screen, and the caller cannot stop it", correct: true }
+      - { text: "The file is longer than 300 lines", why: "That is size. Is anybody surprised by a long file?", mistake: surprise-is-naming }
+    explain: "A surprise is something that the call does not say: printing, a hidden buffer, a changed argument, a required order."
+exercises:
+  - id: name-the-numbers
+    title: Give the numbers names
+    level: warm-up
+    concept: refactoring
+    story: The first step of the cleanup is the cheapest one. The behaviour stays the same, and a reader no longer needs the comment that nobody wrote.
+    task: "The program reads an operation, an amount and a flag, and uses the old function. Replace the numbers 1, 2 and 3 by names: an `enum` for the operations and one for the error numbers, and a `#define` or a constant for the fee. Rename `process` to something that says what it does. The output must not change."
+    hints:
+      - "Which numbers in the code carry a meaning that is not written anywhere?"
+      - "`typedef enum { OP_PAY_OUT = 1, OP_DEPOSIT = 2 } Operation;`, and a similar enum for the errors. Then change each `a == 1` to a name."
+      - "Use `op == OP_PAY_OUT`, `op == OP_DEPOSIT`, `err = ERR_NOT_ENOUGH;`, and `amount + FEE` with `#define FEE 2`. Keep the values (1, 2, 3, 1), so that the output stays the same."
+    mustUse:
+      - { pattern: "enum\\s*\\w*\\s*\\{", say: "The output is right, but the numbers are still numbers. Put the operations into an enum." }
+      - { pattern: "(==|case)\\s*[A-Z][A-Z_0-9]{2,}", say: "Now use the names in the comparisons, so that `a == 1` is no longer in the code." }
+    tests:
+      - { stdin: "1 100 1", expect: "ok, balance 398, err 0", about: "a withdrawal with the fee" }
+      - { stdin: "1 600 0", expect: "not enough\nrefused, balance 500, err 3", about: "more than the balance" }
+      - { stdin: "2 50 0", expect: "ok, balance 550, err 0", about: "a deposit" }
+      - { stdin: "3 5 0", expect: "refused, balance 500, err 1", about: "an operation that does not exist" }
+      - { stdin: "1 498 1", expect: "ok, balance 0, err 0", hidden: true, about: "the fee brings the amount to exactly the balance" }
+      - { stdin: "1 499 1", expect: "not enough\nrefused, balance 500, err 3", hidden: true, about: "the fee is part of the check" }
+    solutionNotes: "The enum values are the old numbers, so nothing changes for the caller. The names carry what the comment would have said."
+  - id: rebuild-module
+    title: Rebuild the module behind a clean interface
+    level: core
+    concept: coupling
+    broken: true
+    story: "main.c and the new header are finished. The module still has the old insides: globals, magic numbers and none of the new functions."
+    task: "Write the new cashbox.c for the header that is given: a hidden `struct Cashbox` with the balance, create and destroy, three operations that change the balance only when they give back `CB_OK`, a status text, and `cashbox_format`. A withdrawal with a fee costs the amount plus 2. An amount of 0 or less is `CB_BAD_AMOUNT`. Too little money is `CB_NOT_ENOUGH`. No globals, and nothing is printed inside the module."
+    hints:
+      - "Which parts of the old module move into the struct, and which functions did the old code not have?"
+      - "`struct Cashbox { int balance; };` and `malloc` in create. One helper `static CashboxStatus take(Cashbox *b, int amount, int fee)` can serve both withdrawals."
+      - "In `take`: `if (amount <= 0) return CB_BAD_AMOUNT; if (amount + fee > b->balance) return CB_NOT_ENOUGH; b->balance -= amount + fee; return CB_OK;`. `cashbox_format` uses `snprintf` and gives -1 if the text did not fit."
+    mustUse:
+      - { pattern: "struct\\s+Cashbox\\s*\\{", say: "The module must have a struct behind the typedef of the header, so that the balance is hidden." }
+      - { pattern: "malloc\\s*\\(", say: "create must reserve the memory, so that it lives after the call." }
+      - { pattern: "free\\s*\\(", say: "destroy must free the memory." }
+    tests:
+      - { stdin: "500\nw 100\nf 100\nd 50", expect: "w 100: ok\nf 100: ok\nd 50: ok\nbalance: 348", about: "all three commands work" }
+      - { stdin: "100\nw 150\nw 0", expect: "w 150: not enough\nw 0: bad amount\nbalance: 100", about: "refusals leave the balance alone" }
+      - { stdin: "10\nf 9", expect: "f 9: not enough\nbalance: 10", hidden: true, about: "the fee is part of the check" }
+      - { stdin: "0\nd -5", expect: "d -5: bad amount\nbalance: 0", hidden: true, about: "a negative deposit is refused" }
+      - { stdin: "-5", expect: "cannot open", hidden: true, about: "a negative opening amount" }
+    solutionNotes: "The old behaviour is kept where it was right (the fee is part of the check), and fixed where it was wrong (a negative deposit). The caller can no longer reach the balance."
+  - id: top-two
+    title: A function that only reads
+    level: stretch
+    required: false
+    concept: surprise
+    story: "A report function finds the two largest amounts of the day. It works, but afterwards the list on the screen is in a different order. Nobody expected a function that adds up to rearrange the list."
+    task: "Change `top_two` so that it does not change the array: make its parameter `const`, and find the two largest amounts without sorting. With one amount, the result is that amount. The output must show the amounts in their original order."
+    hints:
+      - "Which line of the function changes something that belongs to the caller?"
+      - "Do not sort. Walk through the array once, and keep the largest and the second largest that you have seen so far."
+      - "Start with `first = a[0]` and no second. For each next amount: if it is bigger than `first`, then `second = first; first = a[i];`. Otherwise it may become `second`. Add `const` to the parameter."
+    mustUse:
+      - { pattern: "const\\s+int\\s*\\*", say: "The numbers are right. Now make the parameter `const int *`, so that the compiler guards the promise of not changing the array." }
+    tests:
+      - { stdin: "5\n4 9 1 7 3", expect: "4 9 1 7 3\ntop two: 16", about: "the array stays in its order" }
+      - { stdin: "2\n5 5", expect: "5 5\ntop two: 10", about: "two equal amounts" }
+      - { stdin: "1\n7", expect: "7\ntop two: 7", hidden: true, about: "only one amount" }
+      - { stdin: "3\n9 9 1", expect: "9 9 1\ntop two: 18", hidden: true, about: "the largest appears twice" }
+      - { stdin: "4\n-3 -1 -2 -9", expect: "-3 -1 -2 -9\ntop two: -3", hidden: true, about: "only negative amounts" }
+    solutionNotes: "`const` turns the promise of a reader into a rule that the compiler checks. If the function tried to sort, it would not compile."
+ownWords:
+  prompt: "Explain to a new colleague how you review a module that somebody else wrote, and how you change it afterwards without breaking it."
+  model: "I read the header first, as a user: can I use each function from the declaration alone, are the names clear, and do I know who owns what and what happens on failure? Then I look at coupling: global variables, structs that everybody reads, a required order of calls. Then cohesion: does the module do one thing? And I look for surprises: printing inside a library, a static buffer, a function that changes its arguments, different conventions for success. To change it, I first write checks that record what it does now. Then I make one small change at a time, run the checks after each, and so I always know which step broke something."
+references:
+  - { title: "Wikipedia: Code review", url: "https://en.wikipedia.org/wiki/Code_review" }
+  - { title: "Wikipedia: Coupling (computer programming)", url: "https://en.wikipedia.org/wiki/Coupling_(computer_programming)" }
+  - { title: "Wikipedia: Cohesion (computer science)", url: "https://en.wikipedia.org/wiki/Cohesion_(computer_science)" }
+  - { title: "Wikipedia: Code refactoring", url: "https://en.wikipedia.org/wiki/Code_refactoring" }

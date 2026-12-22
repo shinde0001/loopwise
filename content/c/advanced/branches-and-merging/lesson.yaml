@@ -1,0 +1,391 @@
+id: branches-and-merging
+title: Branches and merging
+tagline: Work on the same code at the same time, and bring the lines of work together without losing anything.
+minutes: 35
+concepts: [branch, head, fast-forward, merge-commit, merge-base, three-way, conflict, markers, resolve, workflow]
+requires: []
+goals:
+  - Explain a branch as a name that points to a commit, and HEAD as the branch you are on
+  - Tell a fast-forward from a merge commit, and say when each happens
+  - Explain why git uses the merge base to merge, and when this leads to a conflict
+  - Read conflict markers, resolve a conflict, and stop a merge with --abort
+example:
+  output: |
+    int fee_for(int amount) {
+        if (amount <= 100) {
+    <<<<<<< ours
+            return 4;
+    =======
+            return 3;
+    >>>>>>> theirs
+        }
+        return amount / 25;
+    }
+  lines:
+    "2": "`strcmp` compares two texts. It gives 0 when they are equal."
+    "4": "The file has 6 lines. A constant gives the number once."
+    "7": "The version where the two branches started (the merge base)."
+    "8": "Our version: we changed the fee for small amounts to 4."
+    "9": "Their version: they changed the same line to 3, and also changed the divisor in the last-but-one line."
+    "10": "How many lines were in conflict."
+    "11": "Go through the lines, one at a time. Our toy merge only handles lines that were replaced in place."
+    "12": "Did we change the line?"
+    "13": "Did they change the line?"
+    "14": "If both made the same change, or only we changed it, our line is the right one."
+    "15": "Print it."
+    "16": "We did not change the line, so only they did."
+    "17": "Take their line."
+    "18": "Both changed the line in different ways. Git cannot know which is right, so it asks a person."
+    "19": "Count the conflict."
+    "20": "Write both versions between the markers, like git does."
+    "23": "The count goes to stderr, so the output is only the file."
+demos:
+  trace-decide: { output: "take ours: 4\n" }
+  fast-forward: { output: "main can fast-forward to fix: 1\nmain can fast-forward to fix: 0\n" }
+  write-it: { output: "CONFLICT: ours return 4;, theirs return 3;\n" }
+  neighbours: { output: "a\nB\nC\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: workflow
+    prompt: "Mira and Tomas both need to change `fees.c` today, and they share **one** line of history in one folder. What is the danger?"
+    options:
+      - { text: "The one who saves second can overwrite the work of the first, without noticing", correct: true }
+      - { text: "git will not let two people work on the same day", why: "git was made for large teams. What does it allow?", mistake: git-forbids }
+      - { text: "The history becomes too long to read", why: "Length is not the problem of this story. What happens to a file that two people edit?", mistake: git-forbids }
+    explain: "A single line of history means that people wait for each other, or overwrite each other. A branch gives each person a private line to work on."
+  - id: branch-is-name
+    type: choice
+    concept: branch
+    prompt: "What is a branch in git?"
+    options:
+      - { text: "A copy of the whole project folder", why: "Making a branch takes no time at all, even for a project with a million lines. Could that be a copy?", mistake: branch-is-copy }
+      - { text: "A name that points to one commit, and moves forward when you commit", correct: true }
+      - { text: "A second repository on another computer", why: "That is a remote. A branch is inside one repository. What does it point to?", mistake: branch-is-copy }
+    explain: "A branch is a small file with the id of a commit. A new commit on the branch moves the name forward. That is why git makes and drops branches so quickly."
+  - id: head
+    type: choice
+    concept: head
+    prompt: "You are on branch `fix` and run `git switch main`. What happens?"
+    options:
+      - { text: "git deletes the branch `fix`", why: "`switch` only moves you. Where would you go to finish the work on `fix`?", mistake: switch-deletes }
+      - { text: "Only the name in the prompt changes, and the files stay as they are", why: "The files of `main` can be different from the files of `fix`. What must git do with your folder?", mistake: switch-deletes }
+      - { text: "HEAD points to `main`, and the files in your folder change to the latest commit of `main`", correct: true }
+    explain: "**HEAD** is the name of the branch you are on. `git switch` moves HEAD, and makes the folder look like that commit. The branch `fix` is still there."
+  - id: ff-output
+    type: output
+    concept: fast-forward
+    prompt: "Commit 2 has parent 1, and commit 1 has parent 0. Branch `main` points to commit 1, and branch `fix` points to commit 2. This program asks: is `main` an ancestor of `fix`? What does it print? (Fast-forward is possible when the answer is 1.)"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int parent[4] = {-1, 0, 1, 1};
+          int main_tip = 1;
+          int fix_tip = 2;
+          int other_tip = 3;
+          int found = 0;
+          for (int i = fix_tip; i >= 0; i = parent[i]) {
+              if (i == main_tip) {
+                  found = 1;
+              }
+          }
+          int found_other = 0;
+          for (int i = other_tip; i >= 0; i = parent[i]) {
+              if (i == fix_tip) {
+                  found_other = 1;
+              }
+          }
+          printf("%d %d", found, found_other);
+          return 0;
+      }
+    answer: "1 0"
+    hint: "Walk from commit 2 back to the first commit. Do you pass commit 1? Then walk from commit 3 and look for commit 2."
+    explain: "From 2 the walk goes 2, 1, 0 and meets 1, so `main` can fast-forward to `fix`. From 3 the walk goes 3, 1, 0, and never meets 2, because 3 and 2 are on different branches."
+  - id: why-ff
+    type: choice
+    concept: fast-forward
+    prompt: "You are on `main` and run `git merge fix`. git answers `Fast-forward`. What does that mean?"
+    options:
+      - { text: "git made a new commit that joins the two branches", why: "That is a merge commit. If one branch were simply behind the other, would git need to join anything?", mistake: ff-is-merge }
+      - { text: "`main` had nothing new, so git only moved the name `main` forward to the last commit of `fix`", correct: true }
+      - { text: "git copied the files of `fix` over your files and forgot the history", why: "The history of `fix` is now part of `main`. What moved?", mistake: ff-is-merge }
+    explain: "When the history of `main` is a part of the history of `fix`, nothing has to be joined. git moves the pointer. No new commit is made."
+  - id: merge-parents
+    type: choice
+    concept: merge-commit
+    prompt: "How many parents does a merge commit have?"
+    options:
+      - { text: "One, the branch you were on", why: "Then the other branch would not be in the history of the new commit. What does the merge join?", mistake: merge-parent-count }
+      - { text: "Two: the branch you were on, and the branch you merged in", correct: true }
+      - { text: "One for each file that changed", why: "Parents are commits, not files. How many lines of work does a merge join?", mistake: merge-parent-count }
+    explain: "That is what makes it a merge: its snapshot continues two lines of history at once."
+  - id: decide-output
+    type: output
+    concept: three-way
+    prompt: "Git merges one line of a file. The line was `10` at the start (the merge base), it is `10` on our branch and `12` on their branch. What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int base = 10;
+          int ours = 10;
+          int theirs = 12;
+          if (ours == theirs) {
+              printf("same change: %d", ours);
+          } else if (ours == base) {
+              printf("take theirs: %d", theirs);
+          } else if (theirs == base) {
+              printf("take ours: %d", ours);
+          } else {
+              printf("CONFLICT");
+          }
+          return 0;
+      }
+    answer: "take theirs: 12"
+    hint: "Only one side changed the line. Which one?"
+    explain: "We did not touch the line, so the only change is theirs. The base is what tells git who changed something."
+  - id: decide-conflict
+    type: output
+    concept: conflict
+    prompt: "Now the line is `5` in the base, `6` on our branch and `7` on their branch. Same program. What does it print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int base = 5;
+          int ours = 6;
+          int theirs = 7;
+          if (ours == theirs) {
+              printf("same change: %d", ours);
+          } else if (ours == base) {
+              printf("take theirs: %d", theirs);
+          } else if (theirs == base) {
+              printf("take ours: %d", ours);
+          } else {
+              printf("CONFLICT");
+          }
+          return 0;
+      }
+    answer: "CONFLICT"
+    hint: "Did both sides change the line? Did they change it in the same way?"
+    explain: "Both changed it, and in different ways. A program cannot know whether 6 or 7 is right. A person decides."
+  - id: marker-read
+    type: choice
+    concept: markers
+    prompt: "You are on `main` and ran `git merge rate`. In `fees.c` you find the lines below. Which line is the text from **your** branch?"
+    code: |
+      <<<<<<< HEAD
+              return 4;
+      =======
+              return 3;
+      >>>>>>> rate
+    options:
+      - { text: "`return 3;`", why: "The name after `>>>>>>>` is the branch that you merged in. Which text stands next to that name?", mistake: markers-swapped }
+      - { text: "`return 4;`", correct: true }
+      - { text: "Both, because they are in the same file", why: "The two parts come from two different branches. What does the line with `=======` separate?", mistake: markers-swapped }
+    explain: "`HEAD` is where you are, so the top part is yours, until `=======`. The bottom part is from the branch that you merged in, here `rate`."
+  - id: resolve-order
+    type: order
+    concept: resolve
+    prompt: "Put the steps of solving a conflict in the right order."
+    lines:
+      - "git merge rate (git reports a conflict)"
+      - "Edit fees.c: choose the final text, and delete the marker lines"
+      - "git add fees.c"
+      - "git commit"
+    extra:
+      - "git push --force"
+    hint: "git needs to be told that the file is ready, before you can make the commit."
+    explain: "`git add` is how you tell git: this file is resolved. The commit then makes the merge commit. Forcing a push solves nothing here."
+  - id: keep-markers
+    type: choice
+    concept: resolve
+    prompt: "A colleague is in a hurry. They run `git add fees.c` and `git commit` and leave the `<<<<<<<` lines in the file. What happens?"
+    options:
+      - { text: "git refuses, because it finds the markers", why: "git only counts the file as resolved when you add it. Does it read the code?", mistake: markers-checked }
+      - { text: "The commit is made, with the markers in the code", correct: true }
+      - { text: "git removes the markers and keeps your side", why: "git does not choose a side when it commits. Who chooses?", mistake: markers-checked }
+    explain: "git trusts that `git add` means *resolved*. The compiler will then stop at `<<<<<<<`, and the whole team sees it. Look at the file, and use the compiler, before you commit a merge."
+  - id: abort
+    type: choice
+    concept: resolve
+    prompt: "A merge has many conflicts and you are not sure about it. How do you go back to the state before the merge?"
+    options:
+      - { text: "`git merge --abort`", correct: true }
+      - { text: "Delete the `.git` folder", why: "That deletes the whole history, not only the merge. Is there a gentler way?", mistake: abort-delete }
+      - { text: "`git commit -m \"undo\"`", why: "A commit during a conflict would store the markers. What do you want instead?", mistake: abort-delete }
+    explain: "`git merge --abort` puts the folder and the staging area back as they were before the merge started."
+  - id: clean-but-broken
+    type: choice
+    concept: three-way
+    prompt: "A merge finishes without a conflict. Does that mean that the program works?"
+    options:
+      - { text: "Yes, git checks that the result is correct", why: "git works with lines of text. Does it know what a function does?", mistake: merge-means-works }
+      - { text: "Yes, but only for C programs", why: "The language does not matter to git. What does it compare?", mistake: merge-means-works }
+      - { text: "No, git joins text, not meaning, so you must build and test the result", correct: true }
+    explain: "One person may rename a function while another adds a call to the old name. No lines touch, git is happy, and the compiler is not. Build and test after every merge."
+  - id: short-branches
+    type: choice
+    concept: workflow
+    prompt: "Which habit makes merge conflicts less frequent?"
+    options:
+      - { text: "Keep branches small and short, and bring the main line into them often", correct: true }
+      - { text: "Work on one big branch for a month, and merge at the end", why: "The longer two branches live apart, the more lines change on both. What happens at the end?", mistake: long-branch }
+      - { text: "Always edit the same file, so that everybody sees it", why: "More people in one place means more changes in the same lines.", mistake: long-branch }
+    explain: "Conflicts come from two people changing the same place, and the chance grows with time. Small branches mean small differences."
+check:
+  - id: c-merge-base
+    type: choice
+    concept: merge-base
+    prompt: "What is the **merge base** of two branches?"
+    options:
+      - { text: "The first commit of the project", why: "That is an ancestor of both, but is it the nearest one?", mistake: base-is-root }
+      - { text: "The newest commit that is in the history of both branches", correct: true }
+      - { text: "The newest commit of the branch you merge in", why: "That is the tip of the other branch. Is it in the history of your branch?", mistake: base-is-root }
+    explain: "It is the point where the two lines separated. Git compares each side with it, to know who changed what."
+  - id: c-bug
+    type: bug
+    concept: three-way
+    prompt: "This three-way decision picks the wrong side in one case. Choose the line with the mistake."
+    code: |
+      if (ours == theirs) {
+          result = ours;
+      } else if (ours == base) {
+          result = ours;
+      } else if (theirs == base) {
+          result = ours;
+      } else {
+          conflict = 1;
+      }
+    line: 4
+    hint: "If we did not change the value (`ours == base`), whose change should win?"
+    explain: "When only they changed the value, take theirs. Taking ours would throw their work away without any message."
+  - id: c-ff-or-merge
+    type: choice
+    concept: fast-forward
+    prompt: "On `main` there are two new commits that are not in `fix`. In `fix` there are three commits that are not in `main`. You run `git merge fix` on `main`. What will happen?"
+    options:
+      - { text: "A fast-forward, because `fix` is longer", why: "Fast-forward needs the history of `main` to be part of `fix`. Is it, when `main` has its own commits?", mistake: ff-is-merge }
+      - { text: "A merge commit with two parents (or a conflict)", correct: true }
+      - { text: "Nothing: git says `Already up to date`", why: "That is only the answer when everything of `fix` is in `main` already. Is it?", mistake: ff-is-merge }
+    explain: "Both branches have commits that the other does not have, so the lines have separated. git must make a commit that joins them."
+  - id: c-trace
+    type: output
+    concept: three-way
+    prompt: "The merge base has `2`, our branch has `4`, their branch has `2`. What does the decision print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int base = 2;
+          int ours = 4;
+          int theirs = 2;
+          if (ours == theirs) {
+              printf("same change: %d", ours);
+          } else if (ours == base) {
+              printf("take theirs: %d", theirs);
+          } else if (theirs == base) {
+              printf("take ours: %d", ours);
+          } else {
+              printf("CONFLICT");
+          }
+          return 0;
+      }
+    answer: "take ours: 4"
+    hint: "Which side still has the value of the base?"
+    explain: "Their branch did not change the value, so our change is the only one, and it stays."
+  - id: c-blank
+    type: blank
+    concept: three-way
+    prompt: "Complete the condition: it is true when **we** did not change the line."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int base = 8;
+          int ours = 8;
+          int theirs = 9;
+          if (ours == ____) {
+              printf("take theirs: %d", theirs);
+          }
+          return 0;
+      }
+    accept: ["base"]
+    hint: "Compare our value with the value at the point where the branches separated."
+    explain: "`ours == base` means: our branch left the line as it was. Then only their change counts."
+  - id: c-markers
+    type: choice
+    concept: markers
+    prompt: "What does the line `>>>>>>> rate` tell you?"
+    options:
+      - { text: "That the conflict is solved", why: "A solved conflict has no markers left. What is the text after the arrows?", mistake: markers-swapped }
+      - { text: "The end of the conflict, and the name of the branch that the lower part comes from", correct: true }
+      - { text: "That the branch `rate` will be deleted", why: "Markers are text in a file, and git does not read them as orders. What do they mark?", mistake: markers-swapped }
+    explain: "The three marker lines are only text that git writes into the file, so that you can find both versions and choose."
+  - id: c-neighbours
+    type: choice
+    concept: conflict
+    prompt: "On one branch somebody changes line 4 of a file, and on another branch somebody changes line 5, which is the next line. Which is true for git?"
+    options:
+      - { text: "Changes on lines that touch each other are reported as a conflict", correct: true }
+      - { text: "Lines are always merged one by one, so there is never a conflict", why: "Our toy does that. Real git looks at blocks of changed lines. Do two blocks that touch count as separate?", mistake: line-by-line }
+      - { text: "git only conflicts when both lines are the same line", why: "Git is more careful. Could line 5 depend on line 4?", mistake: line-by-line }
+    explain: "Git cannot be sure that two neighbouring lines are independent, so it asks. Our toy in the lesson is simpler than git here. Lines that are further apart are merged without a question."
+exercises:
+  - id: merge-one
+    title: One value, three versions
+    level: warm-up
+    concept: three-way
+    story: Mira and Tomas changed the same number in the fee file, each on their own branch. Git has to decide.
+    task: "Read three integers: the value in the merge base, on our branch, and on their branch. If both changed it in the same way, or only one side changed it, print `merged: N` with the right value. If both changed it in different ways, print `CONFLICT`."
+    hints:
+      - "Compare the two new values first. Then compare each of them with the base."
+      - "Four cases: `ours == theirs`, `ours == base`, `theirs == base`, and everything else."
+      - "`if (ours == theirs) { merged = ours } else if (ours == base) { merged = theirs } else if (theirs == base) { merged = ours } else { CONFLICT }`"
+    tests:
+      - { stdin: "2 4 2\n", expect: "merged: 4", about: "only we changed it" }
+      - { stdin: "2 4 3\n", expect: "CONFLICT", about: "both changed it, differently" }
+      - { stdin: "2 3 3\n", expect: "merged: 3", about: "two sides made the same change", hidden: true }
+      - { stdin: "2 2 5\n", expect: "merged: 5", about: "only the other side changed it", hidden: true }
+    solutionNotes: "The base tells who changed the value. Without the base you could only see that two numbers differ, and never whose change it is. That is why git merges three versions, and not two."
+  - id: merge-lines
+    title: Merge a whole file
+    level: core
+    concept: conflict
+    story: A whole file has to be merged. For every line, the three versions are known, and a conflict must be written the way git writes it.
+    task: "Read `n`, then `n` lines, each with three words: the line in the merge base, on our branch, and on their branch. Decide each line as in the lesson, and print the merged lines. For a conflict, print four lines: `<<<<<<< ours`, our line, `=======`, their line, and then `>>>>>>> theirs`. At the end, print `conflicts: N`."
+    hints:
+      - "Do the single-value decision for every line, in a loop. A conflict prints five lines."
+      - "Count the conflicts in a variable. `strcmp(a, b) == 0` compares two words."
+      - "`if (strcmp(ours[i], theirs[i]) == 0 || strcmp(theirs[i], base[i]) == 0) print ours; else if (strcmp(ours[i], base[i]) == 0) print theirs; else conflict`"
+    tests:
+      - { stdin: "3\na a a\nb B b\nc c C\n", expect: "a\nB\nC\nconflicts: 0", about: "changes on different lines merge by themselves" }
+      - { stdin: "2\nx y z\nq q q\n", expect: "<<<<<<< ours\ny\n=======\nz\n>>>>>>> theirs\nq\nconflicts: 1", about: "one conflict and one line that nobody changed" }
+      - { stdin: "4\nl1 l1 l1\nl2 X X\nl3 l3 Y\nl4 Z l4\n", expect: "l1\nX\nY\nZ\nconflicts: 0", about: "equal changes from both sides, and changes from one side", hidden: true }
+      - { stdin: "3\na b c\nd e f\ng g h\n", expect: "<<<<<<< ours\nb\n=======\nc\n>>>>>>> theirs\n<<<<<<< ours\ne\n=======\nf\n>>>>>>> theirs\nh\nconflicts: 2", about: "more than one conflict", hidden: true }
+    solutionNotes: "This toy decides line by line. Real git also handles added and removed lines, and treats changes on lines that touch as one conflict. The markers and the three-way rule are the same."
+  - id: merge-base
+    title: Find the merge base
+    level: stretch
+    required: false
+    concept: merge-base
+    story: Before git can merge, it must find the point where the two branches separated. You build that search.
+    task: "Input: `n`, then the parent of each commit `0` to `n-1` (`-1` for the first commit; all other commits come from commit 0), then the tips `a` and `b` of two branches. Print `merge base: X`, where X is the nearest commit that is an ancestor of both tips (a tip is its own ancestor). On the next line print `already up to date` if X is `b`, otherwise `fast-forward` if X is `a`, otherwise `needs a merge commit`."
+    hints:
+      - "Walk from `a` to the root and mark every commit on the way. Then walk from `b` upwards."
+      - "The first commit on `b`'s way that is marked is the merge base. Use an array `seen[MAX]`."
+      - "`for (i = a; i >= 0; i = parent[i]) seen[i] = 1; base = b; while (!seen[base]) base = parent[base];`"
+    tests:
+      - { stdin: "6\n-1 0 1 2 1 4\n3 5\n", expect: "merge base: 1\nneeds a merge commit", about: "two branches that both have new commits" }
+      - { stdin: "4\n-1 0 1 2\n1 3\n", expect: "merge base: 1\nfast-forward", about: "one branch is behind the other" }
+      - { stdin: "4\n-1 0 1 2\n3 1\n", expect: "merge base: 1\nalready up to date", about: "the other branch is behind us", hidden: true }
+      - { stdin: "7\n-1 0 1 2 0 4 4\n3 6\n", expect: "merge base: 0\nneeds a merge commit", about: "the branches separated at the first commit", hidden: true }
+    solutionNotes: "This is what `git merge-base` does. The marking costs one pass up the history of `a`, and one up the history of `b`. The two answers `fast-forward` and `already up to date` are the cases where git needs no merge commit."
+ownWords:
+  prompt: "Explain to a colleague what happens when you merge a branch: what is a fast-forward, what does git use to merge two versions of a file, and what is a conflict?"
+  model: "A branch is a name that points to a commit, and merging brings another branch into the one you are on. If your branch has nothing new, git only moves the name forward (a fast-forward). Otherwise git finds the merge base, the last commit that both branches share, and compares each side with it: a line that only one side changed is taken from that side. If both changed the same place in different ways, it is a conflict: git writes both versions between markers, and a person chooses the final text, runs git add and git commit."
+references:
+  - { title: "Pro Git: Basic Branching and Merging", url: "https://git-scm.com/book/en/v2/Git-Branching-Basic-Branching-and-Merging" }
+  - { title: "git: git-merge", url: "https://git-scm.com/docs/git-merge" }
+  - { title: "Wikipedia: Merge (version control)", url: "https://en.wikipedia.org/wiki/Merge_(version_control)" }

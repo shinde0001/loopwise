@@ -1,0 +1,378 @@
+id: profiling
+title: Profilers and hot spots
+tagline: Find the part of the program where the time goes, with tools and with counters, before changing a single line.
+minutes: 30
+concepts: [hot-spot, sampling, call-count, share-of-time, amdahl]
+requires: [timing-code]
+goals:
+  - Say what a hot spot is, and why the guess of a programmer is often wrong
+  - Explain how a sampling profiler works, and read a flat profile and a call graph
+  - Find a hot spot without a profiler, with call counters, phase timers and a sampler that you write yourself
+  - Calculate how much a faster part can make the whole program faster, and see why a part with a small share is not worth the work
+example:
+  output: |
+    fees 236850, total 994773150
+    find_account: 20000 calls, 9963812 looks
+    fee_for: 20000 calls
+    report lines written: 5000
+  lines:
+    "2": "`malloc` and `free` live in this header."
+    "9": "The customer number."
+    "4": "The size of the test: 1,000 accounts. The real bank is bigger."
+    "5": "20,000 payments are applied to the accounts."
+    "6": "The report is written once for each of 5 branches."
+    "8": "One account: a customer number and a balance in cents."
+    "13": "All accounts. The customer numbers are 1000, 1003, 1006, and so on, in this order."
+    "14": "The customer number of each payment."
+    "15": "The counters of this lesson, global variables so that every function can add to them: calls of `find_account`, looks inside it, calls of `fee_for`, and written lines."
+    "17": "The fee of a payment: 2 up to 100, and a twentieth above."
+    "18": "One more call of `fee_for`."
+    "22": "The linear search of Module 1: it looks for the account of one customer number."
+    "23": "One more call of `find_account`."
+    "24": "One round for each account, from the first to the last."
+    "25": "One look at an account. This is the unit of work that we count, as in Module 1."
+    "27": "Found: the place of the account."
+    "30": "No account has this number."
+    "33": "Fills the table and makes the payments' customer numbers."
+    "34": "The accounts."
+    "38": "A formula that makes numbers that look random, but are the same in every run. A fixed `seed` makes the test repeatable."
+    "39": "One customer number for each payment."
+    "41": "Picks one of the existing customer numbers."
+    "45": "Applies all payments, and returns the sum of the fees."
+    "47": "One round for each payment."
+    "48": "Finds the account of this payment by linear search."
+    "49": "The amount of the payment in cents."
+    "50": "The fee of this payment."
+    "51": "Takes the amount and the fee off the account."
+    "52": "Adds up the fees."
+    "57": "Writes all accounts as lines of text into the block of memory `out`, and returns the sum of the balances."
+    "58": "The sum of the balances."
+    "59": "How much of `out` is used."
+    "61": "`snprintf` writes into memory and never writes more than `size - used` signs. It returns how many signs the line needs."
+    "62": "Moves the end of the used part forward."
+    "63": "Adds the balance to the sum."
+    "64": "One more written line."
+    "70": "Builds the data."
+    "71": "Applies the payments."
+    "72": "Memory for the text of the report, one megabyte."
+    "73": "`malloc` can fail, and a careful program asks."
+    "77": "The report is written once for each branch."
+    "78": "Each branch gets the same text. The last total is kept."
+    "80": "The two results of the work. A change of the code that makes these lines different has made a mistake."
+    "81": "The counters of the search: how many calls, and how many looks."
+    "82": "How often the fee was calculated."
+    "83": "How many lines the reports have."
+    "84": "Gives the memory back."
+    "76": "The total of the last report."
+    "74": "No memory: stop the program with an error code."
+    "66": "Gives the sum back."
+    "60": "One round for each account."
+    "54": "Gives the fees back."
+    "46": "The sum of the fees."
+    "40": "The next number of the formula. `unsigned` numbers wrap around without a problem."
+    "36": "Every account starts with a million cents."
+    "35": "Customer numbers 1000, 1003, 1006, and so on."
+    "26": "Compares the number of this account with the wanted one."
+    "19": "Up to and including 100: fee 2. Above 100: a twentieth of the amount."
+    "11": "End of the struct."
+    "10": "The balance in cents. `long` because the sums get large."
+demos:
+  phase-timers: { output: "total of all balances: 999000000\nthe payments are the biggest part: yes\nthe payments need more than 90 percent of the time: yes\n" }
+  sampler: { output: "total of all balances: 990000000\nat least 100 samples were taken: yes\nmore than 90 percent of the samples fell into the payments: yes\n" }
+  amdahl: { output: "part  x2  x10  x1000\n 78%  1.64  3.36  4.53\n 20%  1.11  1.22  1.25\n  1%  1.01  1.01  1.01\n" }
+  write-it: { output: "sum 60100\nparse    200 calls    600 steps\ncheck    200 calls  10000 steps\nformat   200 calls   1000 steps\nhot spot: check\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: hot-spot
+    prompt: "The report program has four parts: build the data, find the account of each payment, calculate the fee, write the report lines. Mira asks: \"Where does most of the time go?\" What is the right way to answer?"
+    options:
+      - { text: "Read the code, and say which part has the most lines", why: "The number of lines says how much code there is, not how often it runs. A short loop that runs ten million times costs more than a long function that runs once.", mistake: lines-are-time }
+      - { text: "Ask the person who wrote it, because they know the code best", why: "Even the authors of code are often wrong about the speed of their own code. What can you get that does not depend on anybody's opinion?", mistake: ask-author }
+      - { text: "Run the program with a profiler or with counters and timers, and read what it says", correct: true }
+    explain: "The speed of a program is a fact about one run of it, and not a feeling. In this lesson you learn tools that show the fact."
+  - id: hot-spot-def
+    type: choice
+    concept: hot-spot
+    prompt: "Which of these is a **hot spot**?"
+    options:
+      - { text: "The function that the programmer wrote last", why: "The time of writing says nothing about the time of running. What do you measure instead?", mistake: lines-are-time }
+      - { text: "A small part of the code where a large share of the running time is spent", correct: true }
+      - { text: "Every line that contains a loop", why: "Most loops are short and cost nothing. A loop is a hot spot only if the program spends a lot of its time in it.", mistake: loop-is-hot }
+    explain: "Many programs spend most of their time in a few places. Finding these places is the first half of making a program faster. This is a rule of thumb that is often true, not a law: some programs have no hot spot at all."
+  - id: sampling-idea
+    type: choice
+    concept: sampling
+    prompt: "A sampling profiler stops the program 1,000 times a second and writes down which function was running. After two seconds, `find_account` was running in 1,900 of the 2,000 samples. What do you conclude?"
+    options:
+      - { text: "About 95 percent of the time went into `find_account`", correct: true }
+      - { text: "`find_account` was called 1,900 times", why: "A sample says that the function was running at that moment. It does not count calls, and one call can last for many samples.", mistake: sample-is-call }
+      - { text: "`find_account` needs 1,900 steps", why: "The profiler does not count steps. What does the number of samples in a function say about the time?", mistake: sample-is-step }
+    explain: "The share of the samples is the share of the time, as in an opinion poll. The more samples, the better the estimate. A call count is a different tool, and a good one to have in addition."
+  - id: sample-math
+    type: blank
+    concept: sampling
+    prompt: "A profiler takes a sample every 10 milliseconds. The program runs for 2 seconds, and 50 samples fell into the function `report`. About how many milliseconds did `report` use? ____ (a whole number)"
+    accept: ["500"]
+    hint: "Each sample stands for 10 milliseconds of running time."
+    explain: "50 samples times 10 ms are 500 ms, a quarter of the 2 seconds. This is exactly what the column \"self seconds\" of gprof means: the number of samples times the sampling period."
+  - id: reading-flat
+    type: choice
+    concept: share-of-time
+    prompt: "In the flat profile above, `find_account` has 97.50 percent and 100,000 calls. `apply_payments` has 2.50 percent \"self\", and 400 ms in the column \"total\". `write_report` has 40 calls and 0.00 percent. Which statement is true?"
+    options:
+      - { text: "`apply_payments` is the hot spot, because its total time is 400 ms", why: "\"Total\" counts the time of the functions that it calls as well. Look at the column \"self\" and at which function is called from it.", mistake: total-is-self }
+      - { text: "`write_report` is called the fewest times, so it is the best place to optimize", why: "Calls are not the cost. What would a gain in a part with 0.00 percent be worth?", mistake: calls-are-time }
+      - { text: "`find_account` is the hot spot: nearly all of the own time of the program is spent in it", correct: true }
+    explain: "Read the percent of \"self\" first: it is the time in the function itself. The \"total\" of a caller contains the time of its children, so the callers of the hot spot look hot too. The call graph shows who calls whom."
+  - id: calls-vs-share
+    type: choice
+    concept: call-count
+    prompt: "A profile shows one function with 10,000,000 calls and 3 percent of the time, and another with 1 call and 80 percent of the time. Which one is worth your first hour?"
+    options:
+      - { text: "The one with the 10,000,000 calls, because 10 million is a lot", why: "A call is cheap if the whole function costs 3 percent. What does the percent column tell you about the possible gain?", mistake: calls-are-time }
+      - { text: "The one that costs 80 percent", correct: true }
+      - { text: "Neither: only the total counts", why: "The total is the sum of the parts, and a change must happen in a part. Which part holds the most?", mistake: only-total }
+    explain: "The gain is limited by the share: at best a part that costs 3 percent saves 3 percent. Call counts help you to understand why a function is hot, and what to change."
+  - id: amdahl-output
+    type: output
+    concept: amdahl
+    prompt: "A program needs 10 seconds. One function needs 8 of them, and the rest 2. The function is made 4 times faster. What does this program print for the new total?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          double function_part = 8.0;
+          double rest = 2.0;
+          double faster = 4.0;
+          printf("%.1f", rest + function_part / faster);
+          return 0;
+      }
+    answer: "4.0"
+    hint: "Only the function's part is divided. The rest stays as it is."
+    explain: "8 divided by 4 is 2, and 2 plus 2 is 4 seconds. The function became 4 times faster, but the whole program became only 2.5 times faster (10 divided by 4). The part that you did not touch limits the gain."
+  - id: amdahl-small
+    type: choice
+    concept: amdahl
+    prompt: "A function costs 1 percent of the time. You rewrite it, and it becomes 1,000 times faster. How much faster is the whole program, at most?"
+    options:
+      - { text: "1,000 times faster", why: "The other 99 percent of the time did not change. How long does the program run when only the 1 percent is nearly zero?", mistake: whole-gets-factor }
+      - { text: "About 1 percent faster", correct: true }
+      - { text: "About 10 times faster", why: "Compare with the 99 percent that did not change. What is the smallest time the program can have then?", mistake: whole-gets-factor }
+    explain: "99 percent of the time stays. Even if the part took no time at all, the program would need 99 percent of its old time: a gain of about 1 percent. Work on the part with the large share."
+  - id: probe-effect
+    type: choice
+    concept: sampling
+    prompt: "You put a stopwatch around a tiny function that is called 50 million times. The program becomes much slower, and the function looks like the hot spot. What is the likely reason?"
+    options:
+      - { text: "The two clock readings for every call cost more than the function itself", correct: true }
+      - { text: "Stopwatches make a program slower by a fixed factor, so the shares stay the same", why: "The reading costs the same for a big and for a tiny function, so it changes the shares. What happens to a function that costs less than one reading?", mistake: fixed-factor }
+      - { text: "Small functions are always the hot spots", why: "A small function is a hot spot only when the program really spends its time in it. Is that what the measurement shows here?", mistake: small-is-hot }
+    explain: "The tool disturbs the measurement: the so-called probe effect. A sampling profiler has little probe effect, because it looks only now and then. For tiny functions, count calls and use a sampler, and use stopwatches for larger parts."
+  - id: bug-timer
+    type: bug
+    concept: share-of-time
+    prompt: "This code should add up the time that all calls of `find_account` used. At the end, the total is only the time of the last call. Choose the line that is wrong."
+    code: |
+      double find_time = 0;
+      for (int p = 0; p < PAYMENTS; p++) {
+          double start = now();
+          int at = find_account(ids[p]);
+          find_time = now() - start;
+          pay(at, p);
+      }
+    line: 5
+    hint: "What does `=` do with the value that was in `find_time` before?"
+    explain: "`=` replaces the old total with the time of one call. It must be `find_time += now() - start;`, so that every call adds its time."
+  - id: build-matters
+    type: choice
+    concept: hot-spot
+    prompt: "In the profile of an unoptimized build (-O0), `find_account` had 97 percent of the time. With -O2, the phase timers showed 79 percent for the payments and 20 percent for the report. What does this tell you?"
+    options:
+      - { text: "One of the two measurements is wrong", why: "Both are right. What did the optimization change: all parts by the same factor, or one part more than the others?", mistake: one-is-wrong }
+      - { text: "The compiler made the loops much faster, but not the library function `snprintf`, so the shares moved. Profile the build that you ship", correct: true }
+      - { text: "A profile is the same in every build", why: "The numbers say the opposite. Which part of the program did the compiler improve most?", mistake: build-irrelevant }
+    explain: "An optimizer helps code that it sees and can change, like your loops. Code in a library is compiled already. So shares move, and a profile of the debug build can point to the wrong place."
+  - id: inlined
+    type: choice
+    concept: sampling
+    prompt: "The same program, built with `-O2 -pg`, shows only one function in the flat profile: `main` with 100 percent. What happened?"
+    options:
+      - { text: "The compiler put the bodies of the small functions into `main` (inlining), so the profiler cannot see them", correct: true }
+      - { text: "The other functions were never called", why: "The program still does the same work. Which tool inside the compiler can remove the call of a small function?", mistake: never-called }
+      - { text: "gprof is broken for -O2", why: "The tool works as designed. It sees the symbols that are left in the program. What happened to them?", mistake: tool-broken }
+    explain: "With inlining, a call is replaced by a copy of the function. The function has no place of its own any more. For profiling an optimized build, use a sampling profiler that reads the line numbers (`-g`), or switch inlining off with `-fno-inline` for the run of the profile."
+  - id: count-calls
+    type: output
+    concept: call-count
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      static int calls;
+
+      static int f(int x) {
+          calls++;
+          return x + 1;
+      }
+
+      int main(void) {
+          int sum = 0;
+          for (int i = 0; i < 4; i++) {
+              for (int j = 0; j <= i; j++) {
+                  sum += f(j);
+              }
+          }
+          printf("%d %d", calls, sum);
+          return 0;
+      }
+    answer: "10 20"
+    hint: "The inner loop runs i + 1 times in each round of the outer loop."
+    explain: "Calls: 1 + 2 + 3 + 4 = 10. The sums: 1, then 1 + 2, then 1 + 2 + 3, then 1 + 2 + 3 + 4, which makes 1 + 3 + 6 + 10 = 20. A call counter is the simplest profiler there is."
+exercises:
+  - id: hot-function
+    title: Which function is the hot spot
+    level: warm-up
+    concept: hot-spot
+    story: A sampling run gave a number of samples for each function. Mira wants the name of the hottest one and its share.
+    task: "Read n (1 to 10), then n sample counts, one for each function (the functions are numbered from 1; at least one count is not zero). Print the number of the function with the most samples and its share of all samples in whole percent (cut off the rest), in the form `Hot spot: function 2, 80 percent`. If two functions have the same count, take the first."
+    hints:
+      - "You need two things: the largest count with its place, and the sum of all counts."
+      - "Read the counts in a loop and keep the sum and the place of the largest count so far. After the loop, the share is `100 * largest / sum`."
+      - "`if (count > largest) { largest = count; place = i + 1; }` makes the first of equal counts win, because `>` is false for equal numbers."
+    tests:
+      - { stdin: "3 10 80 10", expect: "Hot spot: function 2, 80 percent", about: "one clear hot spot" }
+      - { stdin: "4 5 5 5 5", expect: "Hot spot: function 1, 25 percent", about: "all equal: the first one" }
+      - { stdin: "1 7", expect: "Hot spot: function 1, 100 percent", hidden: true, about: "a single function" }
+      - { stdin: "3 33 33 34", expect: "Hot spot: function 3, 34 percent", hidden: true, about: "the last one is the largest" }
+      - { stdin: "3 1 1 1", expect: "Hot spot: function 1, 33 percent", hidden: true, about: "the percent is cut off" }
+    solutionNotes: "Multiply before you divide: `100 * largest / sum` gives the cut-off percent. `largest / sum * 100` would give 0 for every share below 100 percent, because whole-number division cuts off first."
+  - id: whole-speedup
+    title: How much faster is the whole program
+    level: core
+    concept: amdahl
+    story: The team wants to speed up one function. Before anybody works, Mira asks what the best case for the whole program is.
+    task: "Read the share of the function in percent of the total time (0 to 100, a whole number) and the factor by which it will be faster (1 to 1000, a whole number). Print the new total time in percent of the old time with one decimal, and the speed-up of the whole program with two decimals, in the form `New time: 40.0 percent, speed-up: 2.50`."
+    hints:
+      - "Only the part of the function becomes smaller: the rest of the program needs the same time as before."
+      - "New time = (100 - share) + share / factor. The speed-up is 100 divided by the new time. Use `double`."
+      - "`double now = (100 - share) + (double)share / factor;` and print `now` with `%.1f` and `100 / now` with `%.2f`."
+    mustUse: [{ pattern: "\\bdouble\\b|\\bfloat\\b", say: "The output is right. This task needs decimal numbers: use `double`." }]
+    tests:
+      - { stdin: "80 4", expect: "New time: 40.0 percent, speed-up: 2.50", about: "the example of the lesson" }
+      - { stdin: "50 2", expect: "New time: 75.0 percent, speed-up: 1.33", about: "half of the program, twice as fast" }
+      - { stdin: "100 10", expect: "New time: 10.0 percent, speed-up: 10.00", hidden: true, about: "the function is the whole program" }
+      - { stdin: "0 5", expect: "New time: 100.0 percent, speed-up: 1.00", hidden: true, about: "a part that costs nothing" }
+      - { stdin: "1 1000", expect: "New time: 99.0 percent, speed-up: 1.01", hidden: true, about: "a tiny share, a huge factor" }
+    solutionNotes: "If the share is 100 percent, the speed-up is the factor. For every smaller share the speed-up is limited: with share 80 percent, even an infinite factor gives only 5 times."
+  - id: sample-run
+    title: A sampling profiler
+    level: stretch
+    required: false
+    concept: sampling
+    story: Mira wants to see what a sampling profiler sees. A program runs four functions one after the other, and a sample is taken at regular times.
+    task: "Read the period p (1 to 100, in milliseconds) and the number of parts n (1 to 10). Then read n pairs `id ms`: the function id (0 to 3) and how long it runs (1 to 1000 ms), one after the other, starting at time 0. A sample is taken at the times p, 2p, 3p, and so on, as long as the time is smaller than the total running time. The sample belongs to the function that runs at that moment (a function runs from its start up to, but not including, its end). Print `Samples: f0=4 f1=3 f2=0 f3=0` with the counts, and on the next line `Hottest: f0` (the first one if two are equal)."
+    hints:
+      - "Make an array `samples[4]`. Think about a loop over the sample times p, 2p, 3p, up to the total time."
+      - "For each sample time, walk through the parts and keep the start of the part. The sample belongs to the part with `start <= t < start + ms`."
+      - "Store the ids and durations in arrays. `for (t = p; t < total; t += p)`, then an inner loop over the parts with a running `start`. Add 1 to `samples[id]` and stop the inner loop."
+    tests:
+      - { stdin: "10 2 0 50 1 25", expect: "Samples: f0=4 f1=3 f2=0 f3=0\nHottest: f0", about: "two functions" }
+      - { stdin: "10 1 2 100", expect: "Samples: f0=0 f1=0 f2=9 f3=0\nHottest: f2", about: "one function the whole time" }
+      - { stdin: "10 4 0 5 1 5 0 5 1 5", expect: "Samples: f0=1 f1=0 f2=0 f3=0\nHottest: f0", hidden: true, about: "a rhythm that fits the sampling" }
+      - { stdin: "7 3 3 20 0 20 3 20", expect: "Samples: f0=3 f1=0 f2=0 f3=5\nHottest: f3", hidden: true, about: "the same function appears twice" }
+      - { stdin: "50 1 1 20", expect: "Samples: f0=0 f1=0 f2=0 f3=0\nHottest: f0", hidden: true, about: "the period is longer than the program" }
+    solutionNotes: "A function can be hidden from a sampler: the third test has a function that runs 5 ms every 10 ms, and the samples always hit the other one. Real profilers add a little randomness to their period for this reason."
+ownWords:
+  prompt: "Explain to a friend who has never programmed: why does a good engineer look for the hot spot before making a program faster, and what is the danger of improving a part that is not the hot spot? Use a story from daily life."
+  model: "Think of a long car trip that takes ten hours, and nine of them are on the highway, and one is in the city. If I find a shortcut in the city that saves ten minutes, the trip is ten minutes shorter, which is nothing. If I spend the same effort on the highway part, such as a better route or a faster lane, the same ten minutes are one percent of that part, and I may find much more. So I first look at where the hours go, and only then I decide where to put my effort."
+check:
+  - id: c-sampling
+    type: choice
+    concept: sampling
+    prompt: "A sampling profiler reports 800 samples in total, and 600 of them in the function `lookup`. The program ran for 4 seconds. About how much time did `lookup` use?"
+    options:
+      - { text: "3 seconds", correct: true }
+      - { text: "600 milliseconds", why: "600 is a number of samples, not of milliseconds. Which share of the samples fell into the function?", mistake: sample-is-step }
+      - { text: "1 second", why: "600 of 800 samples is more than half. Which fraction of 4 seconds is that?", mistake: share-wrong }
+    explain: "600 of 800 is three quarters, and three quarters of 4 seconds is 3 seconds."
+  - id: c-calls
+    type: output
+    concept: call-count
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+
+      static int calls;
+
+      static int twice(int x) {
+          calls++;
+          return 2 * x;
+      }
+
+      int main(void) {
+          int sum = 0;
+          for (int i = 0; i < 5; i++) {
+              if (i % 2 == 0) {
+                  sum += twice(i);
+              }
+          }
+          printf("%d %d", calls, sum);
+          return 0;
+      }
+    answer: "3 12"
+    hint: "Which values of i pass the `if`?"
+    explain: "i = 0, 2 and 4 pass: 3 calls. Their doubles are 0, 4 and 8, and the sum is 12."
+  - id: c-flag
+    type: blank
+    concept: sampling
+    prompt: "The profiler gprof needs a program that was compiled with a special option. Fill in the option: `gcc -O0 -g -____ report.c -o report`."
+    accept: ["pg"]
+    hint: "Two letters. The first one is the first letter of the word profile."
+    explain: "`-pg` makes the compiler add a call counter to every function and the code that writes the file `gmon.out` at the end. The program must be run first: gprof only reads the file."
+  - id: c-amdahl
+    type: choice
+    concept: amdahl
+    prompt: "A function uses 50 percent of the time of a program. How many times faster can the whole program become, at best, if you make only this function faster?"
+    options:
+      - { text: "As many times as the function becomes faster", why: "The other half does not change. What is the least time the program needs, even if the function took no time?", mistake: whole-gets-factor }
+      - { text: "Never more than 2 times, even if the function took no time at all", correct: true }
+      - { text: "Exactly 2 times", why: "That is the limit, and reached only when the function costs nothing. Does a real function ever reach exactly that?", mistake: limit-is-reached }
+    explain: "The other half still needs 50 percent of the old time, so the new time is at least half of the old one: a speed-up below 2."
+  - id: c-bug
+    type: bug
+    concept: call-count
+    prompt: "This function should count how often it is called, but the counter is always 0 in the output. Choose the line that is wrong."
+    code: |
+      static long calls;
+
+      static int fee_for(int amount) {
+          long calls = 0;
+          calls++;
+          return amount / 20;
+      }
+    line: 4
+    hint: "How many variables called `calls` are there, and which one does `calls++` change?"
+    explain: "Line 4 makes a new local variable that hides the global one. `calls++` then changes the local variable, and it is lost at the end of the call. Delete the line."
+  - id: c-order
+    type: choice
+    concept: hot-spot
+    prompt: "Mira found that `find_account` costs 79 percent, and `write_report` 20 percent. What is the right order of work?"
+    options:
+      - { text: "Make `write_report` faster first, because it is easier", why: "A gain in a part with 20 percent is at most 20 percent. What would a gain in the 79 percent part give?", mistake: easy-first }
+      - { text: "Make `find_account` faster first, and then measure again", correct: true }
+      - { text: "Make both faster at the same time, and measure at the end", why: "If the result is disappointing, you do not know which change was useless, or whether one made it worse. What do you change at a time?", mistake: many-changes }
+    explain: "Start with the biggest share, change one thing, and measure again. After the change the order of the parts may be different, and the profile tells you."
+  - id: c-probe
+    type: choice
+    concept: sampling
+    prompt: "Which tool has the least influence on the speed of the program that it measures?"
+    options:
+      - { text: "A stopwatch around every call of a tiny function", why: "Two clock readings for each call can cost more than the function. Which tool looks only now and then?", mistake: fixed-factor }
+      - { text: "A sampling profiler that looks 1,000 times a second", correct: true }
+      - { text: "A `printf` in every function", why: "Printing is slow, and it changes the timing of everything around it. Which tool does not write for every call?", mistake: fixed-factor }
+    explain: "A sampler interrupts the program a thousand times a second, which is a small, constant cost. A tool that acts at each call costs more the more often the call happens."
+references:
+  - { title: "GNU gprof manual", url: "https://sourceware.org/binutils/docs/gprof/" }
+  - { title: "Wikipedia: Profiling (computer programming)", url: "https://en.wikipedia.org/wiki/Profiling_(computer_programming)" }
+  - { title: "Wikipedia: Amdahl's law", url: "https://en.wikipedia.org/wiki/Amdahl%27s_law" }

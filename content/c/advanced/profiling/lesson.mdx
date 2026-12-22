@@ -1,0 +1,247 @@
+=== open | Where does the time go
+
+Last time you put a stopwatch around the morning report. It needs far too long, and Mira has the number. Now the team has to change something.
+
+<Say who="Tomas" role="customer support">It must be the printing. The report has thousands of lines, and every line is a `printf`. I would start there.</Say>
+
+<Say who="Mira" role="senior engineer">It is a fair guess, and I have been wrong with fair guesses more often than I like to say. Every programmer has a story of a week spent on a part that was fast already. I do not want to guess. I want a list of the program's parts, sorted by the time that they used.</Say>
+
+The program of this lesson is the heart of the report. It builds a table of 1,000 accounts, applies 20,000 payments (each payment needs the account of its customer, found by linear search, and a fee), and writes the report for 5 branches. It has four parts: **build**, **find an account**, **fee**, **write the report**.
+
+<Ask id="open-guess" />
+
+=== understand | Hot spots and profilers
+
+### The hot spot
+
+Programs rarely spend their time evenly. Most of the time often goes into a small part of the code, a loop that runs millions of times or a function that is called without end. This part is the **hot spot**. It is a rule of thumb that is true surprisingly often, and nobody guesses the hot spot reliably. So the first step is not a change. It is a **profile**: a list of where the time went.
+
+<Ask id="hot-spot-def" />
+
+### Two ways to profile
+
+A **profiler** is a program that watches another program and records where its time goes. There are two main ideas:
+
+- **Sampling.** The profiler stops the program many times a second, for example 100 or 1,000 times, and each time it writes down which function is running. This is like a camera that takes a photo of a shop every ten seconds: after an hour you know where people stood most. The share of the samples in a function is the share of its time. A sampling profiler hardly slows the program down.
+- **Counting (instrumentation).** Extra code at each function counts the calls, or reads a clock at the beginning and at the end. This gives exact call counts, but it costs time at every call, and so it changes the speed that it wants to measure.
+
+<Ask id="sampling-idea" />
+
+<Ask id="sample-math" />
+
+The profiler of the GNU compiler tools, **gprof**, mixes both. Compile with `-pg`, and the compiler adds a call counter to every function. When the program ends, it writes the file `gmon.out`, with the call counts and with the samples (100 a second). Then `gprof` reads this file and prints the report.
+
+### A real profile
+
+Here is the program of this lesson, made larger so that it runs long enough to be sampled: 4,000 accounts, 100,000 payments and 40 branches (change the three `#define` lines of the example). These are the real commands and the real output, from this machine:
+
+```
+$ gcc -std=c17 -O0 -g -pg report.c -o report
+$ ./report
+$ gprof -b -p report gmon.out
+Flat profile:
+
+Each sample counts as 0.01 seconds.
+  %   cumulative   self              self     total
+ time   seconds   seconds    calls  ms/call  ms/call  name
+ 97.50      0.39     0.39   100000     0.00     0.00  find_account
+  2.50      0.40     0.01        1    10.00   400.00  apply_payments
+  0.00      0.40     0.00   100000     0.00     0.00  fee_for
+  0.00      0.40     0.00       40     0.00     0.00  write_report
+  0.00      0.40     0.00        1     0.00     0.00  build
+```
+
+(`-b` leaves out the long explanation text and `-p` asks for the flat profile.) How to read it:
+
+- **% time**: the share of the samples in this function alone, its **self** time.
+- **self seconds**: the same share in seconds. One sample is 0.01 seconds, so 39 samples made 0.39 seconds.
+- **calls**: how often the function was called, counted exactly.
+- **total ms/call**: the time per call **including** the functions that it calls. That is why `apply_payments` shows 400 ms: nearly all of it is the time of `find_account` inside it.
+
+<Ask id="reading-flat" />
+
+The same run, as a call graph (`gprof -b -q report gmon.out`), shows who called whom. Here is the block of `apply_payments`:
+
+```
+index % time    self  children    called     name
+                0.01    0.39       1/1           main [2]
+[1]    100.0    0.01    0.39       1         apply_payments [1]
+                0.39    0.00  100000/100000      find_account [3]
+                0.00    0.00  100000/100000      fee_for [4]
+```
+
+Read it as: `apply_payments` used 0.01 s itself and 0.39 s in its **children**, the functions it called. The two lines below it are the children: `find_account` took the 0.39 s, `fee_for` took nothing that the sampler could see.
+
+So the guess of Tomas was wrong: the report writing is only a few percent of the time at -O0. The hot spot is the **search**, which you know since Module 1 as the linear search, and in this program it runs 100,000 times over up to 4,000 accounts.
+
+<Ask id="calls-vs-share" />
+
+=== inside | What the tools hide
+
+### How the sampler works
+
+In the C program of the next demo you can see the idea with your own eyes. A timer of the operating system sends the signal `SIGPROF` to the program every millisecond of its **processor time** (you know signals from Module 3). A handler function runs, and it adds 1 to a counter of the part that the program says is running now. The program only has to say which part it is in: the variable `where`. This is a **sampling profiler** in 50 lines:
+
+<Code name="sampler" title="A sampler of our own" edit />
+
+Run it. Nearly all of the samples fall into the payments, as the real profile says. The real tools do the same, but instead of a variable they look at the **address** of the instruction that was running, and look up the function that holds this address.
+
+<Deeper title="For the curious: what perf is, and why we do not run it here">
+
+On Linux the tool `perf` works like our sampler, but with help from the processor itself, which can count events such as "instructions", "cache misses" and "branch mispredictions". You use it with `perf record ./report` and `perf report`. It needs a permission of the operating system. On the machine that made these lessons it said: `Access to performance monitoring and observability operations is limited`, and so we do not quote a profile of it. `valgrind --tool=callgrind` is another well-known tool, which runs the program on a simulated processor and counts every instruction. It was not installed here either. The ideas are the ones of this lesson: where is the time, and how do I see it.
+
+</Deeper>
+
+### Doing it by hand
+
+A profiler is not always at hand, and it is good to be able to do the same with the tools of C:
+
+1. **Call counters** like the example below: how often is each function called, and how many looks does the loop make?
+2. **Phase timers**: the clock of the last lesson around each part, adding the time of all runs into a variable.
+3. **A sampler** as above.
+
+The first one is exact and costs almost nothing: you will read it in the next part. The second one is this demo. It adds up the time of three parts of a small version of the program, and it prints verdicts, as always:
+
+<Code name="phase-timers" title="Phase timers around three parts" edit />
+
+=== read | The program with counters
+
+<Read />
+
+<Code name="example" title="The report with counters" edit />
+
+Look at the output. The 20,000 payments made 20,000 calls of `find_account`, and these calls needed 9,963,812 looks, about 498 for each call. The accounts are 1,000, so the average search looks at about half of them. The report wrote 5,000 lines. Without a stopwatch, the counters show you that the **search** does ten million looks, and the report only five thousand lines of work.
+
+<Ask id="count-calls" />
+
+=== predict | What will the profile show
+
+Two more things about reading profiles, both from real runs.
+
+**The build changes the profile.** The profile above is of a build without optimization. The phase timers (the clock around the parts, as in the demo) showed, for the program of 4,000 accounts: with `-O0`, 96 percent for the payments and 4 percent for the report; with `-O2`, 79 percent for the payments and 20 percent for the report. The optimizer made the loops of the search faster, but the library function `snprintf` was compiled already, so the report kept its time.
+
+<Ask id="build-matters" />
+
+**Optimization can hide the functions.** With `-O2 -pg` the whole flat profile of this program is one line:
+
+```
+Flat profile:
+
+Each sample counts as 0.01 seconds.
+  %   cumulative   self              self     total
+ time   seconds   seconds    calls  Ts/call  Ts/call  name
+100.00      0.09     0.09                             main
+```
+
+<Ask id="inlined" />
+
+<Ask id="probe-effect" />
+
+=== write | A profiler of your own
+
+<Code name="write-it" title="Tallies for three functions" edit />
+
+<Try>
+
+- Make `check` loop only 5 times instead of 50. Which function is the hot spot now? Check your answer before you run.
+- Add a fourth function `total` that does a loop of 1,000 steps once, outside the loop of 200 lines. Does its large step count make it the hot spot?
+- Change the `steps` of `format` to 500 for each call. What is the hot spot then, and how big is the difference?
+- Make the program print the share of each function in percent. Is the sum 100?
+
+</Try>
+
+=== solve | Profiles in numbers
+
+<Exercise id="hot-function" />
+
+<Exercise id="whole-speedup" />
+
+<Exercise id="sample-run" />
+
+=== judge | Use it well
+
+### Why the share is the limit
+
+Suppose a part costs 78 percent of a program. If you make it 10 times faster, the program needs 22 + 7.8 = 29.8 percent of the old time: 3.36 times faster in total. If you make it 1,000 times faster, it is 4.53 times. The part that you leave alone, 22 percent, now limits the result. This is the law of Gene Amdahl (a computer designer, 1967): **the gain of the whole is limited by the share of the part that you improve**. The table of the next demo shows three shares against three factors:
+
+<Code name="amdahl" title="Share against gain" edit />
+
+Use the lab to feel it. It has the real shares of the report program, measured with the clock, in the build with `-O2`:
+
+<HotSpotLab />
+
+<Ask id="amdahl-output" />
+
+<Ask id="amdahl-small" />
+
+<Ask id="bug-timer" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Optimizing what you can see, not what costs">
+
+The part that is easy to understand, or that you wrote yourself, is not the part that costs time. A profile removes taste from the decision. If the hot spot is dull code that nobody likes, work on that.
+
+</Trap>
+
+<Trap title="Profiling the wrong build">
+
+A profile of the build with `-O0` and a profile of the build that goes to the customers can be different, as you saw: the shares moved, and with inlining whole functions disappeared. Profile the build that you ship, with the debug information (`-g`) switched on. Debug information does not slow the program down.
+
+</Trap>
+
+<Trap title="A timer inside the thing that you time">
+
+A stopwatch around a function that is called millions of times costs more than the function. The sample shows the stopwatch, not the function. For tiny functions use a sampler or counters.
+
+</Trap>
+
+<Trap title="One input is not the program">
+
+The profile belongs to one input. A report for a branch with 5 accounts and a report for a branch with 4,000 accounts can have different hot spots, especially when one part grows with the square of the input. Profile with an input of the size that hurts.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Browsers** have a profiler in their developer tools, which shows a flame graph: the call graph of this lesson drawn as bars, wide bars for the hot spots.
+- **Doctors** do the same as a profiler: no treatment before a diagnosis, because a guess at the cause of the pain can be wrong.
+- **Household budgets**: a list of where the money goes, sorted by size. The small items feel big, and the rent is the thing to look at.
+
+### Interview questions
+
+<Interview q="How would you find out why a program is slow?">
+Measure first. Run it with a representative input under a profiler, build with optimization as in production and with debug information. Read the flat profile for the functions with the largest own time, and the call graph for who calls them. Then change one thing, and measure again.
+</Interview>
+
+<Interview q="What is the difference between a sampling and an instrumenting profiler?">
+A sampling profiler looks at the program at regular intervals and records what runs. It has low cost, and it can miss very short things. An instrumenting profiler adds code to every call or every line. Its call counts are exact, but it slows the program down and can distort the shares of small functions.
+</Interview>
+
+<Interview q="A function is 20 percent of the runtime. What is the most that you can gain by optimizing it?">
+At best 20 percent less running time, so a speed-up of 1.25 times, even if the function became free. This is Amdahl's law.
+</Interview>
+
+### What this connects to
+
+**Timing code** gave you the stopwatch and the habits of an honest measurement, and this lesson uses them to compare parts. **Measuring cost** gave you the counts and the idea of growth: the hot spot here is a loop of Module 1 with a bad growth. **Signals** appear in the sampler. The next lesson changes the code, and measures again.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can find the hot spot of a program with gprof, with call counters, with phase timers and with a sampler, and you can say how much a change in that part can give at most. For the report the answer is clear: the **search** costs nearly everything, and it is the linear search from Module 1.
+
+<Say who="Tomas" role="customer support">So the plan is simple. We replace the linear search by the fast one, the one that looks 12 times instead of 2,000 times.</Say>
+
+<Say who="Mira" role="senior engineer">Yes, but go slowly. You will change code that works. If the new report has a different total, the speed does not matter. And after the change, the profile will have another hot spot. We must stay with the evidence, step by step, until the report is fast enough.</Say>
+
+**Next time:** the change itself: an algorithm first, small tricks last, the compiler's `-O2`, and the proof that the report is right and faster.
+
+<Finish />

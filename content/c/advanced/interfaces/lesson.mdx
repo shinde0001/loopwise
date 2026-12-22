@@ -1,0 +1,226 @@
+=== open | Everybody can reach the balance
+
+You are one of several people who now work on the same cash machine program. Last week, Tomas's receipt code needed to show a balance after a withdrawal. In a hurry, the author wrote the shortcut that you see in this program:
+
+<Code name="open" title="A rule, and a shortcut around it" />
+
+The function `account_withdraw` refuses to pay more than the balance. The rule is there. But the other line of `main` does not ask the rule at all. It reaches into the struct and changes the number.
+
+<Say who="Tomas" role="customer support">A customer was shown a negative balance on the screen. Is it the fee? The rounding? I cannot find anything wrong in the withdraw function.</Say>
+
+<Say who="Mira" role="senior engineer">The withdraw function is fine. The trouble is that nothing stops anybody from walking around it. And this is a small program. Ours has forty files.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | An interface and a hidden inside
+
+Every module has two sides. The **interface** is what other code is allowed to use: the names of the functions, what they take and what they give back. The **implementation** is how the module does its work inside. You know a module from earlier: the header file (`.h`) is the interface, and the `.c` file is the implementation.
+
+A car is the same. You have a steering wheel and pedals (the interface). You do not have to know how the engine works, and the maker can build a new engine without teaching you to drive again.
+
+<Ask id="interface-def" />
+
+### Hiding the struct
+
+In the program above, the header would have to show the struct, because `main` creates an `Account` and touches `balance`. Everything that the compiler sees, other code can use. To hide the members, we tell the header that the type **exists**, and we write what is inside only in the `.c` file:
+
+```c
+/* account.h: the interface */
+typedef struct Account Account;     /* the type exists, its inside is not shown */
+
+/* account.c: the implementation */
+struct Account {
+    int balance;
+};
+```
+
+Writing the name before the body is called a **forward declaration**. A type like this is called **opaque** ("you cannot see through it"). For the compiler, in every file that includes only the header, `Account` is an **incomplete type**: it knows the name, but not the size or the members. With an incomplete type you may declare a pointer to it, keep that pointer and pass it to functions. You may not read a member, ask for the size, or make a variable of the type. A pointer has the same size whatever it points to, so the compiler needs to know nothing else for the pointer.
+
+<Ask id="where-struct" />
+
+Here is the whole module, in three files. The header lists five functions, and that is the whole interface:
+
+<Code name="example" title="The account module, three files" edit />
+
+<Ask id="pointer-why" />
+
+### What the compiler says now
+
+In the same files, `main.c` now tries to look inside. Run it and read the message:
+
+<Code name="peek" title="main.c reaches into the account" edit />
+
+The compiler says `invalid use of incomplete typedef`. That is the whole point: the shortcut of the open program is no longer possible to write. The rule in `account_withdraw` is the only way in.
+
+<Ask id="compile-which" />
+
+<HideLab />
+
+=== inside | Who creates it, who destroys it
+
+If `main.c` cannot know the size of `Account`, it cannot create one itself. It cannot even write `Account acc;`:
+
+<Code name="on-the-stack" title="A variable of an incomplete type" edit />
+
+So the module must create the object for the client. This gives you a pair that appears in almost every C library, with different names: **create** and **destroy**. Names that you will meet: `fopen` and `fclose`, `malloc` and `free`, `sqlite3_open` and `sqlite3_close`.
+
+- `account_create` reserves memory with `malloc`, fills the members, and gives back the pointer. It can fail, and then it gives back `NULL`.
+- `account_destroy` frees the memory. Like `free`, it should accept `NULL` and do nothing, so that cleaning up code stays simple.
+
+Look at `account_create` in the example: `malloc(sizeof *a)` asks for the size of what `a` points to. Inside `account.c` the struct is complete, so the size is known there, and only there.
+
+<Ask id="blank-sizeof" />
+
+### Who owns it?
+
+Here is the rule that makes create and destroy safe: **one owner**. The owner is the code that is responsible for calling `account_destroy`. After `account_create`, the code that called it owns the account, and it must call `destroy` exactly once. A function that only receives the pointer to use it, such as `account_balance`, does not own it and does not free it.
+
+The type tells you part of the story. `const Account *` in `account_balance` says: "I only look, I do not change". A plain `Account *` in `account_withdraw` says: "I may change it". Neither says "I will free it". The name `destroy` and a sentence in the header must say that. In a real library you write that sentence as a comment above the declaration.
+
+<Ask id="owner" />
+
+The step-by-step view follows a program of one file only. So here is the same module in one file: the declarations first, then `main`, and the struct only after `main`, where `main` could not use it.
+
+<Trace name="trace-one" />
+
+Step through `main`. Watch `acc`: it holds an address from `malloc`, and `main` never looks at what is in the box. Only the functions of the module, which know the struct, do.
+
+<Deeper title="For the curious: opaque types in the library you already use">
+
+`FILE` from `stdio.h` is used the same way. You always hold a `FILE *`, you get it from `fopen`, and you give it back with `fclose`. Programs are not supposed to look inside, and the standard does not say what is inside. SQLite's `sqlite3 *` is the same: the header shows the name, and a pointer.
+
+The price: every object lives on the heap, and every use goes through a function call. For a bank, that is a good price. Where speed matters in a very small type, designers sometimes show the struct in the header after all, and write in the comment "do not touch the members". That works only as long as everybody obeys, as in the first program of this lesson.
+
+</Deeper>
+
+=== read | Read the module
+
+<Read />
+
+Read the example from the top: which names does `main.c` know, and which does it not? Then answer this one on your own: if Mira changes `int balance` to `long balance` in `account.c`, which of the three files must change?
+
+<Ask id="why-getter" />
+
+<Ask id="const-param" />
+
+=== predict | What will happen
+
+<Ask id="two-objects" />
+
+<Ask id="destroy-null" />
+
+<Ask id="null-create" />
+
+=== write | Change the module
+
+<Code name="write-it" title="Two accounts" edit />
+
+<Try>
+
+- Add `int account_deposit(Account *a, int amount);` to the header. Write it in `account.c`: it refuses an amount of 0 or less. Call it from `main.c`.
+- Change `balance` to `long` in `account.c` only, and let `account_balance` still return `int`. Does `main.c` need to change?
+- Add a member `int withdrawn_today;` and count the sum of the withdrawals in `account_withdraw`. Do you need to touch `account.h` or `main.c`?
+- Remove one of the two `account_destroy` calls. The program prints the same output. Why is that a problem for a program that runs for a month?
+- In `main.c`, try `Account copy = *a;`. What does the compiler say?
+
+</Try>
+
+=== solve | Build the module
+
+<Exercise id="hide-it" />
+
+<Exercise id="make-and-destroy" />
+
+<Exercise id="receipt-log" />
+
+=== judge | Use it well
+
+### When to hide, and when not
+
+- **Hide** a type when it has a rule that must always be true (the balance is never below zero), when its inside may change later, or when the type owns memory or another resource (a file, a connection).
+- **Do not hide** a small type that only groups values and has no rule, such as a point with `x` and `y`, or a date with three numbers. An opaque type there would force `malloc` and function calls for nothing.
+
+### Mistakes nearly everyone makes
+
+<Trap title="A getter that hands out the inside">
+
+<Code name="inside-pointer" title="The pointer outlives the object" edit />
+
+`card_holder` gives back a pointer into the struct. That is a pointer that depends on the object staying alive. After `card_destroy`, the pointer is dangling, and the program uses freed memory. If the function must hand out text, say in the header how long it stays valid, or let the caller give a buffer (the next lessons use that).
+
+</Trap>
+
+<Trap title="Destroyed twice">
+
+<Code name="twice" title="Two names, one object" edit />
+
+`same` holds the same address as `acc`. Both are destroyed, so `free` gets the same block twice. The error is not in `account_destroy`, it is in the design of who owns the object: there must be one owner, and only the owner destroys. A good habit is that the one who destroys also forgets the pointer (set it to `NULL`).
+
+</Trap>
+
+<Trap title="Using what create could not give">
+
+<Code name="unchecked" title="NULL goes straight into the next call" edit />
+
+`account_create(-50)` is refused and gives back `NULL`. The code does not check it, and the next function reads through `NULL`. A create function that can fail needs a check every time it is called.
+
+</Trap>
+
+<Trap title="The header that shows everything again">
+
+Somebody needs one number from the account, and finds it easier to move the struct back to the header "just for now". After that, every file that includes the header can use the member, and soon one does. A hidden inside is only hidden as long as nobody opens it. When a client needs something, add a function to the interface and let the module decide how to answer.
+
+</Trap>
+
+<Ask id="getter-style" />
+
+### Where you meet it outside this lesson
+
+- **`FILE *`:** you cannot see inside it, and you open and close it. You did this in the module on files.
+- **SQLite:** `sqlite3 *` and `sqlite3_stmt *` are opaque. The ledger project of this course uses them.
+- **C++ and Java:** a class with private members does the same job, and the compiler enforces it. In C, you get the same effect with a header and a `.c` file.
+- **A bank counter:** you do not hand your money to a clerk's drawer. You use the window, and the window decides what you can do.
+
+### Interview questions
+
+<Interview q="What is an opaque type in C, and how do you make one?">
+A type whose members are hidden from the users. The header contains `typedef struct Name Name;` and functions that use `Name *`. The struct is defined only in the `.c` file. Users can hold the pointer but cannot look inside, nor create one themselves, so there must be create and destroy functions.
+</Interview>
+
+<Interview q="Why do many C libraries have a create and a destroy function for a type?">
+When the size and members are hidden, only the module can make the object. The module reserves memory and sets the first values, and the destroy function gives everything back. Whoever creates must make sure that destroy is called exactly once.
+</Interview>
+
+<Interview q="What does it mean that a function takes a `const Account *`?">
+It promises not to change the object that the pointer points to. The caller can see from the declaration that the function only reads. It does not say anything about who owns the object, or who frees it.
+</Interview>
+
+### What this connects to
+
+**Headers and modules** gave you the split between `.h` and `.c`, and **memory ownership** the question "who frees?". This lesson joins them: an interface that decides what others may touch and who owns what. The next lesson looks at the other half of an honest interface: what happens when something goes wrong.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The negative balance is gone. Mira moves the account type behind a header, and the receipt code of Tomas's team gets a new function, `account_balance`. The shortcut no longer compiles, so nobody has to remember not to use it.
+
+<Say who="Tomas" role="customer support">Good. And when `account_create` says no, how does the screen tell the customer why? It only gave me a `NULL`.</Say>
+
+<Say who="Mira" role="senior engineer">That is the other half. A `NULL` or a `-1` tells the caller that something went wrong, but not what, and not what to clean up. Let us do errors properly.</Say>
+
+You can now:
+
+- split a module into an interface (the header) and a hidden inside (the `.c` file)
+- make an opaque type with a forward `typedef` and a struct that only the `.c` file knows
+- write a create and destroy pair, and say who owns the object at every moment
+
+**Next time:** how should a library report that it failed, so that the caller knows what happened, and nothing leaks on the way?
+
+<Finish />

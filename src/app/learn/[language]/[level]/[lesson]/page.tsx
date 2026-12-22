@@ -31,8 +31,11 @@ import { FrameLab, ServeLab, SocketLab } from "@/components/lesson/networking";
 import { DebuggerDesk, ReportReader, ShrinkLab } from "@/components/lesson/debugging";
 import { DoubleLab, HashLab, HeapDesk, MergeLab, TreeLab } from "@/components/lesson/structuring";
 import { BugCatcher, CheckLab, ClockLab } from "@/components/lesson/testing";
+import { GitLab, WarnLab } from "@/components/lesson/teamwork";
 import { InjectionLab, QueryLab, TransferLab } from "@/components/lesson/databasing";
 import { ChunkLab, ForkLab, RaceLab, WaitLab } from "@/components/lesson/running";
+import { CleanupLab, CouplingLab, HideLab } from "@/components/lesson/designing";
+import { BenchLab, HotSpotLab, OptLab } from "@/components/lesson/speeding";
 import { Code, Compare, Deeper, Finish, Interview, Note, Read, Say, Trace, Trap, Try } from "@/components/lesson/parts";
 import { Ask, Check, OwnWords } from "@/components/lesson/Question";
 import { requireUser } from "@/lib/auth";
@@ -62,10 +65,13 @@ const components = {
   DebuggerDesk, ReportReader, ShrinkLab,
   DoubleLab, HashLab, HeapDesk, MergeLab, TreeLab,
   BugCatcher, CheckLab, ClockLab,
+  GitLab, WarnLab,
   InjectionLab, QueryLab, TransferLab,
   ArenaLab, CacheLab, StackLab, UbLab,
   FrameLab, ServeLab, SocketLab,
   ChunkLab, ForkLab, RaceLab, WaitLab,
+  BenchLab, HotSpotLab, OptLab,
+  CleanupLab, CouplingLab, HideLab,
   table: (p: ComponentProps<"table">) => <div className="table"><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

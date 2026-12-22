@@ -1,0 +1,407 @@
+id: interfaces
+title: Interfaces and hidden data
+tagline: Show other code what it may use, and hide the rest, so that it cannot be misused.
+minutes: 30
+concepts: [interface, opaque-type, create-destroy, ownership]
+requires: []
+goals:
+  - Explain the difference between the interface and the implementation of a module
+  - Make an opaque type with a forward typedef and a struct that only the .c file knows
+  - Write a create and destroy pair, and say who owns the object at each moment
+  - Read the compiler message that appears when code looks inside an opaque type
+example:
+  output: |
+    refused
+    balance: 50
+  lines:
+    "4": "The type exists, and this is all that other files learn about it. Its members are not here."
+    "5": "Create gives back a pointer to a new account, or NULL. The caller owns what it gets."
+    "6": "Destroy gives the account back. The caller calls it once."
+    "7": "Reads the balance. `const` promises that the account stays unchanged."
+    "8": "Takes money out. Gives back 0 when it worked and -1 when it was refused."
+    "2": "The guard line: the header can be included twice without harm."
+    "3": "The second part of the guard."
+    "9": "The end of the guard."
+    "11": "`malloc` and `free` come from here."
+    "15": "The only member. Nobody outside this file can name it."
+    "16": "The end of the struct."
+    "18": "The first line of create. It takes the opening balance."
+    "26": "The first line of destroy. It takes the account to give back."
+    "30": "The first line of the balance function. It only reads."
+    "34": "The first line of withdraw. It takes the account and the amount."
+    "14": "The real struct, written only here. Only the functions of this file can use `balance`."
+    "19": "A negative opening amount is refused. The caller gets NULL."
+    "20": "The size comes from `*a`, the thing that `a` points to. The struct is complete here, so its size is known."
+    "21": "No memory: create fails in the same way, with NULL."
+    "22": "Fill in the first value."
+    "23": "Hand the new account to the caller. From now on the caller owns it."
+    "27": "Free the memory. `free(NULL)` is allowed, so destroy accepts NULL too."
+    "31": "Only this file may look at the member."
+    "35": "The rule of the module: the amount must be above 0 and not more than the balance."
+    "36": "Take the money out."
+    "37": "Report success."
+    "44": "main gets an account by asking the module. It cannot make one itself."
+    "45": "Create can fail, so main checks."
+    "46": "500 is more than 200, so the module says no, and main prints a message."
+    "47": "150 is allowed. The result is not used here, because the output shows the balance."
+    "48": "main asks the module for the balance. It never writes `acc->balance`, and the compiler would not let it."
+    "49": "main created the account, so main destroys it, once."
+demos:
+  open: { output: "refused\nbalance: -300\n" }
+  split: { output: "refused\nbalance: 50\n" }
+  peek: { fails: hidden-type }
+  on-the-stack: { fails: hidden-type }
+  trace-one: { output: "balance: 50\n" }
+  write-it: { output: "a: 150, b: 200\n" }
+  inside-pointer: { fails: use-after-free }
+  twice: { fails: double-free }
+  unchecked: { fails: null-pointer }
+asks:
+  - id: open-guess
+    type: choice
+    concept: interface
+    prompt: "How can Mira make sure that nobody changes the balance without going through the rule?"
+    options:
+      - { text: "Write a comment above the struct: do not change the balance directly", why: "Does the compiler read comments? What happens in a hurry, on a Friday?", mistake: comment-is-protection }
+      - { text: "Show other files only the name of the type, so that they cannot see the members", correct: true }
+      - { text: "Run the program more often and look at the numbers", why: "That finds only the case that somebody tried. Which cases will nobody try?", mistake: testing-is-protection }
+    explain: "A rule that the compiler enforces needs no memory and no discipline. If the members cannot be seen, they cannot be used."
+  - id: interface-def
+    type: choice
+    concept: interface
+    prompt: "Which part of a module is its **interface**?"
+    options:
+      - { text: "All the code in the .c file", why: "That is the work itself. Which part must a user of the module read?", mistake: interface-is-code }
+      - { text: "The names and types in the header: what other code may use", correct: true }
+      - { text: "The function `main`", why: "`main` is a user of the module. A module is used by others, not the other way round.", mistake: interface-is-code }
+    explain: "The header is the promise. Everything behind it may change, as long as the promise stays."
+  - id: where-struct
+    type: choice
+    concept: opaque-type
+    prompt: "In an opaque design, where is `struct Account { int balance; };` written?"
+    options:
+      - { text: "In account.h, so that everybody sees the same struct", why: "Then every file that includes the header sees `balance`. Is the type hidden?", mistake: struct-in-header }
+      - { text: "In main.c, because main uses the account", why: "main must not know the members. Which file makes the account, and which one only holds it?", mistake: struct-in-header }
+      - { text: "In account.c, together with the functions that use it", correct: true }
+    explain: "Only the file that implements the module needs the members. All other files get the name and a pointer."
+  - id: pointer-why
+    type: choice
+    concept: opaque-type
+    prompt: "`main.c` does not know what is inside an `Account`. Why can it still hold an `Account *`?"
+    options:
+      - { text: "An address has the same size whatever it points to, so the compiler needs nothing else", correct: true }
+      - { text: "The compiler guesses the members from the names of the functions", why: "Compilers never guess types. What does the compiler actually have in front of it?", mistake: compiler-guesses }
+      - { text: "At run time, the linker puts the members in", why: "The linker joins functions after compiling. The error for a member appears earlier. When?", mistake: compiler-guesses }
+    explain: "To store, pass and compare an address, the size of the target is not needed. To read a member or to ask for its size, it is."
+  - id: compile-which
+    type: choice
+    concept: opaque-type
+    prompt: "`main.c` writes `acc->balance = 999;`. In which file does the compiler report `invalid use of incomplete typedef`?"
+    options:
+      - { text: "account.c, because that is where the struct stands", why: "account.c can see the struct. Is there anything wrong in that file?", mistake: error-in-wrong-file }
+      - { text: "account.h, because it hides the struct", why: "The header is fine. It only says that the type exists.", mistake: error-in-wrong-file }
+      - { text: "main.c, on the line that looks inside", correct: true }
+    explain: "Every .c file is compiled alone, with the headers that it includes. In main.c, `Account` is incomplete, so the member access is wrong there."
+  - id: blank-sizeof
+    type: blank
+    concept: create-destroy
+    prompt: "Complete the line: reserve exactly the size of what `a` points to."
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct Account {
+          int balance;
+      } Account;
+
+      int main(void) {
+          Account *a = malloc(sizeof(____));
+          if (a == NULL) return 1;
+          printf("%d", (int)(sizeof *a == sizeof(Account)));
+          free(a);
+          return 0;
+      }
+    answer: "*a"
+    accept: ["*a", "Account"]
+    hint: "Either the name of the type, or `*` and the pointer. The second form stays right if the type of `a` changes."
+    explain: "`sizeof *a` is the size of the thing that `a` points to. It stays correct even if somebody changes the type of `a`."
+  - id: owner
+    type: choice
+    concept: ownership
+    prompt: "`main` calls `account_create`, then gives the pointer to `account_balance` and `account_withdraw`. Who must call `account_destroy`?"
+    options:
+      - { text: "`account_balance`, after it has read the balance", why: "It only borrowed the pointer. If it destroyed the account, what would the next call find?", mistake: borrower-frees }
+      - { text: "Nobody, because the system frees the memory when the program ends", why: "A cash machine runs for months. What happens to a program that makes many accounts and never frees?", mistake: no-owner }
+      - { text: "`main`: the code that called create, and only once", correct: true }
+    explain: "The owner is the one who got the pointer from create. Functions that only use it do not free it."
+  - id: why-getter
+    type: choice
+    concept: interface
+    prompt: "Mira changes `int balance` to `long balance` inside `struct Account` in account.c. The function declarations stay as they are. Which files must change?"
+    options:
+      - { text: "Only account.c", correct: true }
+      - { text: "account.c and account.h, because the header describes the struct", why: "Read the header again. Does it say anything about `balance`?", mistake: header-has-members }
+      - { text: "All three files, because main.c prints the balance", why: "main.c asks a function for the balance. Does it know where the number is stored?", mistake: header-has-members }
+    explain: "That is the gain: the inside can be rebuilt without touching the users. Only the file that knows the struct can break."
+  - id: const-param
+    type: choice
+    concept: ownership
+    prompt: "`int account_balance(const Account *a);` What does the `const` tell a reader of the header?"
+    options:
+      - { text: "The function will not free the account", why: "`const` is about changing the object. Can a function with a const pointer still be written so that it calls free? The type does not say.", mistake: const-means-no-free }
+      - { text: "The function only reads the account and does not change it", correct: true }
+      - { text: "The account cannot be destroyed while the function runs", why: "`const` is a promise of the function. It does not stop anything else.", mistake: const-means-no-free }
+    explain: "`const` says nothing about ownership. Who frees is written in the name and in a comment."
+  - id: two-objects
+    type: output
+    concept: create-destroy
+    prompt: "Two accounts are created. What does the program print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct Account Account;
+      struct Account { int balance; };
+
+      Account *account_create(int opening) {
+          Account *a = malloc(sizeof *a);
+          if (a == NULL) return NULL;
+          a->balance = opening;
+          return a;
+      }
+
+      int main(void) {
+          Account *a = account_create(100);
+          Account *b = account_create(100);
+          if (a == NULL || b == NULL) return 1;
+          a->balance -= 30;
+          printf("%d %d", a->balance, b->balance);
+          free(a);
+          free(b);
+          return 0;
+      }
+    answer: "70 100"
+    hint: "Each call of create makes a new block. Which one does the subtraction change?"
+    explain: "Every create gives a new object. Changing `a` does not touch `b`."
+  - id: destroy-null
+    type: output
+    concept: create-destroy
+    prompt: "`account_create(-1)` gives `NULL`. What does the program print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct Account { int balance; } Account;
+
+      Account *account_create(int opening) {
+          if (opening < 0) return NULL;
+          Account *a = malloc(sizeof *a);
+          if (a == NULL) return NULL;
+          a->balance = opening;
+          return a;
+      }
+
+      void account_destroy(Account *a) {
+          free(a);
+      }
+
+      int main(void) {
+          Account *a = account_create(-1);
+          account_destroy(a);
+          printf("done");
+          return 0;
+      }
+    answer: "done"
+    hint: "What does `free` do with a null pointer?"
+    explain: "`free(NULL)` does nothing, and that is guaranteed. So the destroy of a failed create is harmless, and cleanup code does not need an `if`."
+  - id: null-create
+    type: bug
+    concept: create-destroy
+    prompt: "`opening` can be negative. Choose the line that uses the account without a check."
+    code: |
+      Account *acc = account_create(opening);
+      account_deposit(acc, 20);
+      printf("balance: %d\n", account_balance(acc));
+      account_destroy(acc);
+    line: 2
+    hint: "What does `acc` hold when create has refused?"
+    explain: "After a refused create, `acc` is NULL, and the first line that works with it reads through NULL. Check right after create."
+  - id: getter-style
+    type: choice
+    concept: ownership
+    prompt: "A function must give the caller the holder's name stored inside an opaque struct. Which design can never leave the caller with a dangling pointer?"
+    options:
+      - { text: "Return a pointer to the text inside the struct", why: "What does that pointer point to after the object is destroyed?", mistake: pointer-into-object }
+      - { text: "Let the caller give a buffer and its size, and copy the text into it", correct: true }
+      - { text: "Return a pointer to a `static` buffer inside the function", why: "That buffer is shared by every call. What does the first caller see after a second call?", mistake: pointer-into-object }
+    explain: "A copy belongs to the caller and lives as long as the caller wants. The other two designs hand out something that somebody else can change or free."
+check:
+  - id: c-opaque
+    type: choice
+    concept: opaque-type
+    prompt: "What makes a type **opaque** in C?"
+    options:
+      - { text: "The header declares the type with a name only, and the struct body stands in the .c file", correct: true }
+      - { text: "Every member of the struct is marked `const`", why: "`const` stops writing, not looking. Can other code still see the members?", mistake: const-is-hidden }
+      - { text: "The struct is declared inside `main`", why: "Then no other function could use it either. What did we want to hide, and from whom?", mistake: const-is-hidden }
+    explain: "Others see the name and a pointer. The body is known only where the module is implemented."
+  - id: c-sizeof
+    type: choice
+    concept: opaque-type
+    prompt: "Why does `sizeof(Account)` not compile in `main.c` of an opaque module?"
+    options:
+      - { text: "`sizeof` works only for the basic types", why: "You used `sizeof` on structs before. What is different here?", mistake: sizeof-basic }
+      - { text: "The size of a struct is known only where its members are written", correct: true }
+      - { text: "`Account` is a pointer type, and pointers have no size", why: "Every pointer has a size. What is `Account` itself in main.c?", mistake: sizeof-basic }
+    explain: "The compiler adds up the members to get the size. In main.c, it does not see them."
+  - id: c-output
+    type: output
+    concept: create-destroy
+    prompt: "What does this program print? (`account_withdraw` gives -1 when it refuses.)"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      typedef struct Account { int balance; } Account;
+
+      Account *account_create(int opening) {
+          Account *a = malloc(sizeof *a);
+          if (a == NULL) return NULL;
+          a->balance = opening;
+          return a;
+      }
+
+      int account_withdraw(Account *a, int amount) {
+          if (amount <= 0 || amount > a->balance) return -1;
+          a->balance -= amount;
+          return 0;
+      }
+
+      int main(void) {
+          Account *a = account_create(50);
+          if (a == NULL) return 1;
+          int r = account_withdraw(a, 80);
+          printf("%d %d", r, a->balance);
+          free(a);
+          return 0;
+      }
+    answer: "-1 50"
+    hint: "Is 80 more than the balance? Then the function returns before it changes anything."
+    explain: "The rule refuses 80, returns -1, and leaves the balance at 50."
+  - id: c-bug
+    type: bug
+    concept: create-destroy
+    prompt: "This create function compiles with a warning, and the account is broken after it returns. Choose the line."
+    code: |
+      Account *account_create(int opening) {
+          Account a;
+          a.balance = opening;
+          return &a;
+      }
+    line: 4
+    hint: "Where does the variable `a` live, and what happens to it when the function ends?"
+    explain: "`a` is a local variable on the stack, and it is gone when the function returns. The pointer to it is dangling. Create must use `malloc`, so that the account outlives the function."
+  - id: c-owner
+    type: choice
+    concept: ownership
+    prompt: "Two parts of a program hold the same `Account *`. What prevents a double destroy?"
+    options:
+      - { text: "The compiler reports the second destroy", why: "The compiler does not track what happens at run time. Who would know that the first part has destroyed it?", mistake: compiler-tracks }
+      - { text: "One of them is the owner, and only the owner calls destroy", correct: true }
+      - { text: "Both call destroy, because then at least one of them is right", why: "What does free do with the same block twice?", mistake: compiler-tracks }
+    explain: "Ownership is a rule in the design, written in comments and names. Tools can detect a double free, but only the design prevents it."
+  - id: c-header
+    type: choice
+    concept: interface
+    prompt: "Which line belongs in `account.h` of an opaque module?"
+    options:
+      - { text: "`struct Account { int balance; };`", why: "Then every includer sees `balance`. Is anything hidden?", mistake: struct-in-header }
+      - { text: "`typedef struct Account Account;`", correct: true }
+      - { text: "`static int total_created = 0;`", why: "A `static` variable in a header gives every file its own copy. Is it an interface, a name that others use?", mistake: struct-in-header }
+    explain: "The forward typedef is the entire description of the type for the users."
+  - id: c-destroy
+    type: output
+    concept: ownership
+    prompt: "What does this program print?"
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      void destroy(int *p) {
+          free(p);
+      }
+
+      int main(void) {
+          int *p = NULL;
+          destroy(p);
+          destroy(NULL);
+          printf("ok");
+          return 0;
+      }
+    answer: "ok"
+    hint: "What does `free(NULL)` do?"
+    explain: "`free(NULL)` does nothing. A destroy function that passes NULL on to `free` is therefore safe for NULL."
+exercises:
+  - id: hide-it
+    title: Hide the balance
+    level: warm-up
+    concept: opaque-type
+    story: Mira shows you the account module of the cash machine. The struct stands in the header, so any file can change the balance. Make it opaque.
+    task: "Move the body of the struct from account.h into account.c. In the header, keep only the line that says that the type `Account` exists. main.c must not change. The program reads an opening balance and an amount."
+    hints:
+      - "Which line must the header keep, and which file needs the members?"
+      - "In account.h: `typedef struct Account Account;`. In account.c, above the functions: `struct Account { int balance; };`."
+      - "Delete `typedef struct { int balance; } Account;` from the header, and write `typedef struct Account Account;` there. Add `struct Account { int balance; };` to account.c."
+    mustUse:
+      - { pattern: "typedef\\s+struct\\s+Account\\s+Account\\s*;[\\s\\S]*struct\\s+Account\\s*\\{", say: "The output is right, but the header still shows the members. The header should have only `typedef struct Account Account;`." }
+    tests:
+      - { stdin: "200 50", expect: "paid\nbalance: 150", about: "a normal withdrawal" }
+      - { stdin: "200 500", expect: "refused\nbalance: 200", about: "more than the balance" }
+      - { stdin: "0 0", expect: "refused\nbalance: 0", hidden: true, about: "an empty account and an amount of nothing" }
+    solutionNotes: "Only the files that include account.h see the typedef. The struct stands where the functions are, so only they can use `balance`."
+  - id: make-and-destroy
+    title: Create, deposit, destroy
+    level: core
+    concept: create-destroy
+    story: The module has its interface, but the bodies are empty. Tomas needs deposits, and Mira wants no leak.
+    task: "Write the four functions in account.c. `account_create` refuses an opening below 0 with NULL, and also gives NULL if `malloc` fails. `account_deposit` refuses an amount of 0 or less with -1 and adds it otherwise. `account_destroy` accepts NULL."
+    hints:
+      - "Create needs `malloc` for the struct, a check for NULL and the first value. Destroy needs one call."
+      - "`Account *a = malloc(sizeof *a);` then `if (a == NULL) return NULL;`. Check the opening amount before you allocate."
+      - "create: `if (opening < 0) return NULL;` then malloc, check, `a->balance = opening;`, `return a;`. deposit: `if (amount <= 0) return -1; a->balance += amount; return 0;`. destroy: `free(a);`"
+    mustUse:
+      - { pattern: "malloc\\s*\\(", say: "Create must reserve memory with malloc, so that the account lives after the function returns." }
+      - { pattern: "free\\s*\\(", say: "The output is right, but destroy never frees. A cash machine would run out of memory." }
+    tests:
+      - { stdin: "100 50", expect: "balance: 150", about: "a normal deposit" }
+      - { stdin: "-5 10", expect: "cannot open", about: "a negative opening amount" }
+      - { stdin: "0 0", expect: "deposit refused\nbalance: 0", hidden: true, about: "nothing to deposit" }
+      - { stdin: "100 -20", expect: "deposit refused\nbalance: 100", hidden: true, about: "a negative deposit leaves the balance alone" }
+    solutionNotes: "Check the arguments before you allocate, so that a refused create has nothing to clean up. `free(a)` is enough for destroy, because `free(NULL)` is allowed."
+  - id: receipt-log
+    title: A log that grows
+    level: stretch
+    required: false
+    concept: ownership
+    story: The cash machine keeps a log of the amounts of the day. Nobody knows how many there will be, and nobody outside the module may touch the array.
+    task: "Write log.c. The log starts with room for 4 amounts, and when it is full, `log_add` doubles the room with `realloc`. If `realloc` fails, `log_add` gives -1 and the log stays unchanged. `log_create` must not leak when its second allocation fails, and `log_destroy` frees both blocks and accepts NULL."
+    hints:
+      - "The struct has three members: the array, the number used and the room. Two blocks belong to one log."
+      - "In `log_add`, grow first when `count == capacity`. Put the result of `realloc` in a new pointer, and use it only when it is not NULL."
+      - "`int *bigger = realloc(l->items, (size_t)l->capacity * 2 * sizeof *bigger); if (bigger == NULL) return -1; l->items = bigger; l->capacity *= 2;`. In create: if the second malloc fails, free the first block and return NULL."
+    mustUse:
+      - { pattern: "realloc\\s*\\(", say: "The output is right for few numbers, but a log of a fixed size cannot grow. Use realloc." }
+      - { pattern: "free\\s*\\([^)]*items", say: "Destroy must free the array of amounts, not only the struct." }
+    tests:
+      - { stdin: "3 10 20 30", expect: "count: 3\ntotal: 60", about: "less than the first room" }
+      - { stdin: "0", expect: "count: 0\ntotal: 0", about: "an empty log" }
+      - { stdin: "9 1 2 3 4 5 6 7 8 9", expect: "count: 9\ntotal: 45", hidden: true, about: "the log has to grow twice" }
+      - { stdin: "4 5 5 5 5", expect: "count: 4\ntotal: 20", hidden: true, about: "exactly the first room" }
+    solutionNotes: "An object that owns two blocks must free both, in destroy and also when its own create fails halfway. Growing through a temporary pointer keeps the old array if realloc fails."
+ownWords:
+  prompt: "Explain to a new colleague: what is an opaque type, why does it need create and destroy functions, and what does it protect?"
+  model: "An opaque type is a type whose members are written only in the .c file. The header says that the type exists, and other files can hold a pointer to it, but they cannot look inside or make one. So the module has a create function that reserves and fills the object, and a destroy function that gives it back. The owner is the code that called create, and it destroys exactly once. This protects the rules of the module: the only way to change the balance is through the functions that check the rule, and the inside can change without breaking the users."
+references:
+  - { title: "Wikipedia: Opaque data type", url: "https://en.wikipedia.org/wiki/Opaque_data_type" }
+  - { title: "cppreference: Incomplete types", url: "https://en.cppreference.com/w/c/language/type" }
+  - { title: "Wikipedia: Information hiding", url: "https://en.wikipedia.org/wiki/Information_hiding" }

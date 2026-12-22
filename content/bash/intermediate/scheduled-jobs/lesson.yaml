@@ -1,0 +1,257 @@
+id: scheduled-jobs
+title: "Jobs on a timetable: cron"
+tagline: Start a script at night, and make it work without you, your folder or your settings.
+minutes: 35
+concepts: [crontab-line, cron-environment, job-output, systemd-timers]
+requires: [testing-scripts, archives, running-twice, logging, streams]
+goals:
+  - Read and write the five time fields of a crontab line
+  - Say how the folder, PATH and variables differ when cron starts a script
+  - Make a script that works from any folder and keeps its output
+  - Try a script in a bare environment before you trust it to the night
+example:
+  output: "members: 6\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A folder for job scripts. -p keeps quiet if it exists already."
+    "3": "Write the job into a file. The lines up to END are its text."
+    "4": "The job first goes to the folder above the one it lies in. $0 is the path used to start it."
+    "5": "Count the members, now that the folder is the right one."
+    "6": "The end of the job's text."
+    "7": "Go somewhere else, to prove that the job does not depend on where we are."
+    "8": "Start the job with an empty environment and a short PATH, as cron would. Keep output and errors in a log."
+    "9": "Read the log."
+demos:
+  by-hand: { output: "From my home folder:\n6\nFrom another folder:\ngrep: members.txt: No such file or directory\n" }
+  bare: { output: "branch: [not set]\nPATH: /usr/bin:/bin\n" }
+  tool-path: { output: "By hand, with tools in PATH:\nlabel printed\nThe way cron runs it:\njob.sh: line 1: print-label: command not found\n" }
+  fixed: { output: "6\n" }
+  output: { output: "Nothing appeared. In job.log:\nstart\ncat: nothing.txt: No such file or directory\nend\n" }
+  inside: { output: "minute=30 hour=2\nday=* month=* weekday=1-5\ncommand=/home/student/jobs/backup.sh\n" }
+  write-it: { output: "tar: books: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\narchive made\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: cron-environment
+    prompt: "A script works when you type its name. At night the computer starts it, and it cannot find its files. What is the likeliest reason?"
+    options:
+      - { text: "It starts in another folder than yours", correct: true }
+      - { text: "Files are locked away during the night", why: "A file does not know what time it is.", mistake: night-is-special }
+      - { text: "Scripts run slower when nobody looks", why: "Speed would not make a file disappear.", mistake: night-is-special }
+    explain: "A name without a folder is looked for in the current folder, and a job does not start in the folder where you were working."
+  - id: five-fields
+    type: choice
+    concept: crontab-line
+    prompt: "What does `0 3 * * * job.sh` mean?"
+    options:
+      - { text: "Every day at 03:00", correct: true }
+      - { text: "Every three hours, all day", why: "The second field names the hour itself. A step would be written with a slash.", mistake: number-is-interval }
+      - { text: "Every third day of the month", why: "Count the fields. The first is the minute.", mistake: field-order }
+    explain: "Minute 0, hour 3, any day, any month, any day of the week."
+  - id: star-minute
+    type: choice
+    concept: crontab-line
+    prompt: "Somebody wants a job once at two o'clock and writes `* 2 * * *`. How often does it start?"
+    options:
+      - { text: "60 times, each minute from 02:00 to 02:59", correct: true }
+      - { text: "Once, at 02:00, as intended", why: "What does a star in the minute field allow?", mistake: star-means-zero }
+      - { text: "Twice, at 02:00 and at 14:00", why: "The hour field counts from 0 to 23.", mistake: twelve-hour-clock }
+    explain: "A star means every value. For once, the minute must be a number: 0 2 * * *."
+  - id: fill-weekday
+    type: blank
+    concept: crontab-line
+    prompt: "Fill the gap (one field) so that the job runs at 07:30 from Monday to Friday."
+    code: |
+      30 7 * * ____ /home/student/jobs/open.sh
+    accept: ["1-5"]
+    hint: "Sunday is 0, Monday is 1."
+    explain: "1-5 is a range: Monday to Friday."
+  - id: bare-path
+    type: output
+    concept: cron-environment
+    prompt: "What does this print? The variable is exported, then the script runs with an empty environment."
+    code: |
+      export CITY=Hill
+      echo 'echo "[${CITY:-none}]"' > a.sh
+      env -i PATH=/usr/bin:/bin bash a.sh
+    answer: "[none]"
+    hint: "env -i starts with no variables except those you give."
+    explain: "Your variables are not there. Cron is similar: it gives a job only a few."
+  - id: relative
+    type: output
+    concept: cron-environment
+    prompt: "What is printed?"
+    code: |
+      cd books || exit 1
+      if [[ -f members.txt ]]; then echo found
+      else echo missing; fi
+    answer: "missing"
+    hint: "In which folder is members.txt looked for now?"
+    explain: "members.txt lies in the home folder, and we are in books."
+  - id: dirname-ask
+    type: choice
+    concept: cron-environment
+    prompt: "What does `cd \"$(dirname \"$0\")\" || exit 1` at the start of a script do?"
+    options:
+      - { text: "Goes to the folder the script lies in", correct: true }
+      - { text: "Goes to the home folder of the user", why: "$0 is about the script, not about the user.", mistake: dirname-is-home }
+      - { text: "Goes back to where the caller was", why: "The script is already there when it starts.", mistake: dirname-is-caller }
+    explain: "$0 is the path used to start the script, and dirname keeps the folder part."
+  - id: redirect-ask
+    type: choice
+    concept: job-output
+    prompt: "Why does a crontab line often end with `>> job.log 2>&1`?"
+    options:
+      - { text: "Nobody watches, so output and errors are kept", correct: true }
+      - { text: "Cron refuses jobs that print to a screen", why: "It runs them. But where could their words go?", mistake: cron-refuses-output }
+      - { text: "It makes the job start again if it fails", why: "A redirection only says where text goes.", mistake: redirect-retries }
+    explain: "A job has no screen. Without the redirection, cron tries to send the output as mail, and on many computers it is lost."
+  - id: percent-bug
+    type: choice
+    concept: job-output
+    prompt: "A crontab command holds `date +%F`. It fails, although it works in a terminal. Why?"
+    options:
+      - { text: "In a crontab, % has its own meaning", correct: true }
+      - { text: "date does not exist for cron jobs", why: "date lies in /usr/bin, which cron can find.", mistake: missing-tool }
+      - { text: "A + is not allowed in a crontab", why: "The other sign is the problem.", mistake: plus-special }
+    explain: "An unescaped % ends the command there and turns the rest into input. Write \\% or put the command into a script."
+  - id: order-job
+    type: order
+    concept: cron-environment
+    prompt: "Put the lines of a job script in order. One line does not belong."
+    lines: ["cd \"$(dirname \"$0\")\" || exit 1", "mkdir -p out", "tar -czf out/books.tar.gz books", "tar -tzf out/books.tar.gz | sort"]
+    extra: ["read -r -p 'Start now? ' answer"]
+    hint: "Go to the right place before you make anything there."
+    explain: "First the right folder, then a place for the result, then the work and the check. A job cannot ask questions."
+  - id: missed
+    type: choice
+    concept: systemd-timers
+    prompt: "The computer is switched off at 02:00, when a cron job is due. What happens?"
+    options:
+      - { text: "That start is simply skipped", correct: true }
+      - { text: "cron runs it as soon as the computer is on", why: "Plain cron keeps no list of missed starts.", mistake: cron-catches-up }
+      - { text: "cron runs it twice on the next night", why: "Each start belongs to its own moment.", mistake: cron-catches-up }
+    explain: "cron only looks at the current minute. anacron, or a systemd timer with Persistent=true, can catch up."
+exercises:
+  - id: from-anywhere
+    title: From any folder
+    level: warm-up
+    concept: cron-environment
+    story: "The loan count works from the home folder and fails when the night job starts it."
+    task: "Change the text of `jobs/loans.sh` (between `<<'END'` and `END`) so that it works wherever it is started from. `loans.csv` lies one folder above the script."
+    hints:
+      - "The script must go to a folder that depends on its own place."
+      - "Use dirname with $0, then go one level up."
+      - "`cd \"$(dirname \"$0\")/..\" || exit 1`"
+    mustUse: [{ pattern: "\\bcd\\b[^\\n]*\\n[\\s\\S]*\\bcd\\b|/home/student", say: "The output is right. Let the job itself go to the right place." }]
+    tests:
+      - { expect: "loans: 12", about: "the count, started from logs" }
+    solutionNotes: "$0 holds the path the script was started with, so the job finds its neighbours from anywhere. A full path such as /home/student works too, as long as nothing moves. $HOME would be empty in this rehearsal, because env -i did not hand it over. Real cron does set it."
+  - id: read-the-table
+    title: What runs when?
+    level: core
+    concept: crontab-line
+    story: "Ines has a crontab with comments in it and wants a short list of times and commands."
+    task: "Each input line is empty, a comment starting with `#`, or five time fields and a command. For each job print `HOUR:MINUTE COMMAND`, with the two fields as written."
+    hints:
+      - "read can put each word into a variable, and the last variable takes the rest of the line."
+      - "Read six words. A name you do not need can be _. Skip the line when the first is empty or starts with #."
+      - "`while read -r minute hour _ _ _ command; do [[ -z $minute || $minute == '#'* ]] && continue`"
+    mustUse: [{ pattern: "\\bread\\b[^\\n]*\\s\\S+\\s+\\S+\\s+\\S+|\\bawk\\b", say: "The output is right. Now split each line into its fields." }]
+    tests:
+      - { stdin: "# nightly\n30 2 * * * /home/student/jobs/backup.sh\n\n0 7 * * 1-5 /home/student/jobs/open.sh --quiet\n", expect: "2:30 /home/student/jobs/backup.sh\n7:0 /home/student/jobs/open.sh --quiet", about: "comments, an empty line, two jobs" }
+      - { stdin: "#0 1 * * * old.sh\n", expect: "", about: "a job that is switched off" }
+      - { stdin: "*/15 * * * * ping.sh >> ping.log 2>&1\n", expect: "*:*/15 ping.sh >> ping.log 2>&1", hidden: true, about: "stars and redirections" }
+    solutionNotes: "read splits at spaces and does not expand stars, and the quotes around the final text keep them as they are. A real crontab may also hold lines such as PATH=..., which this list does not expect."
+  - id: job-wrapper
+    title: Keep what the night saw
+    level: stretch
+    required: false
+    concept: job-output
+    story: "Two jobs run at night. In the morning Ines wants one line for each, and all details in a log."
+    task: "Change `run_job`: append everything the job prints, errors too, to `jobs.log`. Print `NAME: ok` when its status is 0, otherwise `NAME: FAILED`."
+    hints:
+      - "Which two streams must go into the file?"
+      - "Add >> jobs.log 2>&1 and put the whole call into an if."
+      - "`if bash \"$1\" >> jobs.log 2>&1; then`"
+    mustUse: [{ pattern: "2>&1|&>>", say: "The output is right. Now send both streams into the log." }]
+    tests:
+      - { stdin: "good.sh\n", expect: "good.sh: ok\n--- log ---\narchive made", about: "a job that works" }
+      - { stdin: "bad.sh\n", expect: "bad.sh: FAILED\n--- log ---\nstarting\ncat: nothing.txt: No such file or directory", about: "a job that fails" }
+      - { stdin: "good.sh\nbad.sh\ngood.sh\n", expect: "good.sh: ok\nbad.sh: FAILED\ngood.sh: ok\n--- log ---\narchive made\nstarting\ncat: nothing.txt: No such file or directory\narchive made", hidden: true, about: "three jobs, one log" }
+    solutionNotes: "The order of the redirections matters: first the file, then 2>&1. The status of the job is still there for the if, because a redirection does not change it."
+ownWords:
+  prompt: "Explain to Bo why a script can work in your terminal and fail when cron starts it, and how you find out before the night."
+  model: "When I type, the script gets my current folder, my PATH and my variables. cron starts it in the home folder with very few variables and a short PATH, and there is no screen and nobody to answer. So the script goes to the right folder itself, uses full paths or sets PATH, and its output goes into a log. I try it first with env -i and from another folder."
+check:
+  - id: c-order
+    type: choice
+    concept: crontab-line
+    prompt: "In which order do the five time fields stand?"
+    options:
+      - { text: "Minute, hour, day, month, weekday", correct: true }
+      - { text: "Hour, minute, day, month, weekday", why: "The smallest unit comes first.", mistake: field-order }
+      - { text: "Weekday, month, day, hour, minute", why: "That is the order turned round.", mistake: field-order }
+    explain: "Minute, hour, day of the month, month, day of the week."
+  - id: c-step
+    type: choice
+    concept: crontab-line
+    prompt: "When does `*/20 * * * *` start?"
+    options:
+      - { text: "At minutes 0, 20 and 40 of every hour", correct: true }
+      - { text: "Once, at minute 20 of every hour", why: "A number alone would do that. The slash means a step.", mistake: step-is-number }
+      - { text: "Every 20 hours, on the hour", why: "The first field is about minutes.", mistake: field-order }
+    explain: "*/20 takes every twentieth value of the whole range."
+  - id: c-fill
+    type: blank
+    concept: crontab-line
+    prompt: "Fill the gap (the command and its option) that lists your crontab."
+    code: |
+      ____
+    accept: ["crontab -l"]
+    hint: "The letter for list."
+    explain: "crontab -l lists, -e edits. -r removes the whole table without asking."
+  - id: c-env
+    type: choice
+    concept: cron-environment
+    prompt: "Which of these can a cron job rely on?"
+    options:
+      - { text: "Only what the script or the crontab sets up", correct: true }
+      - { text: "The variables from your .bashrc file", why: "cron does not start your interactive shell.", mistake: cron-reads-bashrc }
+      - { text: "The folder where you saved the crontab", why: "The table is stored elsewhere, and jobs start in the home folder.", mistake: cron-folder }
+    explain: "A good job brings its own folder, PATH and settings."
+  - id: c-out
+    type: output
+    concept: job-output
+    prompt: "What appears on the screen?"
+    code: |
+      cat nothing.txt > a.log 2>&1
+      echo finished
+    answer: "finished"
+    hint: "Where do both streams of cat go?"
+    explain: "The error went into a.log."
+  - id: c-bug
+    type: bug
+    concept: cron-environment
+    prompt: "This job is started by cron. It goes to its folder too late. Which line reads the file in the wrong place?"
+    code: |
+      #!/bin/bash
+      echo 'count:'
+      grep -c . members.txt
+      cd "$(dirname "$0")" || exit 1
+    line: 3
+    hint: "Which lines run before the cd?"
+    explain: "The cd must come before anything that uses a relative name."
+  - id: c-timer
+    type: choice
+    concept: systemd-timers
+    prompt: "What is a systemd timer?"
+    options:
+      - { text: "Another way to start jobs on a timetable", correct: true }
+      - { text: "A command that measures how long a job runs", why: "It does not measure. It starts things.", mistake: timer-measures }
+      - { text: "A limit that stops a job after some time", why: "That is what timeout does.", mistake: timer-limits }
+    explain: "Many Linux computers have both. A timer can also catch up on a missed start."
+references:
+  - { title: "man7.org: crontab(5)", url: "https://man7.org/linux/man-pages/man5/crontab.5.html" }
+  - { title: "man7.org: systemd.timer(5)", url: "https://man7.org/linux/man-pages/man5/systemd.timer.5.html" }
+  - { title: "Wikipedia: cron", url: "https://en.wikipedia.org/wiki/Cron" }

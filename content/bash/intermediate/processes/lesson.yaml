@@ -1,0 +1,255 @@
+id: processes
+title: Processes and signals
+tagline: Find out what is running, ask it to stop, and never wait for ever.
+minutes: 35
+concepts: [process, signal, signal-status, time-limit]
+requires: [traps]
+goals:
+  - Say what a process is and how its number is used
+  - Tell the signals TERM, INT and KILL apart, and choose the right one
+  - Read an exit status above 128 as a signal
+  - Give a command a time limit with timeout
+example:
+  output: "status: 124\nthe step was too slow and was stopped"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment for people."
+    "3": "timeout runs sleep 5, but stops it after 0.2 seconds. The exit status is kept at once. The braces with 2>/dev/null hide any message about the stopped program."
+    "4": "Shows the status."
+    "5": "124 is the number with which timeout says: the time was over."
+    "6": "The message for a person."
+    "7": "Ends the if."
+demos:
+  hang: { output: "calling the catalogue server\nthe answer arrived\n" }
+  me: { output: "this program:\nbash\nit exists, and I may signal it\n" }
+  term: { output: "worker: started\nstatus: 143\nsignal: TERM\n" }
+  cleanup: { output: "worker: started\nworker: cleaned up\nstatus: 124\nno lock file is left\n" }
+  kill9: { output: "status: 137\nwork.lock\n" }
+  stubborn: { output: "stubborn: I finished anyway\nstatus: 124\nstatus with -k: 137\n" }
+  inside: { output: "ended by itself: 3\nended by a signal: 143\nsignal number: 15\nsignal name: TERM\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: time-limit
+    prompt: "A command in a night script waits for a server that never answers. What does the script do?"
+    options:
+      - { text: "It waits there, and the lines below do not run", correct: true }
+      - { text: "Bash gives up after a minute and goes on", why: "Who would have told Bash how long is too long?", mistake: bash-has-time-limit }
+      - { text: "It skips the command and reports an error", why: "An error needs the command to end. Has it ended?", mistake: hang-is-error }
+    explain: "A script waits for each command as long as it takes. A time limit has to be asked for."
+  - id: program-process
+    type: choice
+    concept: process
+    prompt: "Tariq starts the same script twice at the same moment. How many processes run it?"
+    options:
+      - { text: "One, because there is only one file", why: "The file is the recipe. How many times is it being cooked?", mistake: process-is-file }
+      - { text: "Two, each with its own number and variables", correct: true }
+      - { text: "Two, which share one set of variables", why: "Could one run change the counter of the other? Think of two terminals.", mistake: processes-share-variables }
+    explain: "A process is one running program. Each start makes a new one, with its own PID and its own memory."
+  - id: fill-zero
+    type: blank
+    concept: process
+    prompt: "Fill the gap so that the line prints `still there` if the process with the number in `pid` exists. Nothing may be stopped."
+    code: |
+      pid=$$
+      kill ____ "$pid" && echo 'still there'
+    accept: ["-0", "-s 0"]
+    hint: "Signal number zero sends nothing and only checks."
+    explain: "kill -0 sends no signal. It only says whether the process exists and you may signal it."
+  - id: which-first
+    type: choice
+    concept: signal
+    prompt: "A report script hangs. Which signal do you send first?"
+    options:
+      - { text: "KILL, because it is certain to work", why: "What would happen to the half-written report and the lock file?", mistake: kill-nine-first }
+      - { text: "INT, because it is the strongest one", why: "INT is what Ctrl+C sends. A program may catch it or ignore it.", mistake: int-is-strongest }
+      - { text: "TERM, so that the script can clean up", correct: true }
+    explain: "TERM asks. The program can tidy up and go. KILL is for a program that does not listen."
+  - id: status-143
+    type: output
+    concept: signal-status
+    prompt: "A program is ended by signal 15, TERM. What does this print?"
+    code: |
+      { bash -c 'kill -TERM $$'; status=$?; } 2>/dev/null
+      echo "$status"
+    answer: "143"
+    hint: "128 plus the number of the signal."
+    explain: "A shell reports a program ended by signal n with the status 128+n."
+  - id: name-137
+    type: output
+    concept: signal-status
+    prompt: "Which name does this print?"
+    code: |
+      kill -l 137
+    answer: "KILL"
+    hint: "Take 128 away first."
+    explain: "137 is 128+9, and signal 9 is KILL. kill -l accepts the status as it is."
+  - id: after-kill
+    type: choice
+    concept: signal
+    prompt: "A script has `trap 'rm -f \"$tmp\"' EXIT`. It is ended with `kill -KILL`. What happens to the temporary file?"
+    options:
+      - { text: "It is removed, because EXIT always runs", why: "Which signal gives the program no chance to run anything?", mistake: trap-catches-kill }
+      - { text: "It stays, because no line of the script runs", correct: true }
+      - { text: "It is removed later by Bash", why: "The Bash that knew about the trap is gone.", mistake: cleanup-happens-later }
+    explain: "KILL is handled by the operating system alone. No trap, no last words."
+  - id: timeout-status
+    type: output
+    concept: time-limit
+    prompt: "What does this print?"
+    code: |
+      { timeout 0.1 sleep 2; status=$?; } 2>/dev/null
+      echo "$status"
+    answer: "124"
+    hint: "timeout has a number of its own for too slow."
+    explain: "timeout returns 124 when the time was over and it sent TERM."
+  - id: timeout-own
+    type: output
+    concept: time-limit
+    prompt: "The command is fast enough. What does this print?"
+    code: |
+      timeout 1 false
+      echo "$?"
+    answer: "1"
+    hint: "Did the limit matter here?"
+    explain: "When the command ends in time, timeout passes its exit status on."
+  - id: bug-function
+    type: bug
+    concept: time-limit
+    prompt: "This should stop a slow check after 2 seconds, but it prints `No such file or directory`. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      slow_check() { sleep 1; echo 'checked'; }
+      timeout 2 slow_check
+    line: 3
+    hint: "timeout starts programs. What is slow_check?"
+    explain: "timeout can only start programs. A function exists only inside the Bash that defined it. Put the work into a script and give timeout bash script.sh."
+  - id: build-limit
+    type: order
+    concept: time-limit
+    prompt: "Put the lines in order: run the step with a limit, keep the status, and report a step that was too slow. One line does not belong."
+    lines: ["timeout 60 bash step.sh", "status=$?", "if (( status == 124 )); then", "  echo 'too slow'", "fi"]
+    extra: ["kill -KILL \"$$\""]
+    hint: "The status must be taken right after the command."
+    explain: "Keep $? at once, because the next command replaces it."
+exercises:
+  - id: give-up
+    title: Do not wait all night
+    level: warm-up
+    concept: time-limit
+    story: "The backup at the Hill branch sometimes hangs, and the script behind it never gets its turn."
+    task: "Change the line that runs `backup.sh` so that it is stopped after 0.3 seconds. Keep `2>/dev/null` behind it to hide messages about the stopped program. The last line then shows the status."
+    hints:
+      - "Which command gives another command a limit?"
+      - "Put it in front of `bash backup.sh`, with the number of seconds."
+      - "`timeout 0.3 bash backup.sh 2>/dev/null`"
+    mustUse: [{ pattern: "\\btimeout\\b", say: "Let timeout set the limit." }]
+    tests:
+      - { expect: "backup: started\nstatus 124", about: "a backup that hangs" }
+    solutionNotes: "timeout stops the script after 0.3 seconds and returns 124, so the script behind it can go on."
+  - id: read-status
+    title: What happened last night
+    level: core
+    concept: signal-status
+    story: "The log of the night holds only exit statuses. Bo cannot read them."
+    task: "One exit status per line arrives. For each print: `done` for 0, `too slow` for 124, `signal NAME` for a number above 128 (let `kill -l` find the name), and `error N` for every other number."
+    hints:
+      - "Four cases. Which of them must be asked before which?"
+      - "Use if with (( )), and `$(kill -l \"$status\")` for the name."
+      - "`elif (( status > 128 )); then echo \"signal $(kill -l \"$status\")\"`"
+    mustUse: [{ pattern: "\\$\\(\\s*kill\\s+-l|\\bkill\\s+-l", say: "The output is right. Now let kill -l find the name of the signal." }]
+    tests:
+      - { stdin: "0\n143\n2\n", expect: "done\nsignal TERM\nerror 2", about: "success, TERM and an error" }
+      - { stdin: "124\n137\n130\n", expect: "too slow\nsignal KILL\nsignal INT", about: "a time limit and two signals" }
+      - { stdin: "128\n127\n129\n", expect: "error 128\nerror 127\nsignal HUP", hidden: true, about: "numbers at the edge" }
+    solutionNotes: "Only numbers above 128 can stand for a signal. 128 itself is an ordinary number. A program may also choose such a number with exit, so the status is a strong hint and not a proof."
+  - id: no-lock-left
+    title: No lock left behind
+    level: stretch
+    required: false
+    concept: signal
+    story: "When the night job is stopped by its time limit, `job.lock` stays, and the next night nothing runs."
+    task: "Change only the text of `job.sh`: remove the lock with a trap, so that it goes whether the job finishes or is stopped, and let the trap print `job: cleaned`."
+    hints:
+      - "Which trap from the module before runs at every ordinary end?"
+      - "A trap on EXIT also runs when TERM ends a Bash script. Set it right after the lock is made."
+      - "`trap 'rm -f job.lock; echo \"job: cleaned\"' EXIT`"
+    tests:
+      - { stdin: "0.05\n", expect: "job: finished\njob: cleaned\nstatus 0\nno lock", about: "a quick job" }
+      - { stdin: "3\n", expect: "job: cleaned\nstatus 124\nno lock", about: "a job that is stopped" }
+      - { stdin: "2\n", expect: "job: cleaned\nstatus 124\nno lock", hidden: true, about: "another slow job" }
+    solutionNotes: "One trap covers both ends. It cannot cover KILL, so a serious script also checks at its start whether an old lock is really in use."
+ownWords:
+  prompt: "Explain to Tariq why you send TERM before KILL."
+  model: "TERM is a request. The script can run its trap, remove its temporary files and lock, and then end. KILL is carried out by the operating system at once, so nothing in the script runs and the leftovers stay. So I ask with TERM first, wait a moment, and use KILL only if the program is still there."
+check:
+  - id: c-pid
+    type: choice
+    concept: process
+    prompt: "What is a PID?"
+    options:
+      - { text: "The number of one running process", correct: true }
+      - { text: "The number of a script file on the disk", why: "Start the same file twice. Do both runs get the same number?", mistake: process-is-file }
+      - { text: "The number with which a program ends", why: "That one has another name. Which number exists while the program runs?", mistake: pid-is-status }
+    explain: "PID means process ID. It names one running process."
+  - id: c-term
+    type: choice
+    concept: signal
+    prompt: "Which signal does `kill 4121` send when no signal is named?"
+    options:
+      - { text: "KILL", why: "The name of the command misleads here.", mistake: kill-means-kill }
+      - { text: "TERM", correct: true }
+      - { text: "INT", why: "INT is the one that Ctrl+C sends from the keyboard.", mistake: int-is-default }
+    explain: "Without a name, kill sends TERM, the polite request."
+  - id: c-status
+    type: output
+    concept: signal-status
+    prompt: "Signal 2 is INT. A foreground program ended by it has which status?"
+    code: |
+      echo $((128 + 2))
+    answer: "130"
+    hint: "Just calculate."
+    explain: "Ctrl+C gives the status 130."
+  - id: c-fill
+    type: blank
+    concept: time-limit
+    prompt: "Fill the gap (one command) so that `fetch.sh` gets at most 30 seconds."
+    code: |
+      ____ 30 bash fetch.sh
+    accept: ["timeout"]
+    hint: "Its name says what happens when the time is up."
+    explain: "timeout 30 command runs the command with a limit of 30 seconds."
+  - id: c-ignore
+    type: output
+    concept: time-limit
+    prompt: "The job ignores TERM and ends by itself before anything else happens. What does this print?"
+    code: |
+      timeout 0.1 bash -c 'trap "" TERM; sleep 0.3; echo done'
+      echo "$?"
+    answer: "done\n124"
+    hint: "timeout only asks. But it remembers that the time was over."
+    explain: "The job ignored TERM and went on to the end. timeout still reports 124. Use -k to send KILL after a second limit."
+  - id: c-bug
+    type: bug
+    concept: signal-status
+    prompt: "This should report a step that was stopped by the limit. It never does. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      timeout 5 bash step.sh
+      echo 'step is over'
+      if (( $? == 124 )); then echo 'too slow'; fi
+    line: 3
+    hint: "Whose status does $? hold in the if?"
+    explain: "The echo in line 3 replaces $?. Keep the status in a variable right after timeout."
+  - id: c-order
+    type: order
+    concept: signal
+    prompt: "A process with the number in `pid` must go. Put the lines in order: ask, wait a moment, and force only if it is still there."
+    lines: ["pid=$1", "kill -TERM \"$pid\"", "sleep 0.2", "if kill -0 \"$pid\" 2>/dev/null; then", "  kill -KILL \"$pid\"", "fi"]
+    hint: "Take the number first, then the gentle signal."
+    explain: "Ask with TERM, give it time, check with kill -0, and only then use KILL."
+references:
+  - { title: "man7.org: signal(7)", url: "https://man7.org/linux/man-pages/man7/signal.7.html" }
+  - { title: "man7.org: timeout(1)", url: "https://man7.org/linux/man-pages/man1/timeout.1.html" }
+  - { title: "Bash manual: Exit Status", url: "https://www.gnu.org/software/bash/manual/html_node/Exit-Status.html" }

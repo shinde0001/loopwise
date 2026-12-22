@@ -1,0 +1,268 @@
+id: running-twice
+title: "Safe to run twice"
+tagline: "A second start does no harm, and two runs never work at the same time."
+minutes: 35
+concepts: [idempotence, check-before-act, lock-directory, flock]
+requires: [temporary-files, traps]
+goals:
+  - Write steps that give the same result when run again
+  - Add a line or make a link without piling up copies
+  - Stop a second run with a lock made by mkdir
+  - Say what flock does better, and what a lock can leave behind
+example:
+  output: "1"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment for people."
+    "3": "Stop on failures, unknown names and failing pipes."
+    "5": "-p: make the parents too, and no complaint if it exists."
+    "6": "The file that lists the branches."
+    "7": "touch makes the file if it is missing and keeps its content if it is there."
+    "8": "Is there a line that is exactly harbour?"
+    "9": "Only if not: add it."
+    "10": "End of the check."
+    "11": "A link named latest that points to harbour. -f replaces an old one, -n does not follow it."
+    "12": "Counts the lines: 1, however often the script ran."
+demos:
+  again: { output: "--- first run\nlines now: 1\n--- second run\nlines now: 1\n" }
+  flock: { output: "working\nbusy\nsecond run: status 1\n--- later\nworking\nthe file stays, the lock is free\n" }
+  inside: { output: "harbour: done now\nhill: done now\nharbour: skip\nhill: skip\n" }
+  links: { output: "tuesday\nmonday is still empty\n" }
+  mkdir-lock: { output: "working\nanother run is busy, I stop\nsecond run: status 1\ndone\n--- later\nworking\ndone\n" }
+  twice: { output: "--- first run\nlines now: 1\n--- second run\nmkdir: cannot create directory \u2018backup\u2019: File exists\nlines now: 2\n" }
+  whole-line: { output: "-q alone: harbour is there\n-qxF: harbour is not there\n" }
+  write-it: {}
+  wrong-trap: { output: "busy\nthe lock of the other run is gone\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: idempotence
+    prompt: "A setup script makes a folder and appends a line to a list. It is started a second time by mistake. What should a good script do?"
+    options:
+      - { text: "End with the same result as after one run", correct: true }
+      - { text: "Refuse to run ever again on that computer", why: "Sometimes a second run is needed, to repair what the first one missed.", mistake: run-once-only }
+      - { text: "Add everything again, so nothing is missing", why: "Think of the list after a month of such runs.", mistake: repeat-adds }
+    explain: "A step that can be repeated without changing the result again is called idempotent."
+  - id: mkdir-p
+    type: output
+    concept: idempotence
+    prompt: "The same folder is made twice with `-p`. What does this print?"
+    code: |
+      mkdir -p a/b
+      mkdir -p a/b
+      echo $?
+    answer: "0"
+    hint: "Does -p complain about a folder that exists?"
+    explain: "With -p, an existing folder is not an error."
+  - id: append-output
+    type: output
+    concept: idempotence
+    prompt: "Three lines try to add `hill`. What does this print?"
+    code: |
+      echo hill > list
+      echo hill >> list
+      grep -qxF hill list || echo hill >> list
+      wc -l < list
+    answer: "2"
+    hint: "What did the second line do, and does the third add one?"
+    explain: "The plain >> added a second copy. The guarded line added nothing more. A guard cannot remove copies that are already there."
+  - id: why-x
+    type: choice
+    concept: check-before-act
+    prompt: "Why `grep -qxF`, and not only `grep -q`, to ask whether `hill` is in the list?"
+    options:
+      - { text: "Only a whole line equal to `hill` should count", correct: true }
+      - { text: "`-x` and `-F` make grep print what it found", why: "-q keeps grep silent.", mistake: q-prints }
+      - { text: "Without them grep also changes the list", why: "grep never changes the file.", mistake: grep-edits }
+    explain: "-x matches the whole line, -F takes the text literally, -q prints nothing. Without -x, hill-old would count."
+  - id: fill-ln
+    type: blank
+    concept: idempotence
+    prompt: "Fill the gap (the options of `ln`, written together) so that `latest` points to `friday`, also when the link exists."
+    code: |
+      ln ____ friday latest
+    accept: ["-sfn", "-snf", "-fsn", "-fns", "-nsf", "-nfs"]
+    hint: "Symbolic, force, and do not follow."
+    explain: "-s makes a symbolic link, -f replaces the old one, -n treats an old link to a folder as a link and not as the folder."
+  - id: race
+    type: choice
+    concept: lock-directory
+    prompt: "A script does `[[ ! -e lock ]]` and then `touch lock`. Why is this a weak lock?"
+    options:
+      - { text: "A second run can pass the test between the two", correct: true }
+      - { text: "`touch` cannot make files with that name", why: "The name is fine. Think about two runs side by side.", mistake: name-problem }
+      - { text: "The test `-e` does not work for empty files", why: "-e asks only whether the name exists.", mistake: e-needs-content }
+    explain: "Test and creation are two steps. mkdir does both in one: it fails if the name exists."
+  - id: mkdir-status
+    type: output
+    concept: lock-directory
+    prompt: "A lock is taken twice. What does this print?"
+    code: |
+      mkdir lock && echo got it
+      mkdir lock 2> /dev/null || echo busy
+    answer: "got it\nbusy"
+    hint: "Can the same folder be made twice?"
+    explain: "The first mkdir succeeds. The second fails, because the name is taken."
+  - id: trap-bug
+    type: bug
+    concept: lock-directory
+    prompt: "A second run of this script removes the lock of the first. Which line is in the wrong place?"
+    code: |
+      set -e
+      trap 'rmdir job.lock' EXIT
+      mkdir job.lock
+      build-report
+    line: 2
+    hint: "Which run runs that trap, also when mkdir fails?"
+    explain: "The trap must be set after mkdir has succeeded, so that only the owner of the lock removes it."
+  - id: stale
+    type: choice
+    concept: lock-directory
+    prompt: "A run with a mkdir lock is killed with KILL. What happens at the next start?"
+    options:
+      - { text: "It says busy, because the folder is still there", correct: true }
+      - { text: "It works, because Bash removes old locks", why: "Bash knows nothing about your folder.", mistake: bash-cleans-locks }
+      - { text: "It works, because the EXIT trap still ran", why: "Which signal skips every trap?", mistake: exit-trap-on-kill }
+    explain: "The lock is stale. A person has to remove it, after checking that no run is busy."
+  - id: flock-free
+    type: choice
+    concept: flock
+    prompt: "What frees a lock taken with `flock` on number 9?"
+    options:
+      - { text: "Closing the number, also when the script dies", correct: true }
+      - { text: "Only the command `rm` on the lock file", why: "The file is only a place to hang the lock on.", mistake: file-is-the-lock }
+      - { text: "Nothing, until the computer is restarted", why: "The system keeps track of who holds it.", mistake: lock-never-freed }
+    explain: "The lock belongs to the open file. When all programs that hold it have closed it or ended, it is free, whatever way they ended."
+  - id: lock-order
+    type: order
+    concept: lock-directory
+    prompt: "Take a lock, promise to free it, then work. One line does not belong."
+    lines: ["if ! mkdir job.lock; then", "  exit 1", "fi", "trap 'rmdir job.lock' EXIT", "./work.sh"]
+    extra: ["rm -r job.lock"]
+    hint: "The trap comes only after the lock is yours."
+    explain: "Removing the lock by hand at the start would take it away from a running job."
+exercises:
+  - id: add-once
+    title: Each name once
+    level: warm-up
+    concept: check-before-act
+    story: "Every run of the sign-up script adds the same people again."
+    task: "Names arrive on standard input. Add to `list.txt` only the names that are not in it yet, then print the file."
+    hints:
+      - "What must be asked before the line is added?"
+      - "grep can ask for a whole line, taken literally, without printing."
+      - "`grep -qxF -- \"$name\" list.txt || echo \"$name\" >> list.txt`"
+    mustUse: [{ pattern: "grep|while.*read", say: "Ask whether the name is there before you add it." }]
+    tests:
+      - { stdin: "Chen\nAmara\n", expect: "Amara\nLuisa\nChen", about: "one new, one known" }
+      - { stdin: "Luis\nLuis\n", expect: "Amara\nLuisa\nLuis", about: "part of another name, twice" }
+      - { stdin: "A.ara\n", expect: "Amara\nLuisa\nA.ara", hidden: true, about: "a name with a sign that patterns treat specially" }
+    solutionNotes: "-x stops Luis from matching Luisa, and -F stops the dot from matching any character. -- ends the options."
+  - id: second-run
+    title: Run it again
+    level: core
+    concept: idempotence
+    story: "Tariq started the setup twice, and the second run failed."
+    task: "Folder names arrive on standard input, one per line, and `setup.sh` runs for each. Change `setup.sh` so that a repeated name works, and `latest` points to the last one."
+    hints:
+      - "Which two commands object to what is already there?"
+      - "One option for mkdir, and three letters for ln."
+      - "`mkdir -p \"$1\"` and `ln -sfn \"$1\" latest`."
+    mustUse: [{ pattern: "mkdir|-d", say: "Keep making the folder, and make that step repeatable." }]
+    tests:
+      - { stdin: "monday\nmonday\n", expect: "ready: monday\nready: monday\nmonday", about: "the same folder twice" }
+      - { stdin: "monday\ntuesday\n", expect: "ready: monday\nready: tuesday\ntuesday", about: "two folders" }
+      - { stdin: "a\nb\na\n", expect: "ready: a\nready: b\nready: a\na", hidden: true, about: "back to an old one" }
+    solutionNotes: "Without -n, ln would follow the old link and put a new link inside the folder. mkdir -p and cp were then both harmless to repeat."
+  - id: one-at-a-time
+    title: One at a time
+    level: stretch
+    required: false
+    concept: lock-directory
+    story: "Two runs of the job wrote into the same report at once."
+    task: "Add a lock folder `job.lock` to `job.sh`. A run that cannot get it prints `busy` and ends with status 3. The lock must be gone after a run that got it, and must stay when it belongs to somebody else. The error message of mkdir must not show."
+    hints:
+      - "Which command tests and takes in one step?"
+      - "Set the trap only after you have the lock."
+      - "`if ! mkdir job.lock 2> /dev/null; then echo busy; exit 3; fi` and then the trap."
+    mustUse: [{ pattern: "mkdir|flock", say: "Use a lock." }]
+    tests:
+      - { stdin: "no\n", expect: "working\nbusy\nsecond run: status 3\ndone", about: "a second run starts while the first works" }
+      - { stdin: "yes\n", expect: "busy\nfirst run: status 3\nlock left", about: "somebody else holds the lock" }
+      - { stdin: "", expect: "working\nbusy\nsecond run: status 3\ndone", hidden: true, about: "nothing is typed" }
+    solutionNotes: "mkdir is the test and the taking in one step. The trap stands after it, so a run that was refused removes nothing."
+ownWords:
+  prompt: "Explain to Tariq what happens now if the job is started twice."
+  model: "Every step is written so that doing it again changes nothing: mkdir -p, a line added only when it is missing, ln -sfn. While one run is busy it holds a lock, made with mkdir or flock, so a second run stops at once with a message. With a mkdir lock, a hard kill leaves the folder behind, and a person has to remove it."
+check:
+  - id: c-idem
+    type: choice
+    concept: idempotence
+    prompt: "Which line can be run again and again without changing more?"
+    options:
+      - { text: "`echo done >> log`", why: "What does the file hold after three runs?", mistake: repeat-adds }
+      - { text: "`rm -f old.tmp`", correct: true }
+      - { text: "`mkdir backup`", why: "What happens at the second run?", mistake: mkdir-repeats-fine }
+    explain: "rm -f is content when the file is already gone."
+  - id: c-fill
+    type: blank
+    concept: idempotence
+    prompt: "Fill the gap so that `mkdir` accepts an existing folder."
+    code: |
+      mkdir ____ backup/hill
+    accept: ["-p", "--parents"]
+    hint: "The option that also makes the parent folders."
+    explain: "mkdir -p succeeds when the folder is already there."
+  - id: c-touch
+    type: output
+    concept: check-before-act
+    prompt: "`touch` meets a file that exists. What does this print?"
+    code: |
+      echo a > f
+      touch f
+      cat f
+    answer: "a"
+    hint: "Does touch change the content?"
+    explain: "touch only changes the time of the file, or creates it when missing."
+  - id: c-lock
+    type: choice
+    concept: lock-directory
+    prompt: "Why is `mkdir` a good lock?"
+    options:
+      - { text: "Checking and creating happen in one step", correct: true }
+      - { text: "A folder can never be removed by others", why: "It can, by anybody with the rights.", mistake: folder-is-protected }
+      - { text: "Bash deletes it when the script dies", why: "Only your trap does that, and not after KILL.", mistake: bash-cleans-locks }
+    explain: "Of two runs, only one mkdir can succeed."
+  - id: c-flock
+    type: blank
+    concept: flock
+    prompt: "Fill the gap (one option) so that `flock` gives up at once when the lock is taken."
+    code: |
+      exec 9> job.lock
+      flock ____ 9 || exit 1
+    accept: ["-n", "--nonblock"]
+    hint: "Do not block."
+    explain: "Without -n, flock waits until the lock is free."
+  - id: c-order
+    type: order
+    concept: check-before-act
+    prompt: "Put the lines in order: check what you need, then act."
+    lines: ["if [[ ! -d backup ]]; then", "  echo \"no backup folder\" >&2", "  exit 1", "fi", "cp members.txt backup/"]
+    hint: "The check stands before the first change."
+    explain: "A script that stops before it changes anything is easy to run again."
+  - id: c-bug
+    type: bug
+    concept: idempotence
+    prompt: "After three runs, `hosts.txt` has three equal lines. Which line causes that?"
+    code: |
+      #!/bin/bash
+      mkdir -p etc
+      echo "hill.library" >> etc/hosts.txt
+      chmod 644 etc/hosts.txt
+    line: 3
+    hint: "Which line adds something each time?"
+    explain: "Guard it: grep -qxF ... || echo ... >> file."
+references:
+  - { title: "man7.org: flock(1)", url: "https://man7.org/linux/man-pages/man1/flock.1.html" }
+  - { title: "man7.org: mkdir(1)", url: "https://man7.org/linux/man-pages/man1/mkdir.1.html" }
+  - { title: "Wikipedia: Idempotence", url: "https://en.wikipedia.org/wiki/Idempotence" }

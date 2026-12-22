@@ -3,7 +3,7 @@ title: "What set -euo pipefail really does"
 tagline: "Three safety settings, what each one catches, and where each one looks away."
 minutes: 35
 concepts: [errexit-rules, nounset-arrays, pipefail, local-status]
-requires: [safe-scripts, pipes, arrays, libraries]
+requires: [arrays, libraries]
 goals:
   - Say exactly when set -e stops a script and when it does not
   - Keep set -u happy with arrays and missing arguments
@@ -31,3 +31,257 @@ demos:
   quiet-holes: { output: "cp: cannot stat 'loan.csv': No such file or directory\n  ...and copy_all went on\nBackup complete.\nStatus seen by if: 0, although cp failed.\n", warns: true }
   strict: { output: "cp: cannot stat 'loan.csv': No such file or directory\n" }
   write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: errexit-rules
+    prompt: "A backup script has a failing `cp` in line 3. Line 5 prints `Backup complete.` What would you want from the script?"
+    options:
+      - { text: "Stop at the failure and report a status other than 0", correct: true }
+      - { text: "Finish all lines, so that as much as possible happens", why: "Think of what Ines reads in the morning, and what they will believe.", mistake: go-on-is-safer }
+      - { text: "Print nothing at all, so that nobody gets worried", why: "Who learns that the copy is missing, and when?", mistake: silence-is-safe }
+    explain: "A backup that claims success and holds half of the files is worse than none. This module is about failing loudly."
+  - id: e-default
+    type: output
+    concept: errexit-rules
+    prompt: "No settings are switched on. What does this print?"
+    code: |
+      false
+      echo "status was $?"
+      echo next
+    answer: "status was 1\nnext"
+    hint: "What does Bash normally do after a failed command?"
+    explain: "Without set -e, a failed command only leaves its status in $?. The script goes on."
+  - id: and-list
+    type: output
+    concept: errexit-rules
+    prompt: "`set -e` is on. What does this print?"
+    code: |
+      set -e
+      false && echo yes
+      echo still here
+    answer: "still here"
+    hint: "Is the failing command tested by something?"
+    explain: "The failing command stands before &&, so it counts as a question. set -e does not act, and echo yes is skipped."
+  - id: in-function
+    type: choice
+    concept: errexit-rules
+    prompt: "`set -e` is on. A function is called as `if copy_all; then`. Inside it, the first command fails. What happens?"
+    options:
+      - { text: "The script stops inside the function at once", why: "The whole call is a question for `if`. What does that do to set -e?", mistake: e-acts-in-condition }
+      - { text: "The function goes on with its next line", correct: true }
+      - { text: "The function returns, and the else part runs", why: "Nothing makes the function return early here.", mistake: e-returns-early }
+    explain: "While Bash runs a condition, set -e is off, also for every line of a function that the condition calls. The status of the function is that of its last command."
+  - id: local-status
+    type: choice
+    concept: local-status
+    prompt: "In a function, `local rows=$(cat nothing.txt)` runs with `set -e`. Why does the script go on?"
+    options:
+      - { text: "The status of the line is that of `local`, which worked", correct: true }
+      - { text: "Errors inside `$( )` are thrown away by Bash", why: "Try the same without the word local: then the script stops.", mistake: substitution-hides-errors }
+      - { text: "`set -e` never acts inside of any function", why: "set -e does act in functions. Look at what command the line really is.", mistake: e-not-in-functions }
+    explain: "The line is a call of the command local, and local succeeded. Declare first, then assign on the next line."
+  - id: fill-or
+    type: blank
+    concept: pipefail
+    prompt: "`grep -c` finds nothing and returns 1. Fill the gap with two words (a sign and a command) so that `set -e` does not stop."
+    code: |
+      set -e
+      n=$(grep -c 'FIRE' logs/door.log ____)
+      echo "$n"
+    accept: ["|| true", "|| :"]
+    hint: "Say: or else, a command that always works."
+    explain: "|| true turns a status 1 into 0. It also hides real errors of grep, such as a missing file (status 2)."
+  - id: pipe-status
+    type: output
+    concept: pipefail
+    prompt: "The same pipe runs twice. What does this print?"
+    code: |
+      false | cat
+      echo $?
+      set -o pipefail
+      false | cat
+      echo $?
+    answer: "0\n1"
+    hint: "Without the setting, which command decides the status of a pipe?"
+    explain: "Normally the last command decides. With pipefail, the pipe fails when any command in it fails."
+  - id: head-141
+    type: choice
+    concept: pipefail
+    prompt: "With pipefail, `sort big.txt | head -n 1` sometimes gives status 141, although the right line was printed. Why?"
+    options:
+      - { text: "head stops reading early, and sort is ended while writing", correct: true }
+      - { text: "head found an error in the first line of the file", why: "head does not judge the text. Think about what sort does after head has left.", mistake: head-checks-content }
+      - { text: "sort counts the lines and returns that number", why: "A status is not a line count.", mistake: status-is-count }
+    explain: "When head has its line, it ends. sort then writes into a closed pipe and is stopped by a signal (status 141). It happens when there is much to write."
+  - id: unset-arg
+    type: output
+    concept: nounset-arrays
+    prompt: "The script is started without arguments. What does this print?"
+    code: |
+      set -u
+      name=${1:-everybody}
+      echo "Hello $name"
+    answer: "Hello everybody"
+    hint: "What does :- do?"
+    explain: "${1:-everybody} gives a default, so no unset name is used."
+  - id: array-bug
+    type: bug
+    concept: nounset-arrays
+    prompt: "This runs with `set -u`. When the folder list is empty, one line stops the script with `unbound variable`. Which one?"
+    code: |
+      set -u
+      declare -a folders
+      for f in "$@"; do folders+=("$f"); done
+      echo "${#folders[@]} folders"
+    line: 2
+    hint: "Has the array ever been given a value, when there are no arguments?"
+    explain: "declare -a only announces the array. In Bash 5.1 it then counts as unset, so set -u stops at the count. Write folders=() in line 2: an empty array that exists."
+  - id: inc-trap
+    type: choice
+    concept: errexit-rules
+    prompt: "`set -e` is on and `i=0`. Why does the line `((i++))` stop the script?"
+    options:
+      - { text: "`++` is not allowed while `set -e` is on", why: "It is allowed. Look at the status of the arithmetic command.", mistake: e-forbids-syntax }
+      - { text: "Its value is the old 0, which counts as failure", correct: true }
+      - { text: "`i` must be declared as a number first", why: "Bash has no such rule.", mistake: needs-declaration }
+    explain: "(( )) returns status 1 when the value is 0, and i++ has the old value. Write i=$((i + 1)), which is an assignment with status 0."
+  - id: order-check
+    type: order
+    concept: local-status
+    prompt: "Build a function that reads a file and really stops the script when reading fails. One line does not belong."
+    lines: ["set -e", "load() {", "  local rows", "  rows=$(cat \"$1\")", "  echo \"$rows\"", "}", "load members.txt"]
+    extra: ["  local rows=$(cat \"$1\")"]
+    hint: "Declare and assign on separate lines."
+    explain: "With the assignment on its own line, its status is that of cat."
+exercises:
+  - id: keep-going
+    title: No warnings is good news
+    level: warm-up
+    concept: pipefail
+    story: "Ines's night report stops without a word on every quiet night."
+    task: "Repair the script, keeping `set -euo pipefail`. It must count the lines with `WARN` in `logs/door.log`, also when that number is 0."
+    hints:
+      - "What status does grep give when it finds nothing?"
+      - "The count is still printed. Only the status needs forgiving, in this one place."
+      - "`warnings=$(grep -c 'WARN' logs/door.log || true)`"
+    mustUse: [{ pattern: "set\\s+-[a-z]*e", say: "Keep set -e. Forgive only the one command." }]
+    tests:
+      - { expect: "Warnings: 0\nReport sent.", about: "today's door log" }
+    solutionNotes: "grep -c prints 0 and returns 1. || true accepts that status for this one command and leaves the settings on for all others."
+  - id: honest-copy
+    title: The backup that lies
+    level: core
+    concept: errexit-rules
+    story: "Tariq's backup says complete even when files are missing."
+    task: "File names arrive on standard input, one per line. Copy each to `backup/`. Print `saved NAME` only for a copy that worked. If any failed, print `Backup failed: N` and end with status 1. Otherwise print `Backup complete.` The error messages of cp may stay."
+    hints:
+      - "Inside a function called before ||, set -e does nothing. Who checks cp then?"
+      - "Let the function give up itself, and count the failures in the loop."
+      - "`cp \"$1\" \"$2\" || return 1` in save, and `save \"$file\" backup/ || failed=$((failed + 1))` in the loop."
+    mustUse: [{ pattern: "\\|\\||if\\s", say: "Check the result of the copy yourself." }]
+    tests:
+      - { stdin: "members.txt\nloans.csv\n", expect: "saved members.txt\nsaved loans.csv\nBackup complete.", about: "two good files" }
+      - { stdin: "members.txt\nloan.csv\ntodo.txt\n", expect: "saved members.txt\ncp: cannot stat 'loan.csv': No such file or directory\nsaved todo.txt\nBackup failed: 1", about: "one wrong name" }
+      - { stdin: "a\nb\n", expect: "cp: cannot stat 'a': No such file or directory\ncp: cannot stat 'b': No such file or directory\nBackup failed: 2", hidden: true, about: "nothing can be copied" }
+    solutionNotes: "set -e is switched off inside save, because save stands before ||. The function must report the failure itself with return 1, and the loop must remember it."
+  - id: optional-word
+    title: A branch without a city
+    level: stretch
+    required: false
+    concept: nounset-arrays
+    story: "New branches are typed at the desk, and not always with a city."
+    task: "One line arrives: a branch name and perhaps a city. Print `Branch: NAME` and `City: CITY`, with `unknown` when there is none. If the line is empty, or there is no input, print `No branch given.` and end with status 1. Keep `set -euo pipefail`."
+    hints:
+      - "Which array items may be missing?"
+      - "Give a default wherever a name may be unset, and do not let read's status end the script."
+      - "`read -r line || true`, `name=${words[0]:-}`, `${words[1]:-unknown}`."
+    mustUse: [{ pattern: ":-", say: "Use a default for values that may be missing." }]
+    tests:
+      - { stdin: "harbour Bergen\n", expect: "Branch: harbour\nCity: Bergen", about: "both words" }
+      - { stdin: "hill\n", expect: "Branch: hill\nCity: unknown", about: "no city" }
+      - { stdin: "\n", expect: "No branch given.", about: "an empty line" }
+      - { stdin: "", expect: "No branch given.", hidden: true, about: "no input at all" }
+    solutionNotes: "read returns 1 at the end of the input, which set -e would take as a failure. Array items that are not there are unset, so each needs a default."
+ownWords:
+  prompt: "Explain to Tariq why `set -e` is not enough to make a backup script safe."
+  model: "set -e stops the script only when a command fails and nothing tests it. In an if or while condition, before && or ||, after ! and inside functions called there, it does nothing. local x=$(..) hides the failure too. So it is a second net. For each important step I check the status myself and say what went wrong."
+check:
+  - id: c-if
+    type: output
+    concept: errexit-rules
+    prompt: "The function is called before `||`. What does this print?"
+    code: |
+      set -e
+      f() {
+        false
+        echo inside
+      }
+      f || echo other
+    answer: "inside"
+    hint: "The call of f is tested. What does that do to set -e in f?"
+    explain: "set -e is off inside f. echo inside works, so f returns 0 and echo other is skipped."
+  - id: c-not
+    type: choice
+    concept: errexit-rules
+    prompt: "Which failing command DOES stop a script with `set -e`?"
+    options:
+      - { text: "One in the condition of `while`", why: "A condition is a question, and its answer is wanted.", mistake: e-acts-in-condition }
+      - { text: "A plain `cp` on a line of its own", correct: true }
+      - { text: "One with `!` in front of it", why: "`!` turns the answer round, so somebody is asking for it.", mistake: e-acts-after-not }
+    explain: "Only an untested failure stops the script."
+  - id: c-local
+    type: bug
+    concept: local-status
+    prompt: "With `set -e`, a missing file should stop this script. One line hides the failure. Which one?"
+    code: |
+      set -e
+      first() {
+        local line=$(head -n 1 "$1")
+        echo "$line"
+      }
+      first nothing.txt
+    line: 3
+    hint: "Whose status does that line give?"
+    explain: "local succeeds even when head fails. Write local line, then line=$(head -n 1 \"$1\")."
+  - id: c-fill-u
+    type: blank
+    concept: nounset-arrays
+    prompt: "Fill the gap so that an empty array `list` exists and `set -u` is content."
+    code: |
+      set -u
+      ____
+      echo "${#list[@]}"
+    accept: ["list=()"]
+    hint: "Give the array a value with nothing in it."
+    explain: "list=() makes an array that exists and has no items."
+  - id: c-pipe
+    type: output
+    concept: pipefail
+    prompt: "A pipe fails under two settings. What does this print?"
+    code: |
+      set -eo pipefail
+      echo a | grep -q b | cat
+      echo end
+    answer: ""
+    hint: "Which part fails, and does pipefail see it?"
+    explain: "grep finds nothing and returns 1. With pipefail the pipe fails, and set -e ends the script before echo end."
+  - id: c-grep
+    type: choice
+    concept: pipefail
+    prompt: "What is the weak point of `n=$(grep -c x data || true)`?"
+    options:
+      - { text: "It also forgives a file that cannot be read", correct: true }
+      - { text: "It makes `n` hold the word true", why: "true prints nothing at all.", mistake: true-prints }
+      - { text: "It counts the matching lines twice", why: "grep runs only once.", mistake: or-reruns }
+    explain: "grep uses status 2 for real errors, and || true swallows that too. Check that the file is readable first."
+  - id: c-order
+    type: order
+    concept: errexit-rules
+    prompt: "Copy a file, and stop with a clear message when it fails. Put the lines in order."
+    lines: ["if ! cp members.txt backup.txt; then", "  echo \"copy failed\" >&2", "  exit 1", "fi"]
+    hint: "Test, complain, leave."
+    explain: "A check of your own works with and without set -e, and says what went wrong."
+references:
+  - { title: "man7.org: bash(1)", url: "https://man7.org/linux/man-pages/man1/bash.1.html" }
+  - { title: "ShellCheck wiki: SC2155", url: "https://www.shellcheck.net/wiki/SC2155" }

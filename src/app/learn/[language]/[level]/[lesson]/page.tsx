@@ -51,6 +51,7 @@ import { ArgumentLabPy, CallWalkPy, NameFinderPy, ReturnLabPy } from "@/componen
 import { CleanLabPy, CountLabPy, DictLabPy, FilterLabPy, SetLabPy, SplitLabPy } from "@/components/lesson/pylookup";
 import { CatchLabPy, PlaceLabPy, SignalLabPy, WayOutPy } from "@/components/lesson/pyierrors";
 import { CsvLabPy, JsonTripPy, ReadLabPy, SaveLabPy, WhereLabPy } from "@/components/lesson/pyifiles";
+import { ArgvLabPy, DateReadLabPy, EnvLabPy, GuardLabPy, ImportLabPy, ImportWalkPy, MiddleLabPy, VersionLabPy } from "@/components/lesson/pyimodules";
 import { BuildLabCpp, CabinLabCpp, ErrorDeskCpp, PartsLabCpp } from "@/components/lesson/cppbegin";
 import { DoorLabCpp, LetterLabCpp, PatternLabCpp, StepSheetCpp, StopLabCpp } from "@/components/lesson/cpprepeating";
 import { HalveLabPy, HintLabPy, MutantLabPy, RefactorLabPy } from "@/components/lesson/pyilasting";
@@ -72,7 +73,9 @@ import { GetoptsLabSh, SettingLabSh, SourceLabSh, StreamLabSh } from "@/componen
 import { AnchorLabSh, MatchLabSh, RegexLabSh, TrimLabSh } from "@/components/lesson/shipatterns";
 import { BuildLabSh, ExpandLabSh, TallyLabSh } from "@/components/lesson/shiarrays";
 import { CommLabSh, DiffLabSh, FingersLabSh, LinePickLabSh, ReplaceLabSh } from "@/components/lesson/shitext";
+import { LevelLabSh, ReplaceFileLabSh, StrictLabSh, TrapLabSh, TwiceLabSh } from "@/components/lesson/shitrust";
 import { AwkPickLabSh, GroupLabSh, RunningLabSh, WidthLabSh } from "@/components/lesson/shiawk";
+import { BatchLabSh, RouteLabSh, SignalLabSh, WaitLabSh } from "@/components/lesson/shiprocesses";
 import { CronLabSh, TarLabSh, TestLabSh, ToolLabSh } from "@/components/lesson/shilasting";
 import { BoardLabCpp, InputLabCpp, LineLabCpp } from "@/components/lesson/cpptalking";
 import { GridLabCpp, HeadDeskCpp, RangeForLabCpp, ToolLabCpp, VectorLabCpp } from "@/components/lesson/cppcollecting";
@@ -106,6 +109,8 @@ const components = {
   AnchorLabSh, MatchLabSh, RegexLabSh, TrimLabSh,
   BuildLabSh, ExpandLabSh, TallyLabSh,
   AwkPickLabSh, GroupLabSh, RunningLabSh, WidthLabSh,
+  BatchLabSh, RouteLabSh, SignalLabSh, WaitLabSh,
+  LevelLabSh, ReplaceFileLabSh, StrictLabSh, TrapLabSh, TwiceLabSh,
   ArgsLabSh, AssignLabSh, CaptureLabSh, DivideLabSh, QuoteLabSh,
   CutLabSh, FindLabSh, GrepLabSh, PipeLabSh, SortLabSh,
   CaseLabSh, ChainLabSh, FileTestLabSh, SpaceLabSh,
@@ -153,6 +158,7 @@ const components = {
   GapLabPy, InputLabPy, PrintLabPy,
   GlobLabSh, LongLineSh, LsLabSh, WalkLabSh,
   CsvLabPy, JsonTripPy, ReadLabPy, SaveLabPy, WhereLabPy,
+  ArgvLabPy, DateReadLabPy, EnvLabPy, GuardLabPy, ImportLabPy, ImportWalkPy, MiddleLabPy, VersionLabPy,
   table: (p: ComponentProps<"table">) => <div className="table" role="group" aria-label="Table" tabIndex={0}><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

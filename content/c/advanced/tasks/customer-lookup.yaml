@@ -1,0 +1,848 @@
+id: customer-lookup
+kind: project
+title: Customer lookup
+tagline: Find one customer among thousands at once, with a hash table you build yourself.
+minutes: 120
+after: heaps
+context:
+  - "Mira and Tomas are back with the cash-machine team. The branch now has 50 000 customers, and the old program looks at them one by one. When the queue is long, that is too slow. Mira wants a lookup that takes the same short time for 50 or for 50 000 customers."
+  - "The program reads commands and writes one line for each. A name is one word and a balance is a whole number. The customers live in a **hash table with chaining**: an array of buckets, and each bucket is a linked list of `malloc`ed nodes. You build it stage by stage."
+  - "The commands: `add NAME BALANCE`, `find NAME`, `count`, `delete NAME`, `stats`, `top N`, `clear` and `quit`. The starter reads commands until `quit` or the end of the input."
+starter: |
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+
+  typedef struct Customer {
+      char name[20];
+      int balance;
+      struct Customer *next;
+  } Customer;
+
+  typedef struct {
+      Customer **buckets;
+      int nbuckets;
+      int count;
+  } Table;
+
+  unsigned hash(const char *name, int n) {
+      unsigned h = 5381;
+      for (int i = 0; name[i] != '\0'; i++) {
+          h = h * 33 + (unsigned char)name[i];
+      }
+      return h % n;
+  }
+
+  int main(void) {
+      Table t = {calloc(4, sizeof(Customer *)), 4, 0};
+      char command[20] = "";
+      while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+          printf("Unknown command\n");
+      }
+      printf("Goodbye\n");
+
+      return 0;
+  }
+stages:
+  - id: add-find
+    title: "Add and find"
+    level: warm-up
+    concept: hash-chaining
+    story: "Monday, 09:00. Mira shows Tomas the problem: the old program searches the customers one by one, and with a million accounts the cash machine makes people wait. They need to find a customer at once."
+    task: "Add `add NAME BALANCE` (a new customer: print `Added: NAME`; a name that is already in the table only gets the new balance: print `Updated: NAME`), `find NAME` (print `NAME: BALANCE` or `Not found: NAME`) and `count` (print `Customers: N`). Keep the customers in a hash table with 4 buckets and **chaining**: each bucket is a linked list. The starter has the types and `hash`. Write `Customer *find_node(Table *t, const char *name)` and `int add(Table *t, const char *name, int balance)`, which returns 1 for a new customer, 2 for an update and 0 when `malloc` fails."
+    hints:
+      - "`hash(name, n)` gives a bucket number from 0 to n-1. The customer lives in the list `t->buckets[number]`. To find a name, walk only that one list and compare with `strcmp`."
+      - "With only 4 buckets, many names share a bucket. A new node must not replace the old ones: put it at the front of the list (`c->next = t->buckets[i]; t->buckets[i] = c;`)."
+      - "Look for the name first. If `find_node` returns a node, change its balance and return 2. Only otherwise `malloc` a new node and count it."
+    tests:
+      - { stdin: "add Ana 100\nadd Ben 250\nfind Ben\nfind Zoe\ncount\nquit", expect: "Added: Ana\nAdded: Ben\nBen: 250\nNot found: Zoe\nCustomers: 2\nGoodbye", about: "two customers and a name that is missing" }
+      - { stdin: "add Ana 100\nadd Ana 900\nfind Ana\ncount\nquit", expect: "Added: Ana\nUpdated: Ana\nAna: 900\nCustomers: 1\nGoodbye", about: "the same name twice" }
+      - { stdin: "add Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\nadd Fay 600\nfind Ana\nfind Ben\nfind Cem\nfind Dia\nfind Eli\nfind Fay\ncount\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nAna: 100\nBen: 200\nCem: 300\nDia: 400\nEli: 500\nFay: 600\nCustomers: 6\nGoodbye", hidden: true, about: "six names in four buckets: some must share a bucket" }
+      - { stdin: "find Ana\ncount\nquit", expect: "Not found: Ana\nCustomers: 0\nGoodbye", hidden: true, about: "an empty table" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          int balance;
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer **buckets;
+          int nbuckets;
+          int count;
+      } Table;
+
+      unsigned hash(const char *name, int n) {
+          unsigned h = 5381;
+          for (int i = 0; name[i] != '\0'; i++) {
+              h = h * 33 + (unsigned char)name[i];
+          }
+          return h % n;
+      }
+
+      Customer *find_node(Table *t, const char *name) {
+          for (Customer *c = t->buckets[hash(name, t->nbuckets)]; c != NULL; c = c->next) {
+              if (strcmp(c->name, name) == 0) {
+                  return c;
+              }
+          }
+          return NULL;
+      }
+
+      int add(Table *t, const char *name, int balance) {
+          Customer *c = find_node(t, name);
+          if (c != NULL) {
+              c->balance = balance;
+              return 2;
+          }
+          c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          unsigned i = hash(name, t->nbuckets);
+          strcpy(c->name, name);
+          c->balance = balance;
+          c->next = t->buckets[i];
+          t->buckets[i] = c;
+          t->count++;
+          return 1;
+      }
+
+      int main(void) {
+          Table t = {calloc(4, sizeof(Customer *)), 4, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "add") == 0) {
+                  int balance = 0;
+                  scanf("%19s %d", name, &balance);
+                  int r = add(&t, name, balance);
+                  printf(r == 1 ? "Added: %s\n" : r == 2 ? "Updated: %s\n" : "No memory: %s\n", name);
+              } else if (strcmp(command, "find") == 0) {
+                  scanf("%19s", name);
+                  Customer *c = find_node(&t, name);
+                  if (c != NULL) {
+                      printf("%s: %d\n", c->name, c->balance);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Customers: %d\n", t.count);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "c->next = t->buckets[i];", put: "c->next = NULL;", why: "the new node replaces the old chain, so customers vanish" }
+      - { find: "name);\n    if (c != NULL) {", put: "name);\n    if (0) {", why: "the same name is added twice" }
+    solutionNotes: "A hash function turns the name into a bucket number, so `find` looks at one short list instead of every customer. Two names can get the same number. That is a **collision**, and chaining answers it: the bucket holds a list. The table does not grow yet and does not free anything. Stages 3 and 5 do that."
+  - id: delete
+    title: "Delete a customer"
+    level: core
+    concept: chain-unlink
+    story: "Customers close their accounts. Tomas adds the rule that when somebody leaves, the others in the same bucket must still be found."
+    task: "Add `delete NAME`: print `Deleted: NAME` or `Not found: NAME`. Write `int remove_customer(Table *t, const char *name)` (1 if removed, 0 if the name is not there). It must `free` the node and lower the count, and every other customer must still be found."
+    hints:
+      - "You need two pointers while you walk the chain: `c` is the node you look at, `prev` is the node before it (NULL at the start)."
+      - "The first node of the chain is special: nothing points to it except the bucket. If `prev` is NULL, set `t->buckets[i] = c->next`. Otherwise set `prev->next = c->next`."
+      - "Do the unlinking first, then `free(c)`, then `t->count--`. Never read `c->next` after the `free`."
+    tests:
+      - { stdin: "add Ana 100\nadd Ben 250\ndelete Ana\nfind Ana\nfind Ben\ncount\ndelete Ana\nquit", expect: "Added: Ana\nAdded: Ben\nDeleted: Ana\nNot found: Ana\nBen: 250\nCustomers: 1\nNot found: Ana\nGoodbye", about: "delete one, and again" }
+      - { stdin: "add Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\nadd Fay 600\nadd Gus 700\nadd Hal 800\nadd Ida 900\nadd Jon 1000\nadd Kim 1100\nadd Lea 1200\ndelete Hal\ndelete Kim\ncount\nfind Ana\nfind Ben\nfind Cem\nfind Dia\nfind Eli\nfind Fay\nfind Gus\nfind Hal\nfind Ida\nfind Jon\nfind Kim\nfind Lea\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nAdded: Gus\nAdded: Hal\nAdded: Ida\nAdded: Jon\nAdded: Kim\nAdded: Lea\nDeleted: Hal\nDeleted: Kim\nCustomers: 10\nAna: 100\nBen: 200\nCem: 300\nDia: 400\nEli: 500\nFay: 600\nGus: 700\nNot found: Hal\nIda: 900\nJon: 1000\nNot found: Kim\nLea: 1200\nGoodbye", hidden: true, about: "a middle node and a first node in busy chains" }
+      - { stdin: "add Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\ndelete Eli\ndelete Dia\ndelete Cem\ndelete Ben\ndelete Ana\ncount\nadd Zoe 5\nfind Zoe\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nDeleted: Eli\nDeleted: Dia\nDeleted: Cem\nDeleted: Ben\nDeleted: Ana\nCustomers: 0\nAdded: Zoe\nZoe: 5\nGoodbye", hidden: true, about: "everybody leaves, then one comes back" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          int balance;
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer **buckets;
+          int nbuckets;
+          int count;
+      } Table;
+
+      unsigned hash(const char *name, int n) {
+          unsigned h = 5381;
+          for (int i = 0; name[i] != '\0'; i++) {
+              h = h * 33 + (unsigned char)name[i];
+          }
+          return h % n;
+      }
+
+      Customer *find_node(Table *t, const char *name) {
+          for (Customer *c = t->buckets[hash(name, t->nbuckets)]; c != NULL; c = c->next) {
+              if (strcmp(c->name, name) == 0) {
+                  return c;
+              }
+          }
+          return NULL;
+      }
+
+      int add(Table *t, const char *name, int balance) {
+          Customer *c = find_node(t, name);
+          if (c != NULL) {
+              c->balance = balance;
+              return 2;
+          }
+          c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          unsigned i = hash(name, t->nbuckets);
+          strcpy(c->name, name);
+          c->balance = balance;
+          c->next = t->buckets[i];
+          t->buckets[i] = c;
+          t->count++;
+          return 1;
+      }
+
+      int remove_customer(Table *t, const char *name) {
+          unsigned i = hash(name, t->nbuckets);
+          Customer *prev = NULL;
+          Customer *c = t->buckets[i];
+          while (c != NULL && strcmp(c->name, name) != 0) {
+              prev = c;
+              c = c->next;
+          }
+          if (c == NULL) {
+              return 0;
+          }
+          if (prev == NULL) {
+              t->buckets[i] = c->next;
+          } else {
+              prev->next = c->next;
+          }
+          free(c);
+          t->count--;
+          return 1;
+      }
+
+      int main(void) {
+          Table t = {calloc(4, sizeof(Customer *)), 4, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "add") == 0) {
+                  int balance = 0;
+                  scanf("%19s %d", name, &balance);
+                  int r = add(&t, name, balance);
+                  printf(r == 1 ? "Added: %s\n" : r == 2 ? "Updated: %s\n" : "No memory: %s\n", name);
+              } else if (strcmp(command, "find") == 0) {
+                  scanf("%19s", name);
+                  Customer *c = find_node(&t, name);
+                  if (c != NULL) {
+                      printf("%s: %d\n", c->name, c->balance);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Customers: %d\n", t.count);
+              } else if (strcmp(command, "delete") == 0) {
+                  scanf("%19s", name);
+                  if (remove_customer(&t, name)) {
+                      printf("Deleted: %s\n", name);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "prev->next = c->next;", put: "prev->next = NULL;", why: "a middle node is removed and the rest of the chain is cut off" }
+      - { find: "t->buckets[i] = c->next;", put: "t->buckets[i] = NULL;", why: "removing the first node throws away the whole chain" }
+      - { find: "t->count--;", put: "t->count += 0;", why: "the count is not lowered" }
+    solutionNotes: "Removing from a chain is the linked-list removal from the intermediate course, done inside one bucket. The first node of a chain has no `prev`, so the bucket itself must change. Forget that case, or cut the chain at the wrong place, and the customers behind the removed one are lost. The tests use busy chains to show this."
+  - id: grow
+    title: "Grow the table"
+    level: core
+    concept: rehash
+    story: "Wednesday. Tomas loads 5000 test customers. With 4 buckets each chain has more than a thousand nodes, and the table is as slow as the old list."
+    task: "Keep the chains short. Add `stats` (print `Buckets: B, customers: N`). After an `add` of a new customer, if the count is greater than twice the number of buckets, double the buckets: write `int grow(Table *t)` that makes a new array and moves **every** node into it. Start with 4 buckets: the 9th customer makes 8 buckets, the 17th makes 16."
+    hints:
+      - "A bigger array means a different `hash(name, n)`, so a node cannot stay where it is. Each node must be placed again, with the new size."
+      - "Walk every old chain. Save `next` first, because you change `c->next` when you put `c` in the new array. Then `free` only the old array of pointers, not the nodes."
+      - "Call `grow` at the end of `add`, after `t->count++`. Update `t->buckets` and `t->nbuckets` last."
+    tests:
+      - { stdin: "stats\nadd Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\nadd Fay 600\nadd Gus 700\nadd Hal 800\nstats\nadd Ida 900\nstats\nquit", expect: "Buckets: 4, customers: 0\nAdded: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nAdded: Gus\nAdded: Hal\nBuckets: 4, customers: 8\nAdded: Ida\nBuckets: 8, customers: 9\nGoodbye", about: "the 9th customer doubles the buckets" }
+      - { stdin: "add Mo01 100\nadd Mo02 200\nadd Mo03 300\nadd Mo04 400\nadd Mo05 500\nadd Mo06 600\nadd Mo07 700\nadd Mo08 800\nadd Mo09 900\nadd Mo10 1000\nadd Mo11 1100\nadd Mo12 1200\nadd Mo13 1300\nadd Mo14 1400\nadd Mo15 1500\nadd Mo16 1600\nadd Mo17 1700\nstats\nfind Mo01\nfind Mo02\nfind Mo03\nfind Mo04\nfind Mo05\nfind Mo06\nfind Mo07\nfind Mo08\nfind Mo09\nfind Mo10\nfind Mo11\nfind Mo12\nfind Mo13\nfind Mo14\nfind Mo15\nfind Mo16\nfind Mo17\nquit", expect: "Added: Mo01\nAdded: Mo02\nAdded: Mo03\nAdded: Mo04\nAdded: Mo05\nAdded: Mo06\nAdded: Mo07\nAdded: Mo08\nAdded: Mo09\nAdded: Mo10\nAdded: Mo11\nAdded: Mo12\nAdded: Mo13\nAdded: Mo14\nAdded: Mo15\nAdded: Mo16\nAdded: Mo17\nBuckets: 16, customers: 17\nMo01: 100\nMo02: 200\nMo03: 300\nMo04: 400\nMo05: 500\nMo06: 600\nMo07: 700\nMo08: 800\nMo09: 900\nMo10: 1000\nMo11: 1100\nMo12: 1200\nMo13: 1300\nMo14: 1400\nMo15: 1500\nMo16: 1600\nMo17: 1700\nGoodbye", hidden: true, about: "after growing twice, everybody is still found" }
+      - { stdin: "add Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\nadd Fay 600\nadd Gus 700\nadd Hal 800\nadd Ida 900\nadd Jon 1000\nadd Kim 1100\nadd Lea 1200\ndelete Ana\ndelete Lea\nstats\nfind Kim\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nAdded: Gus\nAdded: Hal\nAdded: Ida\nAdded: Jon\nAdded: Kim\nAdded: Lea\nDeleted: Ana\nDeleted: Lea\nBuckets: 8, customers: 10\nKim: 1100\nGoodbye", hidden: true, about: "delete works in the bigger table" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          int balance;
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer **buckets;
+          int nbuckets;
+          int count;
+      } Table;
+
+      unsigned hash(const char *name, int n) {
+          unsigned h = 5381;
+          for (int i = 0; name[i] != '\0'; i++) {
+              h = h * 33 + (unsigned char)name[i];
+          }
+          return h % n;
+      }
+
+      Customer *find_node(Table *t, const char *name) {
+          for (Customer *c = t->buckets[hash(name, t->nbuckets)]; c != NULL; c = c->next) {
+              if (strcmp(c->name, name) == 0) {
+                  return c;
+              }
+          }
+          return NULL;
+      }
+
+      int grow(Table *t) {
+          int newn = t->nbuckets * 2;
+          Customer **nb = calloc(newn, sizeof *nb);
+          if (nb == NULL) {
+              return 0;
+          }
+          for (int i = 0; i < t->nbuckets; i++) {
+              Customer *c = t->buckets[i];
+              while (c != NULL) {
+                  Customer *next = c->next;
+                  unsigned j = hash(c->name, newn);
+                  c->next = nb[j];
+                  nb[j] = c;
+                  c = next;
+              }
+          }
+          free(t->buckets);
+          t->buckets = nb;
+          t->nbuckets = newn;
+          return 1;
+      }
+
+      int add(Table *t, const char *name, int balance) {
+          Customer *c = find_node(t, name);
+          if (c != NULL) {
+              c->balance = balance;
+              return 2;
+          }
+          c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          unsigned i = hash(name, t->nbuckets);
+          strcpy(c->name, name);
+          c->balance = balance;
+          c->next = t->buckets[i];
+          t->buckets[i] = c;
+          t->count++;
+          if (t->count > 2 * t->nbuckets) {
+              grow(t);
+          }
+          return 1;
+      }
+
+      int remove_customer(Table *t, const char *name) {
+          unsigned i = hash(name, t->nbuckets);
+          Customer *prev = NULL;
+          Customer *c = t->buckets[i];
+          while (c != NULL && strcmp(c->name, name) != 0) {
+              prev = c;
+              c = c->next;
+          }
+          if (c == NULL) {
+              return 0;
+          }
+          if (prev == NULL) {
+              t->buckets[i] = c->next;
+          } else {
+              prev->next = c->next;
+          }
+          free(c);
+          t->count--;
+          return 1;
+      }
+
+      int main(void) {
+          Table t = {calloc(4, sizeof(Customer *)), 4, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "add") == 0) {
+                  int balance = 0;
+                  scanf("%19s %d", name, &balance);
+                  int r = add(&t, name, balance);
+                  printf(r == 1 ? "Added: %s\n" : r == 2 ? "Updated: %s\n" : "No memory: %s\n", name);
+              } else if (strcmp(command, "find") == 0) {
+                  scanf("%19s", name);
+                  Customer *c = find_node(&t, name);
+                  if (c != NULL) {
+                      printf("%s: %d\n", c->name, c->balance);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Customers: %d\n", t.count);
+              } else if (strcmp(command, "delete") == 0) {
+                  scanf("%19s", name);
+                  if (remove_customer(&t, name)) {
+                      printf("Deleted: %s\n", name);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "stats") == 0) {
+                  printf("Buckets: %d, customers: %d\n", t.nbuckets, t.count);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "unsigned j = hash(c->name, newn);", put: "unsigned j = hash(c->name, t->nbuckets);", why: "nodes are placed with the old size, so `find` looks in the wrong bucket" }
+      - { find: "if (t->count > 2 * t->nbuckets) {", put: "if (t->count > 2000 * t->nbuckets) {", why: "the table never grows" }
+    solutionNotes: "The **load factor** is customers divided by buckets. When it passes 2, the average chain is longer than 2 and the table grows. Growing costs one walk over all nodes, but it happens rarely (each time the size doubles), so the average cost of an `add` stays small. The nodes are not copied, only relinked."
+  - id: top
+    title: "The richest customers"
+    level: stretch
+    concept: sort-output
+    story: "Friday. The bank director asks Mira for a list: the customers with the highest balances. A hash table has no order, so the list must be made."
+    task: "Add `top N`: print the N customers with the highest balance, one for each line, as `1. NAME BALANCE`, `2. ...`. Equal balances: the name that comes first in the alphabet goes first. If N is bigger than the number of customers, print all of them. If the table is empty, print `Nobody yet`. Write `void top(Table *t, int n)`: collect the pointers in an array, then `qsort` them."
+    hints:
+      - "Walk all buckets and all chains and put each `Customer *` in an array of `t->count` pointers. You sort the pointers, not the nodes."
+      - "The compare function gets pointers **to** array elements, so each argument is a `Customer *const *`. Higher balance first; if they are equal, `strcmp` on the names."
+      - "Print `n` lines at most, but never more than the number of customers. `free` the array when you are done."
+    tests:
+      - { stdin: "add Ana 300\nadd Ben 900\nadd Cem 300\nadd Dia 50\nadd Eli 900\nadd Fay 700\ntop 3\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\n1. Ben 900\n2. Eli 900\n3. Fay 700\nGoodbye", about: "three of six, with a tie" }
+      - { stdin: "top 5\nadd Ana 10\nadd Ben 20\ntop 5\nquit", expect: "Nobody yet\nAdded: Ana\nAdded: Ben\n1. Ben 20\n2. Ana 10\nGoodbye", hidden: true, about: "an empty table, and N bigger than the count" }
+      - { stdin: "add Ana 300\nadd Ben 900\nadd Cem 300\nadd Dia 50\nadd Eli 900\nadd Fay 700\ndelete Ben\nadd Dia 800\ntop 4\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nDeleted: Ben\nUpdated: Dia\n1. Eli 900\n2. Dia 800\n3. Fay 700\n4. Ana 300\nGoodbye", hidden: true, about: "top after a delete and an update" }
+      - { stdin: "add Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\nadd Fay 600\nadd Gus 700\nadd Hal 800\nadd Ida 900\nadd Jon 1000\nadd Kim 1100\nadd Lea 1200\ntop 12\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nAdded: Gus\nAdded: Hal\nAdded: Ida\nAdded: Jon\nAdded: Kim\nAdded: Lea\n1. Lea 1200\n2. Kim 1100\n3. Jon 1000\n4. Ida 900\n5. Hal 800\n6. Gus 700\n7. Fay 600\n8. Eli 500\n9. Dia 400\n10. Cem 300\n11. Ben 200\n12. Ana 100\nGoodbye", hidden: true, about: "twelve customers, all listed, in a table that has grown" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          int balance;
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer **buckets;
+          int nbuckets;
+          int count;
+      } Table;
+
+      unsigned hash(const char *name, int n) {
+          unsigned h = 5381;
+          for (int i = 0; name[i] != '\0'; i++) {
+              h = h * 33 + (unsigned char)name[i];
+          }
+          return h % n;
+      }
+
+      Customer *find_node(Table *t, const char *name) {
+          for (Customer *c = t->buckets[hash(name, t->nbuckets)]; c != NULL; c = c->next) {
+              if (strcmp(c->name, name) == 0) {
+                  return c;
+              }
+          }
+          return NULL;
+      }
+
+      int grow(Table *t) {
+          int newn = t->nbuckets * 2;
+          Customer **nb = calloc(newn, sizeof *nb);
+          if (nb == NULL) {
+              return 0;
+          }
+          for (int i = 0; i < t->nbuckets; i++) {
+              Customer *c = t->buckets[i];
+              while (c != NULL) {
+                  Customer *next = c->next;
+                  unsigned j = hash(c->name, newn);
+                  c->next = nb[j];
+                  nb[j] = c;
+                  c = next;
+              }
+          }
+          free(t->buckets);
+          t->buckets = nb;
+          t->nbuckets = newn;
+          return 1;
+      }
+
+      int add(Table *t, const char *name, int balance) {
+          Customer *c = find_node(t, name);
+          if (c != NULL) {
+              c->balance = balance;
+              return 2;
+          }
+          c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          unsigned i = hash(name, t->nbuckets);
+          strcpy(c->name, name);
+          c->balance = balance;
+          c->next = t->buckets[i];
+          t->buckets[i] = c;
+          t->count++;
+          if (t->count > 2 * t->nbuckets) {
+              grow(t);
+          }
+          return 1;
+      }
+
+      int remove_customer(Table *t, const char *name) {
+          unsigned i = hash(name, t->nbuckets);
+          Customer *prev = NULL;
+          Customer *c = t->buckets[i];
+          while (c != NULL && strcmp(c->name, name) != 0) {
+              prev = c;
+              c = c->next;
+          }
+          if (c == NULL) {
+              return 0;
+          }
+          if (prev == NULL) {
+              t->buckets[i] = c->next;
+          } else {
+              prev->next = c->next;
+          }
+          free(c);
+          t->count--;
+          return 1;
+      }
+
+      int by_balance(const void *a, const void *b) {
+          const Customer *x = *(Customer *const *)a;
+          const Customer *y = *(Customer *const *)b;
+          if (x->balance != y->balance) {
+              return y->balance > x->balance ? 1 : -1;
+          }
+          return strcmp(x->name, y->name);
+      }
+
+      void top(Table *t, int n) {
+          if (t->count == 0) {
+              printf("Nobody yet\n");
+              return;
+          }
+          Customer **all = malloc(t->count * sizeof *all);
+          if (all == NULL) {
+              printf("No memory\n");
+              return;
+          }
+          int k = 0;
+          for (int i = 0; i < t->nbuckets; i++) {
+              for (Customer *c = t->buckets[i]; c != NULL; c = c->next) {
+                  all[k++] = c;
+              }
+          }
+          qsort(all, k, sizeof *all, by_balance);
+          if (n > k) {
+              n = k;
+          }
+          for (int i = 0; i < n; i++) {
+              printf("%d. %s %d\n", i + 1, all[i]->name, all[i]->balance);
+          }
+          free(all);
+      }
+
+      int main(void) {
+          Table t = {calloc(4, sizeof(Customer *)), 4, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "add") == 0) {
+                  int balance = 0;
+                  scanf("%19s %d", name, &balance);
+                  int r = add(&t, name, balance);
+                  printf(r == 1 ? "Added: %s\n" : r == 2 ? "Updated: %s\n" : "No memory: %s\n", name);
+              } else if (strcmp(command, "find") == 0) {
+                  scanf("%19s", name);
+                  Customer *c = find_node(&t, name);
+                  if (c != NULL) {
+                      printf("%s: %d\n", c->name, c->balance);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Customers: %d\n", t.count);
+              } else if (strcmp(command, "delete") == 0) {
+                  scanf("%19s", name);
+                  if (remove_customer(&t, name)) {
+                      printf("Deleted: %s\n", name);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "stats") == 0) {
+                  printf("Buckets: %d, customers: %d\n", t.nbuckets, t.count);
+              } else if (strcmp(command, "top") == 0) {
+                  int n = 0;
+                  scanf("%d", &n);
+                  top(&t, n);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "return y->balance > x->balance ? 1 : -1;", put: "return x->balance > y->balance ? 1 : -1;", why: "the poorest come first" }
+      - { find: "return strcmp(x->name, y->name);", put: "return strcmp(y->name, x->name);", why: "equal balances in the wrong order" }
+      - { find: "if (n > k) {", put: "if (0) {", why: "N bigger than the customers reads past the array" }
+    solutionNotes: "A hash table is fast for one name, but it has no order. For a list in order you collect the entries and sort them once: that costs about `n log n`. If you only need the top 3 of a million, a heap of size 3 is cheaper: it keeps the best 3 seen so far and needs only `n log 3`. Here the sort is simpler and the table is small."
+  - id: clear
+    title: "Close the day"
+    level: stretch
+    concept: free-all
+    story: "Friday, 18:00. The machine must start the next day clean. Tomas also wants the program to give back all its memory before it ends."
+    task: "Add `clear`: remove every customer, print `Cleared: N` (N is how many were there). The table must be empty and still usable afterwards. Write `int clear_all(Table *t)`. When the program ends, call it too, and `free` the bucket array."
+    hints:
+      - "Walk each bucket. For each chain save `next`, then `free` the node, then go on. At the end of each chain set the bucket to NULL."
+      - "The count must go back to 0. The bucket array stays: only the nodes are freed. The number of buckets does not change."
+      - "At the end of `main`, call `clear_all(&t)` and then `free(t.buckets)`. A leak check will show if a node is left."
+    tests:
+      - { stdin: "add Ana 100\nadd Ben 250\nclear\ncount\nfind Ana\nadd Cem 7\nfind Cem\nquit", expect: "Added: Ana\nAdded: Ben\nCleared: 2\nCustomers: 0\nNot found: Ana\nAdded: Cem\nCem: 7\nGoodbye", about: "clear and use again" }
+      - { stdin: "clear\ncount\nquit", expect: "Cleared: 0\nCustomers: 0\nGoodbye", hidden: true, about: "clearing an empty table" }
+      - { stdin: "add Ana 100\nadd Ben 200\nadd Cem 300\nadd Dia 400\nadd Eli 500\nadd Fay 600\nadd Gus 700\nadd Hal 800\nadd Ida 900\nadd Jon 1000\nadd Kim 1100\nadd Lea 1200\nclear\ntop 3\nadd Ana 1\nadd Zoe 2\nclear\nstats\nquit", expect: "Added: Ana\nAdded: Ben\nAdded: Cem\nAdded: Dia\nAdded: Eli\nAdded: Fay\nAdded: Gus\nAdded: Hal\nAdded: Ida\nAdded: Jon\nAdded: Kim\nAdded: Lea\nCleared: 12\nNobody yet\nAdded: Ana\nAdded: Zoe\nCleared: 2\nBuckets: 8, customers: 0\nGoodbye", hidden: true, about: "a big table cleared twice" }
+    solution: |
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      typedef struct Customer {
+          char name[20];
+          int balance;
+          struct Customer *next;
+      } Customer;
+
+      typedef struct {
+          Customer **buckets;
+          int nbuckets;
+          int count;
+      } Table;
+
+      unsigned hash(const char *name, int n) {
+          unsigned h = 5381;
+          for (int i = 0; name[i] != '\0'; i++) {
+              h = h * 33 + (unsigned char)name[i];
+          }
+          return h % n;
+      }
+
+      Customer *find_node(Table *t, const char *name) {
+          for (Customer *c = t->buckets[hash(name, t->nbuckets)]; c != NULL; c = c->next) {
+              if (strcmp(c->name, name) == 0) {
+                  return c;
+              }
+          }
+          return NULL;
+      }
+
+      int grow(Table *t) {
+          int newn = t->nbuckets * 2;
+          Customer **nb = calloc(newn, sizeof *nb);
+          if (nb == NULL) {
+              return 0;
+          }
+          for (int i = 0; i < t->nbuckets; i++) {
+              Customer *c = t->buckets[i];
+              while (c != NULL) {
+                  Customer *next = c->next;
+                  unsigned j = hash(c->name, newn);
+                  c->next = nb[j];
+                  nb[j] = c;
+                  c = next;
+              }
+          }
+          free(t->buckets);
+          t->buckets = nb;
+          t->nbuckets = newn;
+          return 1;
+      }
+
+      int add(Table *t, const char *name, int balance) {
+          Customer *c = find_node(t, name);
+          if (c != NULL) {
+              c->balance = balance;
+              return 2;
+          }
+          c = malloc(sizeof *c);
+          if (c == NULL) {
+              return 0;
+          }
+          unsigned i = hash(name, t->nbuckets);
+          strcpy(c->name, name);
+          c->balance = balance;
+          c->next = t->buckets[i];
+          t->buckets[i] = c;
+          t->count++;
+          if (t->count > 2 * t->nbuckets) {
+              grow(t);
+          }
+          return 1;
+      }
+
+      int remove_customer(Table *t, const char *name) {
+          unsigned i = hash(name, t->nbuckets);
+          Customer *prev = NULL;
+          Customer *c = t->buckets[i];
+          while (c != NULL && strcmp(c->name, name) != 0) {
+              prev = c;
+              c = c->next;
+          }
+          if (c == NULL) {
+              return 0;
+          }
+          if (prev == NULL) {
+              t->buckets[i] = c->next;
+          } else {
+              prev->next = c->next;
+          }
+          free(c);
+          t->count--;
+          return 1;
+      }
+
+      int by_balance(const void *a, const void *b) {
+          const Customer *x = *(Customer *const *)a;
+          const Customer *y = *(Customer *const *)b;
+          if (x->balance != y->balance) {
+              return y->balance > x->balance ? 1 : -1;
+          }
+          return strcmp(x->name, y->name);
+      }
+
+      void top(Table *t, int n) {
+          if (t->count == 0) {
+              printf("Nobody yet\n");
+              return;
+          }
+          Customer **all = malloc(t->count * sizeof *all);
+          if (all == NULL) {
+              printf("No memory\n");
+              return;
+          }
+          int k = 0;
+          for (int i = 0; i < t->nbuckets; i++) {
+              for (Customer *c = t->buckets[i]; c != NULL; c = c->next) {
+                  all[k++] = c;
+              }
+          }
+          qsort(all, k, sizeof *all, by_balance);
+          if (n > k) {
+              n = k;
+          }
+          for (int i = 0; i < n; i++) {
+              printf("%d. %s %d\n", i + 1, all[i]->name, all[i]->balance);
+          }
+          free(all);
+      }
+
+      int clear_all(Table *t) {
+          int n = t->count;
+          for (int i = 0; i < t->nbuckets; i++) {
+              Customer *c = t->buckets[i];
+              while (c != NULL) {
+                  Customer *next = c->next;
+                  free(c);
+                  c = next;
+              }
+              t->buckets[i] = NULL;
+          }
+          t->count = 0;
+          return n;
+      }
+
+      int main(void) {
+          Table t = {calloc(4, sizeof(Customer *)), 4, 0};
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "add") == 0) {
+                  int balance = 0;
+                  scanf("%19s %d", name, &balance);
+                  int r = add(&t, name, balance);
+                  printf(r == 1 ? "Added: %s\n" : r == 2 ? "Updated: %s\n" : "No memory: %s\n", name);
+              } else if (strcmp(command, "find") == 0) {
+                  scanf("%19s", name);
+                  Customer *c = find_node(&t, name);
+                  if (c != NULL) {
+                      printf("%s: %d\n", c->name, c->balance);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "count") == 0) {
+                  printf("Customers: %d\n", t.count);
+              } else if (strcmp(command, "delete") == 0) {
+                  scanf("%19s", name);
+                  if (remove_customer(&t, name)) {
+                      printf("Deleted: %s\n", name);
+                  } else {
+                      printf("Not found: %s\n", name);
+                  }
+              } else if (strcmp(command, "stats") == 0) {
+                  printf("Buckets: %d, customers: %d\n", t.nbuckets, t.count);
+              } else if (strcmp(command, "top") == 0) {
+                  int n = 0;
+                  scanf("%d", &n);
+                  top(&t, n);
+              } else if (strcmp(command, "clear") == 0) {
+                  printf("Cleared: %d\n", clear_all(&t));
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          clear_all(&t);
+          free(t.buckets);
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "t->buckets[i] = NULL;", put: "t->count += 0;", why: "the buckets still point to freed nodes" }
+      - { find: "t->count = 0;", put: "t->count += 0;", why: "the count is not reset" }
+    solutionNotes: "Every `malloc` needs its `free`, and a table has many nodes, so you free them one by one while you walk. The same function serves `clear` and the end of the program. Setting each bucket to NULL matters: a pointer to freed memory is a bug waiting for the next `find`."
+debrief:
+  idea: "You built a **hash table**: a function turns the name into a bucket number, and only that bucket is searched. Two names in one bucket (a **collision**) are no problem, because each bucket is a linked list. The idea to keep is that the table is only fast while the chains are short, so it must grow, and every node must be placed again when it does."
+  cost: "With a good hash and a load factor under 2, `add`, `find` and `delete` take about the same short time for 50 or for 50 000 customers. A growth step walks every node, but it happens each time the size doubles, so it is cheap on average. `top` needs a sort, about `n log n`, and `clear` walks every node once."
+  other:
+    - { title: "A binary search tree", text: "A tree keeps the names in order, so `top` and 'all names from A to C' are easy, but each lookup takes about log n steps instead of one." }
+    - { title: "Open addressing", text: "Instead of lists, a colliding name goes to the next free slot in the array. It uses less memory and is friendly to the cache, but delete needs more care." }
+    - { title: "A heap for top N", text: "To get only the best 3 of millions, keep a small heap of 3 and compare each customer to its smallest. No full sort is needed." }
+  mistakes:
+    - "Putting a new node into a bucket by replacing the old pointer, so the other customers of the bucket are lost."
+    - "Forgetting the first node of a chain when deleting: nothing points to it except the bucket."
+    - "Growing the table but keeping the old bucket numbers: `find` looks in the wrong place and customers seem to disappear."
+    - "Reading `c->next` after `free(c)`, or leaving a bucket pointing to freed memory."
+  spot: "Whenever you must find things by a name or a number again and again, ask: could a hash table do it? You need a good hash, a plan for collisions, and a plan for growth."

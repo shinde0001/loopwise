@@ -1,0 +1,1323 @@
+id: cash-machine-core
+kind: project
+title: The cash machine core
+tagline: An account library with a hidden inside, honest errors, safe transfers, and its own checks.
+minutes: 90
+after: design-review
+context:
+  - "Mira and Tomas are rebuilding the core of the cash machine: one library that the screen, the website and the night batch all call. Mira says it has to be small, strict about what it hides, and honest when something fails."
+  - "The program reads commands until the input ends: `open ID BALANCE`, `show ID`, and more in each stage. There are 4 slots, numbered 0 to 3. Your text holds several files, each starting with a line such as `// file: bank.h`. Every amount is a whole number."
+rules:
+  - "Commands are always written correctly, with the right number of whole numbers after them."
+  - "Account numbers can be wrong (a slot that was never opened, or a number above 3). Amounts can be 0 or negative."
+starter: |
+      // file: bank.h
+      #ifndef BANK_H
+      #define BANK_H
+
+      // Stage 1: this version shows the inside. Hide it, and fill in the limit.
+      typedef struct {
+          int balance;
+      } Account;
+
+      Account *account_create(int balance);
+      void account_destroy(Account *acc);
+      int account_balance(const Account *acc);
+
+      #endif
+      // file: bank.c
+      #include <stdlib.h>
+      #include "bank.h"
+
+      Account *account_create(int balance) {
+          (void)balance;
+          return NULL;
+      }
+
+      void account_destroy(Account *acc) {
+          free(acc);
+      }
+
+      int account_balance(const Account *acc) {
+          return acc->balance;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include <string.h>
+      #include "bank.h"
+
+      #define SLOTS 4
+
+      static Account *accounts[SLOTS];
+
+      static Account *find(int id) {
+          if (id < 0 || id >= SLOTS) {
+              return NULL;
+          }
+          return accounts[id];
+      }
+
+      int main(void) {
+          char cmd[32];
+          while (scanf("%31s", cmd) == 1) {
+              int id = 0;
+              if (strcmp(cmd, "open") == 0) {
+                  int balance = 0;
+                  if (scanf("%d %d", &id, &balance) != 2) {
+                      break;
+                  }
+                  if (id < 0 || id >= SLOTS || accounts[id] != NULL) {
+                      printf("Error: slot unavailable\n");
+                      continue;
+                  }
+                  accounts[id] = account_create(balance);
+                  if (accounts[id] == NULL) {
+                      printf("Error: cannot open\n");
+                  } else {
+                      printf("Opened %d\n", id);
+                  }
+              } else if (strcmp(cmd, "show") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("Account %d: %d\n", id, account_balance(acc));
+                  }
+              } else {
+                  printf("Error: unknown command\n");
+              }
+          }
+          for (int i = 0; i < SLOTS; i++) {
+              account_destroy(accounts[i]);
+          }
+          return 0;
+      }
+stages:
+  - id: opaque
+    title: "The account behind a curtain"
+    level: warm-up
+    concept: "opaque type"
+    story: "Mira starts with the rule that matters most: nobody outside the bank module may touch a balance directly. The ATM program gets an `Account *` and nothing else. If a screen bug can set a balance to a million, one day it will."
+    task: "Write `bank.h` and `bank.c`. In the header: a guard, `#define BANK_LIMIT 1000000`, `typedef struct Account Account;` (the struct itself is **not** in the header) and three functions: `Account *account_create(int balance)`, `void account_destroy(Account *acc)` and `int account_balance(const Account *acc)`. `account_create` returns `NULL` if the balance is below 0 or above `BANK_LIMIT`, or if `malloc` fails. `main.c` is already written: it reads `open ID BALANCE` and `show ID`."
+    hints:
+      - "The header says that a type called `Account` exists, but not what is inside. Code outside `bank.c` can hold a pointer to it and cannot look in."
+      - "The definition `struct Account { int balance; };` goes into `bank.c`, with `#include \"bank.h\"` at the top so that the compiler checks both agree."
+      - "`account_create`: check the balance, then `malloc(sizeof *acc)`, check for `NULL`, set the balance, return the pointer. `account_destroy` calls `free`."
+    mustUse:
+      - { pattern: "typedef\\s+struct\\s+Account\\s+Account", say: "Hide the inside: the header should only say `typedef struct Account Account;`. The fields go into `bank.c`." }
+    tests:
+      - { stdin: "open 0 500\nshow 0", expect: "Opened 0\nAccount 0: 500", about: "one account" }
+      - { stdin: "open 1 0\nopen 2 70\nshow 2\nshow 1", expect: "Opened 1\nOpened 2\nAccount 2: 70\nAccount 1: 0", about: "two accounts, one empty" }
+      - { stdin: "open 0 -5\nshow 0\nopen 3 1000000\nopen 3 20\nopen 2 1000001\nshow 3", expect: "Error: cannot open\nError: no such account\nOpened 3\nError: slot unavailable\nError: cannot open\nAccount 3: 1000000", hidden: true, about: "bad balances, the exact limit, a taken slot" }
+    solution: |
+      // file: bank.h
+      #ifndef BANK_H
+      #define BANK_H
+
+      #define BANK_LIMIT 1000000
+
+      typedef struct Account Account;
+
+      Account *account_create(int balance);
+      void account_destroy(Account *acc);
+      int account_balance(const Account *acc);
+
+      #endif
+      // file: bank.c
+      #include <stdlib.h>
+      #include "bank.h"
+
+      struct Account {
+          int balance;
+      };
+
+      Account *account_create(int balance) {
+          if (balance < 0 || balance > BANK_LIMIT) {
+              return NULL;
+          }
+          Account *acc = malloc(sizeof *acc);
+          if (acc == NULL) {
+              return NULL;
+          }
+          acc->balance = balance;
+          return acc;
+      }
+
+      void account_destroy(Account *acc) {
+          free(acc);
+      }
+
+      int account_balance(const Account *acc) {
+          return acc->balance;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include <string.h>
+      #include "bank.h"
+
+      #define SLOTS 4
+
+      static Account *accounts[SLOTS];
+
+      static Account *find(int id) {
+          if (id < 0 || id >= SLOTS) {
+              return NULL;
+          }
+          return accounts[id];
+      }
+
+      int main(void) {
+          char cmd[32];
+          while (scanf("%31s", cmd) == 1) {
+              int id = 0;
+              if (strcmp(cmd, "open") == 0) {
+                  int balance = 0;
+                  if (scanf("%d %d", &id, &balance) != 2) {
+                      break;
+                  }
+                  if (id < 0 || id >= SLOTS || accounts[id] != NULL) {
+                      printf("Error: slot unavailable\n");
+                      continue;
+                  }
+                  accounts[id] = account_create(balance);
+                  if (accounts[id] == NULL) {
+                      printf("Error: cannot open\n");
+                  } else {
+                      printf("Opened %d\n", id);
+                  }
+              } else if (strcmp(cmd, "show") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("Account %d: %d\n", id, account_balance(acc));
+                  }
+              } else {
+                  printf("Error: unknown command\n");
+              }
+          }
+          for (int i = 0; i < SLOTS; i++) {
+              account_destroy(accounts[i]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "balance < 0 ||", put: "balance <= 0 ||", why: "refusing an opening balance of 0" }
+      - { find: "balance > BANK_LIMIT", put: "balance >= BANK_LIMIT", why: "refusing exactly the limit" }
+    solutionNotes: "The header is a curtain: `main.c` can create, ask and destroy, but it cannot write `acc->balance`. The compiler enforces it, because `main.c` only knows that `struct Account` exists, not its fields. In C this is the only privacy you get, and it is enough."
+  - id: errors
+    title: "Deposit, withdraw and honest errors"
+    level: core
+    concept: "error codes"
+    story: "Tomas has a list of what customers try: a deposit of 0, a withdrawal of more than they have, a deposit that would take the account above the bank's limit. The old code printed a message from deep inside the library and went on. Mira wants the library to return a code and let the caller decide."
+    task: "Add to `bank.h` the enum `BankStatus` (`BANK_OK = 0`, `BANK_ERR_ARG`, `BANK_ERR_FUNDS`, `BANK_ERR_LIMIT`, `BANK_ERR_MEMORY`), the functions `BankStatus account_deposit(Account *acc, int amount)` and `account_withdraw`, and `const char *bank_strerror(BankStatus status)`. Rules: an amount of 0 or less is `BANK_ERR_ARG`; a withdrawal above the balance is `BANK_ERR_FUNDS`; a deposit that would take the balance above `BANK_LIMIT` is `BANK_ERR_LIMIT`. A failed call changes nothing. The texts are `invalid amount`, `not enough money`, `over the limit of 1000000`, `out of memory`. In `main.c` add `deposit ID AMOUNT` and `withdraw ID AMOUNT`: print `OK`, or `Error: ` and the text, or `Error: no such account`."
+    hints:
+      - "Check first, change after. Every failure returns before the balance is touched, so a failed call leaves the account as it was."
+      - "Do not write `balance + amount > BANK_LIMIT`: with big numbers the sum itself can overflow. Write `amount > BANK_LIMIT - acc->balance`, which cannot."
+      - "In `main.c`, one small function `report(BankStatus status)` that prints `OK` or the error text keeps the two commands short."
+    mustUse:
+      - { pattern: "bank_strerror", say: "Turn the status into a text with `bank_strerror`, so that `main.c` does not need to know the messages." }
+    tests:
+      - { stdin: "open 0 100\ndeposit 0 50\nwithdraw 0 30\nshow 0", expect: "Opened 0\nOK\nOK\nAccount 0: 120", about: "a deposit and a withdrawal" }
+      - { stdin: "open 0 100\nwithdraw 0 101\nwithdraw 0 100\nshow 0\nwithdraw 0 1", expect: "Opened 0\nError: not enough money\nOK\nAccount 0: 0\nError: not enough money", about: "withdrawing everything, then one more" }
+      - { stdin: "open 0 999990\ndeposit 0 11\ndeposit 0 10\ndeposit 0 0\nwithdraw 0 -5\ndeposit 2 5\nshow 0", expect: "Opened 0\nError: over the limit of 1000000\nOK\nError: invalid amount\nError: invalid amount\nError: no such account\nAccount 0: 1000000", hidden: true, about: "the limit, bad amounts, a missing account" }
+    solution: |
+      // file: bank.h
+      #ifndef BANK_H
+      #define BANK_H
+
+      #define BANK_LIMIT 1000000
+
+      typedef struct Account Account;
+
+      typedef enum {
+          BANK_OK = 0,
+          BANK_ERR_ARG,
+          BANK_ERR_FUNDS,
+          BANK_ERR_LIMIT,
+          BANK_ERR_MEMORY
+      } BankStatus;
+
+      Account *account_create(int balance);
+      void account_destroy(Account *acc);
+      int account_balance(const Account *acc);
+      BankStatus account_deposit(Account *acc, int amount);
+      BankStatus account_withdraw(Account *acc, int amount);
+      const char *bank_strerror(BankStatus status);
+
+      #endif
+      // file: bank.c
+      #include <stdlib.h>
+      #include "bank.h"
+
+      struct Account {
+          int balance;
+      };
+
+      Account *account_create(int balance) {
+          if (balance < 0 || balance > BANK_LIMIT) {
+              return NULL;
+          }
+          Account *acc = malloc(sizeof *acc);
+          if (acc == NULL) {
+              return NULL;
+          }
+          acc->balance = balance;
+          return acc;
+      }
+
+      void account_destroy(Account *acc) {
+          free(acc);
+      }
+
+      int account_balance(const Account *acc) {
+          return acc->balance;
+      }
+
+      static BankStatus check_deposit(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > BANK_LIMIT - acc->balance) {
+              return BANK_ERR_LIMIT;
+          }
+          return BANK_OK;
+      }
+
+      static BankStatus check_withdraw(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > acc->balance) {
+              return BANK_ERR_FUNDS;
+          }
+          return BANK_OK;
+      }
+
+      BankStatus account_deposit(Account *acc, int amount) {
+          BankStatus st = check_deposit(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          acc->balance += amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_withdraw(Account *acc, int amount) {
+          BankStatus st = check_withdraw(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          acc->balance -= amount;
+          return BANK_OK;
+      }
+
+      const char *bank_strerror(BankStatus status) {
+          switch (status) {
+          case BANK_OK:
+              return "no error";
+          case BANK_ERR_ARG:
+              return "invalid amount";
+          case BANK_ERR_FUNDS:
+              return "not enough money";
+          case BANK_ERR_LIMIT:
+              return "over the limit of 1000000";
+          case BANK_ERR_MEMORY:
+              return "out of memory";
+          }
+          return "unknown error";
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include <string.h>
+      #include "bank.h"
+
+      #define SLOTS 4
+
+      static Account *accounts[SLOTS];
+
+      static Account *find(int id) {
+          if (id < 0 || id >= SLOTS) {
+              return NULL;
+          }
+          return accounts[id];
+      }
+
+      static void report(BankStatus status) {
+          if (status == BANK_OK) {
+              printf("OK\n");
+          } else {
+              printf("Error: %s\n", bank_strerror(status));
+          }
+      }
+
+      int main(void) {
+          char cmd[32];
+          while (scanf("%31s", cmd) == 1) {
+              int id = 0;
+              if (strcmp(cmd, "open") == 0) {
+                  int balance = 0;
+                  if (scanf("%d %d", &id, &balance) != 2) {
+                      break;
+                  }
+                  if (id < 0 || id >= SLOTS || accounts[id] != NULL) {
+                      printf("Error: slot unavailable\n");
+                      continue;
+                  }
+                  accounts[id] = account_create(balance);
+                  if (accounts[id] == NULL) {
+                      printf("Error: cannot open\n");
+                  } else {
+                      printf("Opened %d\n", id);
+                  }
+              } else if (strcmp(cmd, "show") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("Account %d: %d\n", id, account_balance(acc));
+                  }
+              } else if (strcmp(cmd, "deposit") == 0 || strcmp(cmd, "withdraw") == 0) {
+                  int amount = 0;
+                  if (scanf("%d %d", &id, &amount) != 2) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else if (cmd[0] == 'd') {
+                      report(account_deposit(acc, amount));
+                  } else {
+                      report(account_withdraw(acc, amount));
+                  }
+              } else {
+                  printf("Error: unknown command\n");
+              }
+          }
+          for (int i = 0; i < SLOTS; i++) {
+              account_destroy(accounts[i]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "amount > BANK_LIMIT - acc->balance", put: "amount >= BANK_LIMIT - acc->balance", why: "refusing a deposit that reaches exactly the limit" }
+      - { find: "amount > acc->balance", put: "amount >= acc->balance", why: "refusing to withdraw everything" }
+      - { find: "static BankStatus check_deposit(const Account *acc, int amount) {\n    if (amount <= 0)", put: "static BankStatus check_deposit(const Account *acc, int amount) {\n    if (amount < 0)", why: "accepting a deposit of 0" }
+    solutionNotes: "A library cannot know how the caller wants to report a problem: a screen, a log, a retry. It returns a code and the caller decides. The checks are separate small functions, and they all run before any change. This is the first half of cleanup: when nothing was changed yet, there is nothing to undo."
+  - id: transfer
+    title: "Transfer: all or nothing"
+    level: core
+    concept: "all-or-nothing"
+    story: "Transfers are where banks lose sleep. If the money leaves one account and the second step fails, it has vanished. Tomas has seen the complaint letters."
+    task: "Add `BankStatus account_transfer(Account *from, Account *to, int amount)`. Transferring to the same account is `BANK_ERR_ARG`. The withdrawal rules apply to `from` and the deposit rules apply to `to`. If anything is wrong, **neither** account changes. In `main.c` add `transfer FROM TO AMOUNT`: print `OK`, an error as before, or `Error: no such account` if either account is missing."
+    hints:
+      - "Do not withdraw first and deposit second. If the deposit then fails, you must put the money back, and that code is another place for bugs."
+      - "Better: check both sides first (you have the two `check_` helpers already), and only if both pass, change both balances."
+      - "Compare the two pointers at the start: `from == to` is an invalid transfer."
+    tests:
+      - { stdin: "open 0 100\nopen 1 50\ntransfer 0 1 30\nshow 0\nshow 1", expect: "Opened 0\nOpened 1\nOK\nAccount 0: 70\nAccount 1: 80", about: "a normal transfer" }
+      - { stdin: "open 0 100\nopen 1 999990\ntransfer 0 1 20\nshow 0\nshow 1", expect: "Opened 0\nOpened 1\nError: over the limit of 1000000\nAccount 0: 100\nAccount 1: 999990", about: "the receiving account is too full" }
+      - { stdin: "open 0 100\nopen 1 5\ntransfer 0 0 10\ntransfer 0 3 10\ntransfer 0 1 101\ntransfer 1 0 -1\nshow 0\nshow 1", expect: "Opened 0\nOpened 1\nError: invalid amount\nError: no such account\nError: not enough money\nError: invalid amount\nAccount 0: 100\nAccount 1: 5", hidden: true, about: "same account, missing account, too much, negative" }
+    solution: |
+      // file: bank.h
+      #ifndef BANK_H
+      #define BANK_H
+
+      #define BANK_LIMIT 1000000
+
+      typedef struct Account Account;
+
+      typedef enum {
+          BANK_OK = 0,
+          BANK_ERR_ARG,
+          BANK_ERR_FUNDS,
+          BANK_ERR_LIMIT,
+          BANK_ERR_MEMORY
+      } BankStatus;
+
+      Account *account_create(int balance);
+      void account_destroy(Account *acc);
+      int account_balance(const Account *acc);
+      BankStatus account_deposit(Account *acc, int amount);
+      BankStatus account_withdraw(Account *acc, int amount);
+      const char *bank_strerror(BankStatus status);
+      BankStatus account_transfer(Account *from, Account *to, int amount);
+
+      #endif
+      // file: bank.c
+      #include <stdlib.h>
+      #include "bank.h"
+
+      struct Account {
+          int balance;
+      };
+
+      Account *account_create(int balance) {
+          if (balance < 0 || balance > BANK_LIMIT) {
+              return NULL;
+          }
+          Account *acc = malloc(sizeof *acc);
+          if (acc == NULL) {
+              return NULL;
+          }
+          acc->balance = balance;
+          return acc;
+      }
+
+      void account_destroy(Account *acc) {
+          free(acc);
+      }
+
+      int account_balance(const Account *acc) {
+          return acc->balance;
+      }
+
+      static BankStatus check_deposit(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > BANK_LIMIT - acc->balance) {
+              return BANK_ERR_LIMIT;
+          }
+          return BANK_OK;
+      }
+
+      static BankStatus check_withdraw(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > acc->balance) {
+              return BANK_ERR_FUNDS;
+          }
+          return BANK_OK;
+      }
+
+      BankStatus account_deposit(Account *acc, int amount) {
+          BankStatus st = check_deposit(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          acc->balance += amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_withdraw(Account *acc, int amount) {
+          BankStatus st = check_withdraw(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          acc->balance -= amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_transfer(Account *from, Account *to, int amount) {
+          if (from == to) {
+              return BANK_ERR_ARG;
+          }
+          BankStatus st = check_withdraw(from, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = check_deposit(to, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          from->balance -= amount;
+          to->balance += amount;
+          return BANK_OK;
+      }
+
+      const char *bank_strerror(BankStatus status) {
+          switch (status) {
+          case BANK_OK:
+              return "no error";
+          case BANK_ERR_ARG:
+              return "invalid amount";
+          case BANK_ERR_FUNDS:
+              return "not enough money";
+          case BANK_ERR_LIMIT:
+              return "over the limit of 1000000";
+          case BANK_ERR_MEMORY:
+              return "out of memory";
+          }
+          return "unknown error";
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include <string.h>
+      #include "bank.h"
+
+      #define SLOTS 4
+
+      static Account *accounts[SLOTS];
+
+      static Account *find(int id) {
+          if (id < 0 || id >= SLOTS) {
+              return NULL;
+          }
+          return accounts[id];
+      }
+
+      static void report(BankStatus status) {
+          if (status == BANK_OK) {
+              printf("OK\n");
+          } else {
+              printf("Error: %s\n", bank_strerror(status));
+          }
+      }
+
+      int main(void) {
+          char cmd[32];
+          while (scanf("%31s", cmd) == 1) {
+              int id = 0;
+              if (strcmp(cmd, "open") == 0) {
+                  int balance = 0;
+                  if (scanf("%d %d", &id, &balance) != 2) {
+                      break;
+                  }
+                  if (id < 0 || id >= SLOTS || accounts[id] != NULL) {
+                      printf("Error: slot unavailable\n");
+                      continue;
+                  }
+                  accounts[id] = account_create(balance);
+                  if (accounts[id] == NULL) {
+                      printf("Error: cannot open\n");
+                  } else {
+                      printf("Opened %d\n", id);
+                  }
+              } else if (strcmp(cmd, "show") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("Account %d: %d\n", id, account_balance(acc));
+                  }
+              } else if (strcmp(cmd, "deposit") == 0 || strcmp(cmd, "withdraw") == 0) {
+                  int amount = 0;
+                  if (scanf("%d %d", &id, &amount) != 2) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else if (cmd[0] == 'd') {
+                      report(account_deposit(acc, amount));
+                  } else {
+                      report(account_withdraw(acc, amount));
+                  }
+              } else if (strcmp(cmd, "transfer") == 0) {
+                  int to_id = 0;
+                  int amount = 0;
+                  if (scanf("%d %d %d", &id, &to_id, &amount) != 3) {
+                      break;
+                  }
+                  Account *from = find(id);
+                  Account *to = find(to_id);
+                  if (from == NULL || to == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      report(account_transfer(from, to, amount));
+                  }
+              } else {
+                  printf("Error: unknown command\n");
+              }
+          }
+          for (int i = 0; i < SLOTS; i++) {
+              account_destroy(accounts[i]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "st = check_deposit(to, amount);\n    if (st != BANK_OK) {\n        return st;\n    }\n    from->balance", put: "st = BANK_OK;\n    if (st != BANK_OK) {\n        return st;\n    }\n    from->balance", why: "not checking the receiving side" }
+      - { find: "if (from == to) {", put: "if (from == NULL) {", why: "allowing a transfer to the same account" }
+      - { find: "to->balance += amount;", put: "to->balance += amount - 1;", why: "a cent that disappears" }
+    solutionNotes: "Check everything that can fail, then change. After the checks, the two lines that change balances cannot fail. The other way, with undo code, also works, but the undo is code that runs rarely and is tested rarely. Making the failure impossible before the change is simpler than repairing it afterwards."
+  - id: history
+    title: "A history that can run out of memory"
+    level: stretch
+    concept: "cleanup on failure"
+    story: "Mira wants every account to remember its operations, for the receipt. The history grows, so it lives in memory that must be requested, and a request can be refused. Now a deposit has a step that can fail after the checks have passed."
+    task: "Give each account a growing list of integers (`int *log`, with a count and a capacity, grown with `realloc`). Every successful deposit adds `+amount`, every successful withdrawal adds `-amount`, and a transfer adds `-amount` to `from` and `+amount` to `to`. Failed operations add nothing. Add `int account_history_count(const Account *acc)` and `int account_history_at(const Account *acc, int index)`. If memory for the list cannot be had, return `BANK_ERR_MEMORY` and change **nothing**, in particular not one account in a transfer and not the other. `account_destroy` must free the list too. In `main.c` add `history ID`, which prints `History ID:` and then ` +50 -30` style entries (`%+d`)."
+    hints:
+      - "Ask for the memory first (`log_reserve`), change the balance last. If the memory request fails, the account is untouched."
+      - "For a transfer, reserve room in **both** accounts before changing either. Then adding the entries and changing the balances cannot fail."
+      - "Keep the result of `realloc` in a new pointer. If it is `NULL`, the old list is still yours. Only on success assign it back. And `account_destroy` frees `acc->log` before `acc`."
+    mustUse:
+      - { pattern: "realloc", say: "Grow the list with `realloc`, and keep the old pointer until you know it worked." }
+    tests:
+      - { stdin: "open 0 100\ndeposit 0 50\nwithdraw 0 30\nhistory 0", expect: "Opened 0\nOK\nOK\nHistory 0: +50 -30", about: "two entries" }
+      - { stdin: "open 0 100\nopen 1 0\ntransfer 0 1 40\nwithdraw 1 99\ndeposit 1 5\nhistory 0\nhistory 1", expect: "Opened 0\nOpened 1\nOK\nError: not enough money\nOK\nHistory 0: -40\nHistory 1: +40 +5", about: "a transfer, and a failed withdrawal that leaves no trace" }
+      - { stdin: "open 0 0\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\ndeposit 0 1\nwithdraw 0 3\nhistory 0\nhistory 1", expect: "Opened 0\nOK\nOK\nOK\nOK\nOK\nOK\nOK\nOK\nOK\nOK\nOK\nHistory 0: +1 +1 +1 +1 +1 +1 +1 +1 +1 +1 -3\nError: no such account", hidden: true, about: "ten entries make the list grow twice" }
+    solution: |
+      // file: bank.h
+      #ifndef BANK_H
+      #define BANK_H
+
+      #define BANK_LIMIT 1000000
+
+      typedef struct Account Account;
+
+      typedef enum {
+          BANK_OK = 0,
+          BANK_ERR_ARG,
+          BANK_ERR_FUNDS,
+          BANK_ERR_LIMIT,
+          BANK_ERR_MEMORY
+      } BankStatus;
+
+      Account *account_create(int balance);
+      void account_destroy(Account *acc);
+      int account_balance(const Account *acc);
+      BankStatus account_deposit(Account *acc, int amount);
+      BankStatus account_withdraw(Account *acc, int amount);
+      const char *bank_strerror(BankStatus status);
+      BankStatus account_transfer(Account *from, Account *to, int amount);
+      int account_history_count(const Account *acc);
+      int account_history_at(const Account *acc, int index);
+
+      #endif
+      // file: bank.c
+      #include <stdlib.h>
+      #include "bank.h"
+
+      struct Account {
+          int balance;
+          int *log;
+          int log_count;
+          int log_cap;
+      };
+
+      Account *account_create(int balance) {
+          if (balance < 0 || balance > BANK_LIMIT) {
+              return NULL;
+          }
+          Account *acc = malloc(sizeof *acc);
+          if (acc == NULL) {
+              return NULL;
+          }
+          acc->balance = balance;
+          acc->log = NULL;
+          acc->log_count = 0;
+          acc->log_cap = 0;
+          return acc;
+      }
+
+      void account_destroy(Account *acc) {
+          if (acc == NULL) {
+              return;
+          }
+          free(acc->log);
+          free(acc);
+      }
+
+      int account_balance(const Account *acc) {
+          return acc->balance;
+      }
+
+      static BankStatus log_reserve(Account *acc, int extra) {
+          if (acc->log_count + extra <= acc->log_cap) {
+              return BANK_OK;
+          }
+          int cap = acc->log_cap == 0 ? 4 : acc->log_cap * 2;
+          while (cap < acc->log_count + extra) {
+              cap *= 2;
+          }
+          int *bigger = realloc(acc->log, (size_t)cap * sizeof *bigger);
+          if (bigger == NULL) {
+              return BANK_ERR_MEMORY;
+          }
+          acc->log = bigger;
+          acc->log_cap = cap;
+          return BANK_OK;
+      }
+
+      static void log_add(Account *acc, int entry) {
+          acc->log[acc->log_count] = entry;
+          acc->log_count++;
+      }
+
+      static BankStatus check_deposit(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > BANK_LIMIT - acc->balance) {
+              return BANK_ERR_LIMIT;
+          }
+          return BANK_OK;
+      }
+
+      static BankStatus check_withdraw(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > acc->balance) {
+              return BANK_ERR_FUNDS;
+          }
+          return BANK_OK;
+      }
+
+      BankStatus account_deposit(Account *acc, int amount) {
+          BankStatus st = check_deposit(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(acc, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          log_add(acc, amount);
+          acc->balance += amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_withdraw(Account *acc, int amount) {
+          BankStatus st = check_withdraw(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(acc, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          log_add(acc, -amount);
+          acc->balance -= amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_transfer(Account *from, Account *to, int amount) {
+          if (from == to) {
+              return BANK_ERR_ARG;
+          }
+          BankStatus st = check_withdraw(from, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = check_deposit(to, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(from, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(to, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          log_add(from, -amount);
+          log_add(to, amount);
+          from->balance -= amount;
+          to->balance += amount;
+          return BANK_OK;
+      }
+
+      int account_history_count(const Account *acc) {
+          return acc->log_count;
+      }
+
+      int account_history_at(const Account *acc, int index) {
+          return acc->log[index];
+      }
+
+      const char *bank_strerror(BankStatus status) {
+          switch (status) {
+          case BANK_OK:
+              return "no error";
+          case BANK_ERR_ARG:
+              return "invalid amount";
+          case BANK_ERR_FUNDS:
+              return "not enough money";
+          case BANK_ERR_LIMIT:
+              return "over the limit of 1000000";
+          case BANK_ERR_MEMORY:
+              return "out of memory";
+          }
+          return "unknown error";
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include <string.h>
+      #include "bank.h"
+
+      #define SLOTS 4
+
+      static Account *accounts[SLOTS];
+
+      static Account *find(int id) {
+          if (id < 0 || id >= SLOTS) {
+              return NULL;
+          }
+          return accounts[id];
+      }
+
+      static void report(BankStatus status) {
+          if (status == BANK_OK) {
+              printf("OK\n");
+          } else {
+              printf("Error: %s\n", bank_strerror(status));
+          }
+      }
+
+      int main(void) {
+          char cmd[32];
+          while (scanf("%31s", cmd) == 1) {
+              int id = 0;
+              if (strcmp(cmd, "open") == 0) {
+                  int balance = 0;
+                  if (scanf("%d %d", &id, &balance) != 2) {
+                      break;
+                  }
+                  if (id < 0 || id >= SLOTS || accounts[id] != NULL) {
+                      printf("Error: slot unavailable\n");
+                      continue;
+                  }
+                  accounts[id] = account_create(balance);
+                  if (accounts[id] == NULL) {
+                      printf("Error: cannot open\n");
+                  } else {
+                      printf("Opened %d\n", id);
+                  }
+              } else if (strcmp(cmd, "show") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("Account %d: %d\n", id, account_balance(acc));
+                  }
+              } else if (strcmp(cmd, "deposit") == 0 || strcmp(cmd, "withdraw") == 0) {
+                  int amount = 0;
+                  if (scanf("%d %d", &id, &amount) != 2) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else if (cmd[0] == 'd') {
+                      report(account_deposit(acc, amount));
+                  } else {
+                      report(account_withdraw(acc, amount));
+                  }
+              } else if (strcmp(cmd, "transfer") == 0) {
+                  int to_id = 0;
+                  int amount = 0;
+                  if (scanf("%d %d %d", &id, &to_id, &amount) != 3) {
+                      break;
+                  }
+                  Account *from = find(id);
+                  Account *to = find(to_id);
+                  if (from == NULL || to == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      report(account_transfer(from, to, amount));
+                  }
+              } else if (strcmp(cmd, "history") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("History %d:", id);
+                      for (int i = 0; i < account_history_count(acc); i++) {
+                          printf(" %+d", account_history_at(acc, i));
+                      }
+                      printf("\n");
+                  }
+              } else {
+                  printf("Error: unknown command\n");
+              }
+          }
+          for (int i = 0; i < SLOTS; i++) {
+              account_destroy(accounts[i]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "log_add(acc, -amount);", put: "log_add(acc, amount);", why: "logging a withdrawal as a deposit" }
+      - { find: "log_add(to, amount);", put: "log_add(from, amount);", why: "logging the transfer on the wrong account" }
+    solutionNotes: "This is the shape of most real C cleanup: do the steps that can fail first (the memory), and the steps that cannot fail last (the numbers). When a function has two or three resources to get, the other classic shape is `goto cleanup` at the end of the function that frees what was acquired so far, as you saw in the module about errors."
+  - id: checks
+    title: "The library checks itself"
+    level: stretch
+    concept: "checks"
+    story: "The last request comes from Tomas, and it is a good one: before each release, he wants to be able to run the checks on the machine itself and see one line."
+    task: "Write `checks.h` (guard, and `int run_checks(void);`) and `checks.c` in the style of the Testing module: a `check_int` function that counts passed and failed and prints failures to **stderr**, and a macro `CHECK_INT(expected, actual)` that adds the text and the line. `run_checks` resets the counters, creates one account with balance 100 and makes exactly these 8 checks, with the expected values taken from the rules: (1) the balance is 100; (2) a deposit of 50 gives `BANK_OK`; (3) the balance is 150; (4) a withdrawal of 151 gives `BANK_ERR_FUNDS`; (5) the balance is still 150; (6) a deposit of `BANK_LIMIT - 150` gives `BANK_OK`; (7) a deposit of 1 more gives `BANK_ERR_LIMIT`; (8) a transfer from the account to itself gives `BANK_ERR_ARG`. It destroys the account, prints `Checks: 8 passed, 0 failed` and returns the number of failures. In `main.c` add the command `selftest`, which calls `run_checks`."
+    hints:
+      - "Copy the idea from the unit-tests lesson: `static int passed, failed;` and a function that compares and counts."
+      - "The macro: `#define CHECK_INT(expected, actual) check_int((expected), (actual), #actual, __LINE__)`."
+      - "Set both counters to 0 at the start of `run_checks`. Otherwise a second `selftest` in the same run would show 16 passed."
+    mustUse:
+      - { pattern: "CHECK_INT", say: "Use a `CHECK_INT` macro, as in the Testing module, so that every failure shows its text and line." }
+    tests:
+      - { stdin: "selftest", expect: "Checks: 8 passed, 0 failed", about: "the self test" }
+      - { stdin: "open 0 100\nselftest\nshow 0\nhistory 0", expect: "Opened 0\nChecks: 8 passed, 0 failed\nAccount 0: 100\nHistory 0:", about: "the self test does not touch the bank's own accounts" }
+      - { stdin: "selftest\nselftest", expect: "Checks: 8 passed, 0 failed\nChecks: 8 passed, 0 failed", hidden: true, about: "run twice: the counters start again" }
+    solution: |
+      // file: bank.h
+      #ifndef BANK_H
+      #define BANK_H
+
+      #define BANK_LIMIT 1000000
+
+      typedef struct Account Account;
+
+      typedef enum {
+          BANK_OK = 0,
+          BANK_ERR_ARG,
+          BANK_ERR_FUNDS,
+          BANK_ERR_LIMIT,
+          BANK_ERR_MEMORY
+      } BankStatus;
+
+      Account *account_create(int balance);
+      void account_destroy(Account *acc);
+      int account_balance(const Account *acc);
+      BankStatus account_deposit(Account *acc, int amount);
+      BankStatus account_withdraw(Account *acc, int amount);
+      const char *bank_strerror(BankStatus status);
+      BankStatus account_transfer(Account *from, Account *to, int amount);
+      int account_history_count(const Account *acc);
+      int account_history_at(const Account *acc, int index);
+
+      #endif
+      // file: bank.c
+      #include <stdlib.h>
+      #include "bank.h"
+
+      struct Account {
+          int balance;
+          int *log;
+          int log_count;
+          int log_cap;
+      };
+
+      Account *account_create(int balance) {
+          if (balance < 0 || balance > BANK_LIMIT) {
+              return NULL;
+          }
+          Account *acc = malloc(sizeof *acc);
+          if (acc == NULL) {
+              return NULL;
+          }
+          acc->balance = balance;
+          acc->log = NULL;
+          acc->log_count = 0;
+          acc->log_cap = 0;
+          return acc;
+      }
+
+      void account_destroy(Account *acc) {
+          if (acc == NULL) {
+              return;
+          }
+          free(acc->log);
+          free(acc);
+      }
+
+      int account_balance(const Account *acc) {
+          return acc->balance;
+      }
+
+      static BankStatus log_reserve(Account *acc, int extra) {
+          if (acc->log_count + extra <= acc->log_cap) {
+              return BANK_OK;
+          }
+          int cap = acc->log_cap == 0 ? 4 : acc->log_cap * 2;
+          while (cap < acc->log_count + extra) {
+              cap *= 2;
+          }
+          int *bigger = realloc(acc->log, (size_t)cap * sizeof *bigger);
+          if (bigger == NULL) {
+              return BANK_ERR_MEMORY;
+          }
+          acc->log = bigger;
+          acc->log_cap = cap;
+          return BANK_OK;
+      }
+
+      static void log_add(Account *acc, int entry) {
+          acc->log[acc->log_count] = entry;
+          acc->log_count++;
+      }
+
+      static BankStatus check_deposit(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > BANK_LIMIT - acc->balance) {
+              return BANK_ERR_LIMIT;
+          }
+          return BANK_OK;
+      }
+
+      static BankStatus check_withdraw(const Account *acc, int amount) {
+          if (amount <= 0) {
+              return BANK_ERR_ARG;
+          }
+          if (amount > acc->balance) {
+              return BANK_ERR_FUNDS;
+          }
+          return BANK_OK;
+      }
+
+      BankStatus account_deposit(Account *acc, int amount) {
+          BankStatus st = check_deposit(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(acc, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          log_add(acc, amount);
+          acc->balance += amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_withdraw(Account *acc, int amount) {
+          BankStatus st = check_withdraw(acc, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(acc, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          log_add(acc, -amount);
+          acc->balance -= amount;
+          return BANK_OK;
+      }
+
+      BankStatus account_transfer(Account *from, Account *to, int amount) {
+          if (from == to) {
+              return BANK_ERR_ARG;
+          }
+          BankStatus st = check_withdraw(from, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = check_deposit(to, amount);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(from, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          st = log_reserve(to, 1);
+          if (st != BANK_OK) {
+              return st;
+          }
+          log_add(from, -amount);
+          log_add(to, amount);
+          from->balance -= amount;
+          to->balance += amount;
+          return BANK_OK;
+      }
+
+      int account_history_count(const Account *acc) {
+          return acc->log_count;
+      }
+
+      int account_history_at(const Account *acc, int index) {
+          return acc->log[index];
+      }
+
+      const char *bank_strerror(BankStatus status) {
+          switch (status) {
+          case BANK_OK:
+              return "no error";
+          case BANK_ERR_ARG:
+              return "invalid amount";
+          case BANK_ERR_FUNDS:
+              return "not enough money";
+          case BANK_ERR_LIMIT:
+              return "over the limit of 1000000";
+          case BANK_ERR_MEMORY:
+              return "out of memory";
+          }
+          return "unknown error";
+      }
+      // file: checks.h
+      #ifndef CHECKS_H
+      #define CHECKS_H
+
+      /* Runs the checks, prints one summary line, returns the number of failures. */
+      int run_checks(void);
+
+      #endif
+      // file: checks.c
+      #include <stdio.h>
+      #include "bank.h"
+      #include "checks.h"
+
+      static int passed;
+      static int failed;
+
+      static void check_int(int expected, int actual, const char *text, int line) {
+          if (expected == actual) {
+              passed++;
+          } else {
+              failed++;
+              fprintf(stderr, "line %d: %s: expected %d, got %d\n", line, text, expected, actual);
+          }
+      }
+
+      #define CHECK_INT(expected, actual) check_int((expected), (actual), #actual, __LINE__)
+
+      int run_checks(void) {
+          passed = 0;
+          failed = 0;
+          Account *acc = account_create(100);
+          CHECK_INT(100, account_balance(acc));
+          CHECK_INT(BANK_OK, account_deposit(acc, 50));
+          CHECK_INT(150, account_balance(acc));
+          CHECK_INT(BANK_ERR_FUNDS, account_withdraw(acc, 151));
+          CHECK_INT(150, account_balance(acc));
+          CHECK_INT(BANK_OK, account_deposit(acc, BANK_LIMIT - 150));
+          CHECK_INT(BANK_ERR_LIMIT, account_deposit(acc, 1));
+          CHECK_INT(BANK_ERR_ARG, account_transfer(acc, acc, 10));
+          account_destroy(acc);
+          printf("Checks: %d passed, %d failed\n", passed, failed);
+          return failed;
+      }
+      // file: main.c
+      #include <stdio.h>
+      #include <string.h>
+      #include "bank.h"
+      #include "checks.h"
+
+      #define SLOTS 4
+
+      static Account *accounts[SLOTS];
+
+      static Account *find(int id) {
+          if (id < 0 || id >= SLOTS) {
+              return NULL;
+          }
+          return accounts[id];
+      }
+
+      static void report(BankStatus status) {
+          if (status == BANK_OK) {
+              printf("OK\n");
+          } else {
+              printf("Error: %s\n", bank_strerror(status));
+          }
+      }
+
+      int main(void) {
+          char cmd[32];
+          while (scanf("%31s", cmd) == 1) {
+              int id = 0;
+              if (strcmp(cmd, "open") == 0) {
+                  int balance = 0;
+                  if (scanf("%d %d", &id, &balance) != 2) {
+                      break;
+                  }
+                  if (id < 0 || id >= SLOTS || accounts[id] != NULL) {
+                      printf("Error: slot unavailable\n");
+                      continue;
+                  }
+                  accounts[id] = account_create(balance);
+                  if (accounts[id] == NULL) {
+                      printf("Error: cannot open\n");
+                  } else {
+                      printf("Opened %d\n", id);
+                  }
+              } else if (strcmp(cmd, "show") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("Account %d: %d\n", id, account_balance(acc));
+                  }
+              } else if (strcmp(cmd, "deposit") == 0 || strcmp(cmd, "withdraw") == 0) {
+                  int amount = 0;
+                  if (scanf("%d %d", &id, &amount) != 2) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else if (cmd[0] == 'd') {
+                      report(account_deposit(acc, amount));
+                  } else {
+                      report(account_withdraw(acc, amount));
+                  }
+              } else if (strcmp(cmd, "transfer") == 0) {
+                  int to_id = 0;
+                  int amount = 0;
+                  if (scanf("%d %d %d", &id, &to_id, &amount) != 3) {
+                      break;
+                  }
+                  Account *from = find(id);
+                  Account *to = find(to_id);
+                  if (from == NULL || to == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      report(account_transfer(from, to, amount));
+                  }
+              } else if (strcmp(cmd, "history") == 0) {
+                  if (scanf("%d", &id) != 1) {
+                      break;
+                  }
+                  Account *acc = find(id);
+                  if (acc == NULL) {
+                      printf("Error: no such account\n");
+                  } else {
+                      printf("History %d:", id);
+                      for (int i = 0; i < account_history_count(acc); i++) {
+                          printf(" %+d", account_history_at(acc, i));
+                      }
+                      printf("\n");
+                  }
+              } else if (strcmp(cmd, "selftest") == 0) {
+                  run_checks();
+              } else {
+                  printf("Error: unknown command\n");
+              }
+          }
+          for (int i = 0; i < SLOTS; i++) {
+              account_destroy(accounts[i]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "    passed = 0;\n", put: "", why: "counters that are never reset" }
+      - { find: "CHECK_INT(BANK_ERR_FUNDS, account_withdraw(acc, 151));\n    ", put: "", why: "a missing check" }
+      - { find: "CHECK_INT(BANK_OK, account_deposit(acc, 50));", put: "CHECK_INT(BANK_ERR_ARG, account_deposit(acc, 50));", why: "a check with a wrong expected value" }
+    solutionNotes: "Notice what the checks do not do: they do not run the code to find out what to expect. Every number comes from the rule. And the self test shares nothing with the commands: it makes its own account and destroys it, which the sanitizer verifies for you."
+debrief:
+  idea: "You built a library the way C libraries are built: **an opaque type** that hides the inside, **return codes** that tell the truth, and **checks before changes**, so that a failure leaves nothing half done. The same three habits hold up the file systems, network libraries and databases you met in this course."
+  cost: "C gave you no help. The hidden inside is only a convention that the compiler happens to enforce for one case. Nothing forced you to check the result of `malloc`, to free the list, or to call `account_destroy`. The sanitizer found mistakes only in code that the tests ran. The price of C is that you carry all of it, and that is also why its programs are fast and small."
+  other:
+    - { title: "Exposing the struct", text: "Simpler and a bit faster, because a caller can read fields directly. But every caller can now write to them as well, and you can never change the layout without recompiling and re-auditing everything." }
+    - { title: "Exceptions or a language with ownership", text: "Other languages make cleanup automatic, or make forgetting it a compile error. You get safety for free, and give up some control over memory and timing. C's way is more work and more transparent." }
+    - { title: "Undo on failure", text: "Doing the withdrawal and then undoing it when the deposit fails works, but the undo path runs rarely and is tested rarely. Checking first avoids needing it, when the check can be exact." }
+  mistakes:
+    - "Checking `balance + amount > limit` and letting the sum overflow before the comparison."
+    - "Assigning the result of `realloc` straight to the only pointer. On failure the old list is lost, and so is the ability to free it."
+    - "Changing the first account and then discovering the second step fails."
+    - "Writing expected values in a check by running the code and copying the answer. The check can then never disagree with the code."
+    - "Forgetting that state lives on between calls: the `static` counters in the checks must be reset, or the second run is wrong."
+  spot: "When you read any C library, look for the same three things: what does the header hide, how does a function say that it failed, and what happens to the half-finished work when it does. The answers tell you how much to trust it. What is not in this project, and is in every real bank: threads, a file or database underneath, money in cents, and a log that survives a crash. You have met the tools for each of those in this course."

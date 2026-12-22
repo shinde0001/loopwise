@@ -1,0 +1,387 @@
+id: counters-in-parallel
+kind: project
+title: Counters in parallel
+tagline: Several counters post deposits at the same time. One lock keeps the balance true.
+minutes: 90
+after: signals-and-conditions
+context:
+  - "Mira and Tomas have a test for the cash-machine team. On Friday evening, many counters of the branch post deposits to the same account at the same moment. Tomas wants a small simulation: counters are threads, the account is one shared number, and at the end the balance must be exactly what was deposited, never one coin less."
+  - "The program reads commands and prints the result of each. You will add them stage by stage: `run THREADS COUNT` (stages 1 and 2), `jobs WORKERS N` (stage 3) and `serve WORKERS N` (stage 4), then `quit`. The starter already reads commands until `quit` or the end of the input."
+  - "Threads run in any order, so the program prints only what does not depend on the order: totals, and lines written by the main thread after `pthread_join`. The tests run each program with many deposits, so a missing lock shows itself."
+rules:
+  - "THREADS and WORKERS are from 1 to 8. COUNT is from 1 to 200000. N is from 0 to 50000."
+  - "Check the return value of `pthread_create`. Every thread you start must be joined."
+starter: |
+  #include <pthread.h>
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+
+  int main(void) {
+      char command[20] = "";
+      while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+          printf("Unknown command\n");
+      }
+      printf("Goodbye\n");
+
+      return 0;
+  }
+stages:
+  - id: deposits
+    title: Deposits at the same time
+    level: warm-up
+    concept: mutex-shared-counter
+    story: "Friday, 17:30. Four counters are open. Each customer pays in one coin, and the account must show every coin."
+    task: "Add `run THREADS COUNT`: start THREADS counter threads. Each one posts COUNT deposits of 1 coin to a shared `long balance` (reset to 0 at each `run`). Protect the balance with a mutex. After joining all threads print `Balance: N`."
+    hints:
+      - "Write `static void *counter(void *arg)`. Pass the COUNT to each thread by address of an `int` that lives in `main`, and read it back with `*(int *)arg`."
+      - "`balance = balance + 1` is three steps: read, add, write. Two threads can read the same old value, and one deposit is lost. Wrap the line in `pthread_mutex_lock` and `pthread_mutex_unlock`, and keep the locked part as short as you can."
+      - "Start all threads first, then join all of them in a second loop. If you join inside the first loop, the threads run one after the other and nothing is tested."
+    tests:
+      - { stdin: "run 4 100000\nquit", expect: "Balance: 400000\nGoodbye", about: "four counters, many deposits" }
+      - { stdin: "run 1 5\nrun 2 3\nquit", expect: "Balance: 5\nBalance: 6\nGoodbye", about: "small runs, and the balance starts again from 0" }
+      - { stdin: "run 8 200000\nquit", expect: "Balance: 1600000\nGoodbye", hidden: true, about: "eight counters and a lot of deposits" }
+    solutionNotes: "One lock, one shared variable, a short locked part. The loop runs outside the lock, so the threads really work side by side. Start every thread before you join the first."
+    solution: |
+      #include <pthread.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      #define MAX_THREADS 8
+
+      static long balance = 0;
+      static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+      static void *counter(void *arg) {
+          int deposits = *(int *)arg;
+          for (int i = 0; i < deposits; i++) {
+              pthread_mutex_lock(&lock);
+              balance = balance + 1;
+              pthread_mutex_unlock(&lock);
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "run") == 0) {
+                  int threads = 0;
+                  int count = 0;
+                  scanf("%d %d", &threads, &count);
+                  pthread_t ids[MAX_THREADS];
+                  balance = 0;
+                  int started = 0;
+                  for (int i = 0; i < threads; i++) {
+                      if (pthread_create(&ids[i], NULL, counter, &count) == 0) {
+                          started++;
+                      }
+                  }
+                  for (int i = 0; i < started; i++) {
+                      pthread_join(ids[i], NULL);
+                  }
+                  printf("Balance: %ld\n", balance);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "        pthread_mutex_lock(&lock);\n        balance = balance + 1;\n        pthread_mutex_unlock(&lock);", put: "        balance = balance + 1;", why: "no lock: two counters read the same balance and one deposit is lost" }
+      - { find: "        pthread_join(ids[i], NULL);", put: "        (void)ids[i];", why: "the balance is printed while the counters still work" }
+  - id: each
+    title: Who paid how much?
+    level: core
+    concept: thread-arguments
+    story: "Tomas wants a statement. Counter number 1 posts coins of 1, counter 2 posts coins of 2, and so on. After closing, each counter reports its own total."
+    task: "Change `run THREADS COUNT`: counter number `i` (1 to THREADS) posts COUNT deposits of `i` coins. Each thread also keeps its own total in a struct that you pass to it (no lock needed for a value only one thread touches). After joining, the main thread prints `Counter i: T` for i = 1, 2, ... in order, then `Balance: N`."
+    hints:
+      - "Make `typedef struct { int id; int deposits; long total; } Counter;` and an array of them in `main`. Give each thread the address of its own element."
+      - "The shared balance still needs the lock. The `total` inside the struct does not: only one thread writes it, and `main` reads it after the join."
+      - "Print only in `main`, after all joins. Threads that print at their own pace would give a different order each time."
+    tests:
+      - { stdin: "run 3 1000\nquit", expect: "Counter 1: 1000\nCounter 2: 2000\nCounter 3: 3000\nBalance: 6000\nGoodbye", about: "three counters, each with their own coin" }
+      - { stdin: "run 1 7\nquit", expect: "Counter 1: 7\nBalance: 7\nGoodbye", about: "one counter" }
+      - { stdin: "run 8 100000\nquit", expect: "Counter 1: 100000\nCounter 2: 200000\nCounter 3: 300000\nCounter 4: 400000\nCounter 5: 500000\nCounter 6: 600000\nCounter 7: 700000\nCounter 8: 800000\nBalance: 3600000\nGoodbye", hidden: true, about: "eight counters under load" }
+    solutionNotes: "The shared balance has an owner (the lock). The private `total` has an owner too: the one thread that writes it. `main` reads it only after the join, which is the moment when the thread is surely finished."
+    solution: |
+      #include <pthread.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      #define MAX_THREADS 8
+
+      typedef struct {
+          int id;
+          int deposits;
+          long total;
+      } Counter;
+
+      static long balance = 0;
+      static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+      static void *counter(void *arg) {
+          Counter *me = arg;
+          for (int i = 0; i < me->deposits; i++) {
+              pthread_mutex_lock(&lock);
+              balance = balance + me->id;
+              pthread_mutex_unlock(&lock);
+              me->total += me->id;
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "run") == 0) {
+                  int threads = 0;
+                  int count = 0;
+                  scanf("%d %d", &threads, &count);
+                  pthread_t ids[MAX_THREADS];
+                  Counter counters[MAX_THREADS];
+                  balance = 0;
+                  int started = 0;
+                  for (int i = 0; i < threads; i++) {
+                      counters[i].id = i + 1;
+                      counters[i].deposits = count;
+                      counters[i].total = 0;
+                      if (pthread_create(&ids[i], NULL, counter, &counters[i]) == 0) {
+                          started++;
+                      }
+                  }
+                  for (int i = 0; i < started; i++) {
+                      pthread_join(ids[i], NULL);
+                  }
+                  for (int i = 0; i < started; i++) {
+                      printf("Counter %d: %ld\n", counters[i].id, counters[i].total);
+                  }
+                  printf("Balance: %ld\n", balance);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "        pthread_mutex_lock(&lock);\n        balance = balance + me->id;\n        pthread_mutex_unlock(&lock);", put: "        balance = balance + me->id;", why: "no lock on the shared balance" }
+      - { find: "counters[i].id = i + 1;", put: "counters[i].id = i;", why: "counter numbers start at 0 instead of 1" }
+      - { find: "        pthread_join(ids[i], NULL);", put: "        (void)ids[i];", why: "the totals are read while the counters still work" }
+  - id: jobs
+    title: A pile of jobs
+    level: core
+    concept: mutex-work-queue
+    story: "Closing time. The day's deposit slips lie in one pile. Several clerks take one slip at a time and add it to the account. No slip may be taken twice, and none may stay on the pile."
+    task: "Add `jobs WORKERS N`: fill an array with the slips 1, 2, ..., N (slip `k` is worth `k` coins). Start WORKERS threads. Each takes the next slip from the pile, under the lock, until the pile is empty, and adds its value to the balance. After joining print `Jobs done: N` and `Balance: S`. Count the jobs inside the workers, not from N."
+    hints:
+      - "Keep `next` (the index of the next slip) beside the array, both protected by the same mutex. Take a slip like this: lock, check `next < count`, copy `jobs[next]`, `next++`, unlock. Do the adding to the balance in a second short locked part."
+      - "Never check `next < count` outside the lock and then take the slip: another worker may take it in between. Check and take belong in one locked part."
+      - "Decide what happens to `break` and the lock: unlock **before** you leave the loop, or the other workers wait for ever. The easy way: remember the result in a variable, unlock, then act on it."
+    tests:
+      - { stdin: "jobs 4 10\nquit", expect: "Jobs done: 10\nBalance: 55\nGoodbye", about: "four workers, ten slips" }
+      - { stdin: "jobs 3 0\njobs 8 1\nquit", expect: "Jobs done: 0\nBalance: 0\nJobs done: 1\nBalance: 1\nGoodbye", about: "an empty pile; more workers than slips" }
+      - { stdin: "jobs 8 50000\nquit", expect: "Jobs done: 50000\nBalance: 1250025000\nGoodbye", hidden: true, about: "a large pile and eight workers" }
+    solutionNotes: "Checking and taking must be one locked step. The `has` variable carries the answer out of the lock so that the unlock happens on every path, before `break`."
+    solution: |
+      #include <pthread.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+
+      #define MAX_THREADS 8
+      #define MAX_JOBS 50000
+
+      static long balance = 0;
+      static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+      static int jobs[MAX_JOBS];
+      static int job_count = 0;
+      static int next = 0;
+      static int done = 0;
+
+      static void *worker(void *arg) {
+          (void)arg;
+          while (1) {
+              pthread_mutex_lock(&lock);
+              int has = next < job_count;
+              int value = 0;
+              if (has) {
+                  value = jobs[next];
+                  next++;
+              }
+              pthread_mutex_unlock(&lock);
+              if (!has) {
+                  break;
+              }
+              pthread_mutex_lock(&lock);
+              balance = balance + value;
+              done++;
+              pthread_mutex_unlock(&lock);
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "jobs") == 0) {
+                  int workers = 0;
+                  int n = 0;
+                  scanf("%d %d", &workers, &n);
+                  pthread_t ids[MAX_THREADS];
+                  for (int i = 0; i < n; i++) {
+                      jobs[i] = i + 1;
+                  }
+                  job_count = n;
+                  next = 0;
+                  done = 0;
+                  balance = 0;
+                  int started = 0;
+                  for (int i = 0; i < workers; i++) {
+                      if (pthread_create(&ids[i], NULL, worker, NULL) == 0) {
+                          started++;
+                      }
+                  }
+                  for (int i = 0; i < started; i++) {
+                      pthread_join(ids[i], NULL);
+                  }
+                  printf("Jobs done: %d\n", done);
+                  printf("Balance: %ld\n", balance);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "        pthread_mutex_lock(&lock);\n        int has = next < job_count;\n        int value = 0;\n        if (has) {\n            value = jobs[next];\n            next++;\n        }\n        pthread_mutex_unlock(&lock);", put: "        int has = next < job_count;\n        int value = 0;\n        if (has) {\n            value = jobs[next];\n            next++;\n        }", why: "taking a slip without the lock: two workers take the same slip, or none" }
+      - { find: "        pthread_mutex_lock(&lock);\n        balance = balance + value;\n        done++;\n        pthread_mutex_unlock(&lock);", put: "        balance = balance + value;\n        done++;", why: "adding to the balance without the lock loses deposits" }
+      - { find: "int has = next < job_count;", put: "int has = next < job_count - 1;", why: "the last slip is never taken" }
+  - id: serve
+    title: Wait for work
+    level: stretch
+    concept: condition-variable
+    story: "Now the clerks are at their desks before the first customer comes in. They must not spin in a loop asking \"anything yet?\". They sleep until a slip arrives, and wake up when the counter closes."
+    task: "Add `serve WORKERS N`: start the workers first. Then the main thread waits about 20 ms (`nanosleep` for 20 ms), and puts the slips 1..N on the pile **one at a time**, each time signalling a condition variable. After the last one it sets `closed = 1` and wakes everybody. A worker sleeps with `pthread_cond_wait` while the pile is empty and not closed; it ends when the pile is empty and closed. Print `Served: N` and `Balance: S` after joining."
+    hints:
+      - "One mutex protects `next`, `job_count`, `closed` and `balance`. One condition `ready` means: \"something changed\". Declare it with `PTHREAD_COND_INITIALIZER`."
+      - "A worker, with the lock held: `while (next == job_count && !closed) pthread_cond_wait(&ready, &lock);`. The wait gives the lock back while sleeping and takes it again when it wakes. Use `while`, not `if`: after waking the state may have changed."
+      - "The main thread: lock, add one slip, `pthread_cond_signal(&ready)`, unlock. At the end: lock, `closed = 1`, `pthread_cond_broadcast(&ready)`, unlock. `broadcast`, not `signal`: every sleeping worker must hear that the day is over. Put `#define _POSIX_C_SOURCE 200809L` on the first line and include `<time.h>` for `nanosleep`."
+    tests:
+      - { stdin: "serve 4 10\nquit", expect: "Served: 10\nBalance: 55\nGoodbye", about: "four workers wait for ten slips" }
+      - { stdin: "serve 4 2\nserve 3 0\nquit", expect: "Served: 2\nBalance: 3\nServed: 0\nBalance: 0\nGoodbye", about: "more workers than slips; no slips at all, and the workers must still go home" }
+      - { stdin: "serve 8 5000\nquit", expect: "Served: 5000\nBalance: 12502500\nGoodbye", hidden: true, about: "eight workers and a slow stream of slips" }
+    solutionNotes: "`pthread_cond_wait` unlocks, sleeps, and locks again. The `while` re-checks the state after each wake. The close uses `broadcast` because all workers must leave. The 20 ms pause makes the workers wait first, so the sleeping path is always tested."
+    solution: |
+      #define _POSIX_C_SOURCE 200809L
+      #include <pthread.h>
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+      #include <time.h>
+
+      #define MAX_THREADS 8
+      #define MAX_JOBS 50000
+
+      static long balance = 0;
+      static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+      static pthread_cond_t ready = PTHREAD_COND_INITIALIZER;
+
+      static int jobs[MAX_JOBS];
+      static int job_count = 0;
+      static int next = 0;
+      static int done = 0;
+      static int closed = 0;
+
+      static void *worker(void *arg) {
+          (void)arg;
+          while (1) {
+              pthread_mutex_lock(&lock);
+              while (next == job_count && !closed) {
+                  pthread_cond_wait(&ready, &lock);
+              }
+              if (next == job_count) {
+                  pthread_mutex_unlock(&lock);
+                  break;
+              }
+              balance = balance + jobs[next];
+              next++;
+              done++;
+              pthread_mutex_unlock(&lock);
+          }
+          return NULL;
+      }
+
+      int main(void) {
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              if (strcmp(command, "serve") == 0) {
+                  int workers = 0;
+                  int n = 0;
+                  scanf("%d %d", &workers, &n);
+                  pthread_t ids[MAX_THREADS];
+                  job_count = 0;
+                  next = 0;
+                  done = 0;
+                  closed = 0;
+                  balance = 0;
+                  int started = 0;
+                  for (int i = 0; i < workers; i++) {
+                      if (pthread_create(&ids[i], NULL, worker, NULL) == 0) {
+                          started++;
+                      }
+                  }
+                  struct timespec pause = {0, 20000000};
+                  nanosleep(&pause, NULL);
+                  for (int i = 0; i < n; i++) {
+                      pthread_mutex_lock(&lock);
+                      jobs[job_count] = i + 1;
+                      job_count++;
+                      pthread_cond_signal(&ready);
+                      pthread_mutex_unlock(&lock);
+                  }
+                  pthread_mutex_lock(&lock);
+                  closed = 1;
+                  pthread_cond_broadcast(&ready);
+                  pthread_mutex_unlock(&lock);
+                  for (int i = 0; i < started; i++) {
+                      pthread_join(ids[i], NULL);
+                  }
+                  printf("Served: %d\n", done);
+                  printf("Balance: %ld\n", balance);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          printf("Goodbye\n");
+
+          return 0;
+      }
+    wrong:
+      - { find: "        while (next == job_count && !closed) {\n            pthread_cond_wait(&ready, &lock);\n        }\n", put: "", why: "the workers do not wait: they find the pile empty, go home, and the slips are never served" }
+      - { find: "pthread_cond_broadcast(&ready);", put: "pthread_cond_signal(&ready);", why: "only one sleeping worker hears that the day is over; the others sleep for ever and the join never ends" }
+      - { find: "        next++;\n        done++;", put: "        done++;", why: "the slip is never marked as taken: the same one is served again and again" }
+debrief:
+  idea: "Threads share memory, so a shared value needs an **owner rule**: this lock protects these variables, and nobody touches them without it. A lock does not make code faster or slower by itself; it makes a group of steps behave like one step. In the work queue the check `next < job_count` and the take `next++` had to be one group. With a condition variable the rule grows by one more line: a thread that has nothing to do sleeps, and the thread that changes the state wakes it."
+  cost: "A lock costs a little each time, and much more when many threads fight for it, because they wait in a line. That is why you keep the locked part short: copy the slip under the lock, then work on your own copy. Each waiting worker uses no processor at all; a loop that asks \"anything yet?\" would burn a whole core."
+  other:
+    - { title: "Own total, then add once", text: "Each counter could count its own deposits with no lock and add the sum to the balance once at the end. That is a thousand times fewer locks. Stage 2 shows the idea: the private `total` needed no lock at all." }
+    - { title: "An atomic number", text: "For one plain counter, `atomic_fetch_add` does the read, add and write as one step without a mutex. It does not help when two things must change together, such as `next` and `balance`, or when a thread must sleep." }
+    - { title: "A bounded queue", text: "A real queue has a fixed size, so the producer may also have to wait when it is full. That needs a second condition: `not_empty` for the workers, `not_full` for the producer." }
+  mistakes:
+    - "Reading or writing a shared variable \"just to look\" without the lock. A read during a write can see half of an update."
+    - "Checking a condition outside the lock and acting on it inside. The state changes in between."
+    - "`if` instead of `while` around `pthread_cond_wait`. A woken thread must check again, because another thread may have taken the job first."
+    - "Using `signal` when the end of the day concerns everyone. Use `broadcast` for a change that all waiters must hear."
+    - "Returning from a function while holding the lock, so every other thread waits for ever. Every path that locks must also unlock."
+    - "Testing once and trusting the result. A missing lock may pass 100 runs and fail on the 101st; many deposits and many runs make the mistake visible."
+  spot: "Whenever two threads may touch the same variable, ask: which lock owns it, and which steps must happen together? Whenever a thread would wait for something, ask: who tells it when it may continue?"

@@ -2,21 +2,39 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import Database from "better-sqlite3";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { parse } from "yaml";
 import type { LessonData, Question, TaskData } from "../../src/lib/content/schema";
 
-const dirOf = (lesson: string) => `content/c/beginner/${lesson}`;
+// Several parts of these tests can run at the same time, each with its own server and database (see scripts/e2e.sh).
+const PORT = Number(process.env.E2E_PORT ?? 3100), LOCAL = PORT + 1;
+const DATA = `data/e2e-${PORT}`;
+const LEVEL_OF = new Map<string, string>();
+const dirOf = (lesson: string) => `content/c/${LEVEL_OF.get(lesson) ?? "beginner"}/${lesson}`;
 const dataOf = (lesson: string) => parse(readFileSync(`${dirOf(lesson)}/lesson.yaml`, "utf8")) as LessonData;
 const solutionOf = (lesson: string, id: string) => readFileSync(`${dirOf(lesson)}/exercises/${id}.solution.c`, "utf8");
-const map = parse(readFileSync("content/maps/c-beginner.yaml", "utf8")) as { modules: { lessons: { id: string }[] }[] };
-// Every written lesson, in course order.
-const FIRST = map.modules.flatMap((m) => m.lessons.map((l) => l.id)).filter((id) => existsSync(dirOf(id)));
+/** Every written lesson of a level, in course order. */
+const lessonsOf = (level: string) => {
+  const map = parse(readFileSync(`content/maps/c-${level}.yaml`, "utf8")) as { modules: { lessons: { id: string }[] }[] };
+  return map.modules.flatMap((m) => m.lessons.map((l) => l.id)).filter((id) => { LEVEL_OF.set(id, level); return existsSync(dirOf(id)); });
+};
+const FIRST = lessonsOf("beginner");
+/** E2E_PART=2/3 takes the second third of a level. Without it, all lessons. */
+const part = (all: string[]) => {
+  const [n, of] = (process.env.E2E_PART ?? "1/1").split("/").map(Number);
+  return all.slice(Math.floor(((n - 1) * all.length) / of), Math.floor((n * all.length) / of));
+};
 const data = dataOf("for-loops");
 const URL = "/learn/c/beginner/for-loops";
 const solution = (id: string) => solutionOf("for-loops", id);
 // As on the page: stars inside backticks are code, outside they mark strong words.
 const plain = (s: string) => s.split("`").map((part, i) => (i % 2 ? part : part.replaceAll("**", ""))).join("");
 
+/** Everything that keeps people with a screen reader, a keyboard or weak eyes out. */
+async function barriers(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  return violations.flatMap((v) => v.nodes.slice(0, 3).map((n) => `${v.id}: ${n.target.join(" ")} ${n.any[0]?.message ?? n.all[0]?.message ?? ""}`));
+}
 async function signUp(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Your name").fill("Asha");
@@ -29,11 +47,12 @@ async function signUp(page: Page) {
   }).toPass({ timeout: 40_000 });
 }
 /** Marks every lesson before this one as complete, for the newest student. */
-function openLesson(lesson: string, data = "data/e2e") {
+function openLesson(lesson: string, data = DATA, level = LEVEL_OF.get(lesson) ?? "beginner") {
   const d = new Database(`${data}/loopwise.db`, { fileMustExist: true });
   const { id } = d.prepare("select id from user order by created_at desc, rowid desc limit 1").get() as { id: string };
   const add = d.prepare("insert or replace into lesson_progress(user_id, lesson_id, furthest_step, check_score, completed_at, updated_at) values(?, ?, 9, 100, ?, ?)");
-  for (const l of (FIRST.includes(lesson) ? FIRST.slice(0, FIRST.indexOf(lesson)) : FIRST)) add.run(id, `c/beginner/${l}`, 1, 1);
+  const all = lessonsOf(level);
+  for (const l of (all.includes(lesson) ? all.slice(0, all.indexOf(lesson)) : all)) add.run(id, `c/${level}/${l}`, 1, 1);
   d.close();
 }
 async function answer(box: Locator, q: Question) {
@@ -108,20 +127,19 @@ test("a student can complete the whole lesson", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a complete beginner can go through every written lesson, one after the other", async ({ page }) => {
+for (const level of ["beginner", "intermediate", "advanced"]) test(`a student can go through every ${level} lesson, one after the other`, async ({ page }) => {
+  const all = lessonsOf(level), LESSONS = part(all);
   test.setTimeout(3_600_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await signUp(page);
-  // E2E_FROM=while-loops starts in the middle of the course.
-  const from = process.env.E2E_FROM ?? FIRST[0];
-  openLesson(from);
-  for (const [i, lesson] of FIRST.entries()) {
-    if (i < FIRST.indexOf(from)) continue;
-    await page.goto("/learn/c/beginner");
+  openLesson(LESSONS[0]);
+  for (const lesson of LESSONS) {
+    const after = all[all.indexOf(lesson) + 1];
+    await page.goto(`/learn/c/${level}`);
     // The lesson after this one is still closed, so nobody skips ahead by accident.
-    if (FIRST[i + 1]) await expect(page.locator(`a[href$="/${FIRST[i + 1]}"]`)).toHaveCount(0);
+    if (after) await expect(page.locator(`a[href$="/${after}"]`)).toHaveCount(0);
     await page.locator(`li a[href$="/${lesson}"]`).first().click();
     await page.waitForURL(`**/${lesson}`);
     const html = await (await page.request.get(page.url())).text();
@@ -133,21 +151,30 @@ test("a complete beginner can go through every written lesson, one after the oth
   }
   expect(errors).toEqual([]);
 
-  // Now every lesson is open: look at the first ones, also on a phone and in the dark.
+});
+
+for (const level of ["beginner", "intermediate", "advanced"]) test(`every ${level} lesson fits its screen and is open to everybody`, async ({ page }) => {
+  test.setTimeout(3_600_000);
+  const LESSONS = part(lessonsOf(level));
+  await signUp(page);
+  openLesson("", DATA, level); // every lesson
+  const bad: string[] = [];
   for (const [name, width, theme] of [["desktop-light", 1280, "light"], ["desktop-dark", 1280, "dark"], ["phone-light", 390, "light"]] as const) {
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate((t) => localStorage.setItem("theme", t), theme);
-    for (const lesson of FIRST.slice(0, 5)) {
-      await page.goto(`/learn/c/beginner/${lesson}`);
+    for (const lesson of LESSONS) {
+      await page.goto(`/learn/c/${level}/${lesson}`);
       for (const label of ["The problem", "The idea", "Look inside", "Read it", "Predict it", "Write it", "Solve it", "Use it well", "Prove it", "What comes next"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
-        await page.waitForTimeout(150);
+        await page.waitForTimeout(100);
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        expect(wide, `${name} ${lesson} ${label} is too wide`).toBeLessThanOrEqual(0);
-        await page.screenshot({ path: `test-results/shots/${name}-${lesson}-${label.replaceAll(" ", "-")}.png`, fullPage: true });
+        if (wide > 0) bad.push(`${name} ${lesson} ${label}: ${wide}px too wide`);
+        if (name !== "phone-light") bad.push(...(await barriers(page)).map((b) => `${name} ${lesson} ${label}: ${b}`));
+        if (label === "Look inside" || lesson === LESSONS[0]) await page.screenshot({ path: `test-results/shots/${name}-${lesson}-${label.replaceAll(" ", "-")}.png`, fullPage: true });
       }
     }
   }
+  expect([...new Set(bad)]).toEqual([]);
 });
 
 test("a project grows step by step, and a challenge ends with a debrief", async ({ page }) => {
@@ -209,17 +236,17 @@ test("a project grows step by step, and a challenge ends with a debrief", async 
 test("the AI teacher helps with the student's own key, and never sees answers", async ({ page }) => {
   // A fake Gemini that records what it receives.
   const seen: { key: string; body: string }[] = [];
-  let reply = 200;
+  let reply = 200, text = "What does `i <= n` do when n is 0?";
   const fake = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       seen.push({ key: String(req.headers["x-goog-api-key"]), body });
       res.writeHead(reply, { "content-type": "application/json" });
-      res.end(JSON.stringify(reply === 200 ? { candidates: [{ content: { parts: [{ text: "What does `i <= n` do when n is 0?" }] } }] } : {}));
+      res.end(JSON.stringify(reply === 200 ? { candidates: [{ content: { parts: [{ text }] } }] } : {}));
     });
   });
-  await new Promise<void>((r) => fake.listen(3199, "127.0.0.1", r));
+  await new Promise<void>((r) => fake.listen(PORT + 99, "127.0.0.1", r));
   try {
     await signUp(page);
     openLesson("for-loops");
@@ -228,7 +255,7 @@ test("the AI teacher helps with the student's own key, and never sees answers", 
     const b = page.getByRole("region", { name: "Exercise: The ticket machine" });
     await expect(b.getByRole("link", { name: /Add your free Gemini key/ })).toBeVisible();
 
-    const key = "AIzaFAKE_KEY_for_tests_0123456789";
+    const key = "AQ.FAKE_KEY_for_tests_0123456789";
     await page.goto("/settings");
     await page.getByLabel("Gemini key").fill(key);
     await page.getByRole("button", { name: "Save and test" }).click();
@@ -246,6 +273,29 @@ test("the AI teacher helps with the student's own key, and never sees answers", 
     expect(sent.body).toContain("ticket");
     expect(sent.body).not.toContain(e.solutionNotes.slice(0, 30));
     for (const x of e.tests.filter((y) => y.hidden)) expect(sent.body).not.toContain(x.about);
+
+    // Another exercise: proved on the server, then solved by the student.
+    const frame = (body: string) => `#include <stdio.h>\n\nint main(void) {\n${body}\n    return 0;\n}\n`;
+    const solved = frame('    for (int i = 1; i <= 3; i++) {\n        printf("Bag %d\\n", i);\n    }');
+    text = JSON.stringify({ title: "Bags on the belt", story: "An airport numbers its bags.", task: "Print three bags with a loop.", hint: "Where does i start?", starter: frame("    "), solution: solved, notes: "PRACTICE-SECRET note", tests: [{ about: "the belt", stdin: "", expect: "Bag 1\nBag 2\nBag 3\n" }] });
+    await page.getByRole("button", { name: "Give me an exercise" }).click();
+    const p = page.getByRole("region", { name: "Exercise: Bags on the belt" });
+    await expect(p).toBeVisible({ timeout: 30_000 });
+    expect(await page.content()).not.toContain("PRACTICE-SECRET");
+    await type(p, solved);
+    await p.getByRole("button", { name: "Submit" }).click();
+    await expect(p.getByText(/^Solved\./)).toBeVisible({ timeout: 30_000 });
+
+    // Feedback on the student's own words. The model answer is not sent.
+    text = "You named the counter. That is right.";
+    await page.getByRole("button", { name: "Prove it" }).click();
+    const w = page.getByRole("region", { name: "In your own words" });
+    await w.getByRole("textbox").fill("A for loop repeats a block and counts with a variable.");
+    await w.getByRole("button", { name: "Compare with a model answer" }).click();
+    await w.getByRole("button", { name: /Ask the AI teacher/ }).click();
+    await expect(w.getByText("You named the counter.")).toBeVisible();
+    expect(seen.at(-1)!.body).not.toContain(data.ownWords.model.slice(0, 40));
+    await page.getByRole("button", { name: "Solve it" }).click();
 
     reply = 429;
     await t.getByRole("textbox", { name: "Your question to the teacher" }).fill("Why do I need a loop?");
@@ -370,7 +420,7 @@ test("line numbers stay next to their lines in every editor", async ({ page }) =
 
 test("answers stay on the server and strangers stay out", async ({ page, request }) => {
   expect((await request.post("/api/run", { data: { language: "c", code: "" } })).status()).toBe(403);
-  expect((await request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "http://127.0.0.1:3100" } })).status()).toBe(401);
+  expect((await request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: `http://127.0.0.1:${PORT}` } })).status()).toBe(401);
   await signUp(page);
   openLesson("for-loops");
   const evil = await page.request.post("/api/run", { data: { language: "c", code: "" }, headers: { origin: "https://evil.example" } });
@@ -423,7 +473,7 @@ test("pages fit a phone and look right in both themes", async ({ page }) => {
 });
 
 test("without accounts the platform opens directly and remembers progress", async ({ page, context, request }) => {
-  const home = "http://127.0.0.1:3101";
+  const home = `http://127.0.0.1:${LOCAL}`;
   await page.goto(`${home}/login`);
   await expect(page).toHaveURL(`${home}/`);
   await expect(page.getByText(/Sign (in|out)/)).toHaveCount(0);
@@ -465,12 +515,12 @@ test("every language and level has a page", async ({ page }) => {
   for (const l of ["c", "cpp", "python"]) for (const path of ["", "/beginner", "/intermediate", "/advanced"]) {
     expect((await page.goto(`http://127.0.0.1:3101/learn/${l}${path}`))!.status(), l + path).toBe(200);
   }
-  expect((await page.goto("http://127.0.0.1:3101/learn/java"))!.status()).toBe(404);
+  expect((await page.goto(`http://127.0.0.1:${LOCAL}/learn/java`))!.status()).toBe(404);
 });
 
 test("only the student can stop the runaway machine, and the loop lab counts goals", async ({ page }) => {
-  await page.goto("http://127.0.0.1:3101/learn/c/beginner");
-  openLesson("for-loops", "data/e2e/local");
+  await page.goto(`http://127.0.0.1:${LOCAL}/learn/c/beginner`);
+  openLesson("for-loops", `${DATA}/local`);
   await page.goto(`http://127.0.0.1:3101${URL}`);
   await page.getByRole("button", { name: "The problem" }).click();
   const machine = page.getByRole("group", { name: /cash machine/ });

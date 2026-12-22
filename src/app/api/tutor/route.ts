@@ -4,12 +4,13 @@ import { route } from "@/lib/api";
 import { lessonFrom, lessonRef } from "@/lib/requests";
 import { readTask } from "@/lib/content/load";
 import { publicExercise } from "@/lib/content/public";
+import { keySchema, modelSchema } from "@/lib/requests";
 import { ask, PROBLEM_TEXT, TutorError, type Message } from "@/lib/tutor/gemini";
 import { material, SYSTEM, type Mode } from "@/lib/tutor/prompt";
 
 const body = z.object({
-  key: z.string().regex(/^[\w-]{20,200}$/), model: z.string().regex(/^[a-z0-9.-]{3,60}$/),
-  mode: z.enum(["hint", "why", "line", "simpler", "example", "chat", "test"]),
+  key: keySchema, model: modelSchema,
+  mode: z.enum(["hint", "why", "line", "simpler", "example", "chat", "words", "test"]),
   ref: lessonRef.optional(), exercise: z.string().max(80).optional(),
   code: z.string().max(20_000).optional(), output: z.string().max(4_000).optional(), problem: z.string().max(2_000).optional(),
   rung: z.number().int().min(0).max(3).optional(), line: z.number().int().min(1).max(2_000).optional(),
@@ -29,7 +30,7 @@ export const POST = route(body, async (b) => {
       const task = readTask(b.ref.language, b.ref.level, b.ref.lesson);
       const lesson = task ? null : lessonFrom(b.ref);
       const e = task ? task.stages.find((s) => s.id === b.exercise) : lesson!.exercises.find((x) => x.id === b.exercise);
-      ctx = { ...ctx, lessonTitle: task?.title ?? lesson!.title, concepts: lesson?.concepts, exercise: e && publicExercise(e, "") };
+      ctx = { ...ctx, lessonTitle: task?.title ?? lesson!.title, level: b.ref.level, concepts: lesson?.concepts, ownWords: lesson?.ownWords.prompt, exercise: e && publicExercise(e, "") };
     }
     const messages: Message[] = [...b.history, { role: "user", text: material(ctx, b.mode as Mode, b) }];
     const id = createHash("sha256").update(JSON.stringify([b.model, messages])).digest("hex");

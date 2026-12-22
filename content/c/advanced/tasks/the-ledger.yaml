@@ -1,0 +1,715 @@
+id: the-ledger
+kind: project
+title: The ledger
+tagline: Keep a bank's accounts in SQLite, and never lose a cent when a transfer goes wrong.
+minutes: 120
+after: transactions
+context:
+  - "Mira and Tomas from the cash-machine team have a new job. Until now the machine kept the accounts in memory, and a power cut meant lost money. Mira wants a real **ledger**: accounts and transfers stored in a SQLite database. Tomas has one fear: a transfer that stops halfway, so that money leaves one account and never arrives at the other."
+  - "The program reads commands and writes one line (or more) for each. The database lives in memory (`:memory:`), so every run starts empty. All SQL that uses a customer's name or an amount must use **bound parameters**. Never build SQL text with `snprintf`: a name like `a'OR'1'='1` would then become part of the command."
+  - "The commands: `open NAME AMOUNT`, `balance NAME`, `transfer FROM TO AMOUNT`, `log`, `report`, `split FROM AMOUNT N NAME...` and `quit`. You build them stage by stage. At `quit` the program closes the database and prints `Goodbye`; if the database cannot close because a statement was not finalized, it prints a warning instead, and your tests will notice."
+rules:
+  - "A name is one word of at most 19 characters. It may contain a quote, like `O'Neil`."
+  - "Amounts are whole numbers. `open` uses 0 to 1000000. `transfer` and `split` use 1 to 1000000."
+  - "A transfer never uses the same account twice, and never names two accounts that both do not exist. A `split` has 1 to 5 names, each different from the others and from the sender, and at most one named account is missing."
+  - "Every input ends with `quit`."
+starter: |
+  #include <stdio.h>
+  #include <string.h>
+  #include <sqlite3.h>
+
+  int main(void) {
+      sqlite3 *db = NULL;
+      if (sqlite3_open(":memory:", &db) != SQLITE_OK) {
+          printf("Cannot open the database\n");
+          return 1;
+      }
+      // Create the table here, before the commands.
+      char command[20] = "";
+      while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+          printf("Unknown command\n");
+      }
+      if (sqlite3_close(db) != SQLITE_OK) {
+          printf("Database busy: a statement was not finalized\n");
+      } else {
+          printf("Goodbye\n");
+      }
+
+      return 0;
+  }
+stages:
+  - id: accounts
+    title: "Open accounts"
+    level: warm-up
+    concept: bind
+    story: "Monday, 09:00. Mira wants the first step small: accounts that survive in a real table, and a way to ask for a balance. Tomas adds one rule on the whiteboard: every name from a customer goes in through `?`, never through `%s`."
+    task: "Create the table `accounts` with `name TEXT PRIMARY KEY` and `balance INTEGER NOT NULL CHECK (balance >= 0)`. Add `open NAME AMOUNT` (print `Opened: NAME`, or `Exists: NAME` when the name is taken, and keep the old balance) and `balance NAME` (print `NAME: BALANCE` or `No account: NAME`). Write `int open_account(sqlite3 *db, const char *name, int amount)`, which returns 1 if the account was created and 0 if not, and `int get_balance(sqlite3 *db, const char *name, int *balance)`, which returns 1 if the account exists. Use `sqlite3_prepare_v2`, `sqlite3_bind_text`, `sqlite3_step` and `sqlite3_finalize`."
+    hints:
+      - "Run the `CREATE TABLE` with `sqlite3_exec` once, before the loop. The `CHECK` in the table is Tomas's safety net: the database itself refuses a negative balance."
+      - "Prepare `INSERT INTO accounts(name, balance) VALUES(?1, ?2)`, bind the name with `sqlite3_bind_text` (use `SQLITE_TRANSIENT` so SQLite copies the text) and the amount with `sqlite3_bind_int`. If `sqlite3_step` does not return `SQLITE_DONE`, the name was already there."
+      - "For `get_balance`: if `sqlite3_step` returns `SQLITE_ROW`, read the number with `sqlite3_column_int(st, 0)`. Call `sqlite3_finalize` on every path, also when there was no row, or `sqlite3_close` will refuse to close at the end."
+    tests:
+      - { stdin: "open Ana 100\nopen Ben 250\nbalance Ben\nbalance Zoe\nquit", expect: "Opened: Ana\nOpened: Ben\nBen: 250\nNo account: Zoe\nGoodbye", about: "two accounts and a name that is missing" }
+      - { stdin: "open Ana 100\nopen Ana 999\nbalance Ana\nquit", expect: "Opened: Ana\nExists: Ana\nAna: 100\nGoodbye", about: "the same name twice keeps the first balance" }
+      - { stdin: "open O'Neil 50\nopen Ana 70\nbalance O'Neil\nbalance a'OR'1'='1\nbalance Ana\nquit", expect: "Opened: O'Neil\nOpened: Ana\nO'Neil: 50\nNo account: a'OR'1'='1\nAna: 70\nGoodbye", hidden: true, about: "names with quotes, one of them a classic injection" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+      #include <sqlite3.h>
+
+      int open_account(sqlite3 *db, const char *name, int amount) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "INSERT INTO accounts(name, balance) VALUES(?1, ?2)", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_int(st, 2, amount);
+          int created = sqlite3_step(st) == SQLITE_DONE;
+          sqlite3_finalize(st);
+          return created;
+      }
+
+      int get_balance(sqlite3 *db, const char *name, int *balance) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT balance FROM accounts WHERE name = ?1", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          int found = 0;
+          if (sqlite3_step(st) == SQLITE_ROW) {
+              *balance = sqlite3_column_int(st, 0);
+              found = 1;
+          }
+          sqlite3_finalize(st);
+          return found;
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          if (sqlite3_open(":memory:", &db) != SQLITE_OK) {
+              printf("Cannot open the database\n");
+              return 1;
+          }
+          sqlite3_exec(db, "CREATE TABLE accounts(name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0))", NULL, NULL, NULL);
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "open") == 0) {
+                  int amount = 0;
+                  scanf("%19s %d", name, &amount);
+                  if (open_account(db, name, amount)) {
+                      printf("Opened: %s\n", name);
+                  } else {
+                      printf("Exists: %s\n", name);
+                  }
+              } else if (strcmp(command, "balance") == 0) {
+                  int balance = 0;
+                  scanf("%19s", name);
+                  if (get_balance(db, name, &balance)) {
+                      printf("%s: %d\n", name, balance);
+                  } else {
+                      printf("No account: %s\n", name);
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          if (sqlite3_close(db) != SQLITE_OK) {
+              printf("Database busy: a statement was not finalized\n");
+          } else {
+              printf("Goodbye\n");
+          }
+
+          return 0;
+      }
+    wrong:
+      - { find: "if (sqlite3_prepare_v2(db, \"SELECT balance FROM accounts WHERE name = ?1\", -1, &st, NULL) != SQLITE_OK) {", put: "char sql[200];\n    snprintf(sql, sizeof sql, \"SELECT balance FROM accounts WHERE name = '%s'\", name);\n    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {", why: "the name is glued into the SQL text, so a quote breaks the command and an injection works" }
+      - { find: "sqlite3_finalize(st);\n    return found;", put: "return found;", why: "the SELECT statement is never finalized, so the database cannot close" }
+    solutionNotes: "A bound parameter keeps the data apart from the command: SQLite never reads the name as SQL, so `a'OR'1'='1` is just an odd name. The `CHECK` makes the table itself refuse a negative balance. Every `prepare` needs a `finalize` on every path, or `sqlite3_close` returns `SQLITE_BUSY`."
+  - id: transfer
+    title: "Move money safely"
+    level: core
+    concept: rollback
+    story: "Tuesday. Tomas draws the nightmare on the board: take 30 from Ana, power cut, never give 30 to Ben. A transfer is two changes, and the bank must see either both or none."
+    task: "Add `transfer FROM TO AMOUNT`. Print `Moved: AMOUNT from FROM to TO` when it works. Otherwise change nothing and print `Refused: no account NAME` (the missing one) or `Refused: not enough money in FROM`. Do it in one **transaction**: `BEGIN`, add the amount to TO, take it from FROM, then `COMMIT`. If anything fails, `ROLLBACK`, so the first change is undone too. The `CHECK` of the table refuses a negative balance: a failed `UPDATE` returns `SQLITE_CONSTRAINT`. Write `int transfer(sqlite3 *db, const char *from, const char *to, int amount)`, which returns 0 when done, 1 when FROM is missing, 2 when TO is missing and 3 when FROM has not enough money. The starter code from before is your base."
+    hints:
+      - "Write a helper `change(db, name, delta)` that runs `UPDATE accounts SET balance = balance + ?1 WHERE name = ?2` with bound values. After `sqlite3_step`, a result of `SQLITE_CONSTRAINT` means the `CHECK` said no; `sqlite3_changes(db) == 0` means the name does not exist."
+      - "Credit TO first, then debit FROM with a negative delta. If the debit fails, the credit has already happened inside the transaction, and only `ROLLBACK` takes it back. That is the point of the exercise."
+      - "Decide at the end: if the result is 0, run `COMMIT`, otherwise `ROLLBACK`. Run both with `sqlite3_exec(db, \"ROLLBACK\", NULL, NULL, NULL)`; they need no parameters. A transaction that is never ended stays open, and the next `BEGIN` fails."
+    tests:
+      - { stdin: "open Ana 100\nopen Ben 50\ntransfer Ana Ben 30\nbalance Ana\nbalance Ben\nquit", expect: "Opened: Ana\nOpened: Ben\nMoved: 30 from Ana to Ben\nAna: 70\nBen: 80\nGoodbye", about: "one good transfer" }
+      - { stdin: "open Ana 100\nopen Ben 50\ntransfer Ana Ben 500\nbalance Ana\nbalance Ben\ntransfer Ana Zoe 10\ntransfer Zoe Ana 10\nbalance Ana\nquit", expect: "Opened: Ana\nOpened: Ben\nRefused: not enough money in Ana\nAna: 100\nBen: 50\nRefused: no account Zoe\nRefused: no account Zoe\nAna: 100\nGoodbye", about: "refused transfers must change nothing, also when the credit came first" }
+      - { stdin: "open O'Neil 100\nopen Ana 0\ntransfer O'Neil Ana 100\ntransfer O'Neil Ana 1\ntransfer Ana O'Neil 60\nbalance O'Neil\nbalance Ana\nquit", expect: "Opened: O'Neil\nOpened: Ana\nMoved: 100 from O'Neil to Ana\nRefused: not enough money in O'Neil\nMoved: 60 from Ana to O'Neil\nO'Neil: 60\nAna: 40\nGoodbye", hidden: true, about: "emptying an account to exactly 0, a refusal after it, and a quote in a name" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+      #include <sqlite3.h>
+
+      int open_account(sqlite3 *db, const char *name, int amount) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "INSERT INTO accounts(name, balance) VALUES(?1, ?2)", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_int(st, 2, amount);
+          int created = sqlite3_step(st) == SQLITE_DONE;
+          sqlite3_finalize(st);
+          return created;
+      }
+
+      int get_balance(sqlite3 *db, const char *name, int *balance) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT balance FROM accounts WHERE name = ?1", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          int found = 0;
+          if (sqlite3_step(st) == SQLITE_ROW) {
+              *balance = sqlite3_column_int(st, 0);
+              found = 1;
+          }
+          sqlite3_finalize(st);
+          return found;
+      }
+
+      /* 0 = done, 1 = no such account, 2 = the CHECK refused, 3 = other error */
+      int change(sqlite3 *db, const char *name, int delta) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "UPDATE accounts SET balance = balance + ?1 WHERE name = ?2", -1, &st, NULL) != SQLITE_OK) {
+              return 3;
+          }
+          sqlite3_bind_int(st, 1, delta);
+          sqlite3_bind_text(st, 2, name, -1, SQLITE_TRANSIENT);
+          int rc = sqlite3_step(st);
+          sqlite3_finalize(st);
+          if (rc == SQLITE_CONSTRAINT) {
+              return 2;
+          }
+          if (rc != SQLITE_DONE) {
+              return 3;
+          }
+          return sqlite3_changes(db) == 1 ? 0 : 1;
+      }
+
+      /* 0 = moved, 1 = no FROM, 2 = no TO, 3 = not enough money, 4 = error */
+      int transfer(sqlite3 *db, const char *from, const char *to, int amount) {
+          sqlite3_exec(db, "BEGIN", NULL, NULL, NULL);
+          int result = 0;
+          if (change(db, to, amount) != 0) {
+              result = 2;
+          } else {
+              int r = change(db, from, -amount);
+              result = r == 0 ? 0 : r == 1 ? 1 : r == 2 ? 3 : 4;
+          }
+          if (result == 0) {
+              sqlite3_exec(db, "COMMIT", NULL, NULL, NULL);
+          } else {
+              sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+          }
+          return result;
+      }
+
+      void refuse(int result, const char *from, const char *bad) {
+          if (result == 1) {
+              printf("Refused: no account %s\n", from);
+          } else if (result == 2) {
+              printf("Refused: no account %s\n", bad);
+          } else if (result == 3) {
+              printf("Refused: not enough money in %s\n", from);
+          } else {
+              printf("Refused: database error\n");
+          }
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          if (sqlite3_open(":memory:", &db) != SQLITE_OK) {
+              printf("Cannot open the database\n");
+              return 1;
+          }
+          sqlite3_exec(db, "CREATE TABLE accounts(name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0))", NULL, NULL, NULL);
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "open") == 0) {
+                  int amount = 0;
+                  scanf("%19s %d", name, &amount);
+                  if (open_account(db, name, amount)) {
+                      printf("Opened: %s\n", name);
+                  } else {
+                      printf("Exists: %s\n", name);
+                  }
+              } else if (strcmp(command, "balance") == 0) {
+                  int balance = 0;
+                  scanf("%19s", name);
+                  if (get_balance(db, name, &balance)) {
+                      printf("%s: %d\n", name, balance);
+                  } else {
+                      printf("No account: %s\n", name);
+                  }
+              } else if (strcmp(command, "transfer") == 0) {
+                  char to[20] = "";
+                  int amount = 0;
+                  scanf("%19s %19s %d", name, to, &amount);
+                  int result = transfer(db, name, to, amount);
+                  if (result == 0) {
+                      printf("Moved: %d from %s to %s\n", amount, name, to);
+                  } else {
+                      refuse(result, name, to);
+                  }
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          if (sqlite3_close(db) != SQLITE_OK) {
+              printf("Database busy: a statement was not finalized\n");
+          } else {
+              printf("Goodbye\n");
+          }
+
+          return 0;
+      }
+    wrong:
+      - { find: "sqlite3_exec(db, \"ROLLBACK\", NULL, NULL, NULL);", put: "(void)0;", why: "a refused transfer is never rolled back, so the credit stays and the transaction stays open" }
+      - { find: "if (sqlite3_prepare_v2(db, \"UPDATE accounts SET balance = balance + ?1 WHERE name = ?2\", -1, &st, NULL) != SQLITE_OK) {", put: "char sql[200];\n    snprintf(sql, sizeof sql, \"UPDATE accounts SET balance = balance + %d WHERE name = '%s'\", delta, name);\n    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {", why: "the name is glued into the SQL text, so a quote in a name breaks the UPDATE" }
+    solutionNotes: "The two `UPDATE`s are one unit. Crediting first makes the danger visible: when the debit fails, the credit has already happened inside the transaction, and `ROLLBACK` is the only thing that takes it back. A failed statement does not end the transaction by itself. You must end it, with `COMMIT` or `ROLLBACK`, on every path."
+  - id: history
+    title: "Log and report"
+    level: core
+    concept: commit
+    story: "Thursday. The auditors arrive. They want to see every transfer that really happened, and a summary of the whole bank. Tomas insists that the log line is written in the same transaction as the money, so a transfer and its log entry can never disagree."
+    task: "Create a second table `entries(id INTEGER PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL, amount INTEGER NOT NULL)`. Inside the transaction of `transfer`, after the debit succeeded, insert one entry with bound parameters (write `int record(sqlite3 *db, const char *from, const char *to, int amount)`, which returns 1 on success; if it fails the transfer is rolled back and `transfer` returns 4). Add `log`: one line `#ID FROM -> TO: AMOUNT` for each entry in the order of `id`, or `No transfers` when there are none. Add `report`: first one line `NAME: BALANCE` for each account, the richest first and equal balances in alphabetical order, then `Total: SUM` (the sum of all balances) and `Transfers: N` (the number of entries)."
+    hints:
+      - "Prepare `INSERT INTO entries(src, dst, amount) VALUES(?1, ?2, ?3)`. Call `record` after the debit and before `COMMIT`: if the transaction is rolled back, the entry disappears with it, and a refused transfer leaves no trace."
+      - "For `log` run `SELECT id, src, dst, amount FROM entries ORDER BY id` and print inside a `while (sqlite3_step(st) == SQLITE_ROW)` loop. Count the rows; after the loop, finalize, and print `No transfers` if the count is 0."
+      - "For `report` use two statements. `SELECT name, balance FROM accounts ORDER BY balance DESC, name` for the lines. Then `SELECT COALESCE(SUM(balance), 0), (SELECT COUNT(*) FROM entries) FROM accounts` for the last two lines. Finalize each statement before the next one."
+    tests:
+      - { stdin: "open Ana 100\nopen Ben 50\ntransfer Ana Ben 30\ntransfer Ben Ana 500\ntransfer Ben Ana 10\nlog\nreport\nquit", expect: "Opened: Ana\nOpened: Ben\nMoved: 30 from Ana to Ben\nRefused: not enough money in Ben\nMoved: 10 from Ben to Ana\n#1 Ana -> Ben: 30\n#2 Ben -> Ana: 10\nAna: 80\nBen: 70\nTotal: 150\nTransfers: 2\nGoodbye", about: "a log with a refused transfer that must not appear, then a report" }
+      - { stdin: "log\nreport\nquit", expect: "No transfers\nTotal: 0\nTransfers: 0\nGoodbye", about: "an empty bank" }
+      - { stdin: "open Cem 40\nopen Ana 40\nopen O'Neil 90\ntransfer O'Neil Ana 5\ntransfer Zoe Ana 1\ntransfer Ana Cem 45\nlog\nreport\nquit", expect: "Opened: Cem\nOpened: Ana\nOpened: O'Neil\nMoved: 5 from O'Neil to Ana\nRefused: no account Zoe\nMoved: 45 from Ana to Cem\n#1 O'Neil -> Ana: 5\n#2 Ana -> Cem: 45\nCem: 85\nO'Neil: 85\nAna: 0\nTotal: 170\nTransfers: 2\nGoodbye", hidden: true, about: "equal balances sorted by name, a refused transfer, an account at 0" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+      #include <sqlite3.h>
+
+      int open_account(sqlite3 *db, const char *name, int amount) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "INSERT INTO accounts(name, balance) VALUES(?1, ?2)", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_int(st, 2, amount);
+          int created = sqlite3_step(st) == SQLITE_DONE;
+          sqlite3_finalize(st);
+          return created;
+      }
+
+      int get_balance(sqlite3 *db, const char *name, int *balance) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT balance FROM accounts WHERE name = ?1", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          int found = 0;
+          if (sqlite3_step(st) == SQLITE_ROW) {
+              *balance = sqlite3_column_int(st, 0);
+              found = 1;
+          }
+          sqlite3_finalize(st);
+          return found;
+      }
+
+      /* 0 = done, 1 = no such account, 2 = the CHECK refused, 3 = other error */
+      int change(sqlite3 *db, const char *name, int delta) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "UPDATE accounts SET balance = balance + ?1 WHERE name = ?2", -1, &st, NULL) != SQLITE_OK) {
+              return 3;
+          }
+          sqlite3_bind_int(st, 1, delta);
+          sqlite3_bind_text(st, 2, name, -1, SQLITE_TRANSIENT);
+          int rc = sqlite3_step(st);
+          sqlite3_finalize(st);
+          if (rc == SQLITE_CONSTRAINT) {
+              return 2;
+          }
+          if (rc != SQLITE_DONE) {
+              return 3;
+          }
+          return sqlite3_changes(db) == 1 ? 0 : 1;
+      }
+
+      int record(sqlite3 *db, const char *from, const char *to, int amount) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "INSERT INTO entries(src, dst, amount) VALUES(?1, ?2, ?3)", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, from, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_text(st, 2, to, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_int(st, 3, amount);
+          int ok = sqlite3_step(st) == SQLITE_DONE;
+          sqlite3_finalize(st);
+          return ok;
+      }
+
+      /* 0 = moved, 1 = no FROM, 2 = no TO, 3 = not enough money, 4 = error */
+      int transfer(sqlite3 *db, const char *from, const char *to, int amount) {
+          sqlite3_exec(db, "BEGIN", NULL, NULL, NULL);
+          int result = 0;
+          if (change(db, to, amount) != 0) {
+              result = 2;
+          } else {
+              int r = change(db, from, -amount);
+              result = r == 0 ? 0 : r == 1 ? 1 : r == 2 ? 3 : 4;
+          }
+          if (result == 0 && !record(db, from, to, amount)) {
+              result = 4;
+          }
+          if (result == 0) {
+              sqlite3_exec(db, "COMMIT", NULL, NULL, NULL);
+          } else {
+              sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+          }
+          return result;
+      }
+
+      void refuse(int result, const char *from, const char *bad) {
+          if (result == 1) {
+              printf("Refused: no account %s\n", from);
+          } else if (result == 2) {
+              printf("Refused: no account %s\n", bad);
+          } else if (result == 3) {
+              printf("Refused: not enough money in %s\n", from);
+          } else {
+              printf("Refused: database error\n");
+          }
+      }
+
+      void print_log(sqlite3 *db) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT id, src, dst, amount FROM entries ORDER BY id", -1, &st, NULL) != SQLITE_OK) {
+              return;
+          }
+          int n = 0;
+          while (sqlite3_step(st) == SQLITE_ROW) {
+              printf("#%d %s -> %s: %d\n", sqlite3_column_int(st, 0), sqlite3_column_text(st, 1), sqlite3_column_text(st, 2), sqlite3_column_int(st, 3));
+              n++;
+          }
+          sqlite3_finalize(st);
+          if (n == 0) {
+              printf("No transfers\n");
+          }
+      }
+
+      void report(sqlite3 *db) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT name, balance FROM accounts ORDER BY balance DESC, name", -1, &st, NULL) != SQLITE_OK) {
+              return;
+          }
+          while (sqlite3_step(st) == SQLITE_ROW) {
+              printf("%s: %d\n", sqlite3_column_text(st, 0), sqlite3_column_int(st, 1));
+          }
+          sqlite3_finalize(st);
+          if (sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(balance), 0), (SELECT COUNT(*) FROM entries) FROM accounts", -1, &st, NULL) != SQLITE_OK) {
+              return;
+          }
+          if (sqlite3_step(st) == SQLITE_ROW) {
+              printf("Total: %d\nTransfers: %d\n", sqlite3_column_int(st, 0), sqlite3_column_int(st, 1));
+          }
+          sqlite3_finalize(st);
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          if (sqlite3_open(":memory:", &db) != SQLITE_OK) {
+              printf("Cannot open the database\n");
+              return 1;
+          }
+          sqlite3_exec(db, "CREATE TABLE accounts(name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0))", NULL, NULL, NULL);
+          sqlite3_exec(db, "CREATE TABLE entries(id INTEGER PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL, amount INTEGER NOT NULL)", NULL, NULL, NULL);
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "open") == 0) {
+                  int amount = 0;
+                  scanf("%19s %d", name, &amount);
+                  if (open_account(db, name, amount)) {
+                      printf("Opened: %s\n", name);
+                  } else {
+                      printf("Exists: %s\n", name);
+                  }
+              } else if (strcmp(command, "balance") == 0) {
+                  int balance = 0;
+                  scanf("%19s", name);
+                  if (get_balance(db, name, &balance)) {
+                      printf("%s: %d\n", name, balance);
+                  } else {
+                      printf("No account: %s\n", name);
+                  }
+              } else if (strcmp(command, "transfer") == 0) {
+                  char to[20] = "";
+                  int amount = 0;
+                  scanf("%19s %19s %d", name, to, &amount);
+                  int result = transfer(db, name, to, amount);
+                  if (result == 0) {
+                      printf("Moved: %d from %s to %s\n", amount, name, to);
+                  } else {
+                      refuse(result, name, to);
+                  }
+              } else if (strcmp(command, "log") == 0) {
+                  print_log(db);
+              } else if (strcmp(command, "report") == 0) {
+                  report(db);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          if (sqlite3_close(db) != SQLITE_OK) {
+              printf("Database busy: a statement was not finalized\n");
+          } else {
+              printf("Goodbye\n");
+          }
+
+          return 0;
+      }
+    wrong:
+      - { find: "sqlite3_finalize(st);\n    if (n == 0) {", put: "if (n == 0) {", why: "the statement of `log` is never finalized, so the database cannot close" }
+      - { find: "ORDER BY balance DESC, name", put: "ORDER BY name", why: "the report is sorted by name and not by balance" }
+    solutionNotes: "The log entry is written inside the same transaction as the two `UPDATE`s. So the entry exists exactly when the money moved: `COMMIT` keeps both, `ROLLBACK` removes both. The report uses plain `SELECT`s with `ORDER BY`, and the database does the sorting and the adding. Each statement is finalized before the next one is prepared."
+  - id: split
+    title: "Pay many at once"
+    level: stretch
+    concept: atomic
+    story: "Friday, payday. The boss of a small shop wants to pay the same amount to up to five workers with one command. If one worker's account does not exist, nobody must be paid, and the shop's balance must not change. This is the transaction's best moment: five changes, one answer."
+    task: "Add `split FROM AMOUNT N NAME1 ... NAMEN`: every name receives AMOUNT, and FROM pays AMOUNT times N. Print `Paid: N x AMOUNT from FROM` on success. Otherwise print the same `Refused:` lines as `transfer` (the first missing recipient, or the missing sender, or not enough money) and change nothing. Write one function `int pay(sqlite3 *db, const char *from, int amount, int n, char (*names)[20], const char **bad)` that does all of it in one transaction and one entry per recipient in `entries`. On result 2 it sets `*bad` to the missing recipient. Make `transfer` use `pay` too, with one name, and remove the old `transfer` function."
+    hints:
+      - "Read the names into `char names[5][20]` first, even if the command will be refused. If you stop reading early, the rest of the line becomes the next command."
+      - "Credit the recipients in a loop, and stop at the first failure with `result = 2; *bad = names[i];`. Do not `return` from inside the loop: the transaction is open, and only the code at the bottom ends it."
+      - "Debit FROM once, with `-amount * n`, after all the credits. Then record one entry for each recipient. Only then `COMMIT`; every other path ends in `ROLLBACK`."
+    tests:
+      - { stdin: "open Boss 100\nopen Ana 0\nopen Ben 0\nopen Cem 0\nsplit Boss 30 3 Ana Ben Cem\nreport\nlog\nquit", expect: "Opened: Boss\nOpened: Ana\nOpened: Ben\nOpened: Cem\nPaid: 3 x 30 from Boss\nAna: 30\nBen: 30\nCem: 30\nBoss: 10\nTotal: 100\nTransfers: 3\n#1 Boss -> Ana: 30\n#2 Boss -> Ben: 30\n#3 Boss -> Cem: 30\nGoodbye", about: "a split to three people, with three log entries" }
+      - { stdin: "open Boss 50\nopen Ana 0\nopen Ben 0\nsplit Boss 30 2 Ana Ben\nreport\nlog\nquit", expect: "Opened: Boss\nOpened: Ana\nOpened: Ben\nRefused: not enough money in Boss\nBoss: 50\nAna: 0\nBen: 0\nTotal: 50\nTransfers: 0\nNo transfers\nGoodbye", about: "each payment is small, but together they are too much" }
+      - { stdin: "open Boss 100\nopen Ana 0\nopen Cem 0\nsplit Boss 10 3 Ana Zoe Cem\nbalance Ana\nbalance Cem\nsplit Boss 10 2 Cem Ana\nreport\nquit", expect: "Opened: Boss\nOpened: Ana\nOpened: Cem\nRefused: no account Zoe\nAna: 0\nCem: 0\nPaid: 2 x 10 from Boss\nBoss: 80\nAna: 10\nCem: 10\nTotal: 100\nTransfers: 2\nGoodbye", hidden: true, about: "a missing recipient in the middle: the one before must be undone" }
+    solution: |
+      #include <stdio.h>
+      #include <string.h>
+      #include <sqlite3.h>
+
+      int open_account(sqlite3 *db, const char *name, int amount) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "INSERT INTO accounts(name, balance) VALUES(?1, ?2)", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_int(st, 2, amount);
+          int created = sqlite3_step(st) == SQLITE_DONE;
+          sqlite3_finalize(st);
+          return created;
+      }
+
+      int get_balance(sqlite3 *db, const char *name, int *balance) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT balance FROM accounts WHERE name = ?1", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+          int found = 0;
+          if (sqlite3_step(st) == SQLITE_ROW) {
+              *balance = sqlite3_column_int(st, 0);
+              found = 1;
+          }
+          sqlite3_finalize(st);
+          return found;
+      }
+
+      /* 0 = done, 1 = no such account, 2 = the CHECK refused, 3 = other error */
+      int change(sqlite3 *db, const char *name, int delta) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "UPDATE accounts SET balance = balance + ?1 WHERE name = ?2", -1, &st, NULL) != SQLITE_OK) {
+              return 3;
+          }
+          sqlite3_bind_int(st, 1, delta);
+          sqlite3_bind_text(st, 2, name, -1, SQLITE_TRANSIENT);
+          int rc = sqlite3_step(st);
+          sqlite3_finalize(st);
+          if (rc == SQLITE_CONSTRAINT) {
+              return 2;
+          }
+          if (rc != SQLITE_DONE) {
+              return 3;
+          }
+          return sqlite3_changes(db) == 1 ? 0 : 1;
+      }
+
+      int record(sqlite3 *db, const char *from, const char *to, int amount) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "INSERT INTO entries(src, dst, amount) VALUES(?1, ?2, ?3)", -1, &st, NULL) != SQLITE_OK) {
+              return 0;
+          }
+          sqlite3_bind_text(st, 1, from, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_text(st, 2, to, -1, SQLITE_TRANSIENT);
+          sqlite3_bind_int(st, 3, amount);
+          int ok = sqlite3_step(st) == SQLITE_DONE;
+          sqlite3_finalize(st);
+          return ok;
+      }
+
+      /* 0 = paid, 1 = no FROM, 2 = no such recipient (named in *bad), 3 = not enough money, 4 = error */
+      int pay(sqlite3 *db, const char *from, int amount, int n, char (*names)[20], const char **bad) {
+          sqlite3_exec(db, "BEGIN", NULL, NULL, NULL);
+          int result = 0;
+          for (int i = 0; i < n && result == 0; i++) {
+              if (change(db, names[i], amount) != 0) {
+                  result = 2;
+                  *bad = names[i];
+              }
+          }
+          if (result == 0) {
+              int r = change(db, from, -amount * n);
+              result = r == 0 ? 0 : r == 1 ? 1 : r == 2 ? 3 : 4;
+          }
+          for (int i = 0; i < n && result == 0; i++) {
+              if (!record(db, from, names[i], amount)) {
+                  result = 4;
+              }
+          }
+          if (result == 0) {
+              sqlite3_exec(db, "COMMIT", NULL, NULL, NULL);
+          } else {
+              sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+          }
+          return result;
+      }
+
+      void refuse(int result, const char *from, const char *bad) {
+          if (result == 1) {
+              printf("Refused: no account %s\n", from);
+          } else if (result == 2) {
+              printf("Refused: no account %s\n", bad);
+          } else if (result == 3) {
+              printf("Refused: not enough money in %s\n", from);
+          } else {
+              printf("Refused: database error\n");
+          }
+      }
+
+      void print_log(sqlite3 *db) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT id, src, dst, amount FROM entries ORDER BY id", -1, &st, NULL) != SQLITE_OK) {
+              return;
+          }
+          int n = 0;
+          while (sqlite3_step(st) == SQLITE_ROW) {
+              printf("#%d %s -> %s: %d\n", sqlite3_column_int(st, 0), sqlite3_column_text(st, 1), sqlite3_column_text(st, 2), sqlite3_column_int(st, 3));
+              n++;
+          }
+          sqlite3_finalize(st);
+          if (n == 0) {
+              printf("No transfers\n");
+          }
+      }
+
+      void report(sqlite3 *db) {
+          sqlite3_stmt *st = NULL;
+          if (sqlite3_prepare_v2(db, "SELECT name, balance FROM accounts ORDER BY balance DESC, name", -1, &st, NULL) != SQLITE_OK) {
+              return;
+          }
+          while (sqlite3_step(st) == SQLITE_ROW) {
+              printf("%s: %d\n", sqlite3_column_text(st, 0), sqlite3_column_int(st, 1));
+          }
+          sqlite3_finalize(st);
+          if (sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(balance), 0), (SELECT COUNT(*) FROM entries) FROM accounts", -1, &st, NULL) != SQLITE_OK) {
+              return;
+          }
+          if (sqlite3_step(st) == SQLITE_ROW) {
+              printf("Total: %d\nTransfers: %d\n", sqlite3_column_int(st, 0), sqlite3_column_int(st, 1));
+          }
+          sqlite3_finalize(st);
+      }
+
+      int main(void) {
+          sqlite3 *db = NULL;
+          if (sqlite3_open(":memory:", &db) != SQLITE_OK) {
+              printf("Cannot open the database\n");
+              return 1;
+          }
+          sqlite3_exec(db, "CREATE TABLE accounts(name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0))", NULL, NULL, NULL);
+          sqlite3_exec(db, "CREATE TABLE entries(id INTEGER PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL, amount INTEGER NOT NULL)", NULL, NULL, NULL);
+          char command[20] = "";
+          while (scanf("%19s", command) == 1 && strcmp(command, "quit") != 0) {
+              char name[20] = "";
+              if (strcmp(command, "open") == 0) {
+                  int amount = 0;
+                  scanf("%19s %d", name, &amount);
+                  if (open_account(db, name, amount)) {
+                      printf("Opened: %s\n", name);
+                  } else {
+                      printf("Exists: %s\n", name);
+                  }
+              } else if (strcmp(command, "balance") == 0) {
+                  int balance = 0;
+                  scanf("%19s", name);
+                  if (get_balance(db, name, &balance)) {
+                      printf("%s: %d\n", name, balance);
+                  } else {
+                      printf("No account: %s\n", name);
+                  }
+              } else if (strcmp(command, "transfer") == 0) {
+                  char to[1][20] = {""};
+                  int amount = 0;
+                  scanf("%19s %19s %d", name, to[0], &amount);
+                  const char *bad = NULL;
+                  int result = pay(db, name, amount, 1, to, &bad);
+                  if (result == 0) {
+                      printf("Moved: %d from %s to %s\n", amount, name, to[0]);
+                  } else {
+                      refuse(result, name, bad);
+                  }
+              } else if (strcmp(command, "split") == 0) {
+                  char names[5][20] = {""};
+                  int amount = 0;
+                  int n = 0;
+                  scanf("%19s %d %d", name, &amount, &n);
+                  for (int i = 0; i < n && i < 5; i++) {
+                      scanf("%19s", names[i]);
+                  }
+                  const char *bad = NULL;
+                  int result = pay(db, name, amount, n, names, &bad);
+                  if (result == 0) {
+                      printf("Paid: %d x %d from %s\n", n, amount, name);
+                  } else {
+                      refuse(result, name, bad);
+                  }
+              } else if (strcmp(command, "log") == 0) {
+                  print_log(db);
+              } else if (strcmp(command, "report") == 0) {
+                  report(db);
+              } else {
+                  printf("Unknown command\n");
+              }
+          }
+          if (sqlite3_close(db) != SQLITE_OK) {
+              printf("Database busy: a statement was not finalized\n");
+          } else {
+              printf("Goodbye\n");
+          }
+
+          return 0;
+      }
+    wrong:
+      - { find: "result = 2;\n            *bad = names[i];", put: "*bad = names[i];\n            return 2;", why: "a missing recipient returns at once without ROLLBACK, so the earlier credits stay and the transaction stays open" }
+      - { find: "change(db, from, -amount * n)", put: "change(db, from, -amount)", why: "the sender pays only once, however many people are paid, so money appears from nowhere" }
+    solutionNotes: "`pay` is the same pattern as before with a loop in the middle: `BEGIN`, many changes, one decision at the bottom. Because every path leaves through the same `COMMIT` or `ROLLBACK`, no path can forget to end the transaction. The sender is debited once for the total, so the `CHECK` sees the whole amount at once."
+debrief:
+  idea: "You used a database **transaction** to make several changes act as one. Before, a program that crashed between two changes left the bank wrong. Now a transfer either happens completely (money and log entry) or not at all, because `ROLLBACK` throws the half-done work away. You also kept data and commands apart with **bound parameters**, so a customer's name can never become part of the SQL, and you finalized every statement so the connection could close cleanly."
+  cost: "A transaction costs a little: SQLite writes the changes to a journal first, so a crash can be undone. Many small transactions are slower than one big one, because each `COMMIT` waits for the disk. A prepared statement is parsed once, so using it again and again (with new bound values) is cheaper than building and parsing new SQL text each time. A loop of `report` over a million accounts takes time proportional to the number of rows."
+  other:
+    - { title: "Check in the program, not in the database", text: "You could read the balance first and compare it with the amount before the `UPDATE`. That works for one user, but two programs can both read 100 and both take 80. The `CHECK` in the table is decided by the database at the moment of the change, so it holds for everyone." }
+    - { title: "One SQL statement for both changes", text: "A single `UPDATE accounts SET balance = CASE name WHEN ?1 THEN balance - ?3 ELSE balance + ?3 END WHERE name IN (?1, ?2)` changes both rows at once. One statement is already atomic. It is shorter, but harder to read, and it hides which of the two accounts was missing." }
+    - { title: "A saved point inside a transaction", text: "`SAVEPOINT` lets you undo only the last part of a long transaction and keep the rest. It is useful when a batch has many steps and one bad step should not throw away everything." }
+  mistakes:
+    - "Building SQL with `snprintf`. A name with a quote either breaks the command or changes what it does."
+    - "Ending a refused transfer without `ROLLBACK`. The earlier change stays, and the open transaction makes the next `BEGIN` fail."
+    - "Returning early from the middle of a transaction. Every path must leave through a `COMMIT` or a `ROLLBACK`."
+    - "Forgetting `sqlite3_finalize` on the path where no row was found. The statement stays alive and `sqlite3_close` returns `SQLITE_BUSY`."
+    - "Writing the log entry outside the transaction. After a crash the money and the log can disagree."
+  spot: "Whenever one action needs two or more changes that must stand or fall together (money, stock, a booking and its payment), put them in a transaction, end it on every path, and pass every outside value as a bound parameter."

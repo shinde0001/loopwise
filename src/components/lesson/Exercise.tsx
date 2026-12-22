@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import type { PublicExercise } from "@/lib/content/public";
 import type { Verdict } from "@/lib/runner/judge";
 import { call } from "../call";
 import { CodeView } from "../CodeView";
@@ -11,9 +12,10 @@ import { useLesson } from "./context";
 type Reply = Verdict & { complete: boolean; solution: { code: string; notes: string } | null };
 const LEVEL = { "warm-up": "Warm-up", core: "Core", stretch: "Bonus" };
 
-export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
+/** With `extra`, it is a practice exercise that the AI teacher made. It is tested in the same way, but does not count for the lesson. */
+export function Exercise({ id, draft = id, extra }: { id: string; draft?: string; extra?: PublicExercise }) {
   const { view, solved, markSolved, setComplete } = useLesson();
-  const e = view.exercises.find((x) => x.id === id)!;
+  const e = extra ?? view.exercises.find((x) => x.id === id)!;
   const code = useRef(e.starter);
   const [hints, setHints] = useState(0);
   const [reply, setReply] = useState<Reply | null>(null);
@@ -23,9 +25,10 @@ export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
   const submit = async (code: string, setProblems: (l: number[]) => void) => {
     setBusy(true); setError("");
     try {
-      const r = await call<Reply>("/api/submit", { ref: view.ref, id, code });
+      const r = extra ? await call<Reply & { gone?: boolean }>("/api/practice/submit", { id, code }) : await call<Reply>("/api/submit", { ref: view.ref, id, code });
+      if ("gone" in r && r.gone) throw new Error("This practice exercise is no longer on the server. Ask for a new one.");
       setReply(r); setProblems(r.explanations.flatMap((x) => (x.line ? [x.line] : [])));
-      if (r.status === "passed") { markSolved(id); setComplete(r.complete); }
+      if (r.status === "passed") { markSolved(id); if (!extra) setComplete(r.complete); }
     } catch (err) { setError((err as Error).message); }
     setBusy(false);
   };
@@ -34,7 +37,7 @@ export function Exercise({ id, draft = id }: { id: string; draft?: string }) {
   const reads = e.samples.some((s) => s.stdin);
   return (
     <section className={`box ex wide turn${solved.has(id) ? " right" : ""}`} aria-label={`Exercise: ${e.title}`}>
-      <div className="head"><span>{e.title}</span><small>{solved.has(id) ? "Solved" : LEVEL[e.level]}</small></div>
+      <div className="head"><span>{e.title}</span><small>{solved.has(id) ? "Solved" : extra ? "Practice" : LEVEL[e.level]}</small></div>
       <div className="pad">
         <p className="story">{e.story}</p>
         <p className="task"><Inline>{e.task}</Inline></p>

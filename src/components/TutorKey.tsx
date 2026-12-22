@@ -11,7 +11,7 @@ export function TutorKey() {
 
   const save = async () => {
     const k = key.trim();
-    if (!/^[\w-]{20,200}$/.test(k)) { setSay("This does not look like a Gemini key. Copy it again, completely."); return; }
+    if (!/^[\w.-]{20,200}$/.test(k)) { setSay("This does not look like a Gemini key. Copy it again, completely."); return; }
     localStorage.setItem(KEY, k); localStorage.setItem(MODEL, model.trim() || DEFAULT_MODEL); setSaved(true);
     setSay("Testing the key…");
     try {

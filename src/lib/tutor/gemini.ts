@@ -2,7 +2,7 @@
 export const DEFAULT_MODEL = "gemini-3.1-flash-lite";
 const BASE = process.env.LOOPWISE_GEMINI_URL ?? "https://generativelanguage.googleapis.com";
 
-export type TutorProblem = "bad_key" | "limit" | "model" | "offline" | "blocked" | "other";
+export type TutorProblem = "bad_key" | "limit" | "model" | "offline" | "blocked" | "unproved" | "other";
 export class TutorError extends Error {
   constructor(public kind: TutorProblem) { super(kind); }
 }
@@ -12,12 +12,13 @@ export const PROBLEM_TEXT: Record<TutorProblem, string> = {
   model: "This Gemini model is not available for your key. Choose another model in Settings.",
   offline: "Gemini could not be reached. Check your internet connection.",
   blocked: "Gemini did not answer this question. Try to ask it in another way.",
+  unproved: "The new exercise did not pass our own test, so we do not show it. Please try again.",
   other: "Gemini had a problem. Please try again.",
 };
 
 export interface Message { role: "user" | "model"; text: string }
 
-export async function ask(o: { key: string; model: string; system: string; messages: Message[]; fetcher?: typeof fetch }): Promise<string> {
+export async function ask(o: { key: string; model: string; system: string; messages: Message[]; json?: boolean; fetcher?: typeof fetch }): Promise<string> {
   let res: Response;
   try {
     res = await (o.fetcher ?? fetch)(`${BASE}/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
@@ -27,9 +28,9 @@ export async function ask(o: { key: string; model: string; system: string; messa
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: o.system }] },
         contents: o.messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
-        generationConfig: { temperature: 0.4, maxOutputTokens: 900 },
+        generationConfig: o.json ? { temperature: 0.9, maxOutputTokens: 4_000, responseMimeType: "application/json" } : { temperature: 0.4, maxOutputTokens: 900 },
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(o.json ? 60_000 : 30_000),
     });
   } catch {
     throw new TutorError("offline");

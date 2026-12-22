@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { STEP_NAMES, type StepId } from "@/lib/content/schema";
 import { call } from "../call";
+import { Practice } from "./Practice";
 import { LessonContext, type LessonState, type LessonView } from "./context";
 
 interface Props {
@@ -57,7 +58,7 @@ export function LessonPlayer({ view, steps, initial }: Props) {
         <main className="page" id="main">
           <header><h1 ref={heading} tabIndex={-1}>{steps[at].title}</h1></header>
           {/* A step stays mounted once opened, so typed answers survive moving around. */}
-          {steps.map((s, i) => opened.has(i) && <div key={s.id} className="prose" hidden={i !== at}>{s.body}</div>)}
+          {steps.map((s, i) => opened.has(i) && <div key={s.id} className="prose" hidden={i !== at}>{s.body}{s.id === "solve" && <Practice />}</div>)}
         </main>
       </div>
       <div className="bar">

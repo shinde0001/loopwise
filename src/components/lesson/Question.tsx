@@ -5,6 +5,8 @@ import { call } from "../call";
 import { CodeView } from "../CodeView";
 import { Inline } from "../Inline";
 import { useLesson } from "./context";
+import { askTutor, tutorKey } from "../tutor";
+import { Markdownish } from "../Markdownish";
 
 const KIND: Record<PublicQuestion["type"], string> = {
   choice: "Think", output: "Predict the output", blank: "Fill the gap", order: "Put in order", bug: "Find the bug",
@@ -139,6 +141,13 @@ export function OwnWords() {
   const [text, setText] = useState("");
   const [model, setModel] = useState("");
   const [error, setError] = useState("");
+  const [words, setWords] = useState("");
+  const [busy, setBusy] = useState(false);
+  const feedback = async () => {
+    setBusy(true); setError("");
+    try { const r = await askTutor({ ref: view.ref, mode: "words", question: text.slice(0, 2_000) }); if (r.problem) setError(r.text); else setWords(r.text); } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  };
   const save = async () => {
     setError("");
     try { setModel((await call<{ model: string }>("/api/own-words", { ref: view.ref, text })).model); } catch (e) { setError((e as Error).message); }
@@ -155,7 +164,9 @@ export function OwnWords() {
         </div>
         <div aria-live="polite">
           {error && <div className="result"><b>{error}</b></div>}
-          {model && <div className="result good"><b>One good answer</b><p>{model}</p><p>Did you mention the same ideas? If one is missing, add it to your text.</p></div>}
+          {model && <div className="result good"><b>One good answer</b><p>{model}</p><p>Did you mention the same ideas? If one is missing, add it to your text.</p>
+            {tutorKey() && <button type="button" className="btn" disabled={busy} onClick={feedback}>{busy ? "The teacher is reading…" : "Ask the AI teacher about my text"}</button>}</div>}
+          {words && <div className="result"><b>The AI teacher says</b><Markdownish text={words} /><p className="small muted">An AI can be wrong. Compare it with the model answer.</p></div>}
         </div>
       </div>
     </section>

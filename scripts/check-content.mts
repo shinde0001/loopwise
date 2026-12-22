@@ -2,6 +2,7 @@
  * Proves that the content is true: every example compiles and prints what the
  * lesson says, every answer is right, and every exercise can be solved.
  */
+import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
@@ -14,6 +15,26 @@ import { usualLine } from "../src/lib/content/usual-line";
 import { makeDemos, makeMistakes } from "./demo.mjs";
 import { parse } from "yaml";
 import { readFileSync } from "node:fs";
+
+/** A full check is split over several processes. Each one takes every nth lesson and task. */
+const PARTS = 4;
+const part = process.argv[2]?.startsWith("--part=") ? Number(process.argv[2].slice(7)) : null;
+if (part === null && process.argv.length === 2) {
+  const done = await Promise.all(Array.from({ length: PARTS }, (_, i) => new Promise<{ out: string; code: number }>((resolve) => {
+    let out = "";
+    const child = spawn("npx", ["tsx", "scripts/check-content.mts", `--part=${i}`], { stdio: ["ignore", "pipe", "inherit"] });
+    child.stdout.on("data", (c) => (out += c));
+    child.on("close", (code) => resolve({ out, code: code ?? 1 }));
+  })));
+  // A part that stopped before its last line has not checked everything.
+  const sums = done.map((d) => d.out.match(/(\d+) lesson\(s\), (\d+) task\(s\), (\d+) checks, (\d+) problem/)?.slice(1).map(Number));
+  if (sums.some((x) => !x)) { console.error("✗ A part of the check stopped before its end."); process.exit(1); }
+  const [l, t, c, bad] = [0, 1, 2, 3].map((i) => sums.reduce((a, x) => a + x![i], 0));
+  console.log(`${l} lesson(s), ${t} task(s), ${c} checks, ${bad} problem(s)`);
+  process.exit(done.some((d) => d.code) ? 1 : 0);
+}
+let turn = 0;
+const mine = () => part === null || turn++ % PARTS === part;
 
 const problems: string[] = [];
 let checks = 0;
@@ -128,12 +149,12 @@ for (const f of readdirSync(path.join(root, "maps")).filter((x) => x !== "langua
   });
 }
 /** Lesson ids given on the command line. Without any, every lesson is checked. */
-const only = process.argv.slice(2);
+const only = part === null ? process.argv.slice(2) : [];
 let lessons = 0;
 for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
   const dir = path.join(root, language, level);
   if (!existsSync(dir)) continue;
-  for (const id of readdirSync(dir).filter((x) => !only.length || only.includes(x))) {
+  for (const id of readdirSync(dir).filter((x) => (!only.length || only.includes(x)) && mine())) {
     const key = `${language}/${level}/${id}`;
     try {
       const l = readLesson(language, level, id);
@@ -150,14 +171,14 @@ for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", 
 }
 let tasks = 0;
 for (const language of ["c", "cpp", "python"]) for (const level of ["beginner", "intermediate", "advanced"]) {
-  try { for (const t of getTasks(language, level)) if (!only.length || only.includes(t.id) || only.includes("tasks")) { tasks++; await task(t); } }
+  try { for (const t of getTasks(language, level)) if (!only.length || only.includes(t.id) || only.includes("tasks")) if (mine()) { tasks++; await task(t); } }
   catch (e) { ok(false, `${language}/${level}/tasks: ${(e as Error).message}`); }
 }
 // The programs on the home page are recordings. They must still match what really happens.
 const saved = (f: string) => JSON.parse(readFileSync(path.join(root, "demo", f), "utf8"));
 const again = "is out of date. Run: npx tsx scripts/demo.mts";
-ok(JSON.stringify(saved("demos.json")) === JSON.stringify(await makeDemos()), `content/demo/demos.json ${again}`);
-ok(JSON.stringify(saved("mistakes.json").map((m: { say: string; why: string; fix: string; line: number }) => [m.say, m.why, m.fix, m.line])) === JSON.stringify((await makeMistakes()).map((m) => [m.say, m.why, m.fix, m.line])), `content/demo/mistakes.json ${again}`);
+if (!part) ok(JSON.stringify(saved("demos.json")) === JSON.stringify(await makeDemos()), `content/demo/demos.json ${again}`);
+if (!part) ok(JSON.stringify(saved("mistakes.json").map((m: { say: string; why: string; fix: string; line: number }) => [m.say, m.why, m.fix, m.line])) === JSON.stringify((await makeMistakes()).map((m) => [m.say, m.why, m.fix, m.line])), `content/demo/mistakes.json ${again}`);
 
 for (const p of problems) console.error("✗ " + p);
 console.log(`${lessons} lesson(s), ${tasks} task(s), ${checks} checks, ${problems.length} problem(s)`);

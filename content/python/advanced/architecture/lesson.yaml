@@ -1,0 +1,363 @@
+id: architecture
+title: "Layers: keeping parts apart"
+tagline: Rules inside, service around them, database and web at the edges, and imports that only point inward.
+minutes: 35
+concepts: [layers, dependency-rule, dependency-injection, fake]
+requires: [packaging]
+goals:
+  - Sort code into rules, service and edges, and say why each changes for its own reasons
+  - Keep imports pointing inward, and find the ones that do not
+  - Hand a store into the service, so that it can be swapped
+  - Test the rules and the service without a database, with a fake
+example:
+  output: |
+    bike from Park, 250 cents
+    bike from Park, 0 cents
+    no bike at Park
+  lines:
+    "2": "`main.py` is the outermost edge. It imports the service."
+    "3": "It also chooses the storage: here a store in memory."
+    "5": "Makes the store with two bikes at Park. Only `main.py` knows which kind of store it is."
+    "6": "Hands the store to the service. A ride of 45 minutes."
+    "7": "The second bike, for 10 minutes."
+    "8": "No bike is left."
+    "10": "The rules: the fee. Values in, a value out, nothing else."
+    "11": "Up to 30 minutes"
+    "12": "are free."
+    "13": "Then 100, plus 10 for every minute after the first 30."
+    "15": "The service may import the rules: that arrow points inward."
+    "18": "`rent` gets the store as a parameter, and does not import any storage."
+    "19": "Asks the store, without knowing how it keeps its numbers."
+    "20": "No bike: the answer says so."
+    "21": "Tells the store to take one bike."
+    "22": "Builds the answer with the fee from the rules."
+    "24": "The storage, at the edge. This one keeps the bikes in a dictionary."
+    "25": "Makes a store from a dictionary of stations and free bikes."
+    "26": "A copy, so that the caller's dictionary is not changed."
+    "28": "Gives the free bikes of a station, 0 for an unknown station."
+    "29": "Looks the station up in the dictionary."
+    "31": "Takes one bike away."
+    "32": "Changes the number in the dictionary."
+demos:
+  tangled: { output: "<p>bike from Park, 250 cents</p>\n<p>bike from Park, 1170 cents</p>\n<p>no bike at Park</p>\n" }
+  inject: { output: "MemoryStore bike from Park / no bike at Park\nSqliteStore bike from Park / no bike at Park\n" }
+  fake-test: { output: "tests run: 2 passed: True\n" }
+  check-imports: { output: "fees imports sqlite3: NOT ALLOWED\nrentals imports fees: ok\nstorage imports sqlite3: ok\n" }
+  errors: { output: "200 bike reserved\n409 no bike free at Park\n" }
+  write-it: { output: "bike from Park, 250 cents\nbike from Park, 1300 cents\nbike from Park, 0 cents\nno bike at Park\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: layers
+    prompt: "Why is the new price rule hard to test in `tangled`?"
+    options:
+      - { text: "The price is mixed with the database and the web page in one function", correct: true }
+      - { text: "The rule is too complicated for a test", why: "The rule is one line. What stands around it?", mistake: rule-too-hard }
+      - { text: "SQLite cannot be used in tests", why: "It can. But why should a price test need a database at all?", mistake: sqlite-in-tests }
+      - { text: "The function has no `return`", why: "That is a part of it. What does it do instead of returning?", mistake: only-return }
+    explain: "To reach the one line of the price, a test must build a database and read a web page. The jobs are not apart."
+  - id: which-layer
+    type: choice
+    concept: layers
+    prompt: "In which layer does the rule \"rides over two hours get 10% off\" belong?"
+    options:
+      - { text: "In the rules, next to `fee`", correct: true }
+      - { text: "In `storage.py`, because the discount is stored", why: "Is the discount a way of keeping data?", mistake: rule-in-storage }
+      - { text: "In the web code, because customers see it there", why: "The station screen and the app need the same price.", mistake: rule-in-web }
+    explain: "A price rule decides something. It belongs inside, where every screen and every test can use it."
+  - id: arrow-rule
+    type: choice
+    concept: dependency-rule
+    prompt: "Which import breaks the rule of the layers?"
+    options:
+      - { text: "`main.py` imports `storage`", why: "`main.py` is the outermost edge. May it import further in?", mistake: main-forbidden }
+      - { text: "`fees.py` imports `sqlite3`", correct: true }
+      - { text: "`rentals.py` imports `fees`", why: "The service uses the rules. Which way does that arrow point?", mistake: service-to-rules }
+    explain: "The rules are the innermost layer. An import of the database ties them to the outside."
+  - id: inject-why
+    type: choice
+    concept: dependency-injection
+    prompt: "Amara moves the bikes to a new database. What changes, if the store is passed in?"
+    options:
+      - { text: "`fees.py`, `rentals.py` and `main.py`", why: "Does `fees.py` know any storage at all?", mistake: change-everything }
+      - { text: "A new store class, and the one line in `main.py` that makes it", correct: true }
+      - { text: "Only `rentals.py`, because it rents the bikes", why: "`rentals.py` only calls methods of the store it gets.", mistake: change-service }
+    explain: "The service talks to whatever store it is handed. Only the edge knows which one that is."
+  - id: duck-store
+    type: output
+    concept: dependency-injection
+    prompt: "A third store, made of a list. What does this print?"
+    code: |
+      class ListStore:
+          def __init__(self, count):
+              self.bikes = ["bike"] * count
+
+          def free_bikes(self, station):
+              return len(self.bikes)
+
+          def take_bike(self, station):
+              self.bikes.pop()
+
+
+      def rent(store, station):
+          if store.free_bikes(station) == 0:
+              return f"no bike at {station}"
+          store.take_bike(station)
+          return f"bike from {station}"
+
+
+      store = ListStore(1)
+      print(rent(store, "Park"), "/", rent(store, "Park"))
+    answer: "bike from Park / no bike at Park"
+    hint: "`rent` only needs the two methods. Does this class have them?"
+    explain: "Any object with `free_bikes` and `take_bike` works. `rent` never asks what kind of store it is."
+  - id: ast-what
+    type: choice
+    concept: dependency-rule
+    prompt: "Why does the check use `ast` instead of running the files?"
+    options:
+      - { text: "`ast` reads the code and finds the imports, without running anything", correct: true }
+      - { text: "Running a file would delete it", why: "It would not. What could running a file do that reading does not?", mistake: run-deletes }
+      - { text: "`ast` is faster than reading a file", why: "It reads the file too. What is the point?", mistake: ast-faster }
+    explain: "Running a file would also run its code, and may need a database. `ast` only looks."
+  - id: error-where
+    type: choice
+    concept: layers
+    prompt: "Where should the text `409 no bike free` be made?"
+    options:
+      - { text: "In the rules, where the rule \"no bike, no rental\" lives", why: "Does the rule know about HTTP?", mistake: http-in-rules }
+      - { text: "In the web layer, which catches `NoBikeError` and chooses the answer", correct: true }
+      - { text: "In the store, because it counts the bikes", why: "The store keeps data. Who talks to the app?", mistake: http-in-storage }
+    explain: "The inside raises its own error. The outside decides what that means for its world."
+  - id: predict-store
+    type: output
+    concept: dependency-injection
+    prompt: "The store of the example, used by two rentals. What does this print?"
+    code: |
+      class MemoryStore:
+          def __init__(self, bikes):
+              self.bikes = dict(bikes)
+
+          def free_bikes(self, station):
+              return self.bikes.get(station, 0)
+
+          def take_bike(self, station):
+              self.bikes[station] -= 1
+
+
+      start = {"Park": 2}
+      store = MemoryStore(start)
+      store.take_bike("Park")
+      print(store.free_bikes("Park"), start["Park"], store.free_bikes("Moon"))
+    answer: "1 2 0"
+    hint: "`dict(bikes)` makes a copy."
+    explain: "The store changes its own copy. The dictionary of the caller keeps 2, and an unknown station has 0."
+  - id: predict-error
+    type: output
+    concept: layers
+    prompt: "The inside raises, the outside answers. What does this print?"
+    code: |
+      class NoBikeError(Exception):
+          pass
+
+
+      def rent(free, station):
+          if free.get(station, 0) == 0:
+              raise NoBikeError(station)
+          free[station] -= 1
+
+
+      def screen(free, station):
+          try:
+              rent(free, station)
+              return "take your bike"
+          except NoBikeError as error:
+              return f"sorry, {error} is empty"
+
+
+      print(screen({"Park": 0}, "Park"), "/", screen({"Park": 1}, "Park"))
+    answer: "sorry, Park is empty / take your bike"
+    hint: "`str` of the exception is the value it was raised with."
+    explain: "The rule raises the same error for every screen. This screen turns it into a friendly line."
+  - id: bug-layer
+    type: bug
+    concept: dependency-rule
+    prompt: "This file of rules can no longer be tested without a database. Choose the line that causes it."
+    code: |
+      import sqlite3
+      def fee(minutes):
+          return 0 if minutes <= 30 else 100 + 10 * (minutes - 30)
+      def student_fee(minutes):
+          return fee(minutes) // 2
+    line: 1
+    hint: "Which line ties the rules to the outside?"
+    explain: "The rules import the database, even if they do not use it yet. The next change will. Remove it, and hand the data in."
+  - id: order-inject
+    type: order
+    concept: dependency-injection
+    prompt: "Build a service that gets its store from outside, and prints `bike`. One line does not belong."
+    lines: ["def rent(store, station):", "    if store.get(station, 0) == 0:", "        return \"no bike\"", "    store[station] -= 1", "    return \"bike\"", "print(rent({\"Park\": 1}, \"Park\"))"]
+    extra: ["    store = {\"Park\": 1}"]
+    hint: "The store comes in as a parameter. The function only uses it."
+    explain: "The extra line would make a new store inside the function, and the one handed in would be ignored."
+exercises:
+  - id: pure-fee
+    title: The fee as a rule
+    level: warm-up
+    concept: layers
+    story: "The price is worked out inside the loop that reads and prints. Priyanka wants it as a rule of its own."
+    task: "Write a function `fee(minutes)` that returns the price in cents, with no `input` and no `print` in it: free up to 30 minutes, then 100 plus 10 a minute, and over 120 minutes 10% off (`price * 9 // 10`). The loop reads minutes until `end` and prints the same lines as the starter."
+    hints:
+      - "What does the loop do besides working out the price? Which part should move into the function?"
+      - "`fee` returns 0 for up to 30 minutes, otherwise the price, with the discount applied over 120."
+      - "The loop: `price = fee(int(text))`, then print `free` when the price is 0, else the price with `cents`."
+    mustUse:
+      - { pattern: "def\\s+fee\\s*\\(", say: "The output is right. Now put the price into a function `fee(minutes)`." }
+    tests:
+      - { stdin: "45\n10\nend", expect: "45 minutes: 250 cents\n10 minutes: free", about: "a paid and a free ride" }
+      - { stdin: "150\n120\nend", expect: "150 minutes: 1170 cents\n120 minutes: 1000 cents", about: "with and without the discount" }
+      - { stdin: "121\n30\n31\nend", expect: "121 minutes: 909 cents\n30 minutes: free\n31 minutes: 110 cents", hidden: true, about: "the edges of both rules" }
+    solutionNotes: "Look at 120 and 121 minutes: the longer ride is cheaper. With the rule in its own function, the property test of the last lesson finds that in a second. Whether it is meant is a question for Noor, not for the code."
+  - id: store
+    title: Give a bike back
+    level: core
+    concept: dependency-injection
+    story: "The stations need a second command: a bike that comes back. The service must not know how the bikes are stored."
+    task: "Commands until `end`: `rent STATION`, `back STATION` and `free STATION`. Add `give_back(store, station)` to `rentals.py`: it answers `bike back at STATION`, or `no station STATION` for a station the store does not know. Add the methods it needs to `MemoryStore`. `free` prints `STATION COUNT`. Any other command prints `unknown command`."
+    hints:
+      - "`give_back` can only call methods of the store. Which two questions or orders does it need to give?"
+      - "Give `MemoryStore` two methods: `knows(station)` and `add_bike(station)`."
+      - "In `main.py`, add `elif command == \"back\":` and `elif command == \"free\":`, and import `give_back`."
+    mustUse:
+      - { pattern: "def\\s+give_back\\s*\\(\\s*store", say: "The output is right. Now write `give_back(store, station)` in the service, with the store as a parameter." }
+    tests:
+      - { stdin: "rent Park\nrent Park\nback Harbour\nrent Harbour\nfree Park\nend", expect: "bike from Park\nno bike at Park\nbike back at Harbour\nbike from Harbour\nPark 0", about: "rent, give back and rent again" }
+      - { stdin: "back Park\nfree Park\nend", expect: "bike back at Park\nPark 2", about: "one more bike" }
+      - { stdin: "back Moon\nfree Moon\nsell Park\nend", expect: "no station Moon\nMoon 0\nunknown command", hidden: true, about: "an unknown station and an unknown command" }
+    solutionNotes: "`rentals.py` still imports nothing at all. A database store would only need the same four methods. Each method of the store is small, and each rule of the service is in one place."
+  - id: layers
+    title: A check of the layers
+    level: stretch
+    required: false
+    concept: dependency-rule
+    story: "Priyanka wants a check that runs with the tests and refuses imports that point outward."
+    task: "Lines `MODULE imports OTHER` until `end`. Use `LAYER`: a module may import from its own layer or a smaller number. Print `LINE: not allowed` for an import that points outward, and `LINE: unknown module` when either name is not in `LAYER`. At the end print `problems: N`."
+    hints:
+      - "Two kinds of problems. Which one must be checked first, so that the second check does not fail?"
+      - "First check that both names are keys of `LAYER`. Then compare `LAYER[other] > LAYER[module]`."
+      - "Print the whole input line, then `: not allowed`, and count each problem."
+    tests:
+      - { stdin: "rentals imports fees\nfees imports sqlite3\nmain imports storage\nrentals imports web\nend", expect: "fees imports sqlite3: not allowed\nrentals imports web: not allowed\nproblems: 2", about: "two arrows that point outward" }
+      - { stdin: "end", expect: "problems: 0", about: "nothing to check" }
+      - { stdin: "fees imports pandas\nweb imports http.server\nstorage imports rentals\nend", expect: "fees imports pandas: unknown module\nproblems: 1", hidden: true, about: "an unknown module, and imports in the same layer and inward" }
+      - { stdin: "pandas imports fees\nstorage imports web\nend", expect: "pandas imports fees: unknown module\nstorage imports web: not allowed\nproblems: 2", hidden: true, about: "an unknown module on the left" }
+    solutionNotes: "Combined with the `ast` program of the lesson, this becomes a real check: read the imports from the files, then apply the rule. Unknown names count as problems, so a new module must get a layer before it can be used."
+ownWords:
+  prompt: "Priyanka asks why the rental code was split into fees, rentals and storage, and what the rule about imports is good for. Explain."
+  model: "The code does three jobs that change for different reasons: the rules like prices, the service that rents and gives back bikes, and the edges like the database and the web. So each job got its own layer. Imports only point inward: the rules import nothing from outside, the service uses the rules, and only main.py chooses the storage and hands it to the service. That way I can test the fee without a database, test renting with a small fake store, and replace SQLite with another database by writing one new store class."
+check:
+  - id: c-layer
+    type: choice
+    concept: layers
+    prompt: "Which code belongs in the innermost layer?"
+    options:
+      - { text: "The function that reads a request from the app", why: "That talks to the outside world.", mistake: input-inside }
+      - { text: "The rule of how many bikes one person may rent at once", correct: true }
+      - { text: "The query that saves a trip in SQLite", why: "That is storage, at the edge.", mistake: storage-inside }
+    explain: "Rules decide things and need nothing from outside. They are the inside."
+  - id: c-arrow
+    type: choice
+    concept: dependency-rule
+    prompt: "What does \"imports point inward\" mean?"
+    options:
+      - { text: "Outer parts may import inner parts, never the other way", correct: true }
+      - { text: "Every module imports every other one it needs", why: "Then the rules end up importing the database.", mistake: import-anything }
+      - { text: "Inner parts import the outer ones, so they can use them", why: "Then the inside depends on the outside, and changes with it.", mistake: arrow-reversed }
+    explain: "The rules know nothing about the database or the web. That is what keeps them easy to test and to change."
+  - id: c-inject
+    type: output
+    concept: dependency-injection
+    prompt: "Two stores, one function. What does this print?"
+    code: |
+      class Full:
+          def free_bikes(self, station):
+              return 5
+
+
+      class Empty:
+          def free_bikes(self, station):
+              return 0
+
+
+      def status(store):
+          return "open" if store.free_bikes("Park") > 0 else "empty"
+
+
+      print(status(Full()), status(Empty()))
+    answer: "open empty"
+    hint: "Each store answers the same question in its own way."
+    explain: "`status` works with any store that has `free_bikes`. This is how a fake replaces the database in a test."
+  - id: c-blank
+    type: blank
+    concept: dependency-rule
+    prompt: "Fill the gap with the class of `ast` for a line like `import sqlite3`."
+    code: |
+      import ast
+
+      tree = ast.parse("import sqlite3\nfrom fees import fee")
+      found = [node for node in ast.walk(tree) if isinstance(node, ast.____)]
+      print(len(found), found[0].names[0].name)
+    accept: ["Import"]
+    hint: "The line `from ... import` has its own class, `ImportFrom`. This one is the plain kind."
+    explain: "`ast.Import` is a plain import line. This prints `1 sqlite3`."
+  - id: c-fake
+    type: choice
+    concept: fake
+    prompt: "What is a fake store in a test?"
+    options:
+      - { text: "A small, simple store in memory, with the same methods as the real one", correct: true }
+      - { text: "The real database, with test data", why: "That is the real one. What does the test avoid?", mistake: fake-is-real }
+      - { text: "A store that always answers wrongly, to test the errors", why: "A fake behaves correctly, only simply.", mistake: fake-is-broken }
+    explain: "A fake keeps tests fast and free of a database, and it works only because the service takes its store as a parameter."
+  - id: c-bug
+    type: bug
+    concept: layers
+    prompt: "This rule ties itself to one screen. Choose the line that should not be in it."
+    code: |
+      def fee(minutes):
+          if minutes <= 30:
+              return 0
+          price = 100 + 10 * (minutes - 30)
+          print("<p>", price, "cents</p>")
+          return price
+    line: 5
+    hint: "Which line talks to the outside world?"
+    explain: "A rule returns a value. Printing, and printing HTML at that, belongs to the edge that shows it."
+  - id: c-error
+    type: output
+    concept: layers
+    prompt: "An error of the rules, answered at the edge. What does this print?"
+    code: |
+      class NoBikeError(Exception):
+          pass
+
+
+      def rent(free):
+          if free == 0:
+              raise NoBikeError("Park")
+          return free - 1
+
+
+      for free in [1, 0]:
+          try:
+              print("left:", rent(free))
+          except NoBikeError as error:
+              print("409 no bike at", error)
+    answer: "left: 0\n409 no bike at Park"
+    hint: "The second call raises. What does the `except` print?"
+    explain: "The rule raises its own error. The outer code turns it into the answer of its world."
+references:
+  - { title: "Python documentation: ast", url: "https://docs.python.org/3.10/library/ast.html" }
+  - { title: "Wikipedia: Hexagonal architecture (software)", url: "https://en.wikipedia.org/wiki/Hexagonal_architecture_(software)" }
+  - { title: "Wikipedia: Dependency injection", url: "https://en.wikipedia.org/wiki/Dependency_injection" }
+  - { title: "Python documentation: typing.Protocol", url: "https://docs.python.org/3.10/library/typing.html#typing.Protocol" }

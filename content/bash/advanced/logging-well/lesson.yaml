@@ -1,0 +1,305 @@
+id: logging-well
+title: "Logs that tell the story"
+tagline: Lines that say when, who and what on their own, sort by time, and do not fill the disk.
+minutes: 30
+concepts: [log-fields, log-time, start-end-lines, log-rotation]
+requires: [scheduled-jobs, locking]
+goals:
+  - Write log lines with a time, a level, who wrote them and key=value details
+  - Write times as ISO 8601 in UTC, and give a script a fixed clock with date -d
+  - Mark every run with a start line and an end line with status and duration
+  - Rotate a log so that it keeps a few old files and drops the oldest
+example:
+  output: "2026-06-04T03:12:07Z ERROR job=backup branch=hill event=copy file=loans.csv error=\"no such file\"\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: why the clock is fixed."
+    "3": "The time of this run. On a real server you would leave it out and let date take the time of now."
+    "4": "Starts the function log."
+    "5": "The first argument is the level."
+    "6": "shift removes it, so $* holds only the details."
+    "7": "One line: the time in ISO 8601 and UTC, the level padded to five characters, who wrote it, and the details. >> adds it at the end of the log."
+    "8": "The end of the function."
+    "9": "The start line of the run."
+    "10": "An error with its details. The single quotes keep the double quotes around the value."
+    "11": "Finds the error lines. The spaces around ERROR make sure that the level matches, not a word in a message."
+demos:
+  thursday: { output: "backup started\nerror\n" }
+  good-line: { output: "2026-06-04T03:12:08Z INFO  job=backup branch=hill run=0300 event=end status=1 seconds=726\n" }
+  iso: { output: "2026-06-04T03:12:07Z\n2026-06-04T03:12:07Z four\n2026-06-09T23:59:00Z nine\n2026-06-10T01:00:00Z ten\n" }
+  kv: { output: "--- only Hill:\n2026-06-04T03:00:02Z INFO  job=backup branch=hill event=start\n2026-06-04T03:12:07Z ERROR job=backup branch=hill event=copy file=loans.csv\n--- which file failed:\nloans.csv\n" }
+  start-end: { output: "03:00:00 INFO  job=backup event=start\n03:12:00 INFO  job=backup event=end status=0 seconds=720\n" }
+  inside: { output: "event=end status=1 seconds=180\n" }
+  rotate: { output: "==> job.log <==\nnight 4\n\n==> job.log.1 <==\nnight 3\n\n==> job.log.2 <==\nnight 2\n" }
+  write-it: { output: "2026-06-04 03:00:00 start\n2026-06-04 03:00:00 error\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: log-fields
+    prompt: "Which one line would have told Ines the most?"
+    options:
+      - { text: "`2026-06-04T03:12:07Z ERROR job=backup branch=hill file=loans.csv`", correct: true }
+      - { text: "`ERROR: the backup did not work, please check`", why: "Which branch, which file, and when?", mistake: message-without-facts }
+      - { text: "`03:12 error`", why: "A time without a day, and an error without a reason or a place.", mistake: message-without-facts }
+    explain: "It says when, how important, who and what, without any other line."
+  - id: fields
+    type: choice
+    concept: log-fields
+    prompt: "Five branches write into one log. Which part of a line says who wrote it?"
+    options:
+      - { text: "`job=backup branch=hill`", correct: true }
+      - { text: "`2026-06-04T03:12:07Z`", why: "That answers when.", mistake: fields-mixed }
+      - { text: "`ERROR`", why: "That answers how important.", mistake: fields-mixed }
+    explain: "The job and the branch name the writer. A run id can also tell two runs of the same job apart."
+  - id: iso-time
+    type: output
+    concept: log-time
+    prompt: "What does this print?"
+    code: |
+      date -u -d '2026-06-04 21:05:09' +%Y-%m-%dT%H:%M:%SZ
+    answer: "2026-06-04T21:05:09Z"
+    hint: "Each % letter is replaced by a part of the time. Everything else stays as written."
+    explain: "Year, month, day, the letter T, hours, minutes, seconds and the letter Z."
+  - id: z-means
+    type: choice
+    concept: log-time
+    prompt: "What does the `Z` at the end of `2026-06-04T03:12:07Z` say?"
+    options:
+      - { text: "The time is in UTC, the world time without summer time", correct: true }
+      - { text: "The line is the last one of the run", why: "It is part of the time, not of the story.", mistake: z-is-end }
+      - { text: "The seconds were rounded to zero", why: "The seconds are 07. Z is about the time zone.", mistake: z-is-zero }
+    explain: "Z marks UTC. A time with +02:00 at the end would be two hours ahead of UTC."
+  - id: kv-grep
+    type: output
+    concept: log-fields
+    prompt: "What does grep print?"
+    code: |
+      cat > all.log <<'END'
+      03:00 INFO branch=hill event=start
+      03:01 INFO branch=hillside event=start
+      03:02 ERROR branch=hill event=copy
+      END
+      grep -c ' branch=hill ' all.log
+    answer: "2"
+    hint: "Does `branch=hillside` have a space right after `hill`?"
+    explain: "The spaces around the pair make the search exact. Without them, the Hillside line would count too."
+  - id: kv-awk
+    type: output
+    concept: log-fields
+    prompt: "What does awk print?"
+    code: |
+      line='03:12:08 INFO job=backup event=end status=1 seconds=726'
+      echo "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^status=/) print substr($i, 8) }'
+    answer: "1"
+    hint: "Which field starts with `status=`, and what is left after its first seven characters?"
+    explain: "The loop finds `status=1` wherever it stands. `substr($i, 8)` starts after `status=`."
+  - id: dead-run
+    type: choice
+    concept: start-end-lines
+    prompt: "The log has a start line for the run at 03:00, and nothing else from it. The time is now 09:00. What does that tell you?"
+    options:
+      - { text: "The run died before it could write its end line", correct: true }
+      - { text: "The run worked but had nothing to report", why: "A run that works writes its end line too.", mistake: no-news-good-news }
+      - { text: "The run has not started yet", why: "Then there would be no start line.", mistake: start-means-later }
+    explain: "A job that takes minutes and has no end line after six hours was killed, or the computer stopped. Unless it hangs: check that too."
+  - id: append-bug
+    type: bug
+    concept: log-fields
+    prompt: "After every night, this log holds only one line. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      log() {
+        printf '%s %s\n' "$1" "$2" > night.log
+      }
+      log INFO 'event=start'
+      log INFO 'event=end status=0'
+    line: 3
+    hint: "Which of `>` and `>>` empties the file first?"
+    explain: "`>` empties the file at every call. A log needs `>>`, which adds at the end."
+  - id: seconds
+    type: output
+    concept: start-end-lines
+    prompt: "How many seconds did the run take?"
+    code: |
+      start=$(date -u -d '2026-06-04 03:00:00' +%s)
+      end=$(date -u -d '2026-06-04 03:12:30' +%s)
+      echo "seconds=$((end - start))"
+    answer: "seconds=750"
+    hint: "12 minutes and 30 seconds."
+    explain: "Both times become seconds since 1970, and their difference is the duration: 12 times 60 plus 30."
+  - id: rotate-order
+    type: order
+    concept: log-rotation
+    prompt: "Rotate the log and keep two older ones. Put the lines in order."
+    lines: ["rm -f job.log.2", "if [[ -f job.log.1 ]]; then mv job.log.1 job.log.2; fi", "if [[ -f job.log ]]; then mv job.log job.log.1; fi", "echo 'tonight' > job.log"]
+    hint: "Which file must make room first?"
+    explain: "The oldest goes first, then each file moves one place back, then the new log starts. In another order, a newer file is lost."
+  - id: logrotate-keep
+    type: choice
+    concept: log-rotation
+    prompt: "A log is rotated `daily` with `rotate 7`. How many old logs are there after a month?"
+    options:
+      - { text: "Seven", correct: true }
+      - { text: "Thirty, one for each day", why: "What happens to the oldest one at each rotation?", mistake: rotate-keeps-all }
+      - { text: "One, packed with seven days inside", why: "Each rotation makes a file of its own.", mistake: rotate-merges }
+    explain: "Each night the oldest of the seven is removed. A week of old logs plus today's."
+  - id: sort-times
+    type: output
+    concept: log-time
+    prompt: "Lines from two branches are put together and sorted. Which branch comes first?"
+    code: |
+      printf '%s\n' '2026-06-04T10:00:00Z river' '2026-06-04T09:30:00Z hill' | sort | head -n 1
+    answer: "2026-06-04T09:30:00Z hill"
+    hint: "Compare the two lines from the left."
+    explain: "The texts are the same up to the hour, and 09 sorts before 10. With ISO times, text order is time order."
+  - id: quote-value
+    type: choice
+    concept: log-fields
+    prompt: "Why write `error=\"disk full\"` with quotes?"
+    options:
+      - { text: "So that a reader can see where the value ends", correct: true }
+      - { text: "Because grep cannot find words without quotes", why: "grep finds the words either way.", mistake: grep-needs-quotes }
+      - { text: "So that the shell treats the value as a number", why: "Quotes make text, not numbers.", mistake: quotes-make-numbers }
+    explain: "Without quotes, `full` would look like the start of the next pair."
+  - id: level-pick
+    type: output
+    concept: log-fields
+    prompt: "How many lines does grep count?"
+    code: |
+      cat > job.log <<'END'
+      03:00 INFO  event=start
+      03:05 WARN  event=copy note="ERROR in the title"
+      03:06 ERROR event=copy file=loans.csv
+      END
+      grep -c ' ERROR ' job.log
+    answer: "1"
+    hint: "Look closely at what stands right after the word ERROR in the second line."
+    explain: "In the WARN line, ERROR follows a quote sign and is not between two spaces. Searching for the level with spaces around it finds only the real error line."
+exercises:
+  - id: one-good-line
+    title: One good line
+    level: warm-up
+    concept: log-fields
+    story: "The report job of the Centre branch writes lines like `start` and `error`. Ines wants them to look like the backup's."
+    task: "Change `log`, so that each line is the time of `NOW` in ISO 8601 and UTC (as `2026-06-04T03:12:07Z`), a space, the level padded to five characters, a space, `job=report`, a space and the words of the message."
+    hints:
+      - "Which program turns `NOW` into the ISO form, and which `printf` format pads a word?"
+      - "`date -u -d \"$NOW\" +%Y-%m-%dT%H:%M:%SZ` gives the time, `%-5s` pads the level."
+      - "`local level=$1; shift`, then `printf '%s %-5s job=report %s\\n' \"$(date -u -d \"$NOW\" +%Y-%m-%dT%H:%M:%SZ)\" \"$level\" \"$*\" >> job.log`"
+    mustUse: [{ pattern: "\\bdate\\b[^\\n]*-d", say: "Take the time from NOW with date -d, do not type it." }]
+    tests:
+      - { stdin: "INFO event=start\nERROR event=copy file=a.txt\n", expect: "2026-06-04T03:12:07Z INFO  job=report event=start\n2026-06-04T03:12:07Z ERROR job=report event=copy file=a.txt", about: "a start and an error" }
+      - { stdin: "WARN disk=91%\n", expect: "2026-06-04T03:12:07Z WARN  job=report disk=91%", about: "a percent sign in the message" }
+      - { stdin: "DEBUG step=1\nINFO event=end status=0\n", expect: "2026-06-04T03:12:07Z DEBUG job=report step=1\n2026-06-04T03:12:07Z INFO  job=report event=end status=0", hidden: true, about: "a five-letter level and an end line" }
+    solutionNotes: "The message goes into `%s`, never into the format itself, so that a `%` in a message is printed as it is."
+  - id: start-and-end
+    title: Start, end, and how long
+    level: core
+    concept: start-end-lines
+    story: "Wren asks for proof that each run finished. Ines wants a start line, an end line and the duration."
+    task: "Before the steps, log `INFO` with `event=start`. After them, log `INFO` with `event=end status=S seconds=N`: S is 1 if any step failed, else 0, and N is the number of seconds from the start to the end of the last step. Keep the ERROR lines."
+    hints:
+      - "Which two values must you remember from before the loop?"
+      - "Save `started=$clock` and `status=0` before the loop, and set `status=1` where a step fails."
+      - "`log INFO \"event=end status=$status seconds=$((clock - started))\"` after `done`."
+    tests:
+      - { stdin: "copy ok\npack ok\n", expect: "03:00:00 INFO  job=backup event=start\n03:02:00 INFO  job=backup event=end status=0 seconds=120", about: "two good steps" }
+      - { stdin: "copy ok\npack failed\ncheck ok\n", expect: "03:00:00 INFO  job=backup event=start\n03:02:00 ERROR job=backup event=pack\n03:03:00 INFO  job=backup event=end status=1 seconds=180", about: "one failed step in the middle" }
+      - { stdin: "copy failed\npack failed\n", expect: "03:00:00 INFO  job=backup event=start\n03:01:00 ERROR job=backup event=copy\n03:02:00 ERROR job=backup event=pack\n03:02:00 INFO  job=backup event=end status=1 seconds=120", about: "two failed steps" }
+      - { stdin: "", expect: "03:00:00 INFO  job=backup event=start\n03:00:00 INFO  job=backup event=end status=0 seconds=0", hidden: true, about: "no steps at all" }
+    solutionNotes: "The end line is the run's own report. A search for `event=end status=1` finds every bad night at once."
+  - id: rotate-logs
+    title: Room for tonight
+    level: stretch
+    required: false
+    concept: log-rotation
+    story: "The disk of the Station branch filled up with one log of four years. Ines wants two old logs, and no more."
+    task: "Complete `rotate`: remove `job.log.2`, move `job.log.1` to `job.log.2` and `job.log` to `job.log.1`, each only if it exists, then start an empty `job.log`."
+    hints:
+      - "In which order must the files move, so that none is renamed over another?"
+      - "Start with the oldest. `mv` only when `[[ -f ... ]]` says that the file is there."
+      - "`rm -f job.log.2`, then `if [[ -f job.log.1 ]]; then mv job.log.1 job.log.2; fi`, the same for job.log, then `: > job.log`."
+    mustUse: [{ pattern: "\\bmv\\b", say: "Move the files with mv." }]
+    tests:
+      - { stdin: "night 1\nrotate\nnight 2\n", expect: "== job.log\nnight 2\n== job.log.1\nnight 1", about: "one rotation" }
+      - { stdin: "a\nrotate\nb\nrotate\nc\nrotate\nd\n", expect: "== job.log\nd\n== job.log.1\nc\n== job.log.2\nb", about: "three rotations, the oldest is gone" }
+      - { stdin: "rotate\nrotate\nx\n", expect: "== job.log\nx\n== job.log.1", hidden: true, about: "rotating before anything was written" }
+    solutionNotes: "Oldest first, then each file one place back. logrotate does the same, and can also compress the old ones."
+ownWords:
+  prompt: "Explain to Bo, who does not write scripts, what makes a log line useful at eight in the morning."
+  model: "Each line says on its own when it happened, in a time that sorts and is in world time, how important it is, which job and branch wrote it, and what happened, with details like file=loans.csv. Every run writes a start line and an end line with its status and how long it took, so a missing end line shows a run that died. Old logs are rotated, so the disk does not fill up."
+check:
+  - id: c-who
+    type: choice
+    concept: log-fields
+    prompt: "Why should every line name the job and the branch, even if the file name already says `backup.log`?"
+    options:
+      - { text: "A line may be read alone: in a search, or with lines of other jobs", correct: true }
+      - { text: "Because grep cannot read file names", why: "grep can print file names. The point is the line itself.", mistake: grep-needs-names }
+      - { text: "Because a log line must be longer than 40 characters", why: "There is no such rule.", mistake: long-lines-rule }
+    explain: "Lines travel: into searches, into one collected log, into an email. They must carry their own who."
+  - id: c-utc
+    type: choice
+    concept: log-time
+    prompt: "Why is UTC better than local time for log lines?"
+    options:
+      - { text: "It never jumps or repeats an hour", correct: true }
+      - { text: "It is more exact to the second", why: "Both have seconds.", mistake: utc-more-exact }
+      - { text: "Local time cannot be written with date", why: "date prints local time if you leave out -u.", mistake: date-only-utc }
+    explain: "Summer time makes local times jump in spring and repeat in autumn. UTC goes straight on."
+  - id: c-z
+    type: blank
+    concept: log-time
+    prompt: "Fill the gap: in ISO 8601, the letter ____ at the end of the time means UTC."
+    accept: ["Z", "z"]
+    hint: "The last letter of the alphabet."
+    explain: "`2026-06-04T03:12:07Z`. Z is sometimes read as \"Zulu time\"."
+  - id: c-kv
+    type: output
+    concept: log-fields
+    prompt: "What does this print?"
+    code: |
+      printf '%s\n' 'event=end branch=hill status=0' 'event=end branch=river status=1' > runs.log
+      grep ' status=1' runs.log | awk '{ print $2 }'
+    answer: "branch=river"
+    hint: "Which line has the status 1, and what is its second field?"
+    explain: "grep keeps the River line, awk prints its second field."
+  - id: c-dead
+    type: choice
+    concept: start-end-lines
+    prompt: "A week of logs has seven start lines and six end lines. What do you look for first?"
+    options:
+      - { text: "The run whose start has no end line", correct: true }
+      - { text: "The run with the shortest duration", why: "Which run has no duration at all?", mistake: no-news-good-news }
+      - { text: "Nothing: one line more or less is normal", why: "Every run writes both. A missing end has a reason.", mistake: no-news-good-news }
+    explain: "That run died or still hangs. Its last lines show how far it came."
+  - id: c-rotate
+    type: bug
+    concept: log-rotation
+    prompt: "This rotation loses a log every night. Which line is in the wrong place?"
+    code: |
+      #!/bin/bash
+      mv job.log job.log.1
+      mv job.log.1 job.log.2
+      : > job.log
+    line: 2
+    hint: "Where is yesterday's job.log.1 when line 2 runs?"
+    explain: "Line 2 renames tonight's log over yesterday's job.log.1, and line 3 then moves tonight's to .2. Move the older file first."
+  - id: c-duration
+    type: output
+    concept: start-end-lines
+    prompt: "A run starts just before midnight. What is printed?"
+    code: |
+      clock=$(date -u -d '2026-06-04 23:59:00' +%s)
+      started=$clock
+      clock=$((clock + 120))
+      date -u -d "@$clock" +%H:%M
+      echo "seconds=$((clock - started))"
+    answer: "00:01\nseconds=120"
+    hint: "Two minutes after 23:59."
+    explain: "Seconds since 1970 make durations simple, also across midnight."
+references:
+  - { title: "Wikipedia: ISO 8601", url: "https://en.wikipedia.org/wiki/ISO_8601" }
+  - { title: "man7.org: logrotate(8)", url: "https://man7.org/linux/man-pages/man8/logrotate.8.html" }
+  - { title: "GNU coreutils: date invocation", url: "https://www.gnu.org/software/coreutils/manual/html_node/date-invocation.html" }
+  - { title: "man7.org: logger(1)", url: "https://man7.org/linux/man-pages/man1/logger.1.html" }

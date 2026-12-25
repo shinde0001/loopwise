@@ -1,0 +1,211 @@
+=== open | A diary in a drawer
+
+On Saturday night the backup failed: the disk was full. Its log said so, clearly. Nobody opened the log until Tuesday. Here is what cron does with a job that fails:
+
+<Code name="nobody" title="Status 1, and silence" />
+
+<Say who="Wren" role="auditor">So the script knew. It even said so with its exit status. Who was listening?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A number, and a person who hears it
+
+Every program ends with an **exit status**, a number from 0 to 255. You met it in Bash Beginner: 0 means success, everything else means a kind of failure. A script ends with the status of its last command, or with the number after `exit`.
+
+<Code name="codes" title="Where statuses come from" />
+
+<Ask id="last-status" />
+
+Some numbers have a meaning that most programs share:
+
+| Status | Usual meaning |
+|---|---|
+| 0 | done, success |
+| 1 | failed, for a general reason |
+| 2 | used wrongly, for example a missing option |
+| 75 | busy or not possible now, try again later |
+| 126 | the file exists but cannot be run |
+| 127 | command not found |
+| 128 + N | killed by signal N: 130 is INT (Ctrl+C), 137 is KILL, 143 is TERM |
+
+75 comes from a list of exit codes on Unix systems, `sysexits.h`, where it is called "temporary failure". The 128 + N rule comes from the shell.
+
+<Ask id="code-127" />
+
+<Ask id="code-signal" />
+
+### A status is a promise
+
+If your job ends with 1 for "failed" and with 75 for "busy", the program that starts it can react differently: alert for one, stay calm for the other. Write the meaning of each number at the top of the script, so that the next person knows the promise.
+
+<Code name="contract" title="Three statuses, three reactions" />
+
+<Ask id="contract-why" />
+
+### Who listens
+
+**cron** does not look at the status at all. It sends whatever the job prints as an email to the user, if mail is set up on the computer, and forgets the rest. A **systemd service** that ends with a status other than 0 is marked as failed: `systemctl --failed` lists it, and a line `OnFailure=alert.service` can start another unit that sends an alert. Neither of them finds a person by itself.
+
+An **alert** is a message that reaches a person: an email, a chat message, a call. On a real server, a script sends one with a command like `mail` or `curl`, shown here as text:
+
+```bash
+echo "$message" | mail -s 'backup failed at Hill' ines@library.example
+```
+
+Loopwise has no network and no mail, so the scripts here use a function `send_alert` that prints its message. Only that function would change on a real server.
+
+<Ask id="cron-status" />
+
+### Alert on a change, not every night
+
+If the disk is full for seven nights, an alert every night means seven messages that all say the same. People learn to ignore them, and then they miss the one that matters. This is called **alert fatigue**. Better: alert when the state **changes**, from good to bad, and again from bad to good.
+
+<Code name="every-night" title="Seven messages or two" />
+
+<AlertLabSh />
+
+<Ask id="flood" />
+
+<Note>
+
+**The idea in three lines**
+
+- The exit status is the job's own verdict: 0 is success, and each other number can have a meaning that you promise.
+- cron and systemd record or ignore the status, but only an alert brings it to a person.
+- Alert when the state changes, from good to bad and back, so that every message is worth reading.
+
+</Note>
+
+=== inside | Remembering the last night
+
+To see a change, the job must remember the state of the last night. A small file is enough: `last-status`. Each run reads it, compares, and writes its own status for tomorrow. Step through five nights:
+
+<Trace name="inside" />
+
+`(status == 0) != (last == 0)` is 1 when one night was good and the other bad. 1 and 75 are both bad, so a change from 1 to 75 is no change.
+
+<Ask id="change-output" />
+
+### The job that never started
+
+A changed status needs a job that runs. What if the job does not run at all: the timer was switched off, the computer is gone, the lock is never freed? Then no status is written, and no alert comes.
+
+The answer is a **heartbeat**: the job writes the time of each success into a file, and a **different** check, ideally on another computer, asks: is the last success too old? For a nightly job, more than 26 hours means one night is missing. Engineers also call this a **dead man's switch**: it acts when a signal stops coming.
+
+<Code name="heartbeat" title="Too long without a success" />
+
+<Ask id="heartbeat-why" />
+
+<Ask id="heartbeat-hours" />
+
+<Deeper title="For the curious: heartbeats as a service">
+
+Monitoring services offer this as a web address for each job. The job calls the address at the end of each success, for example with `curl -fsS https://monitor.example/ping/backup-hill`, and the service sends an alert when the calls stop. It works even when the whole server room is dark, because the check runs somewhere else.
+
+</Deeper>
+
+=== read | Two alerts in four nights
+
+<Read />
+
+=== predict | Who is told?
+
+<Ask id="exit-bug" />
+
+<Ask id="wrapper-order" />
+
+<Ask id="busy-alert" />
+
+=== write | Your first alert
+
+<Code name="write-it" title="Your script" edit />
+
+The file name in `backup.sh` is wrong (`loan.csv`), so `cp` fails.
+
+<Try>
+
+- Add a `send_alert` function and call it when the status is not 0.
+- Let `backup.sh` end with `exit 75` instead of the `cp`, and do not alert for 75.
+- Run the backup three times in a loop, and alert only on a change.
+- Write the time of a success into `last-success` with a fixed `date -d`, and check its age.
+
+</Try>
+
+=== solve | Three ways to be told
+
+<Exercise id="say-the-status" />
+
+<Exercise id="alert-on-change" />
+
+<Exercise id="heartbeat" />
+
+=== judge | Which alerts to send
+
+Alert when a person must do something: a failed backup, a recovery after one, a heartbeat that stopped. Do not alert for things that fix themselves, such as a busy run, or for success every night: those belong in the log. Decide for each alert **who** gets it, and what they should do.
+
+<Trap title="exit $? after a message">
+
+`echo 'failed'; exit $?` ends with the status of `echo`, which is 0. Save the status first: `status=$?`.
+
+</Trap>
+
+<Trap title="An alert every night">
+
+Seven equal messages teach people to ignore the eighth. Alert on change, and perhaps remind once a day.
+
+</Trap>
+
+<Trap title="Only alerts from the job itself">
+
+A job that never starts sends nothing. Add a heartbeat check that runs elsewhere.
+
+</Trap>
+
+<Trap title="Every failure is status 1">
+
+Then "busy" and "disk full" look the same. Give the cases that need different reactions their own numbers.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Build services** mark a build red when any step ends with a status other than 0.
+- **Hospitals and power plants** use the dead man's switch idea for machines that must report in.
+- **Monitoring systems** such as Prometheus with Alertmanager group alerts and send one when a state changes.
+- **On-call teams** count how many alerts were real, and remove the noisy ones.
+
+### Interview questions
+
+<Interview q="What does exit status 137 tell you?">
+128 + 9: the program was killed with signal 9, KILL, often by the system when memory ran out, or by a person.
+</Interview>
+
+<Interview q="What is alert fatigue, and how do you avoid it?">
+Too many alerts that need no action make people ignore all of them. Alert only when someone must act, and on a change of state rather than on every failed run.
+</Interview>
+
+<Interview q="How do you notice a job that never ran?">
+With a heartbeat: the job records each success, and an independent check alerts when the last success is too old.
+</Interview>
+
+### What this connects to
+
+`case`, `(( ))` and the stamp file from the first lesson of this course. The project that follows puts the lock, the log and the alerts into one night job.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A million lines
+
+The alerts work. On Wednesday one arrived: the backup at Station failed. Ines opened the log of the whole server room: one million two hundred thousand lines from five branches and twenty jobs.
+
+<Say who="Ines" role="system administrator">The one line that says why is in there somewhere. I am not reading a million lines to find it.</Say>
+
+**Next time:** reading big logs: the first and last lines, a time window, the lines around an error, and the errors that come most often.
+
+<Finish />

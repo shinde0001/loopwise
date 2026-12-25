@@ -1,0 +1,371 @@
+id: shared-ptr
+title: "Several owners: std::shared_ptr"
+tagline: Let several parts of a program own one object together, and let the last one clean up.
+minutes: 30
+concepts: [shared-ptr, use-count, shared-cost, shared-cycle]
+requires: [unique-ptr]
+goals:
+  - Create an object with `std::make_shared` and share it between several owners
+  - Say when the object is destroyed, by counting its owners
+  - Choose between `std::unique_ptr`, `std::shared_ptr` and a plain reference, and say what each costs
+  - Recognise a cycle of owners, and break it with `std::weak_ptr`
+example:
+  output: |
+    Forecast made
+    Owners: 3
+    Top: 45, bottom: 45
+    Forecast gone
+  lines:
+    "2": "Announces `std::shared_ptr` and `std::make_shared`."
+    "4": "The class of the shared object: a weather forecast with a wind speed."
+    "5": "What follows may be used by everybody."
+    "6": "The constructor keeps the wind and says that the object now exists."
+    "7": "The destructor says when the object disappears. That is the moment to watch."
+    "8": "Gives the wind back. `const`: it changes nothing."
+    "10": "What follows belongs to the class alone."
+    "11": "The wind in km/h."
+    "12": "The end of the class. The semicolon is needed."
+    "14": "A screen in the control room that shows a forecast."
+    "15": "The members below may be used from outside."
+    "16": "The constructor receives a `shared_ptr` and copies it into its member. The copy makes one more owner."
+    "17": "Uses the forecast through `->`, as with `std::unique_ptr`."
+    "19": "From here on, only the screen itself may touch it."
+    "20": "The member: this screen is one of the owners of the forecast."
+    "21": "The end of the class `Screen`."
+    "24": "Makes one `Forecast` and the first owner, `f`, in one step."
+    "25": "The first screen copies `f`. Now two owners."
+    "26": "The second screen copies it too. Three owners, still one forecast."
+    "27": "`use_count()` tells how many `shared_ptr` own the object now: 3."
+    "28": "`f` lets go. The forecast stays, because the screens still own it."
+    "29": "Both screens show the same object."
+    "30": "At the end of `main`, `bottom` and then `top` are destroyed. The last of them destroys the forecast."
+demos:
+  one-owner: { fails: copy-owner }
+  last-one: { output: "Forecast made\nInside the block: 2 owners\nAfter the block: 1 owner\nForecast gone\nAfter reset: 0 owners\n" }
+  by-value: { output: "By value: 2 owners\nBy reference: wind 45\nIn main: 1 owner\n" }
+  cycle: { output: "End of main\n" }
+  weak: { output: "End of main\nStation gone\nCabin gone\n" }
+  get-twice: { fails: use-after-free }
+  write-it: { output: "Strong wind after 16:00, owners: 3\nValley cleared\nRemoved: Strong wind after 16:00\nPeak cleared\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: shared-ptr
+    prompt: "Both screens need the same forecast, and nobody knows which screen is closed first. Who should destroy the forecast?"
+    options:
+      - { text: "The screen that was made first", why: "What if that screen is closed while the other one still shows the forecast?", mistake: first-owner-cleans }
+      - { text: "Nobody, the forecast should live until the program ends", why: "The program runs all winter, and a new forecast comes every hour. Where would the old ones go?", mistake: never-clean }
+      - { text: "The last screen that still needs it, whichever that is", correct: true }
+      - { text: "Each screen, when it is closed", why: "Then the forecast would be destroyed twice. You have seen what the memory check says about that.", mistake: every-owner-cleans }
+    explain: "The right moment is when the last user lets go. A `std::unique_ptr` cannot know that, because it has only one owner. Something must count the owners."
+  - id: make-shared
+    type: choice
+    concept: shared-ptr
+    prompt: "Which line makes a `Forecast` with the wind 30, owned by a `std::shared_ptr`?"
+    options:
+      - { text: "`auto f = std::make_shared<Forecast>(30);`", correct: true }
+      - { text: "`auto f = std::make_unique<Forecast>(30);`", why: "This gives an owner of which kind?", mistake: unique-is-shared }
+      - { text: "`std::shared_ptr<Forecast> f = 30;`", why: "Where would the `Forecast` come from? A number is not an object.", mistake: pointer-from-value }
+      - { text: "`auto f = std::make_shared(Forecast, 30);`", why: "The type goes between `<` and `>`, as with `std::make_unique`.", mistake: make-syntax }
+    explain: "`std::make_shared<T>(...)` passes the values on to the constructor of `T`, just as `std::make_unique` does."
+  - id: count-after
+    type: output
+    concept: use-count
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      int main() {
+          auto a = std::make_shared<int>(7);
+          auto b = a;
+          auto c = b;
+          b.reset();
+          std::cout << a.use_count() << " " << *c << "\n";
+          return 0;
+      }
+    answer: "2 7"
+    hint: "Count the owners after each line. What does `reset` do to the count?"
+    explain: "Three owners after `c = b`, then `b` lets go: 2 remain. `a` and `c` own the same `int`, which still holds 7."
+  - id: when-gone
+    type: choice
+    concept: use-count
+    prompt: "In the lab, `a` holds forecast 1, and `b = a;` has run. Then comes `a = std::make_shared<Forecast>(2);`. What happens to forecast 1?"
+    options:
+      - { text: "It is destroyed, because `a` now holds another one", why: "Is `a` its only owner?", mistake: first-owner-cleans }
+      - { text: "It stays, because `b` still owns it", correct: true }
+      - { text: "It is copied into forecast 2", why: "`make_shared` makes a new object from the wind you give it. It copies nothing.", mistake: assign-copies-object }
+      - { text: "`b` now holds forecast 2 as well", why: "`b` was copied once, earlier. Does it follow `a` after that?", mistake: owners-linked }
+    explain: "Every `shared_ptr` is an owner on its own. `a` lets go of forecast 1 and takes forecast 2. `b` has not changed, so forecast 1 has one owner left."
+  - id: cycle-why
+    type: choice
+    concept: shared-cycle
+    prompt: "In the program with the cycle, no destructor prints anything. Why?"
+    options:
+      - { text: "The memory check switched the destructors off", why: "The destructors would run if they were called. Who should call them?", mistake: check-blocks-destructor }
+      - { text: "Each object owns the other, so neither count ever reaches 0", correct: true }
+      - { text: "`std::shared_ptr` never destroys objects of a class", why: "In the example, `Forecast gone` was printed.", mistake: never-clean }
+      - { text: "The program ends too fast for the messages", why: "`End of main` is printed, and destructors run after it. What is different here?", mistake: too-fast }
+    explain: "When `s` and `c` die, each object still has one owner: the other object. The counts stay at 1, and both objects are never destroyed. The memory check here does not report this. You see it only because the messages are missing."
+  - id: cost
+    type: choice
+    concept: shared-cost
+    prompt: "Why does Edda say: \"`std::unique_ptr` first, `std::shared_ptr` only when you need it\"?"
+    options:
+      - { text: "`std::shared_ptr` is less safe", why: "Is the problem safety, or something else?", mistake: shared-unsafe }
+      - { text: "`std::shared_ptr` cannot be put into a `std::vector`", why: "The exercise to write did exactly that.", mistake: shared-no-vector }
+      - { text: "A shared owner needs a count that must be kept up to date, and nobody can see at once who keeps the object alive", correct: true }
+      - { text: "`std::shared_ptr` is older and will be removed", why: "Both arrived together in C++11, and both are here to stay.", mistake: shared-old }
+    explain: "Each copy changes a counter, which costs time, and the counter needs memory. Worse: with many owners, the end of the object is hard to predict. One owner is easier to understand."
+  - id: predict-output
+    type: output
+    concept: use-count
+    prompt: "Three screens get a copy of `w`, then one of them is removed. What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+      #include <vector>
+
+      int main() {
+          auto w = std::make_shared<int>(40);
+          std::vector<std::shared_ptr<int>> screens;
+          for (int i = 0; i < 3; i++) {
+              screens.push_back(w);
+          }
+          screens.pop_back();
+          std::cout << w.use_count() << "\n";
+          return 0;
+      }
+    answer: "3"
+    hint: "`w` itself is an owner too. How many copies are left in the vector?"
+    explain: "`w` and three copies make 4 owners. `pop_back` removes one copy: 3."
+  - id: predict-order
+    type: output
+    concept: shared-ptr
+    prompt: "When does the lamp go off? Write what the program prints."
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      class Lamp {
+      public:
+          ~Lamp() { std::cout << "off\n"; }
+      };
+
+      int main() {
+          std::shared_ptr<Lamp> keep;
+          {
+              auto lamp = std::make_shared<Lamp>();
+              keep = lamp;
+              std::cout << "block ends\n";
+          }
+          std::cout << "main ends\n";
+          return 0;
+      }
+    answer: "block ends\nmain ends\noff"
+    hint: "When `lamp` dies at the end of the block, is it the last owner?"
+    explain: "`keep` is still an owner after the block. The lamp goes off only when `keep` dies, at the end of `main`."
+  - id: predict-param
+    type: choice
+    concept: shared-cost
+    prompt: "`void show(const Forecast& f)` only reads the forecast. Main holds `auto f = std::make_shared<Forecast>(45);`. How do you call it?"
+    options:
+      - { text: "`show(f);`", why: "`f` is a `shared_ptr`. Does the function want one?", mistake: pass-pointer-for-object }
+      - { text: "`show(*f);`", correct: true }
+      - { text: "`show(f.use_count());`", why: "That is a number of owners, not a forecast.", mistake: count-is-object }
+      - { text: "`show(std::make_shared<Forecast>(f));`", why: "This would try to make a new forecast. Is that what showing needs?", mistake: make-for-call }
+    explain: "A function that only looks takes a reference to the object. It does not care who owns it, and it changes no count."
+  - id: predict-bug
+    type: bug
+    concept: shared-cycle
+    prompt: "A `Car` knows its `Line`, and the `Line` holds its cars. At the end, no destructor message appears. Choose the line that makes the cycle."
+    code: |
+      class Line;
+      class Car {
+      public:
+          ~Car() { std::cout << "Car gone\n"; }
+          std::shared_ptr<Line> line_;
+      };
+      class Line {
+      public:
+          ~Line() { std::cout << "Line gone\n"; }
+          std::vector<std::shared_ptr<Car>> cars_;
+      };
+    line: 5
+    hint: "Who should own whom? A line owns its cars. Does a car own its line?"
+    explain: "The car only needs to find its line, not keep it alive. Make it `std::weak_ptr<Line> line_;`, or a plain `Line*` that owns nothing."
+  - id: get-trap
+    type: choice
+    concept: shared-ptr
+    prompt: "Why does `std::shared_ptr<Forecast> b(a.get());` stop the program, when `a` is a `std::unique_ptr`?"
+    options:
+      - { text: "`get()` copies the forecast, and the copy is broken", why: "`get()` gives the address only. Nothing is copied.", mistake: get-copies }
+      - { text: "Two owners destroy the same object, and neither knows of the other", correct: true }
+      - { text: "A `unique_ptr` and a `shared_ptr` cannot exist in one program", why: "They can. The problem is how `b` got its object.", mistake: one-smart-kind }
+      - { text: "`b` is empty, and the program uses it", why: "`b` is not empty. It holds the address from `a`.", mistake: get-empty }
+    explain: "`b` starts a new count of its own, at 1. At the end, `b` destroys the forecast, and then `a` destroys it again. Never give the result of `get()` to a new owner."
+exercises:
+  - id: lamp-owners
+    title: The shared warning lamp
+    level: warm-up
+    concept: use-count
+    story: "One warning lamp is shown on every open screen of the control room. When the last screen is closed, the lamp must go off at once."
+    task: "Give the first screen a new `Lamp` with `std::make_shared`. Then read words until the input ends. `open` adds a screen that shares the lamp of the last screen. `close` removes the last screen. Both do nothing if there are no screens. After each word, print for example `screens: 2, owners: 2`, where owners is the `use_count()` of the first screen, or 0 if there is none. Keep no other owner in `main`."
+    hints:
+      - "Who must own the lamp, so that it goes off exactly when the last screen closes?"
+      - "`screens.push_back(std::make_shared<Lamp>());` at the start. For `open`, copy the last one: `screens.push_back(screens.back());`"
+      - "For `close`, use `screens.pop_back();`. Print `screens.empty() ? 0 : screens.front().use_count()`."
+    mustUse: [{ pattern: "make_shared", say: "The output is right. Now make the lamp with `std::make_shared`." }]
+    tests:
+      - { stdin: "open open", expect: "Lamp on\nscreens: 2, owners: 2\nscreens: 3, owners: 3\nLamp off", about: "two more screens" }
+      - { stdin: "open close close", expect: "Lamp on\nscreens: 2, owners: 2\nscreens: 1, owners: 1\nLamp off\nscreens: 0, owners: 0", about: "the last screen closes" }
+      - { stdin: "close open close", expect: "Lamp on\nLamp off\nscreens: 0, owners: 0\nscreens: 0, owners: 0\nscreens: 0, owners: 0", hidden: true, about: "nothing left to share" }
+      - { stdin: "", expect: "Lamp on\nLamp off", hidden: true, about: "no words" }
+    solutionNotes: "The lamp goes off in the middle of the program, at the moment of the last `pop_back`. If `main` kept one more `shared_ptr`, the count would be one too high, and the lamp would stay on until the end."
+  - id: two-screens
+    title: Two screens, one forecast
+    level: core
+    concept: shared-ptr
+    story: "Every hour a new forecast arrives. Each of the two screens shows the forecast that it was given last, and an old forecast must disappear as soon as no screen needs it."
+    task: "Words come until the input ends. `new` is followed by a wind: make a new `Forecast` with `std::make_shared` and keep it in `current`. `top` and `bottom` give that screen the current forecast. `show` prints for example `top: 40, bottom: none`. Change `Screen` so that it holds a `std::shared_ptr<Forecast>`, and change `current` into one. Keep the order of the three variables in `main`."
+    hints:
+      - "What should `take` receive, so that the screen becomes an owner?"
+      - "`void take(std::shared_ptr<Forecast> f) { forecast_ = f; }` and a member `std::shared_ptr<Forecast> forecast_;`"
+      - "In `text`, test `if (!forecast_) return \"none\";`, else `std::to_string(forecast_->wind())`. For `new`: `current = std::make_shared<Forecast>(wind);`"
+    mustUse: [{ pattern: "make_shared", say: "The output is right. Now make each forecast with `std::make_shared`." }]
+    tests:
+      - { stdin: "new 40 top bottom show", expect: "top: 40, bottom: 40\nForecast 40 gone", about: "both screens, one forecast" }
+      - { stdin: "new 40 top new 55 bottom show", expect: "top: 40, bottom: 55\nForecast 40 gone\nForecast 55 gone", about: "two forecasts at once" }
+      - { stdin: "top show new 30 new 35 top show", expect: "top: none, bottom: none\nForecast 30 gone\ntop: 35, bottom: none\nForecast 35 gone", hidden: true, about: "a forecast that no screen takes" }
+      - { stdin: "new 20 bottom new 25 bottom show", expect: "Forecast 20 gone\ntop: none, bottom: 25\nForecast 25 gone", hidden: true, about: "a screen lets go of an old one" }
+    solutionNotes: "Nobody in the program decides when a forecast is destroyed. The count does: when a screen takes a new one and nobody else holds the old one, it goes at once."
+  - id: cycle
+    title: Break the circle
+    level: stretch
+    required: false
+    concept: shared-cycle
+    story: "Kofi has noticed that the cabins of the valley station never say goodbye. Nobody destroys them, and the memory check is silent."
+    task: "The program reads a number of cabins and prints which station each one belongs to. At the end, the station and every cabin must print their destructor message. Change the cabin, so that it can still find its station but no longer owns it."
+    hints:
+      - "Which of the two should own the other: the station its cabins, or each cabin its station?"
+      - "A cabin needs to find the station, but must not keep it alive. `std::weak_ptr<Station>` does exactly that."
+      - "Change the parameter and the member of `Cabin` to `std::weak_ptr<Station>`, and write `station_.lock()->name()` in `report`."
+    tests:
+      - { stdin: "2", expect: "Cabin 1 belongs to Valley\nCabin 2 belongs to Valley\nStation Valley gone\nCabin 1 gone\nCabin 2 gone", about: "two cabins" }
+      - { stdin: "1", expect: "Cabin 1 belongs to Valley\nStation Valley gone\nCabin 1 gone", about: "one cabin" }
+      - { stdin: "4", expect: "Cabin 1 belongs to Valley\nCabin 2 belongs to Valley\nCabin 3 belongs to Valley\nCabin 4 belongs to Valley\nStation Valley gone\nCabin 1 gone\nCabin 2 gone\nCabin 3 gone\nCabin 4 gone", hidden: true, about: "more cabins" }
+      - { stdin: "0", expect: "Station Valley gone", hidden: true, about: "no cabins" }
+    solutionNotes: "Ownership should go in one direction, like a tree: the station owns its cabins. The way back is a `std::weak_ptr`, or a plain `Station*`, which owns nothing. Both are fine here, because the station lives longer than its cabins."
+ownWords:
+  prompt: "Explain to Rafael when an object owned by `std::shared_ptr` is destroyed, and why Edda still prefers `std::unique_ptr`."
+  model: "Every shared_ptr that holds the object is one owner, and the object counts its owners. A copy adds one, and reset or the end of a shared_ptr removes one. When the count reaches 0, the last owner destroys the object, whoever it is. This is useful when several parts need the same object and nobody knows who finishes last. But the counting costs time and memory, and with many owners it is hard to see who keeps the object alive. Two objects that own each other are never destroyed. So use one owner when you can, and a reference for functions that only look."
+check:
+  - id: c-count
+    type: output
+    concept: use-count
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      int main() {
+          auto a = std::make_shared<int>(5);
+          std::shared_ptr<int> b;
+          std::cout << b.use_count();
+          b = a;
+          std::cout << a.use_count();
+          a = std::make_shared<int>(6);
+          std::cout << b.use_count() << *b << "\n";
+          return 0;
+      }
+    answer: "0215"
+    hint: "An empty `shared_ptr` owns nothing. After `a` gets a new `int`, who still owns the 5?"
+    explain: "`b` is empty: 0. After `b = a`: 2. Then `a` takes a new `int`, and `b` is the only owner of the 5: 1, and the value 5."
+  - id: c-when
+    type: choice
+    concept: shared-ptr
+    prompt: "When is an object destroyed that is owned by `std::shared_ptr`?"
+    options:
+      - { text: "When the `shared_ptr` that made it is destroyed", why: "Look at the example: `f` let go, and the forecast stayed.", mistake: first-owner-cleans }
+      - { text: "When its last owner is destroyed or lets go", correct: true }
+      - { text: "At the end of the program, never before", why: "In the lab, a forecast disappeared in the middle of `main`.", mistake: never-clean }
+      - { text: "When `use_count()` is called and gives 1", why: "`use_count()` only reads the count. Does reading change anything?", mistake: count-destroys }
+    explain: "The count of owners decides. The last owner that lets go, by `reset`, by a new value or by its own end, destroys the object."
+  - id: c-choose
+    type: choice
+    concept: shared-cost
+    prompt: "A `Cabin` belongs to exactly one `Line`, and the `Line` lives longer. Which member does the `Line` need for its cabins?"
+    options:
+      - { text: "`std::vector<std::shared_ptr<Cabin>>`, to be safe", why: "Who else would own the cabins? What does the counting buy you here?", mistake: shared-to-be-safe }
+      - { text: "`std::vector<Cabin*>`", why: "Then who destroys the cabins?", mistake: raw-owner }
+      - { text: "`std::vector<std::unique_ptr<Cabin>>`, or simply `std::vector<Cabin>`", correct: true }
+      - { text: "`std::vector<std::weak_ptr<Cabin>>`", why: "A `weak_ptr` owns nothing. Who would keep the cabins alive?", mistake: weak-owns }
+    explain: "One owner is the simple case. A `vector<Cabin>` owns its cabins directly. If the cabins must stay at one address, `unique_ptr` does it. `shared_ptr` is for owners that really are several."
+  - id: c-cycle
+    type: bug
+    concept: shared-cycle
+    prompt: "At the end, neither destructor prints anything. Choose the line that should change."
+    code: |
+      #include <iostream>
+      #include <memory>
+      class Engineer;
+      class Shift {
+      public:
+          ~Shift() { std::cout << "Shift gone\n"; }
+          std::shared_ptr<Engineer> boss_;
+      };
+      class Engineer {
+      public:
+          ~Engineer() { std::cout << "Engineer gone\n"; }
+          std::shared_ptr<Shift> shift_;
+      };
+      int main() {
+          auto s = std::make_shared<Shift>();
+          auto e = std::make_shared<Engineer>();
+          s->boss_ = e;
+          e->shift_ = s;
+          return 0;
+      }
+    line: 12
+    hint: "The shift owns its boss. Should the engineer also own the shift?"
+    explain: "The engineer only needs to find the shift. With `std::weak_ptr<Shift> shift_;`, the counts can reach 0, and both messages appear."
+  - id: c-order
+    type: order
+    concept: shared-ptr
+    prompt: "Build a program that prints `2` and then `1`. One line does not belong."
+    lines: ["#include <iostream>", "#include <memory>", "int main() {", "    auto a = std::make_shared<int>(9);", "    auto b = a;", "    std::cout << a.use_count() << \"\\n\";", "    b.reset();", "    std::cout << a.use_count() << \"\\n\";", "    return 0;", "}"]
+    extra: ["    auto b = std::make_unique<int>(9);"]
+    hint: "Two owners of one object, then one of them lets go."
+    explain: "`b = a` makes the second owner. After `b.reset()`, only `a` is left. A `unique_ptr` with its own `int` would not count for `a` at all."
+  - id: c-blank
+    type: blank
+    concept: shared-ptr
+    prompt: "Fill the gap, so that the program prints `45 45`."
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      int main() {
+          auto top = ____;
+          auto bottom = top;
+          std::cout << *top << " " << *bottom << "\n";
+          return 0;
+      }
+    accept: ["std::make_shared<int>(45)"]
+    hint: "Make an `int` with the value 45 that can have several owners."
+    explain: "`std::make_shared<int>(45)` makes the `int` and its first owner. The copy `bottom` shares it."
+  - id: c-weak
+    type: choice
+    concept: shared-cycle
+    prompt: "What does a `std::weak_ptr` do?"
+    options:
+      - { text: "It owns the object like a `shared_ptr`, but costs less", why: "If it owned the object, would it break a cycle?", mistake: weak-owns }
+      - { text: "It can reach the object while it lives, without keeping it alive", correct: true }
+      - { text: "It destroys the object earlier than a `shared_ptr`", why: "Does a `weak_ptr` ever destroy anything?", mistake: weak-destroys }
+      - { text: "It is a `unique_ptr` that can be copied", why: "It belongs to the family of `shared_ptr`, and it owns nothing.", mistake: unique-is-shared }
+    explain: "A `weak_ptr` is not counted as an owner. With `lock()`, it gets a `shared_ptr` for a moment, which is empty if the object is gone already."
+references:
+  - { title: "cppreference: std::shared_ptr", url: "https://en.cppreference.com/w/cpp/memory/shared_ptr" }
+  - { title: "cppreference: std::weak_ptr", url: "https://en.cppreference.com/w/cpp/memory/weak_ptr" }
+  - { title: "learncpp.com: std::shared_ptr", url: "https://www.learncpp.com/cpp-tutorial/stdshared_ptr/" }
+  - { title: "C++ Core Guidelines: R.21 Prefer unique_ptr over shared_ptr unless you need to share ownership", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-unique" }

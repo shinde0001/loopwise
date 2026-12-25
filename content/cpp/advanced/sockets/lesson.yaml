@@ -1,0 +1,403 @@
+id: sockets
+title: "Programs that talk over a network"
+tagline: Open a line from a ticket counter to one booking server, and find out what really arrives at the other end.
+minutes: 35
+concepts: [socket, address-and-port, server-steps, byte-stream, socket-raii, network-error]
+requires: [error-design]
+goals:
+  - Name the steps of a server and of a client, and put them in the right order
+  - Wrap a socket in a class that closes it, so that no line stays open by mistake
+  - Explain why one `read` may give only a part of what was sent, and read in a loop
+  - Check every network call, and turn its error into a clear message
+example:
+  output: |
+    server heard: book lift 4
+    counter heard: seat 12
+  lines:
+    "2": "Announces `std::string`, for the messages."
+    "3": "Announces `std::thread`. The server runs in a thread of its own, so that one program can play both sides."
+    "4": "Announces `std::exchange` and `std::swap`, for the move functions."
+    "5": "Tools for network addresses, such as `htonl`."
+    "6": "The socket functions: `socket`, `bind`, `listen`, `accept`, `connect`."
+    "7": "`read`, `write` and `close`. These come from the operating system, not from C++."
+    "9": "A class that owns one socket, in the same way as `std::unique_ptr` owns an object."
+    "10": "Everything below can be used from outside of the class."
+    "11": "Takes over the small number that the system gave for the socket. `explicit` stops a plain `int` from turning into a `Socket` by accident."
+    "12": "The destructor closes the socket. A number below 0 means: there is nothing to close."
+    "13": "The move constructor takes the number and leaves -1 behind, so only one object closes it."
+    "14": "Move assignment: the two objects swap their numbers."
+    "15": "The old number is now in `other`, which closes it when it ends."
+    "16": "Gives back this object, as every assignment does."
+    "17": "The end of the move assignment."
+    "18": "Gives the number to the system functions, which do not know the class."
+    "20": "The private part of the class."
+    "21": "-1 means: no socket."
+    "22": "The end of the class. It has no copy functions, because it has move functions: copies are refused."
+    "25": "Step 1 of the server: a new socket for the internet (`AF_INET`) that carries a stream of bytes (`SOCK_STREAM`). It is the door of the server."
+    "26": "The address of the door. `{}` sets every part to zero."
+    "27": "The kind of address: four numbers, as in 127.0.0.1."
+    "28": "The computer itself, 127.0.0.1. `htonl` writes the number in the order that networks use. The port stays 0: the system will choose a free one."
+    "29": "The system functions want a general address type. `reinterpret_cast` says: look at the same bytes as that type."
+    "30": "Step 2: fixes the address to the door."
+    "31": "Step 3: the door starts to listen. Up to 8 visitors may wait in a queue."
+    "32": "The size of the address. The next call needs it and writes the real size back."
+    "33": "Asks which port the system has chosen, and writes it into `address`. Now the counter knows where to call."
+    "35": "The server writes what it heard into this text. `main` prints it after the thread has ended."
+    "36": "The server thread. It uses the door and the text from `main`, by reference."
+    "37": "Step 4: waits until a client calls. The result is a new socket for this one conversation."
+    "38": "A place for 64 bytes."
+    "39": "Waits for bytes and reads at most 64. `n` is the number of bytes that really came, 0 if the other side hung up, or -1 for an error."
+    "40": "Keeps only the bytes that came. With a negative `n`, it keeps nothing."
+    "41": "The answer of the server."
+    "42": "Sends the bytes of the answer through the same line."
+    "43": "The end of the thread. `line` closes here, by its destructor."
+    "45": "The client, a ticket counter, makes a socket of its own."
+    "46": "Calls the address of the door. When this returns, the line stands."
+    "47": "The order of the counter."
+    "48": "Sends its 11 bytes."
+    "49": "A place for the answer."
+    "50": "Waits until the server has answered, and reads it."
+    "51": "Keeps only the bytes that came."
+    "52": "Waits until the server thread has ended. Only then is `heard` safe to read."
+    "53": "Shows what the server heard."
+    "54": "Shows what the counter heard."
+demos:
+  refused: { output: "connect failed: Connection refused\n" }
+  outside: { output: "connect failed: Network is unreachable\n" }
+  hung-up: { output: "read gave 0: the server hung up\n" }
+  read-loop: { output: "arrived: 29 bytes\n07:00 07:20 07:40 08:00 08:20\n" }
+  copy-socket: { fails: deleted-function }
+  write-it: { output: "counter heard: lift 4: 6 seats free\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: socket
+    prompt: "Two counters sold seat 12 of the same cabin. Why could that happen?"
+    options:
+      - { text: "One of the two counters has a slower computer than the other", why: "Even two very fast counters would sell the seat twice. What does each counter know about the other?", mistake: speed-not-knowledge }
+      - { text: "Each counter keeps its own list, and no list knows the sales of the other", correct: true }
+      - { text: "The seat number 12 is too large for an `int`", why: "12 fits easily. The number is right, it was only given twice.", mistake: wrong-question }
+      - { text: "The two counters use different versions of the program", why: "With the same version, each list would still be alone. Where is the one truth?", mistake: speed-not-knowledge }
+    explain: "Two lists are two truths. One server that keeps the bookings, and counters that ask it, give one truth."
+  - id: what-port
+    type: choice
+    concept: address-and-port
+    prompt: "A server listens at `127.0.0.1`, port 5050. What does the port choose?"
+    options:
+      - { text: "The computer in the network", why: "That is the job of the four numbers in front.", mistake: port-is-computer }
+      - { text: "The speed of the line", why: "A port says nothing about speed. It is a number, like a door number.", mistake: port-is-speed }
+      - { text: "The program on that computer that gets the bytes", correct: true }
+      - { text: "The user who may connect", why: "Anybody who knows the address may call. The port only says where the call goes.", mistake: port-is-user }
+    explain: "The address finds the computer, and the port finds the program on it. Like a street address and a flat number."
+  - id: server-order
+    type: order
+    concept: server-steps
+    prompt: "Put the steps of a server in the right order. One step belongs to the client."
+    lines: ["socket: make a door", "bind: give the door an address", "listen: start to wait for calls", "accept: take one call, get a line for it", "read and write: talk on that line"]
+    extra: ["connect: call an address"]
+    hint: "A door must exist before it has an address, and it must listen before anybody can be taken in."
+    explain: "socket, bind, listen, accept. Then the talk. `connect` is what the client does, from its own socket."
+  - id: no-listen
+    type: choice
+    concept: server-steps
+    prompt: "The server forgets to call `listen`. What does the counter see when it calls `connect`?"
+    options:
+      - { text: "`connect` waits until the server calls `listen`", why: "Does the system keep a call for a door that does not wait for calls?", mistake: connect-waits }
+      - { text: "`connect` works, and the first `read` fails", why: "Without a listening door, is there a line at all?", mistake: connect-waits }
+      - { text: "`connect` fails at once with `Connection refused`", correct: true }
+      - { text: "The compiler warns about the missing call", why: "The compiler does not know in which order the system wants the calls.", mistake: compiler-checks-calls }
+    explain: "Nobody listens at this port, so the system of the server says no at once. The same happens when the server is not running at all."
+  - id: what-accept
+    type: choice
+    concept: server-steps
+    prompt: "What does `accept` give back?"
+    options:
+      - { text: "The bytes that the client has sent", why: "`accept` only takes the call. Who reads the bytes?", mistake: accept-reads }
+      - { text: "A new socket for this one conversation, while the door can wait for more calls", correct: true }
+      - { text: "The same socket as the door, now connected", why: "Then the door would be busy, and the next counter could not call.", mistake: accept-same }
+      - { text: "The port of the client", why: "It can tell you the address of the client, but its result is something else.", mistake: accept-reads }
+    explain: "The door stays a door. Every call gets its own line, so one server can talk to many counters."
+  - id: stream-glue
+    type: choice
+    concept: byte-stream
+    prompt: "A counter calls `write` twice, quickly: `book 4` and then `book 2`. The server calls `read` once, with room for 64 bytes. What can it get?"
+    options:
+      - { text: "Always exactly `book 4`, because each `write` is one message", why: "Does the socket know where one message ends?", mistake: write-is-message }
+      - { text: "`book 2` first, if it was shorter", why: "A stream keeps the order of the bytes. What it does not keep is something else.", mistake: stream-reorders }
+      - { text: "`book 4`, or `book 4book 2`, or only a part such as `boo`", correct: true }
+      - { text: "Nothing, because two writes need two reads", why: "The bytes wait in the system until somebody reads them, in any portions.", mistake: write-is-message }
+    explain: "A socket carries a stream of bytes in the right order, but without borders. Where a message ends is something that the two programs must agree on."
+  - id: zero-means
+    type: choice
+    concept: byte-stream
+    prompt: "`read` gives back 0. What does that mean?"
+    options:
+      - { text: "No bytes have arrived yet, try again soon", why: "`read` waits when there is nothing yet. When does it give up waiting?", mistake: zero-is-wait }
+      - { text: "An error happened", why: "Errors have their own value. Which one?", mistake: zero-is-error }
+      - { text: "The message was empty", why: "An empty message sends no bytes at all, so nothing tells the reader about it.", mistake: zero-is-wait }
+      - { text: "The other side has closed the line, and nothing more will come", correct: true }
+    explain: "A positive number counts the bytes that came, 0 means the end, and -1 means an error, with the reason in `errno`."
+  - id: why-no-copy
+    type: choice
+    concept: socket-raii
+    prompt: "Why may a `Socket` move, but not be copied?"
+    options:
+      - { text: "Two copies would both close the same socket, and the second close could hit a socket that belongs to somebody else", correct: true }
+      - { text: "A copy would open a second line to the server", why: "Copying the class copies only a number. What happens to that number at the end?", mistake: copy-opens-line }
+      - { text: "Copies are slow for network objects", why: "It is one `int`. Speed is not the reason.", mistake: copy-is-slow }
+      - { text: "The system functions cannot take a copy", why: "They take a plain `int` anyway. The danger is in the destructor.", mistake: copy-opens-line }
+    explain: "The number of a closed socket is given to the next socket that is opened. A second `close` with the old number can close a stranger's line. One owner, one close."
+  - id: predict-loop
+    type: output
+    concept: byte-stream
+    prompt: "`socketpair` makes two sockets that are already connected. What does this print?"
+    code: |
+      #include <array>
+      #include <iostream>
+      #include <string>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      int main() {
+          std::array<int, 2> ends{};
+          ::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data());
+          std::string a = "ab";
+          std::string b = "cde";
+          ::write(ends[0], a.data(), a.size());
+          ::write(ends[0], b.data(), b.size());
+          ::close(ends[0]);
+          std::string all;
+          std::string buffer(4, '\0');
+          ssize_t n = ::read(ends[1], buffer.data(), buffer.size());
+          while (n > 0) {
+              all.append(buffer, 0, n);
+              n = ::read(ends[1], buffer.data(), buffer.size());
+          }
+          ::close(ends[1]);
+          std::cout << all << " " << all.size() << " " << n << "\n";
+          return 0;
+      }
+    answer: "abcde 5 0"
+    hint: "The loop reads until `read` gives back no more bytes. Which value does `n` have then?"
+    explain: "The loop collects all five bytes, in their order, however they were cut. It stops when `read` gives 0, because the writing end was closed."
+  - id: predict-bug
+    type: bug
+    concept: server-steps
+    prompt: "This server and this counter both wait for ever. Choose the line where the counter does the wrong thing."
+    code: |
+      // the server thread
+      Socket line(::accept(door.fd(), nullptr, nullptr));
+      ::read(line.fd(), order.data(), order.size());
+      ::write(line.fd(), answer.data(), answer.size());
+
+      // the counter
+      ::connect(counter.fd(), general, sizeof address);
+      ::read(counter.fd(), reply.data(), reply.size());
+      ::write(counter.fd(), text.data(), text.size());
+    line: 8
+    hint: "The server waits for an order. What is the counter waiting for at the same moment?"
+    explain: "Both sides read first, so each waits for the other. Nobody ever writes. The two programs must agree who speaks first: the counter writes, then reads."
+  - id: predict-error
+    type: output
+    concept: network-error
+    prompt: "Nobody listens at port 1 in the sandbox. What does this print?"
+    code: |
+      #include <cerrno>
+      #include <cstring>
+      #include <iostream>
+      #include <arpa/inet.h>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      int main() {
+          int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+          sockaddr_in address{};
+          address.sin_family = AF_INET;
+          address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+          address.sin_port = htons(1);
+          if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof address) < 0) {
+              std::cout << "no line: " << std::strerror(errno) << "\n";
+          }
+          ::close(fd);
+          return 0;
+      }
+    answer: "no line: Connection refused"
+    hint: "Which message did the lesson show for a port where nobody listens?"
+    explain: "`connect` gives -1, and `errno` holds the reason. `std::strerror` turns the number into a text that a person can read."
+  - id: where-port
+    type: choice
+    concept: address-and-port
+    prompt: "The server binds to port 0. How does the counter find the real port?"
+    options:
+      - { text: "It also uses port 0, and the system connects them", why: "Port 0 is not a real door. It only means: choose one for me.", mistake: port-zero-real }
+      - { text: "The server asks with `getsockname` which port it got, and tells the counter", correct: true }
+      - { text: "It tries the ports one after the other", why: "That would take very long, and could reach the wrong program.", mistake: try-all-ports }
+      - { text: "Port 0 is always changed to port 80", why: "80 is the usual port of web servers, and it would often be taken.", mistake: port-zero-real }
+    explain: "In this lesson, both sides live in one program, so the server simply writes the port into the shared `address`. Real servers use a fixed port that everybody knows."
+exercises:
+  - id: ask-server
+    title: Ask the server
+    level: warm-up
+    concept: server-steps
+    story: "The counter at the valley station should ask the booking server how many seats each lift has free. The server is already written."
+    task: "Write `ask`. It sends the text to the server, reads the answer and gives it back. The customer types the numbers of the lifts, and `main` prints one answer for each."
+    hints:
+      - "Which two calls does a client make after `connect`, and in which order?"
+      - "After the `write` that is already there, make a `std::string` with room for 64 bytes, and call `::read` on `counter.fd()`."
+      - "`ssize_t n = ::read(counter.fd(), answer.data(), answer.size());` then `answer.resize(n > 0 ? n : 0);` and `return answer;`"
+    mustUse: [{ pattern: "::\\s*read\\s*\\(\\s*counter", say: "The output is right. Now read the answer from the socket `counter` with `::read`." }]
+    tests:
+      - { stdin: "1 3", expect: "lift 1: 6 seats free\nlift 3: 12 seats free", about: "two lifts" }
+      - { stdin: "2 9", expect: "lift 2: full\nlift 9: unknown", about: "a full lift and an unknown one" }
+      - { stdin: "3 3 1 2", expect: "lift 3: 12 seats free\nlift 3: 12 seats free\nlift 1: 6 seats free\nlift 2: full", hidden: true, about: "the same lift twice, and four questions" }
+    solutionNotes: "The counter writes, then reads, and the server reads, then writes. Both sides follow the same plan, so neither waits for the other. Because the counter waits for each answer, two questions never glue together."
+  - id: read-all
+    title: The whole timetable
+    level: core
+    concept: byte-stream
+    story: "The server sends the departures of the day, one line each, and then hangs up. The counter shows only the first few. Rafael wonders where the rest went."
+    task: "Repair `read_all`. It must read again and again, add the bytes that came to one text, and stop when `read` gives 0 or less. Keep the small buffer of 16 bytes. The customer types how many departures the server sends."
+    hints:
+      - "One `read` gives some bytes. How do you know that more may come, and when do you know that nothing more comes?"
+      - "Put the `read` into a loop. Keep a second text `all`, and add `n` bytes of the buffer to it after each read."
+      - "`while (true) { ssize_t n = ::read(...); if (n <= 0) { break; } all.append(buffer, 0, n); }` and give back `all`."
+    mustUse: [{ pattern: "\\b(while|for)\\b[^]*::\\s*read\\s*\\(", say: "The output is right. Now read in a loop, because one `read` can give only a part." }]
+    tests:
+      - { stdin: "1", expect: "bytes: 12\nlines: 1", about: "one departure" }
+      - { stdin: "5", expect: "bytes: 60\nlines: 5", about: "five departures" }
+      - { stdin: "500", expect: "bytes: 6892\nlines: 500", hidden: true, about: "a long day" }
+      - { stdin: "0", expect: "bytes: 0\nlines: 0", hidden: true, about: "a day without departures" }
+    solutionNotes: "The loop does not know how the bytes were cut, and it does not need to. It collects until the other side closes. A buffer of 16 bytes is small on purpose: a real buffer has a few thousand bytes, and the same loop is still needed."
+  - id: no-server
+    title: When nobody answers
+    level: stretch
+    required: false
+    concept: network-error
+    story: "At night the booking server is restarted. Kofi wants the counter to say clearly what went wrong, instead of waiting or printing nonsense."
+    task: "Make `connect_to` check its two system calls. If `socket` or `connect` gives a value below 0, throw a `std::runtime_error` with the name of the call, a colon, a space and the text of `std::strerror(errno)`. `main` tries a closed door and an open one."
+    hints:
+      - "Which value do `socket` and `connect` give back when they fail, and where is the reason?"
+      - "Check `if (s.fd() < 0)` after `socket`, and `if (::connect(...) < 0)` for the call itself. The reason is in `errno`."
+      - "`throw std::runtime_error(std::string(\"connect: \") + std::strerror(errno));`"
+    mustUse: [{ pattern: "\\bthrow\\b", say: "The output is right. Now throw a `std::runtime_error`, so that the caller decides what to do." }]
+    tests:
+      - { expect: "connect: Connection refused\nconnected", about: "a closed door, then an open one" }
+    solutionNotes: "Read `errno` at once, before any other call: the next call may change it. The function throws, and `main` decides what the customer sees. This is the split from the lesson on error design: the place that finds the error is not the place that knows what to do."
+ownWords:
+  prompt: "Explain to Rafael how a counter and the booking server get a line between them, and why one `read` is not enough to be sure that a whole message has arrived."
+  model: "The server makes a socket, binds it to an address and a port, and listens. Then accept waits for a call and gives a new socket for that one conversation. The counter makes its own socket and connects to the address and port. Now both can write and read bytes. A socket is a stream of bytes without borders: one read can give a part of a message, or two messages glued together. So you read in a loop and decide by an agreed rule where a message ends. read gives 0 when the other side closed the line, and -1 for an error, with the reason in errno. A small class closes the socket in its destructor, and it can move but not be copied, so every socket is closed exactly once."
+check:
+  - id: c-output
+    type: output
+    concept: byte-stream
+    prompt: "What does this print?"
+    code: |
+      #include <array>
+      #include <iostream>
+      #include <string>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      int main() {
+          std::array<int, 2> ends{};
+          ::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data());
+          std::string text = "lift 4";
+          ::write(ends[0], text.data(), text.size());
+          ::close(ends[0]);
+          std::string buffer(8, '\0');
+          ssize_t first = ::read(ends[1], buffer.data(), buffer.size());
+          ssize_t second = ::read(ends[1], buffer.data(), buffer.size());
+          ::close(ends[1]);
+          std::cout << first << " " << second << "\n";
+          return 0;
+      }
+    answer: "6 0"
+    hint: "How many bytes are in `lift 4`? What comes after the last byte, once the other end is closed?"
+    explain: "The first `read` gets the six bytes. The writing end is closed, so the second `read` says: the end, 0."
+  - id: c-client
+    type: order
+    concept: server-steps
+    prompt: "Put the steps of a client in order. One step belongs to the server."
+    lines: ["socket: make a socket", "connect: call the address and port of the server", "write: send the order", "read: wait for the answer", "close: hang up"]
+    extra: ["accept: take a call"]
+    hint: "A client never waits for calls. It makes the call."
+    explain: "A client needs no `bind` and no `listen`: the system gives it a port of its own when it connects."
+  - id: c-bug
+    type: bug
+    concept: byte-stream
+    prompt: "The counter must collect the whole answer. Choose the line that ends the loop too early."
+    code: |
+      std::string all;
+      std::string buffer(16, '\0');
+      while (true) {
+          ssize_t n = ::read(s.fd(), buffer.data(), buffer.size());
+          if (n < 16) {
+              break;
+          }
+          all.append(buffer, 0, n);
+      }
+    line: 5
+    hint: "Can a `read` give fewer than 16 bytes, and still more bytes come later?"
+    explain: "A short `read` does not mean the end. Only 0 means the end, and a negative value means an error: write `if (n <= 0)`. As it is, the loop also loses the last bytes it read."
+  - id: c-blank
+    type: blank
+    concept: network-error
+    prompt: "Fill the gap, so that the program prints the reason why `connect` failed: `no line: Connection refused`."
+    code: |
+      #include <cerrno>
+      #include <cstring>
+      #include <iostream>
+      #include <arpa/inet.h>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      int main() {
+          int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+          sockaddr_in address{};
+          address.sin_family = AF_INET;
+          address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+          address.sin_port = htons(1);
+          if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof address) < 0) {
+              std::cout << "no line: " << ____ << "\n";
+          }
+          ::close(fd);
+          return 0;
+      }
+    accept: ["std::strerror(errno)"]
+    hint: "The reason is a number in `errno`. Which function turns it into a text?"
+    explain: "`errno` holds the number of the reason, and `std::strerror` gives the text for it."
+  - id: c-raii
+    type: choice
+    concept: socket-raii
+    prompt: "A function opens a `Socket` and then throws an exception before the end. What happens to the socket?"
+    options:
+      - { text: "It stays open until the program ends", why: "What runs for every local object when an exception leaves its block?", mistake: raii-skipped-on-throw }
+      - { text: "Its destructor closes it while the exception leaves the function", correct: true }
+      - { text: "The system closes it after one minute", why: "The system has no such rule for an open socket.", mistake: raii-skipped-on-throw }
+      - { text: "It is closed only if the function had called `close`", why: "Who calls `close` in the class of this lesson?", mistake: raii-skipped-on-throw }
+    explain: "That is the point of the class: every way out of the block, also an exception, runs the destructor, and the destructor closes the socket."
+  - id: c-stream
+    type: choice
+    concept: byte-stream
+    prompt: "What does a stream socket promise?"
+    options:
+      - { text: "Each `write` arrives as one `read`", why: "Remember the timetable that came in pieces.", mistake: write-is-message }
+      - { text: "The bytes arrive complete and in their order, but the borders between messages are not kept", correct: true }
+      - { text: "Bytes may arrive in another order, but none is lost", why: "Order is one of the things it keeps.", mistake: stream-reorders }
+      - { text: "Every message arrives within one second", why: "A network can be slow. Nothing promises a time.", mistake: stream-on-time }
+    explain: "So the two programs need a rule for where a message ends. That rule is the subject of the next lesson."
+  - id: c-where
+    type: choice
+    concept: address-and-port
+    prompt: "What is `127.0.0.1`?"
+    options:
+      - { text: "The address of the first server on the internet", why: "It never leaves the computer.", mistake: loopback-is-internet }
+      - { text: "The address of the router at home", why: "A router has its own address in the local network.", mistake: loopback-is-internet }
+      - { text: "The computer itself: bytes sent there never leave it", correct: true }
+      - { text: "An address that is not allowed", why: "The sandbox uses it for every program of this lesson.", mistake: loopback-is-internet }
+    explain: "It is called the loopback. It is perfect for tests: client and server on one computer, and no other computer is involved."
+references:
+  - { title: "man7.org: socket(7), the overview of sockets", url: "https://man7.org/linux/man-pages/man7/socket.7.html" }
+  - { title: "man7.org: tcp(7)", url: "https://man7.org/linux/man-pages/man7/tcp.7.html" }
+  - { title: "Beej's Guide to Network Programming", url: "https://beej.us/guide/bgnet/" }
+  - { title: "C++ Core Guidelines: R.1 Manage resources automatically using RAII", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii" }

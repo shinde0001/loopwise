@@ -1,0 +1,416 @@
+id: condition-variables
+title: "Waiting for a signal"
+tagline: Let a thread sleep until there is work, and wake it with a signal, instead of asking again and again.
+minutes: 35
+concepts: [busy-wait, condition-variable, unique-lock, wait-condition, notify, closing]
+requires: [mutexes]
+goals:
+  - Explain why a thread that keeps asking wastes a core
+  - Let a thread sleep with `std::condition_variable` and `wait`, and wake it with `notify_one` or `notify_all`
+  - Always wait with a condition, and say which two problems that prevents
+  - Build a queue of work with one thread that adds and one that takes, and end it cleanly
+example:
+  output: |
+    Ticket for booking 1
+    Ticket for booking 2
+    Ticket for booking 3
+    Printer stops
+  lines:
+    "1": "Announces `std::condition_variable`, the tool for waiting and waking."
+    "3": "Announces `std::mutex`, `std::lock_guard` and `std::unique_lock`."
+    "4": "Announces `std::queue`: a line where the first one in is the first one out."
+    "5": "Announces `std::thread`."
+    "7": "The list of bookings that wait to be printed. Both threads use it."
+    "8": "Set to `true` when no more bookings will come. Then the printer may stop."
+    "9": "The mutex that guards both `bookings` and `closed`."
+    "10": "The condition variable. Think of it as a bell that the website rings."
+    "12": "The printer runs in its own thread."
+    "13": "It goes on until it decides to stop, with `break`."
+    "14": "Takes the mutex, like a guard. A `std::unique_lock` can also give it back for a while, and `wait` needs that."
+    "15": "Sleeps until the condition is true: a booking is there, or the list is closed. While it sleeps, the mutex is free."
+    "16": "Here the mutex is held again, and the condition is true. If the list is empty, it must be closed."
+    "17": "Leaves the loop: no booking is left, and none will come."
+    "18": "The end of the `if`."
+    "19": "Looks at the first booking in the line."
+    "20": "Removes it from the line."
+    "21": "Gives the mutex back early. Printing needs no lock, and the website should not wait for it."
+    "22": "Prints the ticket. Only the printer prints, so the order is fixed."
+    "23": "The end of the loop."
+    "24": "The last line of the printer."
+    "25": "The end of the function."
+    "28": "Starts the printer. It finds an empty list and falls asleep."
+    "29": "The website: three bookings come in."
+    "30": "A block of its own, so that the guard dies at its closing brace."
+    "31": "Takes the mutex before it changes the list."
+    "32": "Adds the booking at the end of the line."
+    "33": "The guard dies, and the mutex is free again."
+    "34": "Rings the bell: wakes the printer, if it sleeps."
+    "35": "The end of the loop."
+    "36": "Another block, for the last change."
+    "37": "Takes the mutex again."
+    "38": "Says: no more bookings will come."
+    "39": "Gives the mutex back."
+    "40": "Rings once more, so that a sleeping printer sees `closed`."
+    "41": "Waits until the printer has stopped."
+    "42": "Ends the program and reports that all went well."
+    "43": "The end of `main`."
+demos:
+  busy: {}
+  one-signal: { output: "Driver takes cabin 4\n" }
+  notify-all: { output: "Still waiting: 0\n" }
+  write-it: { output: "Doors closed, cabin leaves\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: busy-wait
+    prompt: "The printer thread asked more than a million times for three bookings. What would be better?"
+    options:
+      - { text: "Ask less often, for example every second", why: "Then a booking waits up to a second, and the printer still wakes up all night for nothing.", mistake: poll-slower }
+      - { text: "Let the printer sleep, and let the website wake it when a booking comes", correct: true }
+      - { text: "Remove the mutex, so that asking is faster", why: "Then the two threads have a data race on the list.", mistake: remove-lock }
+      - { text: "Start more printer threads", why: "More threads that ask means more wasted cores.", mistake: more-threads-faster }
+    explain: "The website knows when there is something new. So it should tell the printer, and the printer should sleep until then. That is what a condition variable does."
+  - id: busy-cost
+    type: choice
+    concept: busy-wait
+    prompt: "What does the asking loop of the printer cost while the list is empty?"
+    options:
+      - { text: "Nothing, because it does not change any data", why: "Does a loop need a core, even when it finds nothing?", mistake: idle-is-free }
+      - { text: "Only memory, one place for `questions`", why: "One `long` is tiny. What does the loop keep busy?", mistake: idle-is-free }
+      - { text: "A whole core, and it takes the mutex away from the website again and again", correct: true }
+      - { text: "It makes the bookings wrong", why: "The bookings are right. Something else is wasted.", mistake: busy-is-wrong }
+    explain: "The loop runs as fast as it can. It keeps a core busy all night, and the website has to fight for the mutex to add a booking."
+  - id: wait-does
+    type: choice
+    concept: condition-variable
+    prompt: "What does `bell.wait(lock, condition)` do when the condition is false?"
+    options:
+      - { text: "It gives the mutex back and sleeps, until somebody rings and the condition is true", correct: true }
+      - { text: "It keeps the mutex and sleeps", why: "Then the website could never add a booking, and nobody would ring.", mistake: wait-keeps-lock }
+      - { text: "It asks the condition again and again, very fast", why: "That would be the busy loop again.", mistake: wait-is-busy }
+      - { text: "It returns at once, with an error", why: "Waiting is exactly what it is for.", mistake: wait-returns }
+    explain: "While it sleeps, the mutex is free for others. When it wakes, it takes the mutex again and checks the condition. Only when it is true does `wait` return."
+  - id: unique-why
+    type: choice
+    concept: unique-lock
+    prompt: "Why does `wait` need a `std::unique_lock` and not a `std::lock_guard`?"
+    options:
+      - { text: "A `std::lock_guard` cannot lock a mutex", why: "It locks it at once, in its constructor.", mistake: guard-cannot-lock }
+      - { text: "`std::unique_lock` is faster", why: "Speed is not the point. What must `wait` do with the mutex while it sleeps?", mistake: guard-faster }
+      - { text: "`wait` must unlock the mutex while it sleeps, and only a `std::unique_lock` lets it do that", correct: true }
+      - { text: "`std::unique_lock` locks two mutexes", why: "That is `std::scoped_lock`.", mistake: unique-locks-two }
+    explain: "A `std::lock_guard` holds the mutex from start to end, nothing in between. A `std::unique_lock` can unlock and lock again, and still unlocks at the end of its scope."
+  - id: one-signal-output
+    type: output
+    concept: notify
+    prompt: "The driver waits for `ready`. In what order do things happen? Type what the program prints."
+    code: |
+      #include <condition_variable>
+      #include <iostream>
+      #include <mutex>
+      #include <thread>
+
+      bool ready = false;
+      int cabin = 0;
+      std::mutex m;
+      std::condition_variable bell;
+
+      int main() {
+          std::thread driver([] {
+              std::unique_lock<std::mutex> lock(m);
+              bell.wait(lock, [] { return ready; });
+              std::cout << "cabin " << cabin << "\n";
+          });
+          {
+              std::lock_guard<std::mutex> guard(m);
+              cabin = 9;
+              ready = true;
+          }
+          bell.notify_one();
+          driver.join();
+          return 0;
+      }
+    answer: "cabin 9"
+    hint: "The driver can only print after `ready` is true. What is `cabin` by then?"
+    explain: "`cabin` and `ready` change together, under the mutex. When the driver passes `wait`, it sees both, so it prints 9."
+  - id: why-condition
+    type: choice
+    concept: wait-condition
+    prompt: "The website rings the bell before the printer has even started to wait. With a condition in `wait`, what happens?"
+    options:
+      - { text: "The printer sleeps forever, because it missed the bell", why: "What does `wait` check first, before it sleeps?", mistake: missed-signal }
+      - { text: "The printer sees that a booking is there, and does not sleep at all", correct: true }
+      - { text: "The bell rings again by itself", why: "A bell that nobody hears is gone.", mistake: signal-repeats }
+      - { text: "The program stops with an error", why: "Ringing without a listener is allowed.", mistake: race-stops }
+    explain: "`wait` with a condition checks it first. If a booking is already there, it returns at once. The bell may be lost, but the data is not."
+  - id: spurious
+    type: choice
+    concept: wait-condition
+    prompt: "C++ allows `wait` to wake up although nobody rang. What protects the printer from that?"
+    options:
+      - { text: "Nothing, it is a bug of the library", why: "It is allowed on purpose, so that waiting can be fast on every system.", mistake: spurious-bug }
+      - { text: "The mutex", why: "The mutex protects the list. What decides whether the printer goes on?", mistake: mutex-not-enough }
+      - { text: "`notify_all` instead of `notify_one`", why: "Waking more threads does not stop one from waking for no reason.", mistake: notify-all-fixes }
+      - { text: "The condition: if it is false, `wait` goes back to sleep", correct: true }
+    explain: "Such a wake-up is called spurious. A `wait` with a condition checks the data after every wake-up, so a wake-up without a reason changes nothing."
+  - id: notify-which
+    type: choice
+    concept: notify
+    prompt: "Five guests wait for the gate to open. The gate opens once, for all. What should the gate call?"
+    options:
+      - { text: "`notify_one()`, five times in a row, right away", why: "Will each call wake a different guest? Some may not even be asleep yet.", mistake: notify-count }
+      - { text: "`notify_one()`, once", why: "It wakes at most one. What happens to the other four?", mistake: notify-one-all }
+      - { text: "`notify_all()`, once", correct: true }
+      - { text: "Nothing, the guests see `open` by themselves", why: "A sleeping thread does not look at the data until it is woken.", mistake: sleepers-see }
+    explain: "`notify_one` wakes one waiting thread, `notify_all` wakes all of them. When something changes for everybody, such as `open` or `closed`, wake everybody."
+  - id: predict-output
+    type: output
+    concept: closing
+    prompt: "The website adds two bookings and closes the list. What does the printer print in the example, with bookings 7 and 8?"
+    code: |
+      #include <condition_variable>
+      #include <iostream>
+      #include <mutex>
+      #include <queue>
+      #include <thread>
+
+      std::queue<int> bookings;
+      bool closed = false;
+      std::mutex m;
+      std::condition_variable bell;
+
+      int main() {
+          std::thread printer([] {
+              int count = 0;
+              while (true) {
+                  std::unique_lock<std::mutex> lock(m);
+                  bell.wait(lock, [] { return !bookings.empty() || closed; });
+                  if (bookings.empty()) {
+                      break;
+                  }
+                  count += bookings.front();
+                  bookings.pop();
+              }
+              std::cout << count << "\n";
+          });
+          for (int n : {7, 8}) {
+              std::lock_guard<std::mutex> guard(m);
+              bookings.push(n);
+          }
+          {
+              std::lock_guard<std::mutex> guard(m);
+              closed = true;
+          }
+          bell.notify_one();
+          printer.join();
+          return 0;
+      }
+    answer: "15"
+    hint: "The printer stops only when the list is empty and closed. Does it take both bookings first?"
+    explain: "Even if the printer wakes only once at the end, it takes 7 and 8 first, and stops only when the list is empty. 7 + 8 = 15."
+  - id: predict-bug
+    type: bug
+    concept: closing
+    prompt: "The website is done. The printer still sleeps, and the program never ends. Choose the line where the bell is missing after it."
+    code: |
+      void website() {
+          for (int n = 1; n <= 3; n++) {
+              add_booking(n);
+              bell.notify_one();
+          }
+          {
+              std::lock_guard<std::mutex> guard(m);
+              closed = true;
+          }
+      }
+    line: 9
+    hint: "Who tells the printer that `closed` has changed?"
+    explain: "The printer sleeps until somebody rings. After `closed = true`, nobody does. Add `bell.notify_all();` after the block."
+  - id: predict-unlock
+    type: choice
+    concept: unique-lock
+    prompt: "In the example, the printer calls `lock.unlock()` before it prints. Why?"
+    options:
+      - { text: "Printing is not allowed while a mutex is locked", why: "It is allowed. Is it wise?", mistake: print-needs-unlock }
+      - { text: "So that the website can add bookings while the ticket is printed", correct: true }
+      - { text: "Otherwise `unique_lock` unlocks twice", why: "A `std::unique_lock` knows whether it holds the mutex.", mistake: unlock-twice }
+      - { text: "So that `wait` works in the next round", why: "In the next round, a new `unique_lock` is made anyway.", mistake: wait-keeps-lock }
+    explain: "The printer has taken its booking out of the list. Printing needs no shared data, so it should not make the website wait."
+exercises:
+  - id: cabin-ready
+    title: Ready to leave
+    level: warm-up
+    concept: wait-condition
+    story: "A driver thread waits until the control room says which cabin is ready. Today the driver does not wait at all."
+    task: "Write the body of `driver`. Make a `std::unique_lock` on `ready_lock`, wait on `ready_bell` until `ready` is true, and then print `Driver takes cabin 7` with the value of `cabin`."
+    hints:
+      - "Which kind of lock does `wait` need?"
+      - "`std::unique_lock<std::mutex> lock(ready_lock);` first. Then `ready_bell.wait(...)` with the lock and a lambda."
+      - "`ready_bell.wait(lock, [] { return ready; });` and then the line with `std::cout`."
+    mustUse:
+      - { pattern: "\\.wait\\s*\\(", say: "The output is right, but only by luck. Wait for `ready` with `ready_bell.wait`." }
+      - { pattern: "\\.wait\\s*\\([^;]*\\[", say: "The output is right. Now give `wait` a condition, so that it is safe against missed and spurious wake-ups." }
+    tests:
+      - { expect: "Driver takes cabin 7\nDone", about: "the driver waits for the signal" }
+    solutionNotes: "The condition makes the order unimportant. If `main` rings before the driver waits, the driver sees `ready` and does not sleep at all."
+  - id: booking-queue
+    title: The ticket printer
+    level: core
+    concept: closing
+    story: "Bookings come in from the website as names. The printer prints a numbered ticket for each, and stops when the website closes the list."
+    task: "Write the loop of `printer`. In each round, wait until there is a booking or the list is closed. If the list is empty then, stop. Otherwise take the first name, and print `Ticket 1: Ana`, counting from 1. After the loop, the starter prints `Printed: 3`. The website and `main` are ready."
+    hints:
+      - "Which two things can wake the printer for a good reason? Both belong into the condition."
+      - "In a `while (true)` loop: a `std::unique_lock`, then `bell.wait(lock, [] { return !bookings.empty() || closed; });`."
+      - "After the wait: `if (bookings.empty()) { break; }`. Then `front()`, `pop()`, `printed++`, and print."
+    mustUse:
+      - { pattern: "\\.wait\\s*\\([^;]*\\[", say: "The output is right, but only by luck. Wait for bookings with `bell.wait` and a condition." }
+    tests:
+      - { stdin: "Ana Ben Chen", expect: "Ticket 1: Ana\nTicket 2: Ben\nTicket 3: Chen\nPrinted: 3", about: "three bookings" }
+      - { stdin: "Dana", expect: "Ticket 1: Dana\nPrinted: 1", about: "one booking" }
+      - { stdin: "", expect: "Printed: 0", hidden: true, about: "no bookings at all" }
+      - { stdin: "Ana Ana", expect: "Ticket 1: Ana\nTicket 2: Ana\nPrinted: 2", hidden: true, about: "the same name twice" }
+    solutionNotes: "The printer stops only when the list is empty **and** closed. If it stopped at `closed` alone, bookings that came in just before the end would never be printed."
+  - id: two-printers
+    title: Two printers
+    level: stretch
+    required: false
+    concept: notify
+    story: "On busy days, two printers take tickets from the same list. Each one keeps a list of what it printed. Rafael wants to check that every booking was printed exactly once."
+    task: "Write `printer`: like the printer of the lesson, but instead of printing, it puts each name into `done`. Then, in `main` after the joins, put both lists together, sort the names, print each one on a line, and then `Printed: 3`. `main` already uses `notify_all` at the end."
+    hints:
+      - "Why does the end of `main` need `notify_all` and not `notify_one`, with two printers?"
+      - "The loop of `printer` is the loop of the lesson, with `done.push_back(bookings.front());` instead of printing."
+      - "In `main`: `std::vector<std::string> all = first;`, then `all.insert(all.end(), second.begin(), second.end());` and `std::sort`."
+    mustUse:
+      - { pattern: "\\.wait\\s*\\([^;]*\\[", say: "The output is right, but only by luck. Wait for bookings with `bell.wait` and a condition." }
+    tests:
+      - { stdin: "Ben Ana Chen", expect: "Ana\nBen\nChen\nPrinted: 3", about: "three bookings, two printers" }
+      - { stdin: "Zoe", expect: "Zoe\nPrinted: 1", about: "one booking" }
+      - { stdin: "", expect: "Printed: 0", hidden: true, about: "no bookings" }
+      - { stdin: "d c b a e f g h", expect: "a\nb\nc\nd\ne\nf\ng\nh\nPrinted: 8", hidden: true, about: "many bookings" }
+    solutionNotes: "Which printer took which booking changes from run to run. Sorting removes that difference, so the test sees only what matters: every name once. With `notify_one` at the end, one printer could sleep forever."
+ownWords:
+  prompt: "Explain to Kofi how the printer waits for bookings without wasting a core, and why `wait` always gets a condition."
+  model: "The printer makes a unique_lock and calls wait with a condition on a condition variable. If the condition is false, wait gives the mutex back and the thread sleeps. The website changes the list under the same mutex and then calls notify_one, which wakes the printer. The printer takes the mutex again and checks the condition. The condition protects against a bell that rang before anybody waited, and against wake-ups without a reason. To end, the website sets closed under the lock and rings, and the printer stops when the list is empty and closed."
+check:
+  - id: c-busy
+    type: choice
+    concept: busy-wait
+    prompt: "What is a busy wait?"
+    options:
+      - { text: "A thread that sleeps until it is woken", why: "Sleeping is the opposite of busy.", mistake: busy-is-sleep }
+      - { text: "A thread that checks a condition again and again, as fast as it can", correct: true }
+      - { text: "A thread that waits for a mutex", why: "A thread that waits for a mutex sleeps.", mistake: lock-is-busy }
+      - { text: "Two threads that wait for each other forever", why: "That is a deadlock.", mistake: busy-is-deadlock }
+    explain: "A busy wait keeps a core working without doing anything useful. A condition variable lets the thread sleep instead."
+  - id: c-output
+    type: output
+    concept: wait-condition
+    prompt: "What does this program print?"
+    code: |
+      #include <condition_variable>
+      #include <iostream>
+      #include <mutex>
+      #include <thread>
+
+      int level = 0;
+      std::mutex m;
+      std::condition_variable bell;
+
+      int main() {
+          std::thread watcher([] {
+              std::unique_lock<std::mutex> lock(m);
+              bell.wait(lock, [] { return level >= 3; });
+              std::cout << "level " << level << "\n";
+          });
+          for (int i = 0; i < 3; i++) {
+              {
+                  std::lock_guard<std::mutex> guard(m);
+                  level++;
+              }
+              bell.notify_one();
+          }
+          watcher.join();
+          return 0;
+      }
+    answer: "level 3"
+    hint: "The watcher may wake up several times. When does `wait` return?"
+    explain: "`wait` returns only when `level >= 3`. `main` stops at 3, so the watcher prints 3, however often it woke before."
+  - id: c-lock
+    type: choice
+    concept: unique-lock
+    prompt: "What happens to the mutex while a thread sleeps in `wait`?"
+    options:
+      - { text: "It stays locked by the sleeping thread", why: "Then nobody could change the data that the thread waits for.", mistake: wait-keeps-lock }
+      - { text: "It is destroyed", why: "The mutex lives on. Who may take it now?", mistake: wait-destroys }
+      - { text: "It is unlocked, and locked again before `wait` returns", correct: true }
+      - { text: "It is given to the thread that will ring", why: "A mutex is not handed over. It becomes free, and anyone may take it.", mistake: lock-handed-over }
+    explain: "That is why `wait` needs a `std::unique_lock`: it unlocks while sleeping and locks again when it wakes."
+  - id: c-bug
+    type: bug
+    concept: wait-condition
+    prompt: "Sometimes this printer takes a booking from an empty list. Choose the line that should check the data."
+    code: |
+      void printer() {
+          std::unique_lock<std::mutex> lock(m);
+          bell.wait(lock);
+          int number = bookings.front();
+          bookings.pop();
+      }
+    line: 3
+    hint: "What if the bell rang before the wait, or the thread woke up for no reason?"
+    explain: "A `wait` without a condition may miss the bell, or return without a booking. Write `bell.wait(lock, [] { return !bookings.empty(); });`."
+  - id: c-blank
+    type: blank
+    concept: notify
+    prompt: "Fill the gap, so that all waiting guests are woken at once."
+    code: |
+      #include <condition_variable>
+      #include <iostream>
+      #include <mutex>
+      #include <thread>
+
+      bool open = false;
+      std::mutex m;
+      std::condition_variable bell;
+
+      int main() {
+          std::thread a([] { std::unique_lock<std::mutex> l(m); bell.wait(l, [] { return open; }); });
+          std::thread b([] { std::unique_lock<std::mutex> l(m); bell.wait(l, [] { return open; }); });
+          {
+              std::lock_guard<std::mutex> guard(m);
+              open = true;
+          }
+          bell.____();
+          a.join();
+          b.join();
+          std::cout << "all in\n";
+          return 0;
+      }
+    accept: ["notify_all"]
+    hint: "Which call wakes every waiting thread?"
+    explain: "`notify_all` wakes both guests. With `notify_one`, one of them might sleep forever."
+  - id: c-order
+    type: order
+    concept: condition-variable
+    prompt: "Build the website side: add a booking safely, then wake the printer. One line does not belong."
+    lines: ["#include <condition_variable>", "#include <mutex>", "#include <queue>", "std::queue<int> bookings;", "std::mutex m;", "std::condition_variable bell;", "void add(int n) {", "    {", "        std::lock_guard<std::mutex> guard(m);", "        bookings.push(n);", "    }", "    bell.notify_one();", "}"]
+    extra: ["    bell.wait(guard);"]
+    hint: "The website does not wait. Which side rings, and which side waits?"
+    explain: "Change the data under the lock, then ring. The website never waits; that is the printer's part."
+  - id: c-close
+    type: choice
+    concept: closing
+    prompt: "How does a printer thread know that it may stop for good?"
+    options:
+      - { text: "When the list is empty", why: "It is empty after every booking. Would it stop after the first one?", mistake: empty-means-done }
+      - { text: "When `wait` returns", why: "`wait` returns every time a booking comes.", mistake: wait-means-done }
+      - { text: "When the list is empty and a flag such as `closed` says that nothing more will come", correct: true }
+      - { text: "When `main` calls `join`", why: "`join` waits for the end. It does not cause it.", mistake: join-stops }
+    explain: "An empty list is normal. Only the website knows that no more will come, so it sets `closed` under the lock and rings."
+references:
+  - { title: "cppreference: std::condition_variable", url: "https://en.cppreference.com/w/cpp/thread/condition_variable" }
+  - { title: "cppreference: std::condition_variable::wait", url: "https://en.cppreference.com/w/cpp/thread/condition_variable/wait" }
+  - { title: "cppreference: std::unique_lock", url: "https://en.cppreference.com/w/cpp/thread/unique_lock" }
+  - { title: "C++ Core Guidelines: CP.42 Don't wait without a condition", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconc-wait" }

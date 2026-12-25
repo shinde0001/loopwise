@@ -1,0 +1,217 @@
+=== open | Three ways to fail
+
+Kofi looks at three functions that their colleagues wrote for the booking server. Each one reports a failure in its own way: one gives back -1, one gives back `false`, one throws.
+
+<Code name="three-ways" title="-1, false and an exception" edit />
+
+The -1 became "-4 free seats". The `false` was ignored, and `wanted` stayed 0. The exception ended the whole program.
+
+<Say who="Kofi" role="maintainer at the Northern Peak">Next module, this code talks to customers over the network and stores bookings in a database. Everything can fail there. What stops me from using these three wrongly?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">Not every error is the same kind of error. Once you know the kind, the tool is easy to choose.</Say>
+
+=== understand | Who can fix it?
+
+### Three kinds of errors
+
+Before you choose a tool, ask two questions: **how often does it happen**, and **who can fix it**?
+
+| Kind | Example | Who can fix it? |
+|---|---|---|
+| A **bug** | more guests than seats, against the rule | only a programmer, by changing the code |
+| An **expected failure** | the customer typed `Ben` without seats; cabin 9 does not exist | the caller, right away |
+| A **rare failure far away** | the database is full; the network is down | only a part far up, such as the loop over requests |
+
+Think of a restaurant. A cook who uses salt instead of sugar has made a mistake in the kitchen: stop and fix the recipe. A guest who orders a dish that is not on the menu is normal: the waiter says so at once. A power cut is rare: the manager decides what happens to everyone.
+
+<Ask id="kinds" />
+
+### A bug: stop
+
+When a rule of the program itself is broken, the program is wrong. Going on with wrong data only moves the damage somewhere else. `assert` from `<cassert>` checks a rule, and stops the program with the file, the line and the rule if it is false:
+
+<Code name="bug-stop" title="More guests than seats" edit />
+
+<Ask id="bug-what" />
+
+### An expected failure: put it in the result
+
+When failing is normal, say so in the **return type**. Then the caller cannot overlook it. `std::optional` says "maybe a value":
+
+<Code name="optional-find" title="A cabin that may not exist" edit />
+
+<Ask id="optional-output" />
+
+When the caller needs to know **why**, carry the reason in the result. A `std::variant<Booking, std::string>` holds either the booking or a text that explains what was wrong:
+
+<Code name="example" title="A booking, or the reason" edit />
+
+<Ask id="optional-or-reason" />
+
+<Ask id="variant-output" />
+
+### A rare failure far away: throw
+
+A full store is rare, and it happens deep inside, where nothing can be done about it. Here an exception fits: the functions in between need no extra code, and the error jumps to a place that can react.
+
+<Code name="far-away" title="The store is full" edit />
+
+<Ask id="far-why" />
+
+### Try it
+
+Each card describes a failure in the booking server. Choose the tool.
+
+<ErrorChoiceLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- Ask how often an error happens and who can fix it, then choose the tool.
+- A bug stops the program with `assert`; an expected failure goes into the result, with `std::optional` or a `std::variant` with a reason.
+- A rare failure far away is an exception, caught at one boundary where the program can react.
+
+</Note>
+
+=== inside | Where errors are caught
+
+### One boundary
+
+A program that serves many customers has a natural place for catching: the loop that handles one request after another. There, a failure can be reported for this one request, and the next one goes on. Below this boundary, functions let exceptions pass without `try`.
+
+<Ask id="boundary-where" />
+
+### What each tool costs
+
+- **A return value** costs almost nothing, but every caller must look at it. `[[nodiscard]]` makes the compiler warn when a caller does not.
+- **An exception** costs nothing as long as nothing is thrown. Throwing is slow, thousands of times slower than a return. That is fine for rare failures, and wrong for something that happens with every second input.
+- **`assert`** costs one check. It can be switched off for the finished program with the option `-DNDEBUG`, so never put work that must happen inside an `assert`.
+
+<Code name="ignored" title="A result that nobody looks at" edit />
+
+<Deeper title="For the curious: std::expected and error codes">
+
+C++23 added `std::expected<T, E>`: a value of type `T`, or an error of type `E`, with handy functions to work with both. It is what our `std::variant<Booking, std::string>` does by hand. g++ 11 does not have it yet, so this course uses `std::variant`. Older code and the system itself often use **error codes**: small numbers such as `errno` in C, or `std::error_code` in C++. They are fast and small, but easy to ignore. The sockets of the next module report their errors that way, and you will wrap them in your own types.
+
+</Deeper>
+
+=== read | A booking, or the reason
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a fourth line `"Dana 0"` to the list. Which reason do you expect? Then add a third check: a name must be at most 10 letters long.
+
+=== predict | Which tool fits?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-nodiscard" />
+
+=== write | Is it a number?
+
+The gate reads numbers that customers type. Type the program:
+
+<Code name="write-it" title="Maybe a number" edit />
+
+<Try>
+
+- Add `"12345"` to the list. What does it print, and which rule is that?
+- Change the function so that it gives back a `std::variant<int, std::string>` with a reason: `empty`, `too long` or `not a digit`.
+- Use `n.value()` instead of `*n` for the text `"4x"`, without the check. What happens?
+
+</Try>
+
+=== solve | Errors with a plan
+
+<Exercise id="find-cabin" />
+
+<Exercise id="parse-booking" />
+
+<Exercise id="boundary" />
+
+=== judge | Use it well
+
+### Which tool, when?
+
+| The failure | A good tool |
+|---|---|
+| A rule of the program is broken | `assert`, and fix the code |
+| Something may not exist, and no reason is needed | `std::optional` |
+| Input can be wrong in several ways, and the caller must know which | A `std::variant` (or `std::expected` in C++23) with the reason |
+| A rare failure deep down that only a part far up can handle | An exception, caught at one boundary |
+| A constructor cannot make a valid object | An exception: there is no return value |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A special number as an error">
+
+-1 for "no cabin" looks like a number, and someone will compute with it. Use a type that cannot be mixed up with a real value.
+
+</Trap>
+
+<Trap title="Exceptions for everyday input">
+
+A customer who types a wrong word is normal. Throwing for it is slow and makes the normal path hard to read. Put it in the result.
+
+</Trap>
+
+<Trap title="Catching everywhere">
+
+A `try` in every function that cannot do anything useful only hides where the error came from. Catch at the boundary.
+
+</Trap>
+
+<Trap title="Hiding a bug">
+
+`if (guests > seats) return 0;` turns a bug into a wrong number that travels on. Stop with `assert`, and fix the cause.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web servers** catch errors at the level of one request, and answer with an error page instead of stopping.
+- **Rust and Swift**, two other languages, put expected failures into the result type, like our variant.
+- **Databases and networks** report errors with codes, which good programs translate at their border into their own types.
+
+### Interview questions
+
+<Interview q="When do you use exceptions and when return values for errors?">
+Exceptions for rare failures that the immediate caller cannot handle, and for constructors that cannot establish their invariant. Return values (optional, expected, variant) for expected outcomes that the caller is likely to handle right away, such as invalid input or lookups that may find nothing. Bugs are not errors to report: use assertions.
+</Interview>
+
+<Interview q="Why should exceptions be caught at a boundary rather than everywhere?">
+Intermediate code usually cannot fix the problem; catching there adds noise and often loses context. At a boundary such as a request handler, the program can report the error, release the resources of that request (RAII has done the rest) and continue with the next one.
+</Interview>
+
+<Interview q="What is the difference between assert and throwing an exception?">
+assert checks a condition that must hold if the program is correct, and aborts if it does not; it can be compiled out with NDEBUG. An exception reports a failure that a correct program can meet at run time, and can be caught and handled.
+</Interview>
+
+### What this connects to
+
+**Exceptions** and **`std::optional`** from the intermediate course, and **`std::variant`** from the modern-tools module, are the tools. **Invariants** of value types decide what counts as a bug. And the **futures** of this course carry exceptions between threads to the boundary that calls `get`.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to finish the module.
+
+<Check />
+
+=== next | Talking to the world
+
+The design of the system is ready for others: patterns where they help, interfaces that do not break, values that mean what they say, and errors with a plan. Now the region wants bookings from many counters at once, over a network, stored in a database.
+
+<Say who="Leila" role="speed and safety">A network cable can be pulled at any moment. A database can say no. Now we will see whether our error design holds.</Say>
+
+**Next module:** programs that talk over a network, and data that stays in a database.
+
+<Finish />

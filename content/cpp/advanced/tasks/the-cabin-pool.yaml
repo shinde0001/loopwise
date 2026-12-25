@@ -1,0 +1,412 @@
+id: the-cabin-pool
+kind: project
+title: The cabin pool
+tagline: One pool of spare cabins for the whole region. Every cabin goes out once and comes back once, and a board watches without owning. Everything from the module on ownership, in one program.
+minutes: 90
+after: weak-ptr
+context:
+  - "The region shares three spare cabins. The pool's library is written in C style: `pool_take()` gives the address of a free cabin, or a null pointer, and `pool_return(c)` gives it back. Lines borrow cabins with short orders, and your program keeps track."
+  - "You start with plain pointers that forget to give back. Step by step, an owner with a deleter returns every cabin, leases change hands with moves, and a board watches leases with `weak_ptr`. At the end, no order can lose a cabin or return one twice."
+rules:
+  - "Orders come one after the other, separated by spaces or new lines, until the input ends."
+  - "Every order has all its words. Line names are single words."
+  - "Only the orders that the stage names appear."
+starter: |
+  #include <iostream>
+  #include <map>
+  #include <memory>
+  #include <string>
+  #include <vector>
+
+  struct Cabin {
+      int number = 0;
+  };
+  std::vector<Cabin> cabins = {{0}, {1}, {2}, {3}};
+  std::vector<bool> out(4, false);
+  Cabin* pool_take() {
+      for (int n = 1; n <= 3; ++n) {
+          if (!out[n]) {
+              out[n] = true;
+              std::cout << "pool: cabin " << n << " out\n";
+              return &cabins[n];
+          }
+      }
+      return nullptr;
+  }
+  void pool_return(Cabin* c) {
+      std::cout << "pool: cabin " << c->number << " back\n";
+      out[c->number] = false;
+  }
+
+  int main() {
+      std::map<std::string, Cabin*> lines;
+      std::string order;
+      while (std::cin >> order) {
+          if (order == "show") {
+              for (const auto& entry : lines) {
+                  if (entry.second != nullptr) {
+                      std::cout << entry.first << ": cabin " << entry.second->number << "\n";
+                  }
+              }
+              continue;
+          }
+          std::string line;
+          std::cin >> line;
+          if (order == "take") {
+              Cabin* c = pool_take();
+              if (c == nullptr) {
+                  std::cout << "no cabin for " << line << "\n";
+              } else {
+                  lines[line] = c;
+                  std::cout << line << " takes cabin " << c->number << "\n";
+              }
+          } else if (order == "return") {
+              if (lines[line] != nullptr) {
+                  pool_return(lines[line]);
+                  lines[line] = nullptr;
+              } else {
+                  std::cout << line << " has no cabin\n";
+              }
+          }
+      }
+      std::cout << "end of the day\n";
+      return 0;
+  }
+stages:
+  - id: leases
+    title: "Leases that give back"
+    level: warm-up
+    concept: custom-deleter
+    story: "The pool has three spare cabins, numbered 1 to 3. A line orders `take LINE`, gives a cabin back with `return LINE`, and `show` lists who holds what. At the end of the day, every cabin must be back."
+    task: "Each line holds at most one cabin. `take LINE`: give it the lowest free cabin and print `LINE takes cabin N`, or `no cabin for LINE` if none is free, or `LINE already has cabin N`. `return LINE`: give the cabin back, or print `LINE has no cabin`. `show`: print `LINE: cabin N` for each line that holds one, in the order of the map. After the input, print `end of the day`, then give back every cabin that is still out, in the order of the map. Let an owner do the giving back: write the deleter `ReturnCabin` and keep `std::unique_ptr<Cabin, ReturnCabin>` in the map."
+    hints:
+      - "What gives a cabin back today, and on which paths is it forgotten?"
+      - "A deleter struct with `operator()` that calls `pool_return`, and `using Lease = std::unique_ptr<Cabin, ReturnCabin>;` for the map."
+      - "`Lease lease(pool_take()); if (!lease) {...} else { lines[line] = std::move(lease); }`. `return` is `lines[line].reset();`. At the end: `for (auto& entry : lines) { entry.second.reset(); }`."
+    mustUse:
+      - { pattern: "unique_ptr\\s*<\\s*Cabin\\s*,", say: "The output is right. Now let a `std::unique_ptr<Cabin, ReturnCabin>` own each cabin." }
+      - { pattern: "^(?![^]*pool_return\\s*\\([^]*pool_return\\s*\\([^]*pool_return\\s*\\()", say: "The output is right. Now call `pool_return` only in the deleter." }
+    tests:
+      - { stdin: "take north\ntake south\nshow\nreturn north\nshow", expect: "pool: cabin 1 out\nnorth takes cabin 1\npool: cabin 2 out\nsouth takes cabin 2\nnorth: cabin 1\nsouth: cabin 2\npool: cabin 1 back\nsouth: cabin 2\nend of the day\npool: cabin 2 back", about: "two lines, one returns" }
+      - { stdin: "take a\ntake b\ntake c\ntake d\nreturn b\ntake d\ntake a", expect: "pool: cabin 1 out\na takes cabin 1\npool: cabin 2 out\nb takes cabin 2\npool: cabin 3 out\nc takes cabin 3\nno cabin for d\npool: cabin 2 back\npool: cabin 2 out\nd takes cabin 2\na already has cabin 1\nend of the day\npool: cabin 1 back\npool: cabin 3 back\npool: cabin 2 back", about: "a full pool" }
+      - { stdin: "return x\ntake x\ntake x\nreturn x\nreturn x", expect: "x has no cabin\npool: cabin 1 out\nx takes cabin 1\nx already has cabin 1\npool: cabin 1 back\nx has no cabin\nend of the day", hidden: true, about: "orders at the wrong time" }
+    solution: |
+      #include <iostream>
+      #include <map>
+      #include <memory>
+      #include <string>
+      #include <vector>
+
+      struct Cabin {
+          int number = 0;
+      };
+      std::vector<Cabin> cabins = {{0}, {1}, {2}, {3}};
+      std::vector<bool> out(4, false);
+      Cabin* pool_take() {
+          for (int n = 1; n <= 3; ++n) {
+              if (!out[n]) {
+                  out[n] = true;
+                  std::cout << "pool: cabin " << n << " out\n";
+                  return &cabins[n];
+              }
+          }
+          return nullptr;
+      }
+      void pool_return(Cabin* c) {
+          std::cout << "pool: cabin " << c->number << " back\n";
+          out[c->number] = false;
+      }
+
+      struct ReturnCabin {
+          void operator()(Cabin* c) const {
+              pool_return(c);
+          }
+      };
+
+      using Lease = std::unique_ptr<Cabin, ReturnCabin>;
+
+      int main() {
+          std::map<std::string, Lease> lines;
+          std::string order;
+          while (std::cin >> order) {
+              if (order == "show") {
+                  for (const auto& entry : lines) {
+                      if (entry.second) {
+                          std::cout << entry.first << ": cabin " << entry.second->number << "\n";
+                      }
+                  }
+                  continue;
+              }
+              std::string line;
+              std::cin >> line;
+              if (order == "take") {
+                  if (lines[line]) {
+                      std::cout << line << " already has cabin " << lines[line]->number << "\n";
+                      continue;
+                  }
+                  Lease lease(pool_take());
+                  if (!lease) {
+                      std::cout << "no cabin for " << line << "\n";
+                  } else {
+                      lines[line] = std::move(lease);
+                      std::cout << line << " takes cabin " << lines[line]->number << "\n";
+                  }
+              } else if (order == "return") {
+                  if (lines[line]) {
+                      lines[line].reset();
+                  } else {
+                      std::cout << line << " has no cabin\n";
+                  }
+              }
+          }
+          std::cout << "end of the day\n";
+          for (auto& entry : lines) {
+              entry.second.reset();
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "std::cout << line << \" already has cabin \" << lines[line]->number << \"\\n\";\n                continue;", put: "", why: "a second take replaces the cabin of the line" }
+      - { find: "lines[line].reset();", put: "lines[line].release();", why: "return forgets to give the cabin back" }
+    solutionNotes: "`main` never calls `pool_return`. Each cabin goes back when its owner is reset, replaced or ends, so no path can forget it."
+  - id: hand-on
+    title: "Hand it on"
+    level: core
+    concept: move-only
+    story: "Lines hand cabins to each other: `give FROM TO`. The cabin that TO held before goes back to the pool."
+    task: "Add `give FROM TO`. If FROM has no cabin, print `FROM has no cabin`. If FROM and TO are the same line, print `FROM keeps cabin N`. Otherwise print `FROM gives cabin N to TO` and move the lease. The cabin that TO held before goes back to the pool, after that line. Everything else stays."
+    hints:
+      - "Which function runs for `lines[to] = ...`, and what does a `unique_ptr` do with what it held before?"
+      - "A lease can only move: `lines[to] = std::move(lines[line]);`. The old cabin of TO goes back by itself."
+      - "Print the line first, then move. Check the two special cases before."
+    mustUse:
+      - { pattern: "std::move\\s*\\(\\s*lines\\s*\\[", say: "The output is right. Now hand the lease on with `std::move`." }
+    tests:
+      - { stdin: "take north\ntake south\ngive north south\nshow", expect: "pool: cabin 1 out\nnorth takes cabin 1\npool: cabin 2 out\nsouth takes cabin 2\nnorth gives cabin 1 to south\npool: cabin 2 back\nsouth: cabin 1\nend of the day\npool: cabin 1 back", about: "the old cabin of TO goes back" }
+      - { stdin: "take a\ngive a b\ngive a b\ngive b b\ntake a\nshow", expect: "pool: cabin 1 out\na takes cabin 1\na gives cabin 1 to b\na has no cabin\nb keeps cabin 1\npool: cabin 2 out\na takes cabin 2\na: cabin 2\nb: cabin 1\nend of the day\npool: cabin 2 back\npool: cabin 1 back", about: "give to an empty line, twice, and to itself" }
+      - { stdin: "give x y\ntake x\ntake y\ntake z\ngive x z\ngive z y\nshow", expect: "x has no cabin\npool: cabin 1 out\nx takes cabin 1\npool: cabin 2 out\ny takes cabin 2\npool: cabin 3 out\nz takes cabin 3\nx gives cabin 1 to z\npool: cabin 3 back\nz gives cabin 1 to y\npool: cabin 2 back\ny: cabin 1\nend of the day\npool: cabin 1 back", hidden: true, about: "a chain of gives" }
+    solution: |
+      #include <iostream>
+      #include <map>
+      #include <memory>
+      #include <string>
+      #include <vector>
+
+      struct Cabin {
+          int number = 0;
+      };
+      std::vector<Cabin> cabins = {{0}, {1}, {2}, {3}};
+      std::vector<bool> out(4, false);
+      Cabin* pool_take() {
+          for (int n = 1; n <= 3; ++n) {
+              if (!out[n]) {
+                  out[n] = true;
+                  std::cout << "pool: cabin " << n << " out\n";
+                  return &cabins[n];
+              }
+          }
+          return nullptr;
+      }
+      void pool_return(Cabin* c) {
+          std::cout << "pool: cabin " << c->number << " back\n";
+          out[c->number] = false;
+      }
+
+      struct ReturnCabin {
+          void operator()(Cabin* c) const {
+              pool_return(c);
+          }
+      };
+
+      using Lease = std::unique_ptr<Cabin, ReturnCabin>;
+
+      int main() {
+          std::map<std::string, Lease> lines;
+          std::string order;
+          while (std::cin >> order) {
+              if (order == "show") {
+                  for (const auto& entry : lines) {
+                      if (entry.second) {
+                          std::cout << entry.first << ": cabin " << entry.second->number << "\n";
+                      }
+                  }
+                  continue;
+              }
+              std::string line;
+              std::cin >> line;
+              if (order == "take") {
+                  if (lines[line]) {
+                      std::cout << line << " already has cabin " << lines[line]->number << "\n";
+                      continue;
+                  }
+                  Lease lease(pool_take());
+                  if (!lease) {
+                      std::cout << "no cabin for " << line << "\n";
+                  } else {
+                      lines[line] = std::move(lease);
+                      std::cout << line << " takes cabin " << lines[line]->number << "\n";
+                  }
+              } else if (order == "return") {
+                  if (lines[line]) {
+                      lines[line].reset();
+                  } else {
+                      std::cout << line << " has no cabin\n";
+                  }
+              } else if (order == "give") {
+                  std::string to;
+                  std::cin >> to;
+                  if (!lines[line]) {
+                      std::cout << line << " has no cabin\n";
+                  } else if (line == to) {
+                      std::cout << line << " keeps cabin " << lines[line]->number << "\n";
+                  } else {
+                      std::cout << line << " gives cabin " << lines[line]->number << " to " << to << "\n";
+                      lines[to] = std::move(lines[line]);
+                  }
+              }
+          }
+          std::cout << "end of the day\n";
+          for (auto& entry : lines) {
+              entry.second.reset();
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "lines[to] = std::move(lines[line]);", put: "lines[to].swap(lines[line]);", why: "the old cabin of TO goes to FROM instead of the pool" }
+      - { find: "} else if (line == to) {", put: "} else if (false) {", why: "a line that gives to itself is reported as a give" }
+    solutionNotes: "The move assignment of `unique_ptr` gives back what it held, then takes the new address. That is the rule of five, written once by the library."
+  - id: board
+    title: "The board watches"
+    level: stretch
+    concept: weak-ptr
+    story: "The board in the control room watches cabins: `watch LINE` adds the cabin that LINE holds now. `board` shows, for each watched cabin in order, whether that lease is still out. The board must never keep a cabin out."
+    task: "Add `watch LINE` (print `the board watches cabin N`, or `LINE has no cabin`) and `board` (print `board: cabin N out` or `board: cabin N back` for each watched lease, in the order they were added). A watched lease is back when it was returned, even if the same cabin is out again on a new lease. A `weak_ptr` can only watch a `shared_ptr`: make the lease a `std::shared_ptr<Cabin>` with `pool_return` as its deleter, and let the board keep `std::weak_ptr`s."
+    hints:
+      - "Can a watcher be made from a `unique_ptr`? What must the lease become?"
+      - "`std::shared_ptr<Cabin>(c, pool_return)`, but only when `c` is not null: a `shared_ptr` calls its deleter even for a null pointer."
+      - "Keep `struct Watched { int number = 0; std::weak_ptr<Cabin> cabin; };` in a vector, and print `expired()` as back."
+    mustUse:
+      - { pattern: "weak_ptr\\s*<\\s*Cabin\\s*>", say: "The output is right. Now let the board watch with `std::weak_ptr<Cabin>`." }
+    tests:
+      - { stdin: "take north\nwatch north\nboard\nreturn north\nboard", expect: "pool: cabin 1 out\nnorth takes cabin 1\nthe board watches cabin 1\nboard: cabin 1 out\npool: cabin 1 back\nboard: cabin 1 back\nend of the day", about: "a watched cabin comes back" }
+      - { stdin: "take a\nwatch a\ngive a b\nboard\nreturn b\ntake c\nwatch c\nboard", expect: "pool: cabin 1 out\na takes cabin 1\nthe board watches cabin 1\na gives cabin 1 to b\nboard: cabin 1 out\npool: cabin 1 back\npool: cabin 1 out\nc takes cabin 1\nthe board watches cabin 1\nboard: cabin 1 back\nboard: cabin 1 out\nend of the day\npool: cabin 1 back", about: "the same cabin on a new lease" }
+      - { stdin: "watch x\ntake x\ntake y\nwatch y\nwatch x\ngive x y\nboard\nshow", expect: "x has no cabin\npool: cabin 1 out\nx takes cabin 1\npool: cabin 2 out\ny takes cabin 2\nthe board watches cabin 2\nthe board watches cabin 1\nx gives cabin 1 to y\npool: cabin 2 back\nboard: cabin 2 back\nboard: cabin 1 out\ny: cabin 1\nend of the day\npool: cabin 1 back", hidden: true, about: "a give returns a watched cabin" }
+    solution: |
+      #include <iostream>
+      #include <map>
+      #include <memory>
+      #include <string>
+      #include <vector>
+
+      struct Cabin {
+          int number = 0;
+      };
+      std::vector<Cabin> cabins = {{0}, {1}, {2}, {3}};
+      std::vector<bool> out(4, false);
+      Cabin* pool_take() {
+          for (int n = 1; n <= 3; ++n) {
+              if (!out[n]) {
+                  out[n] = true;
+                  std::cout << "pool: cabin " << n << " out\n";
+                  return &cabins[n];
+              }
+          }
+          return nullptr;
+      }
+      void pool_return(Cabin* c) {
+          std::cout << "pool: cabin " << c->number << " back\n";
+          out[c->number] = false;
+      }
+
+      using Lease = std::shared_ptr<Cabin>;
+
+      struct Watched {
+          int number = 0;
+          std::weak_ptr<Cabin> cabin;
+      };
+
+      int main() {
+          std::map<std::string, Lease> lines;
+          std::vector<Watched> board;
+          std::string order;
+          while (std::cin >> order) {
+              if (order == "board") {
+                  for (const Watched& w : board) {
+                      std::cout << "board: cabin " << w.number << (w.cabin.expired() ? " back" : " out") << "\n";
+                  }
+                  continue;
+              }
+              if (order == "show") {
+                  for (const auto& entry : lines) {
+                      if (entry.second) {
+                          std::cout << entry.first << ": cabin " << entry.second->number << "\n";
+                      }
+                  }
+                  continue;
+              }
+              std::string line;
+              std::cin >> line;
+              if (order == "take") {
+                  if (lines[line]) {
+                      std::cout << line << " already has cabin " << lines[line]->number << "\n";
+                      continue;
+                  }
+                  Cabin* c = pool_take();
+                  Lease lease;
+                  if (c != nullptr) {
+                      lease = Lease(c, pool_return);
+                  }
+                  if (!lease) {
+                      std::cout << "no cabin for " << line << "\n";
+                  } else {
+                      lines[line] = std::move(lease);
+                      std::cout << line << " takes cabin " << lines[line]->number << "\n";
+                  }
+              } else if (order == "return") {
+                  if (lines[line]) {
+                      lines[line].reset();
+                  } else {
+                      std::cout << line << " has no cabin\n";
+                  }
+              } else if (order == "give") {
+                  std::string to;
+                  std::cin >> to;
+                  if (!lines[line]) {
+                      std::cout << line << " has no cabin\n";
+                  } else if (line == to) {
+                      std::cout << line << " keeps cabin " << lines[line]->number << "\n";
+                  } else {
+                      std::cout << line << " gives cabin " << lines[line]->number << " to " << to << "\n";
+                      lines[to] = std::move(lines[line]);
+                  }
+              } else if (order == "watch") {
+                  if (lines[line]) {
+                      board.push_back(Watched{lines[line]->number, lines[line]});
+                      std::cout << "the board watches cabin " << lines[line]->number << "\n";
+                  } else {
+                      std::cout << line << " has no cabin\n";
+                  }
+              }
+          }
+          std::cout << "end of the day\n";
+          for (auto& entry : lines) {
+              entry.second.reset();
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "(w.cabin.expired() ? \" back\" : \" out\")", put: "(w.number == 0 ? \" back\" : \" out\")", why: "the board never sees that a lease ended" }
+      - { find: "board.push_back(Watched{lines[line]->number, lines[line]});", put: "board.push_back(Watched{lines[line]->number, {}});", why: "the board watches nothing" }
+    solutionNotes: "The board holds watchers, so a returned lease is gone for it at once. A new lease of the same cabin has a new control block, so the old watcher stays expired."
+debrief:
+  idea: "Every cabin has exactly **one place that is responsible** for it at each moment: an owner. The owner knows how to give it back, so returning is not a line you can forget, it is what happens when the owner ends, is reset or is replaced. Moves hand the responsibility on, and watchers look without taking any."
+  cost: "A `unique_ptr` with an empty deleter costs nothing over a plain pointer. The `shared_ptr` of the last stage costs a control block on the heap and counting on every copy, which you pay only because the board needs to watch. A map finds each line in a few steps, which is plenty for a region."
+  other:
+    - { title: "A Lease class with the five functions", text: "You could write your own move-only class with a destructor that calls `pool_return`, as in the lessons on the rule of five. It works, but `unique_ptr` with a deleter is shorter and already correct." }
+    - { title: "Counting instead of watching", text: "The board could store cabin numbers and ask the pool whether they are out. But then it cannot tell an old lease from a new one of the same cabin. The `weak_ptr` watches one lease, not one number." }
+    - { title: "A shared_ptr from the start", text: "Using `shared_ptr` in the first stage would also work, but it says \"several owners\" where there is only one, and it costs more. Choose the weakest tool that does the job, and change it when the job changes." }
+  mistakes:
+    - "Calling `pool_return` by hand as well as in the deleter: the cabin comes back twice."
+    - "Making a `shared_ptr` with a deleter from a null pointer: its deleter is still called, with `nullptr`."
+    - "Keeping a `shared_ptr` on the board: then a returned lease is never returned, because the board is an owner."
+  spot: "Database connections in a pool, threads in a thread pool, seats in a booking system, licences of a program: wherever a few resources are shared by many users, you will find a pool, leases that give back by themselves, and a board that watches."

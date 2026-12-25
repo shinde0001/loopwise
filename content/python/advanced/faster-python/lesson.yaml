@@ -1,0 +1,342 @@
+id: faster-python
+title: "Making Python faster"
+tagline: Four habits that fix most slow Python code. Use them where the profile points.
+minutes: 35
+concepts: [set-lookup, loop-invariant, lru-cache, built-in-loops]
+requires: [profiling]
+goals:
+  - Replace a search in a list with a set or a dictionary, and explain why it is faster
+  - Move work that does not change out of a loop
+  - Cache the answers of a function with `functools.lru_cache`, and say when that is wrong
+  - Let `sum`, `max` and `join` do the looping
+example:
+  output: |
+    blocked card at Harbour
+    blocked card at Park
+  lines:
+    "1": "The report gets the trips, the stations and the list of blocked cards."
+    "2": "Turns the pairs of number and name into a dictionary, once, before the loop."
+    "3": "Turns the list of blocked cards into a set, once."
+    "4": "The lines of the report are collected in a list."
+    "5": "One round for each trip: the station number and the card."
+    "6": "A question to the set: about one step, however many cards are blocked."
+    "7": "A question to the dictionary: about one step too."
+    "8": "Joins the lines with new lines between them, in one call."
+    "11": "Three stations as pairs of number and name."
+    "12": "Four trips as pairs of station number and card."
+    "13": "Two cards are blocked. The card 777 was used twice."
+demos:
+  slow-check: { output: "0 True\n25000 True\n49999 False\ncomparisons: 15002\n" }
+  build-once: { output: "inside the loop: 2 found, set built 5 times\nbefore the loop: 2 found, set built 1 time\n" }
+  cache: { output: "ways(30): 1346269\ncalls: 31\nways(31): 2178309\ncalls: 32\n" }
+  built-ins: { output: "same result: True\nsum was faster: True\n" }
+  write-it: { output: "cost to stop 10 is 37\ncost to stop 20 is 83\ncost to stop 15 is 58\ncalls: 21\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: set-lookup
+    prompt: "What makes the four lines of `is_blocked` slow?"
+    options:
+      - { text: "The `global` line, because it is slow to change a global name", why: "It runs once per comparison, like everything else. Is that where the count comes from?", mistake: global-is-slow }
+      - { text: "Each question walks through the list from the front, for every trip", correct: true }
+      - { text: "`return True` inside the loop, because returning early is slow", why: "Returning early saves work.", mistake: early-return-slow }
+      - { text: "The numbers are too big", why: "The size of a number hardly matters. The number of comparisons does.", mistake: big-numbers-slow }
+    explain: "A missing card costs one comparison per blocked card. 50,000 trips times 10,000 blocked cards is half a billion comparisons."
+  - id: list-or-set
+    type: choice
+    concept: set-lookup
+    prompt: "In the lab, which case costs a list as much as a set?"
+    options:
+      - { text: "A card that is not blocked", why: "The list must look at every card to be sure.", mistake: missing-is-cheap }
+      - { text: "A card in the middle of the list", why: "The list walks through half of it first.", mistake: middle-is-cheap }
+      - { text: "The first card of the list", correct: true }
+    explain: "Only when the card stands right at the front. For every other card, the set wins, and for missing cards it wins the most."
+  - id: dict-lookup
+    type: output
+    concept: set-lookup
+    prompt: "A dictionary instead of a search through pairs. What does this print?"
+    code: |
+      stations = [(1, "Park"), (2, "Harbour"), (3, "Museum")]
+      name_of = dict(stations)
+      print(name_of[2], name_of.get(9, "unknown"), len(name_of))
+    answer: "Harbour unknown 3"
+    hint: "`dict` of a list of pairs makes one key for each pair."
+    explain: "The dictionary is built once. Each question after that jumps straight to its key."
+  - id: hoist
+    type: choice
+    concept: loop-invariant
+    prompt: "Which line in a loop over all trips should move before the loop?"
+    options:
+      - { text: "`fee = 100 + 10 * (minutes - 30)` with the minutes of this trip", why: "Does its result stay the same for every trip?", mistake: hoist-changing }
+      - { text: "`blocked = set(blocked_cards)`", correct: true }
+      - { text: "`total += fee`", why: "This one must happen for every trip.", mistake: hoist-changing }
+    explain: "The set is the same in every round. Building it once gives the same result for a fraction of the work."
+  - id: cache-calls
+    type: output
+    concept: lru-cache
+    prompt: "A cached function, asked three times. What does this print?"
+    code: |
+      from functools import lru_cache
+
+      calls = 0
+
+
+      @lru_cache(maxsize=None)
+      def double(n):
+          global calls
+          calls += 1
+          return n * 2
+
+
+      print(double(4), double(5), double(4), calls)
+    answer: "8 10 8 2"
+    hint: "Is `double(4)` worked out a second time?"
+    explain: "The second `double(4)` comes from the cache. The body ran only for 4 and 5."
+  - id: cache-when
+    type: choice
+    concept: lru-cache
+    prompt: "Which function can safely get `@lru_cache`?"
+    options:
+      - { text: "`free_bikes(station)`, which reads the current number from the database", why: "The number changes all day. What would the cache give back at noon?", mistake: cache-changing }
+      - { text: "`fee(minutes)`, which only computes from the minutes", correct: true }
+      - { text: "`log_trip(trip)`, which writes a line to a file", why: "With a cache, the second call of the same trip writes nothing.", mistake: cache-side-effect }
+    explain: "A cache is right only when the result depends on nothing but the arguments, and the function does nothing else."
+  - id: built-in
+    type: choice
+    concept: built-in-loops
+    prompt: "Why is `sum(minutes)` faster than a `for` loop that adds the same numbers?"
+    options:
+      - { text: "`sum` skips some of the numbers", why: "Both give the same result, as the program checks.", mistake: sum-skips }
+      - { text: "`sum` does its rounds in compiled code, without reading a Python line each time", correct: true }
+      - { text: "`sum` uses several processor cores", why: "It works on one core, like the loop.", mistake: sum-parallel }
+    explain: "The additions are the same. The cost of reading and running a Python line in every round is gone."
+  - id: growth
+    type: output
+    concept: set-lookup
+    prompt: "Comparisons of the worst case: every card is missing. Twice the trips and twice the blocked cards. What does this print?"
+    code: |
+      def worst(trips, blocked):
+          return trips * blocked
+
+
+      print(worst(25000, 5000), worst(50000, 10000))
+    answer: "125000000 500000000"
+    hint: "Both numbers double. What happens to their product?"
+    explain: "Four times the work for twice the data. With a set, the second number would only double."
+  - id: predict-steps
+    type: output
+    concept: set-lookup
+    prompt: "The comparisons of `is_blocked` from the start, with a short list. What does this print?"
+    code: |
+      steps = 0
+
+
+      def is_blocked(card, blocked_cards):
+          global steps
+          for blocked in blocked_cards:
+              steps += 1
+              if blocked == card:
+                  return True
+          return False
+
+
+      cards = [10, 20, 30, 40]
+      print(is_blocked(30, cards), is_blocked(99, cards), steps)
+    answer: "True False 7"
+    hint: "30 is found at the third place. 99 is never found."
+    explain: "3 comparisons for 30, all 4 for 99."
+  - id: predict-cache
+    type: output
+    concept: lru-cache
+    prompt: "The route of the write step, without a cache. What does this print?"
+    code: |
+      calls = 0
+
+
+      def route_cost(stop):
+          global calls
+          calls += 1
+          if stop == 0:
+              return 0
+          return route_cost(stop - 1) + 1
+
+
+      route_cost(3)
+      route_cost(3)
+      print(calls)
+    answer: "8"
+    hint: "`route_cost(3)` makes calls for 3, 2, 1 and 0. And then again."
+    explain: "Four calls each time, eight in all. With `lru_cache`, the second time would cost no call of the body."
+  - id: bug-in-loop
+    type: bug
+    concept: loop-invariant
+    prompt: "This is correct but slower than the list it replaced. Choose the line to move."
+    code: |
+      found = 0
+      for card in trip_cards:
+          blocked = set(blocked_cards)
+          if card in blocked:
+              found += 1
+      print(found)
+    line: 3
+    hint: "Which line gives the same result in every round?"
+    explain: "The set is built anew for every trip. Move the line before the `for`."
+  - id: order-cache
+    type: order
+    concept: lru-cache
+    prompt: "Build a cached function that prints `8 8`. One line does not belong."
+    lines: ["from functools import lru_cache", "@lru_cache(maxsize=None)", "def double(n):", "    return n * 2", "print(double(4), double(4))"]
+    extra: ["    return lru_cache(n * 2)"]
+    hint: "The decorator stands right above the `def`."
+    explain: "`@lru_cache(...)` wraps the function. Calling `lru_cache` with a number inside the body would not cache anything."
+exercises:
+  - id: blocked
+    title: Blocked cards
+    level: warm-up
+    concept: set-lookup
+    story: "The night report counts the trips that used a blocked card. With last night's numbers, it does not finish."
+    task: "The input is one number, from which the starter builds a test night. Keep those lines. Print the same `blocked trips: COUNT` as the starter, fast enough for a night of 40,000 trips."
+    hints:
+      - "Which line asks a question of the list for every trip?"
+      - "Turn `blocked_cards` into a set, once, before the loop."
+      - "`blocked = set(blocked_cards)`, and then `if card in blocked:`."
+    tests:
+      - { stdin: "10", expect: "blocked trips: 4", about: "ten trips" }
+      - { stdin: "100", expect: "blocked trips: 34", about: "a hundred trips" }
+      - { stdin: "1", expect: "blocked trips: 1", hidden: true, about: "one trip" }
+      - { stdin: "40000", expect: "blocked trips: 13334", hidden: true, about: "a whole night: too slow with a list" }
+    solutionNotes: "Building the set costs one step per card, once. Each question then takes about one step. `len(set(trip_cards) & blocked)` would count different cards, not trips: a card used twice must count twice."
+  - id: ways
+    title: Ways to the top
+    level: core
+    concept: lru-cache
+    story: "A hill station gets a staircase. Noor wants the number of ways to climb `n` steps, taking 1, 2 or 3 steps at a time. The function is right, and hopelessly slow."
+    task: "Read `n` and print `ways(n)`. Keep the rule of the starter, and make it fast enough for 300 steps."
+    hints:
+      - "How often is `ways(5)` worked out on the way to `ways(10)`?"
+      - "Store each answer the first time it is computed. `functools` has a decorator for that."
+      - "Add `from functools import lru_cache` and put `@lru_cache(maxsize=None)` right above `def ways(n):`."
+    tests:
+      - { stdin: "4", expect: "7", about: "four steps" }
+      - { stdin: "10", expect: "274", about: "ten steps" }
+      - { stdin: "0", expect: "1", hidden: true, about: "no steps at all" }
+      - { stdin: "60", expect: "4680045560037375", hidden: true, about: "sixty steps: too slow without a cache" }
+      - { stdin: "300", expect: "15350287614359738671843506567023635268924281173051801861566524609184461020990367", hidden: true, about: "three hundred steps" }
+    solutionNotes: "With the cache, each `ways(k)` runs once: about 300 calls instead of a number of calls with 80 digits. A loop that fills a list from the bottom up works just as well and needs no recursion."
+  - id: busy-hours
+    title: Many questions about one day
+    level: stretch
+    required: false
+    concept: loop-invariant
+    story: "The planning screen asks many times: how many rides started between minute `a` and minute `b`? Each answer walks through every ride of the day."
+    task: "The input is two numbers, from which the starter builds the rides and the questions. Keep those lines. Print the same two lines as the starter, fast enough for 200,000 rides and 20,000 questions."
+    hints:
+      - "Every question walks through all rides again. What could be counted once, before the questions?"
+      - "Count the rides per minute in a list of 1440 numbers. Then build a list `before`, where `before[m]` is the number of rides before minute m."
+      - "The answer for `first` to `last` is `before[last + 1] - before[first]`."
+    tests:
+      - { stdin: "10 3", expect: "first answer: 2\nall answers: 5", about: "a small day" }
+      - { stdin: "1440 5", expect: "first answer: 61\nall answers: 305", about: "one ride per minute" }
+      - { stdin: "1 1", expect: "first answer: 1\nall answers: 1", hidden: true, about: "one ride, one question" }
+      - { stdin: "200000 20000", expect: "first answer: 8475\nall answers: 169444733", hidden: true, about: "a busy day with many questions" }
+    solutionNotes: "This list of running totals is called a **prefix sum**. It costs one pass over the rides and one over the minutes, and then every question takes two steps, however many rides there are."
+ownWords:
+  prompt: "Priyanka asks how you made the night report fast, and whether all code should now be written like that. Explain the habits you used, and where you would not use them."
+  model: "First the profile showed where the time went. Then I used the habits that fit: questions go to a set or a dictionary instead of walking through a list, and I build that set once, before the loop, not inside it. A function that gets the same arguments again and again gets lru_cache, but only if its result depends on nothing else. And I let built-ins like sum and join do the looping. I would not do this everywhere: code that is not hot should stay as simple as possible, and after every change I run the tests and the profile again."
+check:
+  - id: c-in
+    type: choice
+    concept: set-lookup
+    prompt: "`card in blocked` runs for every one of 50,000 trips. `blocked` has 10,000 cards. Which type should it be?"
+    options:
+      - { text: "A list, sorted, so that the search is faster", why: "Does `in` on a list use the order?", mistake: sorted-list-in }
+      - { text: "A set", correct: true }
+      - { text: "A text with all the cards, so `in` searches the text", why: "That searches the text letter by letter, and also finds 77 inside 777.", mistake: text-search }
+    explain: "A set answers in about one step, whatever its size."
+  - id: c-cache
+    type: output
+    concept: lru-cache
+    prompt: "A cache with room for only one answer. What does this print?"
+    code: |
+      from functools import lru_cache
+
+      calls = 0
+
+
+      @lru_cache(maxsize=1)
+      def square(n):
+          global calls
+          calls += 1
+          return n * n
+
+
+      square(2)
+      square(3)
+      square(2)
+      print(calls)
+    answer: "3"
+    hint: "With room for one, which answer is kept after `square(3)`?"
+    explain: "The answer for 2 was dropped to make room for 3, so `square(2)` runs again. `maxsize=None` would give 2."
+  - id: c-hoist
+    type: bug
+    concept: loop-invariant
+    prompt: "This report is slow. Choose the line that does the same work in every round."
+    code: |
+      total = 0
+      for trip in trips:
+          name_of = dict(stations)
+          total += fee(trip.minutes)
+          print(name_of[trip.station], total)
+    line: 3
+    hint: "Which result does not depend on the trip?"
+    explain: "The dictionary is built from all stations in every round. Build it once, before the loop."
+  - id: c-blank
+    type: blank
+    concept: lru-cache
+    prompt: "Fill the gap with the name of the decorator that stores answers."
+    code: |
+      import functools
+
+
+      @functools.____(maxsize=None)
+      def fee(minutes):
+          return 0 if minutes <= 30 else 100 + 10 * (minutes - 30)
+
+
+      print(fee(45), fee(45))
+    accept: ["lru_cache"]
+    hint: "LRU: least recently used."
+    explain: "`lru_cache` stores the answer for each argument. This prints `250 250`."
+  - id: c-wrong-cache
+    type: choice
+    concept: lru-cache
+    prompt: "`free_bikes(station)` asks the database, and gets `@lru_cache`. What goes wrong?"
+    options:
+      - { text: "Nothing, it only gets faster", why: "The number of free bikes changes during the day.", mistake: cache-changing }
+      - { text: "It keeps giving the first answer, even after bikes were taken", correct: true }
+      - { text: "Python refuses to cache a function that uses a database", why: "Python cannot know what the function does.", mistake: cache-refuses }
+    explain: "A cache answers from memory. It cannot know that the database changed."
+  - id: c-join
+    type: output
+    concept: built-in-loops
+    prompt: "Lines joined in one call. What does this print?"
+    code: |
+      lines = [f"stop {n}" for n in range(3)]
+      report = "; ".join(lines)
+      print(report, len(lines))
+    answer: "stop 0; stop 1; stop 2 3"
+    hint: "`join` puts the text in front of it between the items."
+    explain: "One call builds the whole text, with `; ` between the items."
+  - id: c-order
+    type: order
+    concept: set-lookup
+    prompt: "Build a check that prints `2`: the number of trips with a blocked card. One line does not belong."
+    lines: ["blocked = set([777, 900])", "found = 0", "for card in [501, 777, 900, 502]:", "    if card in blocked:", "        found += 1", "print(found)"]
+    extra: ["    blocked = set([777, 900])"]
+    hint: "The set comes first, once. Then the counter, the loop and the count."
+    explain: "The extra line would build the set again in every round. The answer would be the same, the work much bigger."
+references:
+  - { title: "Python documentation: functools.lru_cache", url: "https://docs.python.org/3.10/library/functools.html#functools.lru_cache" }
+  - { title: "Python wiki: TimeComplexity", url: "https://wiki.python.org/moin/TimeComplexity" }
+  - { title: "Python documentation: Built-in functions", url: "https://docs.python.org/3.10/library/functions.html" }
+  - { title: "Wikipedia: Prefix sum", url: "https://en.wikipedia.org/wiki/Prefix_sum" }

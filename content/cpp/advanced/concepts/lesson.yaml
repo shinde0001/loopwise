@@ -1,0 +1,413 @@
+id: concepts
+title: "Concepts: rules for types"
+tagline: Say not only what a type must be able to do, but also what it must give back, and let the compiler choose the best version.
+minutes: 30
+concepts: [result-rule, combine-rules, choose-overload, check-types]
+requires: [templates-in-depth]
+goals:
+  - Write a requirement with a result, such as `{ s.read() } -> std::convertible_to<double>;`, and choose between `std::convertible_to` and `std::same_as`
+  - Build a concept from another one with `&&`
+  - Explain why the compiler chooses the overload with the stricter concept, and why two separate concepts make the call ambiguous
+  - Check your own types with `static_assert`, and put a rule on a single member function with `requires`
+example:
+  output: |
+    wind: 62
+    lake: -2.2 (calibrated)
+    Wind is calibrated: 0
+  lines:
+    "1": "Announces the concepts of the library, such as `std::convertible_to`."
+    "5": "A concept has a gap for a type, like a template."
+    "6": "`Sensor` is the rule. `requires` lists what must work for a sensor `s`."
+    "7": "`s.read()` must compile, **and** its result must be usable as a `double`."
+    "8": "`s.name()` must compile, and give something that can become a `std::string`."
+    "9": "The end of the list of requirements."
+    "11": "A second concept."
+    "12": "`Calibrated` means: a `Sensor`, and more."
+    "13": "It also has an `offset()` that gives a number."
+    "14": "The end of the second concept."
+    "16": "A wind sensor."
+    "17": "Gives an `int`. An `int` can become a `double`, so this is fine for `Sensor`."
+    "18": "Its name."
+    "19": "The end of the struct. `Wind` has no `offset`, so it is not `Calibrated`."
+    "21": "A thermometer that knows how wrong it is."
+    "22": "The raw reading."
+    "23": "Its name."
+    "24": "The correction to add."
+    "25": "The end of the struct. `Thermometer` is `Calibrated`."
+    "27": "The first version of `report`: for every `Sensor`."
+    "28": "It takes the sensor by `const&`, without a copy."
+    "29": "Prints the name and the raw reading."
+    "32": "The second version: only for a `Calibrated` sensor."
+    "33": "The same name and the same parameter."
+    "34": "Adds the correction."
+    "38": "Only the first version fits `Wind`."
+    "39": "Both fit `Thermometer`. The compiler takes the stricter one."
+    "40": "A concept used like a `bool`: `false`, printed as 0."
+demos:
+  loose-rule: { fails: types-do-not-fit }
+  clear-error: { fails: no-matching-function }
+  two-rules: { fails: ambiguous-call }
+  test-types: { fails: static-assert-failed }
+  station: { output: "62 -2.5 -2.2\n" }
+  write-it: { output: "12 0\nGate is a Counter: 1\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: result-rule
+    prompt: "Kofi's concept says that `s.read();` must work. `Snow` has a `read()`, and still the error comes from deep inside `average`. Why?"
+    options:
+      - { text: "Because the concept is never checked", why: "Remove `read` from `Snow`: the error message changes at once. What does the concept check?", mistake: concept-unchecked }
+      - { text: "Because the rule only says that `read()` exists, not what it gives back, and `Snow` gives a text", correct: true }
+      - { text: "Because `Snow` is a struct and not a class", why: "A struct and a class are the same, except for who may use the members.", mistake: struct-class }
+      - { text: "Because `average` is too long", why: "The length of the body does not matter. What did the rule promise, and what does the body need?", mistake: wrong-question }
+    explain: "The body needs `total += s.read()`, so `read()` must give a number. A rule that only asks for the call lets `Snow` in, and the body fails later."
+  - id: arrow-means
+    type: choice
+    concept: result-rule
+    prompt: "What does `{ s.read() } -> std::convertible_to<double>;` ask for?"
+    options:
+      - { text: "That `read()` changes `s` into a `double`", why: "Nothing is changed. What does the arrow say about the result?", mistake: arrow-converts }
+      - { text: "That `read()` takes a `double`", why: "The call has no arguments. Which part of the call does the arrow look at?", mistake: arrow-argument }
+      - { text: "That `s.read()` compiles, and that its result can be turned into a `double`", correct: true }
+      - { text: "That `read()` gives exactly a `double`, and nothing else", why: "`Wind::read` gives an `int`, and `Wind` is a `Sensor`. Which concept would ask for exactly `double`?", mistake: convertible-is-same }
+    explain: "The expression in braces must compile, and the concept after the arrow is asked about its type. `std::convertible_to<double>` says yes for `int`, `float` and `double`."
+  - id: same-or-convertible
+    type: choice
+    concept: result-rule
+    prompt: "In the write step, `Counter` asks `{ cc.count() } -> std::same_as<int>;`. Would a gate whose `count()` gives a `long` be a `Counter`?"
+    options:
+      - { text: "Yes, because a `long` can become an `int`", why: "That is what `std::convertible_to` would accept. What does `same_as` ask?", mistake: convertible-is-same }
+      - { text: "No, because `std::same_as<int>` accepts only exactly `int`", correct: true }
+      - { text: "Yes, because all whole numbers are the same", why: "`int` and `long` are different types, even when they hold the same values.", mistake: ints-same }
+      - { text: "It does not compile at all", why: "The concept gives `false`. Only a call with such a gate would be refused.", mistake: rule-no-compile }
+    explain: "`std::same_as` is strict: one exact type. `std::convertible_to` is loose: any type that can become it. Choose by what your body really needs."
+  - id: combine
+    type: choice
+    concept: combine-rules
+    prompt: "`Calibrated` is written as `Sensor<S> && requires ...`. What does that mean for `Thermometer` and `Wind`?"
+    options:
+      - { text: "`Thermometer` is both `Sensor` and `Calibrated`; `Wind` is only `Sensor`", correct: true }
+      - { text: "Both are `Calibrated`, because both are `Sensor`", why: "`&&` needs both parts. Does `Wind` have an `offset`?", mistake: and-or-mixed }
+      - { text: "`Thermometer` is `Calibrated` but no longer `Sensor`", why: "Every `Calibrated` type is a `Sensor` too: that is the first part.", mistake: combine-replaces }
+      - { text: "Neither: a concept cannot use another concept", why: "The example compiles. What does `Sensor<S>` give inside a concept?", mistake: concept-no-nest }
+    explain: "A concept can be built from other concepts with `&&` and `||`, like conditions. `Calibrated` adds one requirement to `Sensor`."
+  - id: choose-stricter
+    type: choice
+    concept: choose-overload
+    prompt: "Both versions of `report` fit `Thermometer`. Why does the compiler take the calibrated one?"
+    options:
+      - { text: "Because it comes later in the file", why: "Swap the two versions. Does the answer change?", mistake: order-decides }
+      - { text: "Because `Calibrated` is built from `Sensor`, so the compiler knows it is the stricter rule", correct: true }
+      - { text: "Because the thermometer has more members", why: "The compiler does not count members. What does it know about the two concepts?", mistake: count-members }
+      - { text: "By chance", why: "The choice is fixed by the rules of the language.", mistake: by-luck }
+    explain: "If one concept contains the other, every type that fits the strict one fits the loose one too. Then the compiler prefers the strict one, the more special version."
+  - id: why-ambiguous
+    type: choice
+    concept: choose-overload
+    prompt: "In the demo with two separate concepts, `Calibrated` repeats the line of `Sensor` instead of naming it. Why is the call ambiguous now?"
+    options:
+      - { text: "Because the two concepts have different names", why: "Names alone do not matter. How could the compiler know that one contains the other?", mistake: name-matters }
+      - { text: "Because `Thermometer` fits neither", why: "The message says ambiguous, not \"no matching function\". How many fit?", mistake: ambiguous-none }
+      - { text: "Because the compiler does not compare the text of two rules; it only sees that one is part of the other when it is built from it", correct: true }
+      - { text: "Because two functions may never have the same name", why: "The example has two `report` functions and compiles.", mistake: no-overloads }
+    explain: "Two separate concepts are just two rules for the compiler, even with the same lines. Build the strict one from the loose one, as in the example, and the call is clear."
+  - id: static-check
+    type: choice
+    concept: check-types
+    prompt: "In the demo, `static_assert(Sensor<Door>, ...)` stops the compiler. What is it good for?"
+    options:
+      - { text: "It checks while the program runs, before each call", why: "The program never starts. When does a `static_assert` run?", mistake: static-at-runtime }
+      - { text: "It makes `Door` a `Sensor`", why: "It only asks. What happens when the answer is no?", mistake: assert-makes }
+      - { text: "It tests your own type against the rule while compiling, even before anybody calls a template with it", correct: true }
+      - { text: "Nothing: the call would find the same problem", why: "Is there any call with a `Door` in the program?", mistake: assert-useless }
+    explain: "A `static_assert` is a test that the compiler runs. Next to each sensor type, it says at once when the type breaks the contract of the library."
+  - id: member-rule
+    type: choice
+    concept: check-types
+    prompt: "In the station demo, `corrected()` needs `Calibrated<S>`. Why can the program still make a `Station` with a `Wind`?"
+    options:
+      - { text: "Because the rule on a member is checked only when that member is used", correct: true }
+      - { text: "Because `Wind` is calibrated", why: "`Wind` has no `offset`. Which members of `summit` does the program call?", mistake: and-or-mixed }
+      - { text: "Because rules on members are ignored", why: "Call `summit.corrected()` and read the message.", mistake: concept-unchecked }
+      - { text: "Because `Station` deduced another type", why: "`Station summit{Wind{}}` is a `Station<Wind>`.", mistake: deduce-never }
+    explain: "`requires Calibrated<S>` after a member function removes only that member for other types. The rest of the class works for every `Sensor`."
+  - id: predict-yes-no
+    type: output
+    concept: result-rule
+    prompt: "A concept used like a `bool`. What does this print?"
+    code: |
+      #include <concepts>
+      #include <iostream>
+      #include <string>
+
+      template <typename S>
+      concept Sensor = requires(const S& s) {
+          { s.read() } -> std::convertible_to<double>;
+      };
+
+      struct A {
+          float read() const { return 1.5f; }
+      };
+
+      struct B {
+          std::string read() const { return "1.5"; }
+      };
+
+      int main() {
+          std::cout << Sensor<A> << Sensor<B> << Sensor<int> << "\n";
+          return 0;
+      }
+    answer: "100"
+    hint: "Can a `float` become a `double`? A text? Does an `int` have a `read()`?"
+    explain: "A gives a `float`, which can become a `double`. B gives a text, which cannot. `int` has no members at all."
+  - id: predict-choice
+    type: output
+    concept: choose-overload
+    prompt: "Which version is chosen for each sensor? What does this print?"
+    code: |
+      #include <concepts>
+      #include <iostream>
+
+      template <typename S>
+      concept Sensor = requires(const S& s) {
+          { s.read() } -> std::convertible_to<double>;
+      };
+
+      template <typename S>
+      concept Calibrated = Sensor<S> && requires(const S& s) {
+          { s.offset() } -> std::convertible_to<double>;
+      };
+
+      struct Wind {
+          int read() const { return 62; }
+      };
+
+      struct Lake {
+          double read() const { return 4.0; }
+          double offset() const { return 0.5; }
+      };
+
+      void kind(const Sensor auto&) { std::cout << "plain "; }
+      void kind(const Calibrated auto&) { std::cout << "calibrated "; }
+
+      int main() {
+          kind(Wind{});
+          kind(Lake{});
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "plain calibrated"
+    hint: "`const Sensor auto&` is a short way to write a template with the rule `Sensor`. Which versions fit each type?"
+    explain: "Only the plain version fits `Wind`. Both fit `Lake`, and the stricter one wins."
+  - id: predict-exact
+    type: output
+    concept: result-rule
+    prompt: "A strict rule and a loose rule for the same type. What does this print?"
+    code: |
+      #include <concepts>
+      #include <iostream>
+
+      template <typename C>
+      concept Exact = requires(const C& c) {
+          { c.count() } -> std::same_as<int>;
+      };
+
+      template <typename C>
+      concept Loose = requires(const C& c) {
+          { c.count() } -> std::convertible_to<int>;
+      };
+
+      struct BigGate {
+          long count() const { return 7; }
+      };
+
+      int main() {
+          std::cout << Exact<BigGate> << " " << Loose<BigGate> << "\n";
+          return 0;
+      }
+    answer: "0 1"
+    hint: "`count()` gives a `long`. Is it exactly an `int`? Can it become one?"
+    explain: "`std::same_as<int>` refuses `long`. `std::convertible_to<int>` accepts it."
+  - id: predict-bug
+    type: bug
+    concept: result-rule
+    prompt: "This concept does not compile. Choose the line with the mistake."
+    code: |
+      template <typename S>
+      concept Sensor = requires(const S& s) {
+          { s.read() } -> double;
+          { s.name() } -> std::convertible_to<std::string>;
+      };
+    line: 3
+    hint: "What must stand after the arrow: a type, or a concept?"
+    explain: "After `->` comes a concept, which is asked about the type of the result. Write `-> std::convertible_to<double>` or `-> std::same_as<double>`."
+exercises:
+  - id: sensor-rule
+    title: A rule with results
+    level: warm-up
+    concept: result-rule
+    story: "The display needs the name and the reading of every sensor. Kofi's rule only asks whether `read()` exists."
+    task: "Make the concept `Sensor` say what it really needs: `read()` gives something that can become a `double`, and `name()` gives something that can become a `std::string`. Then make `report` print `wind: 62` and `snow: 12.5`, with the numbers from the input."
+    hints:
+      - "Which form of requirement also says something about the result?"
+      - "`{ s.read() } -> std::convertible_to<double>;` and the same for `name` with `std::string`."
+      - "In `report`, print `s.name() << \": \" << s.read()`. The rule allows it now."
+    mustUse: [{ pattern: "->\\s*std::convertible_to", say: "The output is right. Now let the concept say what `read()` and `name()` give back, with `-> std::convertible_to<...>`." }]
+    tests:
+      - { stdin: "62 12.5", expect: "wind: 62\nsnow: 12.5", about: "wind and snow" }
+      - { stdin: "0 0", expect: "wind: 0\nsnow: 0", about: "calm and no snow" }
+      - { stdin: "105 0.25", expect: "wind: 105\nsnow: 0.25", hidden: true, about: "a storm and a little snow" }
+    solutionNotes: "The rule is now the contract of `report`: everything the body uses, with the types it needs. A sensor that gives a text from `read()` is refused at the call, with a clear message."
+  - id: calibrated
+    title: The calibrated report
+    level: core
+    concept: choose-overload
+    story: "The lake thermometer knows how wrong it is. The display should add its correction, and say so. The wind sensor has no correction."
+    task: "Write a concept `Calibrated`: a `Sensor` that also has `offset()`, which gives a number. Add a second `report` for `Calibrated` sensors that prints `lake: -2.2 (calibrated)`: the reading plus the offset. Build `Calibrated` from `Sensor`, so that the compiler can choose."
+    hints:
+      - "How do you write a concept that is another concept and one more requirement?"
+      - "`concept Calibrated = Sensor<S> && requires(const S& s) { { s.offset() } -> std::convertible_to<double>; };`"
+      - "The second version is `template <Calibrated S> void report(const S& s)`, with `s.read() + s.offset()`. If the call is ambiguous, check that `Calibrated` names `Sensor<S>`."
+    mustUse: [{ pattern: "Sensor\\s*<\\s*S\\s*>\\s*&&", say: "The output is right. Now build `Calibrated` from `Sensor`: `Sensor<S> && requires ...`." }]
+    tests:
+      - { stdin: "wind 62\nlake -2.5 0.3", expect: "wind: 62\nlake: -2.2 (calibrated)", about: "one of each" }
+      - { stdin: "lake 4 0", expect: "lake: 4 (calibrated)", about: "a correction of 0" }
+      - { stdin: "wind 10\nwind 20\nlake 1.5 -1.5", expect: "wind: 10\nwind: 20\nlake: 0 (calibrated)", hidden: true, about: "two winds and a negative correction" }
+    solutionNotes: "With a correction of 0, the calibrated version is still chosen: the choice depends on the type, not on the value. It is made while compiling, and costs nothing while the program runs."
+  - id: gate-counter
+    title: Every kind of gate
+    level: stretch
+    required: false
+    concept: check-types
+    story: "The region has old gates and new turnstiles. Both count guests, in different ways. Rafael wants one total."
+    task: "Write a concept `Counter`: `c.pass()` must work, and `count()` on a `const` counter must give exactly an `int`. Check both types with `static_assert`. Write a template `total(a, b)` for two counters of any kinds, which gives the sum of their counts. Read `valley` or `summit` for each guest until the input ends, and print `valley: 2`, `summit: 1` and `total: 3`."
+    hints:
+      - "A requirement can use two names: `requires(C c, const C& cc)`. Which one may call `pass`, and which one must call `count`?"
+      - "`c.pass();` and `{ cc.count() } -> std::same_as<int>;`. Then `static_assert(Counter<Gate>);` and the same for `Turnstile`."
+      - "`template <Counter A, Counter B> int total(const A& a, const B& b)`: two gaps, because the two counters have different types."
+    mustUse:
+      - { pattern: "concept\\s+Counter", say: "The output is right. Now write the rule as a concept `Counter`." }
+      - { pattern: "static_assert", say: "The output is right. Now check both kinds of gates with `static_assert`." }
+    tests:
+      - { stdin: "valley summit valley", expect: "valley: 2\nsummit: 1\ntotal: 3", about: "guests at both gates" }
+      - { stdin: "summit summit lake", expect: "valley: 0\nsummit: 2\ntotal: 2", about: "a word that is no gate" }
+      - { stdin: "", expect: "valley: 0\nsummit: 0\ntotal: 0", hidden: true, about: "no guests" }
+    solutionNotes: "`total` has two type parameters, so it accepts a gate and a turnstile together. With one parameter, `total(valley, summit)` could not find one type for both. The `static_assert` lines are tests that run every time the program is compiled."
+ownWords:
+  prompt: "Explain to Kofi how to write a concept for the sensors that says exactly what the library needs, and how the compiler chooses between report for a Sensor and report for a Calibrated sensor."
+  model: "A concept lists what must work for a type. A requirement in braces with an arrow, such as { s.read() } -> std::convertible_to<double>, also says what the result must be; std::same_as asks for exactly one type, std::convertible_to for any type that can become it. A concept can be built from another with &&, so Calibrated is Sensor<S> plus an offset. When two overloads fit, the compiler takes the one whose concept contains the other, because it is stricter. If the two concepts are written separately, the compiler cannot see that, and the call is ambiguous. With static_assert(Sensor<Wind>) I test my own types while compiling, and requires after a member function puts a rule on that one member only. All of this happens while compiling and costs nothing at run time."
+check:
+  - id: c-output
+    type: output
+    concept: combine-rules
+    prompt: "What does this program print?"
+    code: |
+      #include <concepts>
+      #include <iostream>
+
+      template <typename S>
+      concept Sensor = requires(const S& s) {
+          { s.read() } -> std::convertible_to<double>;
+      };
+
+      template <typename S>
+      concept Calibrated = Sensor<S> && requires(const S& s) {
+          { s.offset() } -> std::convertible_to<double>;
+      };
+
+      struct Wind {
+          int read() const { return 62; }
+      };
+
+      struct Lake {
+          double read() const { return 4.0; }
+          double offset() const { return 0.5; }
+      };
+
+      int main() {
+          std::cout << Calibrated<Wind> << " " << Calibrated<Lake> << " " << Sensor<Lake> << "\n";
+          return 0;
+      }
+    answer: "0 1 1"
+    hint: "Which of the two has an `offset`? Is a calibrated sensor also a sensor?"
+    explain: "`Wind` has no offset. `Lake` has both, so it is `Calibrated`, and every calibrated sensor is a `Sensor`."
+  - id: c-arrow
+    type: choice
+    concept: result-rule
+    prompt: "A concept has the line `{ g.count() } -> std::convertible_to<int>;`. Which `count()` does it refuse?"
+    options:
+      - { text: "One that gives a `long`", why: "Can a `long` become an `int`?", mistake: convertible-is-same }
+      - { text: "One that gives a `std::string`", correct: true }
+      - { text: "One that gives a `short`", why: "A `short` becomes an `int` without any trouble.", mistake: convertible-is-same }
+      - { text: "One that gives an `int`", why: "That is exactly what is asked for.", mistake: convertible-is-same }
+    explain: "`std::convertible_to<int>` accepts every type that can become an `int`. A text cannot."
+  - id: c-blank
+    type: blank
+    concept: result-rule
+    prompt: "Fill the gap so that the concept lists its requirements, and the program prints `1`."
+    code: |
+      #include <iostream>
+      #include <string>
+
+      template <typename T>
+      concept Named = ____(const T& t) {
+          t.name();
+      };
+
+      struct Gate {
+          std::string name() const { return "valley"; }
+      };
+
+      int main() {
+          std::cout << Named<Gate> << "\n";
+          return 0;
+      }
+    accept: ["requires"]
+    hint: "The keyword that starts a list of things that must compile."
+    explain: "`requires (parameters) { ... }` is a requires expression: it is true when everything in the braces compiles."
+  - id: c-order
+    type: order
+    concept: result-rule
+    prompt: "Build the concept `Sensor` that asks for a `read()` whose result can become a `double`."
+    lines: ["#include <concepts>", "template <typename S>", "concept Sensor = requires(const S& s) {", "    { s.read() } -> std::convertible_to<double>;", "};"]
+    extra: ["    { s.read() } -> double;"]
+    hint: "First the header, then the gap, then the rule with its list."
+    explain: "After the arrow stands a concept, not a type. `-> double` does not compile."
+  - id: c-bug
+    type: bug
+    concept: result-rule
+    prompt: "The library should accept every sensor that gives a number. `Wind::read()` gives an `int`, and `Wind` is refused. Choose the line with the mistake."
+    code: |
+      template <typename S>
+      concept Sensor = requires(const S& s) {
+          { s.read() } -> std::same_as<double>;
+          { s.name() } -> std::convertible_to<std::string>;
+      };
+    line: 3
+    hint: "Which concept accepts only one exact type?"
+    explain: "`std::same_as<double>` refuses `int`. For \"any number that can become a double\", write `std::convertible_to<double>`."
+  - id: c-prefer
+    type: choice
+    concept: choose-overload
+    prompt: "Two overloads of `report`, one for `Sensor` and one for `Calibrated`, make every call with a thermometer ambiguous. How do you fix it?"
+    options:
+      - { text: "Write `Calibrated` as `Sensor<S> && requires ...`, so that it is built from `Sensor`", correct: true }
+      - { text: "Give the calibrated version another parameter name", why: "Names of parameters play no part in choosing. What must the compiler know about the two rules?", mistake: name-matters }
+      - { text: "Move the calibrated version to the top of the file", why: "The order in the file does not decide which overload wins.", mistake: order-decides }
+      - { text: "Copy the requirements of `Sensor` into `Calibrated` once more", why: "That is exactly what makes it ambiguous: the compiler does not compare texts.", mistake: copy-rule }
+    explain: "The compiler can only see that one concept is stricter when it is built from the other. Then the stricter version wins."
+  - id: c-when
+    type: choice
+    concept: check-types
+    prompt: "Where does a `static_assert(Sensor<Snow>);` help most?"
+    options:
+      - { text: "Inside every function that uses a `Snow`", why: "It runs while compiling, once is enough. Where would a reader look for it?", mistake: assert-everywhere }
+      - { text: "Next to the type `Snow`, so that a change that breaks the contract is found at once", correct: true }
+      - { text: "In `main`, after the program has run", why: "A `static_assert` does not run with the program.", mistake: static-at-runtime }
+      - { text: "Nowhere: concepts make it useless", why: "A concept is checked only when a template is used. Who checks a type that nobody uses yet?", mistake: assert-useless }
+    explain: "A `static_assert` next to the type is a test that runs every time the file is compiled. It finds the problem in the file of the sensor, not deep inside a user of the library."
+references:
+  - { title: "cppreference: Constraints and concepts", url: "https://en.cppreference.com/w/cpp/language/constraints" }
+  - { title: "cppreference: std::convertible_to", url: "https://en.cppreference.com/w/cpp/concepts/convertible_to" }
+  - { title: "cppreference: std::same_as", url: "https://en.cppreference.com/w/cpp/concepts/same_as" }
+  - { title: "C++ Core Guidelines: T.10 Specify concepts for all template arguments", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rt-concepts" }

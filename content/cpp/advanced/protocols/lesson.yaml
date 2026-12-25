@@ -1,0 +1,424 @@
+id: protocols
+title: "A small protocol of your own"
+tagline: Agree with every counter where an order ends, which words it may have, and what the answer looks like.
+minutes: 35
+concepts: [protocol, framing, line-reader, parse-untrusted, length-prefix]
+requires: [sockets]
+goals:
+  - Explain what a protocol fixes, and why a socket alone is not enough
+  - Cut a byte stream into messages with an end mark, and keep the bytes that wait
+  - Check every message from outside, and answer every one, also the wrong ones
+  - Compare an end mark with a length in front, and choose one
+example:
+  output: |
+    BOOK 3 -> OK
+    FREE -> FREE 7
+    BOOK 9 -> ERR full
+  lines:
+    "1": "Announces `std::array`, for the two ends of the socket pair."
+    "3": "Announces `std::istringstream`, which reads words out of a text."
+    "5": "The socket functions, here `socketpair`."
+    "6": "`read`, `write` and `close`."
+    "8": "A class that cuts a stream of bytes into lines."
+    "9": "Everything below can be used from outside of the class."
+    "10": "Adds the bytes that one read gave to the end of the buffer."
+    "11": "Gives the next complete line, if there is one. The result says whether there was."
+    "12": "Looks for the end mark, the byte for a new line."
+    "13": "`npos` means: not found. The line is not complete yet."
+    "14": "No line yet. The bytes stay in the buffer and wait for the rest."
+    "15": "The end of the test."
+    "16": "The line is everything before the end mark."
+    "17": "Removes the line and its end mark from the buffer. What comes after it stays."
+    "18": "A line was found."
+    "19": "The end of `next`."
+    "21": "The private part of the class."
+    "22": "The bytes that came, but do not form a complete line yet."
+    "23": "The end of the class."
+    "25": "The rules of the protocol: one order in, one answer out. The free seats can change."
+    "26": "Reads the words of the order, one after the other."
+    "27": "The first word is the command."
+    "28": "Reads it. For an empty line, `command` stays empty."
+    "29": "The order `FREE` asks how many seats are free."
+    "30": "The answer is the word `FREE`, a space and the number."
+    "31": "The end of this case."
+    "32": "The number of seats of a booking."
+    "33": "Anything that is not `BOOK` with a whole number of at least 1 is refused. `!(words >> seats)` is true when no number could be read."
+    "34": "A clear answer for a wrong order, instead of silence."
+    "35": "The end of the check."
+    "36": "More seats than are free?"
+    "37": "Then the answer is: full."
+    "38": "The end of this check."
+    "39": "The booking is made."
+    "40": "And the counter is told."
+    "41": "The end of `answer`."
+    "44": "Room for the two ends of a socket pair."
+    "45": "Makes two sockets that are already connected. What goes into one end comes out of the other."
+    "46": "The first piece: one order and a part of the next."
+    "47": "The second piece: the rest of `FREE` and a third order."
+    "48": "The counter sends the first piece."
+    "49": "And then the second."
+    "50": "The counter hangs up. The bytes stay in the line until they are read."
+    "52": "The server starts with 10 free seats."
+    "53": "One line reader for this one line."
+    "54": "A place for 64 bytes."
+    "55": "Reads what is there. Here both pieces may come in one read, or not: the line reader does not care."
+    "56": "As long as bytes come."
+    "57": "Hands exactly the bytes that came to the line reader."
+    "58": "A place for one order."
+    "59": "Takes out every complete line that is there now."
+    "60": "Shows the order and the answer of the server."
+    "61": "The end of the inner loop."
+    "62": "Reads again. 0 means the counter has hung up."
+    "63": "The end of the outer loop."
+    "64": "Closes the second end."
+demos:
+  glued: { output: "server heard: book 4book 2\n" }
+  bad-orders: { output: "[BOOK] -> ERR bad order\n[BOOK -2] -> ERR bad order\n[BOOK two] -> ERR bad order\n[book 3] -> ERR bad order\n[] -> ERR bad order\n[BOOK 2] -> OK\n" }
+  too-long: { output: "piece 1: still waiting for the end mark\npiece 2: ERR too long, the line is closed\n" }
+  write-it: { output: "HELLO -> HELLO 1\nSTATUS 2 -> RUNNING 2\nSTATUS 7 -> ERR bad order\nstatus 1 -> ERR bad order\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: protocol
+    prompt: "The server heard `book 4book 2`. What is missing?"
+    options:
+      - { text: "A faster server that reads before the second order comes", why: "Even a very fast server can get both in one read. Is speed the problem?", mistake: speed-not-knowledge }
+      - { text: "A rule, known to both sides, that says where an order ends", correct: true }
+      - { text: "A bigger buffer, so that each order gets its own place", why: "A bigger buffer holds even more orders at once.", mistake: buffer-fixes-borders }
+      - { text: "A second socket for the second order", why: "That would work for two orders. What about a thousand?", mistake: socket-per-message }
+    explain: "The socket carries bytes and forgets the borders. Only an agreed rule, for example \"every order ends with a new line\", brings them back."
+  - id: what-protocol
+    type: choice
+    concept: protocol
+    prompt: "Which of these is **not** something that a protocol fixes?"
+    options:
+      - { text: "How a message ends", why: "That is the first thing a protocol must say.", mistake: protocol-is-code }
+      - { text: "Which words an order may have", why: "Both sides must know the words, or they do not understand each other.", mistake: protocol-is-code }
+      - { text: "The programming language of the server", correct: true }
+      - { text: "What the answer to a wrong order looks like", why: "The counter must be able to understand the error, too.", mistake: protocol-is-code }
+    explain: "A protocol is about the bytes on the line. A counter in C++ and a server in Python can talk, if both keep the same rules."
+  - id: end-mark
+    type: choice
+    concept: framing
+    prompt: "Every order ends with the byte for a new line. A read gives `BOOK 3\\nFRE`. What should the server do?"
+    options:
+      - { text: "Answer `BOOK 3`, and keep `FRE` until the rest comes", correct: true }
+      - { text: "Answer `BOOK 3` and `FRE`, because the read has ended", why: "Is `FRE` a complete order? Where is its end mark?", mistake: read-is-message }
+      - { text: "Throw the whole piece away, because it is broken", why: "Nothing is broken. The rest of `FREE` is still on the way.", mistake: drop-partial }
+      - { text: "Wait with `BOOK 3` until the next order is complete", why: "`BOOK 3` has its end mark. Why should it wait?", mistake: drop-partial }
+    explain: "That is the whole work of the line reader: give out what is complete, keep what is not."
+  - id: buffer-after
+    type: output
+    concept: line-reader
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <string>
+
+      int main() {
+          std::string buffer = "FREE\nBOOK 2\nBO";
+          int lines = 0;
+          std::size_t end = buffer.find('\n');
+          while (end != std::string::npos) {
+              lines++;
+              buffer.erase(0, end + 1);
+              end = buffer.find('\n');
+          }
+          std::cout << lines << " " << buffer << "\n";
+          return 0;
+      }
+    answer: "2 BO"
+    hint: "Count the end marks. What is left after the last one?"
+    explain: "Two lines are complete and removed. `BO` waits for the rest of its order."
+  - id: trust
+    type: choice
+    concept: parse-untrusted
+    prompt: "Why must the server check every order, although only our own counters connect?"
+    options:
+      - { text: "The compiler wants a check for every input", why: "The compiler does not know where the bytes come from.", mistake: compiler-checks-input }
+      - { text: "Checks make the server faster", why: "They cost a little time. Their worth is somewhere else.", mistake: checks-are-fast }
+      - { text: "Anybody who reaches the port can send any bytes, and our own counters have bugs, too", correct: true }
+      - { text: "Only to print nicer messages", why: "Think of `BOOK -50`. What would happen to the free seats without a check?", mistake: checks-are-cosmetic }
+    explain: "A port is open to whoever can reach it. A server that believes its input can be broken by one wrong line. Check at the border, answer clearly, and go on."
+  - id: answer-all
+    type: choice
+    concept: parse-untrusted
+    prompt: "The server gets an order that it does not understand. What is the best reaction?"
+    options:
+      - { text: "Say nothing, and wait for the next order", why: "What is the counter doing in the meantime?", mistake: silent-error }
+      - { text: "Stop the whole server", why: "One wrong line from one counter would stop thirty counters.", mistake: crash-on-bad-input }
+      - { text: "Answer with a clear error, such as `ERR bad order`, and go on", correct: true }
+      - { text: "Guess what was meant, and book it", why: "A guessed booking is worse than none. Who pays for the wrong seat?", mistake: guess-input }
+    explain: "Every order gets exactly one answer. Then the counter always knows where it stands, and never waits for nothing."
+  - id: limit
+    type: choice
+    concept: line-reader
+    prompt: "A client sends bytes for ever, without an end mark. What happens to a line reader without a limit?"
+    options:
+      - { text: "Its buffer grows until the memory of the server is gone", correct: true }
+      - { text: "It throws the bytes away after 64 bytes", why: "Look at `feed`. Does it ever throw anything away?", mistake: buffer-has-limit }
+      - { text: "The socket refuses to send more", why: "The socket only stops while nobody reads. This server reads.", mistake: buffer-has-limit }
+      - { text: "Nothing, because a client cannot do that", why: "A wrong client or an attacker can.", mistake: checks-are-cosmetic }
+    explain: "So real protocols name a largest message. If the buffer is longer without an end mark, the server answers with an error and closes the line."
+  - id: prefix
+    type: choice
+    concept: length-prefix
+    prompt: "Another way of framing writes the length in front: `6:BOOK 3`. What is its advantage over an end mark?"
+    options:
+      - { text: "The message may contain any byte, also a new line", correct: true }
+      - { text: "It needs fewer bytes for every message", why: "Count: `6:` is two bytes, an end mark is one.", mistake: prefix-shorter }
+      - { text: "It cannot be cut by the network", why: "It is a stream, as before. What changes is how the reader knows the end.", mistake: prefix-not-cut }
+      - { text: "It does not need a buffer", why: "The reader still waits until all 6 bytes are there.", mistake: prefix-not-cut }
+    explain: "With an end mark, the end mark cannot appear inside a message. With a length, the reader knows the end before it sees it, so anything can be inside."
+  - id: predict-answers
+    type: output
+    concept: parse-untrusted
+    prompt: "There are 10 free seats. The `answer` function of the lesson gets these orders. What does it print?"
+    code: |
+      #include <iostream>
+      #include <sstream>
+      #include <string>
+      #include <vector>
+
+      std::string answer(const std::string& line, int& free_seats) {
+          std::istringstream words(line);
+          std::string command;
+          words >> command;
+          if (command == "FREE") {
+              return "FREE " + std::to_string(free_seats);
+          }
+          int seats = 0;
+          if (command != "BOOK" || !(words >> seats) || seats < 1) {
+              return "ERR bad order";
+          }
+          if (seats > free_seats) {
+              return "ERR full";
+          }
+          free_seats -= seats;
+          return "OK";
+      }
+
+      int main() {
+          int free_seats = 10;
+          std::vector<std::string> orders = {"BOOK 4", "BOOK 0", "BOOK 7", "FREE"};
+          for (const std::string& order : orders) {
+              std::cout << answer(order, free_seats) << "\n";
+          }
+          return 0;
+      }
+    answer: "OK\nERR bad order\nERR full\nFREE 6"
+    hint: "Follow the free seats: 10 at the start. Which orders change them?"
+    explain: "4 seats are booked, 6 stay. 0 seats is not an order. 7 seats do not fit into 6. Only the first order changed anything."
+  - id: predict-bug
+    type: bug
+    concept: line-reader
+    prompt: "This line reader loses the first letter of every order after the first. Choose the line with the mistake."
+    code: |
+      bool next(std::string& line) {
+          std::size_t end = buffer_.find('\n');
+          if (end == std::string::npos) {
+              return false;
+          }
+          line = buffer_.substr(0, end);
+          buffer_.erase(0, end + 2);
+          return true;
+      }
+    line: 7
+    hint: "How many bytes does one line take, together with its end mark?"
+    explain: "The line has `end` bytes, and the end mark one more: erase `end + 1`. With `end + 2`, the first byte of the next order is lost too."
+  - id: predict-glued
+    type: choice
+    concept: framing
+    prompt: "A counter writes `FREE\\nFREE\\n` with one `write`. The server of the example reads it in one piece. How many answers does it send?"
+    options:
+      - { text: "One, because it was one write", why: "Does the line reader know about writes?", mistake: write-is-message }
+      - { text: "None, because two orders in one piece are not allowed", why: "The protocol says nothing about pieces.", mistake: read-is-message }
+      - { text: "Two, one for each line", correct: true }
+      - { text: "It depends on the speed of the network", why: "Here all bytes have already arrived. What does the inner loop do?", mistake: speed-not-knowledge }
+    explain: "The inner `while` takes out every complete line that is in the buffer. Two end marks, two orders, two answers."
+exercises:
+  - id: answer-orders
+    title: The rules of the server
+    level: warm-up
+    concept: parse-untrusted
+    story: "Kofi has written down the protocol of the booking server. There are 10 seats, and every order is one line."
+    task: "Write `answer`. `BOOK n` books n seats, n at least 1, and answers `OK`, or `ERR full` if fewer are free. `FREE` answers `FREE` and the number of free seats. `QUIT` answers `BYE`. Each order has exactly these words, no more. Everything else answers `ERR bad order`."
+    hints:
+      - "Which words can a line have? How do you notice a word too many?"
+      - "After reading the expected words, try to read one more into `std::string extra`. If that works, the order has a word too many."
+      - "`if (command == \"QUIT\" && !(words >> extra)) { return \"BYE\"; }` and for BOOK: `if (command != \"BOOK\" || !(words >> seats) || seats < 1 || words >> extra) { return \"ERR bad order\"; }`"
+    tests:
+      - { stdin: "BOOK 3\nFREE\nQUIT", expect: "OK\nFREE 7\nBYE", about: "the three commands" }
+      - { stdin: "BOOK 6\nBOOK 5\nBOOK 4\nFREE", expect: "OK\nERR full\nOK\nFREE 0", about: "a lift that fills up" }
+      - { stdin: "BOOK 0\nBOOK 3 4\nbook 2\nFREE now\n\nBOOK x", expect: "ERR bad order\nERR bad order\nERR bad order\nERR bad order\nERR bad order\nERR bad order", hidden: true, about: "wrong orders of many kinds" }
+    solutionNotes: "Every line gets exactly one answer, and every wrong one is refused in the same way. The test for an extra word matters: a server that accepts `BOOK 3 4` will one day meet a counter that meant 34."
+  - id: line-reader
+    title: The line reader
+    level: core
+    concept: line-reader
+    story: "The orders arrive in pieces, as the network cuts them. Each line of input is what one read gave, and a `|` stands for the end mark of an order."
+    task: "Write `next` in `LineReader`. If the buffer holds an end mark, put the text before it into `line`, remove both from the buffer and give back `true`. Otherwise give back `false` and change nothing. `main` prints every order in brackets, and at the end the bytes that still wait."
+    hints:
+      - "Where in the buffer is the first end mark, and what if there is none?"
+      - "`buffer_.find('\\n')` gives the place, or `std::string::npos`. The line is `buffer_.substr(0, end)`."
+      - "Then `buffer_.erase(0, end + 1);` removes the line and its end mark, and `return true;`."
+    mustUse: [{ pattern: "\\bfind\\s*\\(", say: "The output is right. Now look for the end mark with `find`, so that every order in the buffer is found." }]
+    tests:
+      - { stdin: "BOOK 3|FREE|", expect: "[BOOK 3]\n[FREE]\nwaiting: 0 bytes", about: "two orders in one piece" }
+      - { stdin: "BOO\nK 3|FR\nEE|", expect: "[BOOK 3]\n[FREE]\nwaiting: 0 bytes", about: "orders cut into pieces" }
+      - { stdin: "FREE||BOOK\n 2|QU", expect: "[FREE]\n[]\n[BOOK 2]\nwaiting: 2 bytes", hidden: true, about: "an empty order, and a part that waits" }
+    solutionNotes: "The reader does not know how the bytes were cut, and it does not need to. An empty line is an order too: the server will answer it with `ERR bad order`, which is better than to skip it in silence."
+  - id: length-prefix
+    title: The length in front
+    level: stretch
+    required: false
+    concept: length-prefix
+    story: "The sensors on the masts send their messages with the length in front, such as `6:BOOK 3`, because a message may contain any byte."
+    task: "Write `next` in `LengthReader`. A message is a length of 1 to 3 digits, a colon, and then exactly so many bytes. Give back 1 with the message, 0 if it is not complete yet, and -1 if the length is wrong: no digit, a byte that is not a digit, or more than 3 bytes before the colon."
+    hints:
+      - "What must be in the buffer before you can know the length, and before you can take the message?"
+      - "Find the colon. If there is none yet, it is only wrong when more than 3 bytes wait. Check that every byte before the colon is a digit, and add up the number."
+      - "If `buffer_.size() < colon + 1 + length`, give back 0. Otherwise `text = buffer_.substr(colon + 1, length);`, erase `colon + 1 + length` bytes and give back 1."
+    tests:
+      - { stdin: "6:BOOK 34:FREE", expect: "[BOOK 3]\n[FREE]\nend", about: "two messages in one piece" }
+      - { stdin: "4:F\nREE\n9\n:QUIT 2:OK", expect: "[FREE]\n[QUIT 2:OK]\nend", about: "pieces, and a colon inside a message" }
+      - { stdin: "0:2:OK\nx:FREE", expect: "[]\n[OK]\nERR bad length", hidden: true, about: "an empty message, then a wrong length" }
+      - { stdin: "9999:x", expect: "ERR bad length", hidden: true, about: "a length that is too long" }
+    solutionNotes: "The limit of 3 digits is the limit on the size of a message: at most 999 bytes. Without it, `99999999:` would make the server wait for, and keep, a huge message. Every framing needs such a limit."
+ownWords:
+  prompt: "Explain to Leila how the server finds the orders in a stream of bytes, and what it does with an order that it does not understand."
+  model: "A protocol is a set of rules that both sides keep: where a message ends, which words it may have, and what the answers are. Ours ends every order with a new line. The line reader adds the bytes of every read to a buffer and gives out a line only when its end mark is there; the rest waits for the next read. So it does not matter how the network cut the bytes. Every order is checked, because anybody can send anything to a port. A wrong order gets a clear answer, ERR bad order, and the server goes on. A limit on the length of a line stops a client from filling the memory. Another framing writes the length in front, which allows any byte in a message."
+check:
+  - id: c-output
+    type: output
+    concept: line-reader
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <string>
+      #include <vector>
+
+      int main() {
+          std::vector<std::string> pieces = {"FR", "EE\nBO", "OK 1\n", "FREE"};
+          std::string buffer;
+          int orders = 0;
+          for (const std::string& piece : pieces) {
+              buffer += piece;
+              std::size_t end = buffer.find('\n');
+              while (end != std::string::npos) {
+                  orders++;
+                  buffer.erase(0, end + 1);
+                  end = buffer.find('\n');
+              }
+          }
+          std::cout << orders << " " << buffer.size() << "\n";
+          return 0;
+      }
+    answer: "2 4"
+    hint: "Glue the pieces together and count the end marks. What is left after the last one?"
+    explain: "`FREE` and `BOOK 1` are complete. The last `FREE` has no end mark yet, so its 4 bytes wait."
+  - id: c-why
+    type: choice
+    concept: framing
+    prompt: "Why does the server need a line reader, when the counter always writes one order with one `write`?"
+    options:
+      - { text: "It does not need one, as long as each order is one write", why: "Remember `book 4book 2`.", mistake: write-is-message }
+      - { text: "Because the line reader makes the reads faster", why: "It adds a little work. Its value is something else.", mistake: checks-are-fast }
+      - { text: "Because reads do not keep the borders of writes: two orders can arrive glued, and one order can arrive cut", correct: true }
+      - { text: "Because `read` removes the end marks", why: "`read` gives the bytes exactly as they were sent.", mistake: read-is-message }
+    explain: "The counter decides how it writes, the network decides how the bytes arrive. Only the end mark survives the trip."
+  - id: c-bug
+    type: bug
+    concept: parse-untrusted
+    prompt: "With the order `BOOK -3`, this server gives seats away. Choose the line with the missing check."
+    code: |
+      std::string answer(const std::string& line, int& free_seats) {
+          std::istringstream words(line);
+          std::string command;
+          int seats = 0;
+          if (!(words >> command >> seats) || command != "BOOK") {
+              return "ERR bad order";
+          }
+          if (seats > free_seats) {
+              return "ERR full";
+          }
+          free_seats -= seats;
+          return "OK";
+      }
+    line: 5
+    hint: "Which numbers make sense for a booking? Where are the numbers checked?"
+    explain: "The check reads the number, but accepts any number. With -3, the free seats grow by 3. Add `|| seats < 1` to the check in line 5."
+  - id: c-order
+    type: order
+    concept: line-reader
+    prompt: "Build `next` as a function that gets the buffer. One line does not belong."
+    lines: ["bool next(std::string& buffer, std::string& line) {", "    std::size_t end = buffer.find('\\n');", "    if (end == std::string::npos) {", "        return false;", "    }", "    line = buffer.substr(0, end);", "    buffer.erase(0, end + 1);", "    return true;", "}"]
+    extra: ["    buffer.clear();"]
+    hint: "First find the end, then take the line, then remove it. Should anything else be removed?"
+    explain: "Only the line and its end mark go. Clearing the whole buffer would lose the start of the next order."
+  - id: c-blank
+    type: blank
+    concept: parse-untrusted
+    prompt: "Fill the gap, so that the program prints `refused` for an order with a word too many."
+    code: |
+      #include <iostream>
+      #include <sstream>
+      #include <string>
+
+      int main() {
+          std::istringstream words("BOOK 3 4");
+          std::string command;
+          int seats = 0;
+          std::string extra;
+          words >> command >> seats;
+          if (____) {
+              std::cout << "refused\n";
+          } else {
+              std::cout << "accepted\n";
+          }
+          return 0;
+      }
+    accept: ["words >> extra", "(words >> extra)"]
+    hint: "Try to read one more word. What does the stream say if it can?"
+    explain: "`words >> extra` is true when there was another word. Then the order does not keep the rules of the protocol."
+  - id: c-limit
+    type: choice
+    concept: line-reader
+    prompt: "What should the server do when 200 bytes wait without an end mark, and the protocol allows at most 100?"
+    options:
+      - { text: "Wait longer, the end mark will surely come", why: "And if it never comes, what grows?", mistake: buffer-has-limit }
+      - { text: "Answer with an error and close the line", correct: true }
+      - { text: "Take the first 100 bytes as an order", why: "Those bytes are not an order the counter meant.", mistake: guess-input }
+      - { text: "Double the limit", why: "Then an attacker sends 400 bytes.", mistake: buffer-has-limit }
+    explain: "The sender broke the rules. After a broken frame, nothing that follows can be trusted, so the line is closed."
+  - id: c-prefix
+    type: output
+    concept: length-prefix
+    prompt: "Messages have the length in front. How many complete messages does this text hold: `3:abc2:de4:fg`? Write the number."
+    code: |
+      #include <iostream>
+      #include <string>
+
+      int main() {
+          std::string buffer = "3:abc2:de4:fg";
+          int messages = 0;
+          std::size_t colon = buffer.find(':');
+          while (colon != std::string::npos) {
+              std::size_t length = std::stoul(buffer.substr(0, colon));
+              if (buffer.size() < colon + 1 + length) {
+                  break;
+              }
+              messages++;
+              buffer.erase(0, colon + 1 + length);
+              colon = buffer.find(':');
+          }
+          std::cout << messages << "\n";
+          return 0;
+      }
+    answer: "2"
+    hint: "`abc` has 3 bytes, `de` has 2. How many bytes come after the last `4:`?"
+    explain: "The third message promises 4 bytes, and only `fg` is there. It waits for the other two."
+references:
+  - { title: "Wikipedia: Communication protocol", url: "https://en.wikipedia.org/wiki/Communication_protocol" }
+  - { title: "RFC 9112: HTTP/1.1, a text protocol with lines", url: "https://www.rfc-editor.org/rfc/rfc9112" }
+  - { title: "cppreference: std::basic_istringstream", url: "https://en.cppreference.com/w/cpp/io/basic_istringstream" }

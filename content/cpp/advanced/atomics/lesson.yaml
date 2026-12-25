@@ -1,0 +1,368 @@
+id: atomics
+title: Atomic values
+tagline: One number that many threads can change safely, in one indivisible step, without a mutex.
+minutes: 35
+concepts: [atomic, fetch-add, check-then-act, compare-exchange, atomic-or-mutex]
+requires: [condition-variables]
+goals:
+  - Count from many threads at once with `std::atomic<int>`
+  - Use the value that `fetch_add` gives back, for example to hand out numbers that are never given twice
+  - Explain why two atomic steps in a row can still go wrong
+  - Take the last seat safely with `compare_exchange_weak`, and say when a mutex is the better choice
+example:
+  output: |
+    Views today: 40000
+  lines:
+    "1": "Announces `std::atomic`."
+    "3": "Announces `std::thread`."
+    "6": "A whole number that many threads may change at the same time. The braces give it its first value, 0."
+    "8": "The work of one server: count `visits` page views."
+    "9": "One round for each visit."
+    "10": "Adds 1 in one indivisible step. No other thread can come between reading and writing."
+    "11": "The end of the loop."
+    "12": "The end of the function."
+    "15": "A place for the threads."
+    "16": "Eight servers."
+    "17": "Each server counts 5000 visits."
+    "18": "The end of the loop."
+    "19": "Goes through all servers."
+    "20": "Waits for each one."
+    "21": "After this loop, nobody changes `views` any more."
+    "22": "Prints the count. `std::cout` reads the atomic value like a normal number."
+    "23": "Ends the program and reports that all went well."
+    "24": "The end of `main`."
+demos:
+  plain-int: {}
+  ticket-numbers: { output: "Sum of the two numbers: 3\nNext number: 3\n" }
+  check-then-act: {}
+  compare-exchange: { output: "Seats: 1000, sold: 1000, left: 0\n" }
+  copy-atomic: { fails: deleted-function }
+  write-it: { output: "Guests: 5000\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: atomic
+    prompt: "Many threads add 1 to one counter. Leila wants something lighter than a mutex. What could the processor offer?"
+    options:
+      - { text: "A faster way to sleep and wake up", why: "With a mutex, threads already sleep. The wish is not to wait at all.", mistake: wrong-question }
+      - { text: "An addition that happens in one step that nobody can interrupt", correct: true }
+      - { text: "A copy of the counter for each thread, added up by itself at the end", why: "That would be a nice trick, but who adds the copies?", mistake: hidden-copies }
+      - { text: "Nothing, a mutex is the only safe way", why: "Processors have special orders for exactly this.", mistake: mutex-only }
+    explain: "Processors have orders that read, change and write one number in a single step. Another core can only see the value before or after, never in between. C++ gives you these orders with `std::atomic`."
+  - id: what-atomic
+    type: choice
+    concept: atomic
+    prompt: "What does `views++` do when `views` is a `std::atomic<int>`?"
+    options:
+      - { text: "Reads, adds and writes in three steps, like a normal `int`", why: "Then the plain-int demo and the example would give the same wrong numbers.", mistake: atomic-is-plain }
+      - { text: "Locks a hidden mutex for each thread", why: "For an `int`, the processor does it in one order. No thread sleeps.", mistake: atomic-is-mutex }
+      - { text: "Adds 1 in one step, so no addition is lost", correct: true }
+      - { text: "Adds 1 only in the thread that created `views`", why: "Every thread can use it. That is the point.", mistake: atomic-one-thread }
+    explain: "An atomic operation cannot be cut in two. Eight servers can add at the same time, and every addition counts."
+  - id: atomic-output
+    type: output
+    concept: atomic
+    prompt: "What does this print?"
+    code: |
+      #include <atomic>
+      #include <iostream>
+      #include <thread>
+
+      std::atomic<int> cabins{10};
+
+      int main() {
+          std::thread a([] { for (int i = 0; i < 100; i++) { cabins++; } });
+          std::thread b([] { for (int i = 0; i < 40; i++) { cabins--; } });
+          a.join();
+          b.join();
+          std::cout << cabins << "\n";
+          return 0;
+      }
+    answer: "70"
+    hint: "Start at 10, a hundred up, forty down. No step is lost."
+    explain: "10 + 100 - 40 = 70. Both `++` and `--` are atomic, so the result is the same on every run."
+  - id: fetch-add
+    type: choice
+    concept: fetch-add
+    prompt: "`next_number` is 5. A gate calls `int mine = next_number.fetch_add(1);`. What are `mine` and `next_number` afterwards?"
+    options:
+      - { text: "`mine` is 6, `next_number` is 6", why: "`fetch_add` gives back the value from before the addition.", mistake: fetch-add-new }
+      - { text: "`mine` is 5, `next_number` is 5", why: "The addition does happen.", mistake: fetch-add-nothing }
+      - { text: "`mine` is 5, `next_number` is 6", correct: true }
+      - { text: "`mine` is 1, `next_number` is 6", why: "It gives back a value of the counter, not the amount you added.", mistake: fetch-add-amount }
+    explain: "`fetch_add` adds and gives back the old value, in one step. So two gates can never get the same number."
+  - id: two-steps
+    type: choice
+    concept: check-then-act
+    prompt: "`seats` is atomic, and one seat is left. Two gates run `if (seats > 0) { seats--; }`. What can happen?"
+    options:
+      - { text: "Only one gate sells, because `seats` is atomic", why: "Each step is atomic. Is the pair of steps one step?", mistake: atomic-pair }
+      - { text: "Both gates see 1, both sell, and `seats` ends at -1", correct: true }
+      - { text: "The compiler refuses `seats > 0` for an atomic", why: "Reading an atomic like a number is allowed.", mistake: atomic-no-compare }
+      - { text: "The second gate waits until the first has finished", why: "There is no mutex. Nobody waits.", mistake: atomic-is-mutex }
+    explain: "Reading is atomic, and taking one away is atomic. But between the two, another gate can do the same. This is called check-then-act, and it is a bug even without a data race."
+  - id: cas-what
+    type: choice
+    concept: compare-exchange
+    prompt: "What does `seats.compare_exchange_weak(seen, seen - 1)` do?"
+    options:
+      - { text: "It always writes `seen - 1` into `seats`", why: "Then it would be a normal store. What is the compare part for?", mistake: cas-always-writes }
+      - { text: "It compares the two values and prints which one is bigger", why: "It changes something. What, and when?", mistake: cas-compares-only }
+      - { text: "It waits until `seats` is equal to `seen`", why: "It never waits. It tries once and says if it worked.", mistake: cas-waits }
+      - { text: "If `seats` still equals `seen`, it writes `seen - 1` and gives back `true`; otherwise it puts the new value into `seen` and gives back `false`", correct: true }
+    explain: "It means: change it only if nobody has changed it since I looked. If somebody has, you get the fresh value and try again."
+  - id: weak-why
+    type: choice
+    concept: compare-exchange
+    prompt: "Why does the demo call `compare_exchange_weak` in a loop?"
+    options:
+      - { text: "Because it may fail when another gate was faster, or even without a reason, and then you try again", correct: true }
+      - { text: "Because it only works on the second try", why: "On a quiet day, the first try works.", mistake: cas-second-try }
+      - { text: "To make the program slower on purpose", why: "Each round is a few orders of the processor. Why might a round fail?", mistake: cas-slow }
+      - { text: "Because the loop makes the call atomic", why: "The call is atomic by itself. The loop is for the case where it says no.", mistake: loop-makes-atomic }
+    explain: "A failed try is not an error: it says the value has changed. You look at the new value and decide again. The weak form may also fail for no reason on some processors, which the loop covers too."
+  - id: atomic-cost
+    type: choice
+    concept: atomic-or-mutex
+    prompt: "Eight servers add to one atomic counter all the time. What is true about the cost?"
+    options:
+      - { text: "It is free, because no thread sleeps", why: "No thread sleeps, but what must travel between the cores?", mistake: atomic-free }
+      - { text: "It is slower than a mutex in every case", why: "For one number, an atomic is usually much quicker than a mutex.", mistake: atomic-slow }
+      - { text: "It is cheap, but the value moves between the cores again and again, so counting locally first is faster still", correct: true }
+      - { text: "It costs the same as a normal `int`", why: "Then every program would use atomics everywhere.", mistake: atomic-free }
+    explain: "An atomic step costs a little more than a normal one, and much more when many cores fight for the same value. Fewer shared steps are always cheaper."
+  - id: predict-output
+    type: output
+    concept: fetch-add
+    prompt: "Three gates each draw one number. What does this print?"
+    code: |
+      #include <atomic>
+      #include <iostream>
+      #include <thread>
+      #include <vector>
+
+      std::atomic<int> next_number{100};
+
+      int main() {
+          std::vector<int> drawn(3, 0);
+          std::vector<std::thread> gates;
+          for (int g = 0; g < 3; g++) {
+              gates.push_back(std::thread([g, &drawn] {
+                  drawn[g] = next_number.fetch_add(1);
+              }));
+          }
+          for (std::thread& t : gates) {
+              t.join();
+          }
+          std::cout << drawn[0] + drawn[1] + drawn[2] << " " << next_number << "\n";
+          return 0;
+      }
+    answer: "303 103"
+    hint: "Which gate gets which number is not fixed. But which three numbers are given out?"
+    explain: "The numbers 100, 101 and 102 are given out, each once, in some order. Their sum is always 303, and the counter ends at 103."
+  - id: predict-bug
+    type: bug
+    concept: check-then-act
+    prompt: "`left` is a `std::atomic<int>`. Sometimes the cabin gets more guests than seats. Choose the line where another gate can slip in."
+    code: |
+      bool board() {
+          int now = left.load();
+          if (now > 0) {
+              left = now - 1;
+              return true;
+          }
+          return false;
+      }
+    line: 4
+    hint: "Between reading and writing, another gate may already have taken the seat. This line does not care."
+    explain: "Line 4 writes a value that was computed from an old look. Use `left.compare_exchange_weak(now, now - 1)` in a loop instead, which writes only if `left` is still `now`."
+  - id: predict-choose
+    type: choice
+    concept: atomic-or-mutex
+    prompt: "A booking changes three values together: the seats, the money and the list of names. Which tool fits?"
+    options:
+      - { text: "Three `std::atomic` values", why: "Each one is safe alone. Could another thread see the seats changed but the money not yet?", mistake: atomic-pair }
+      - { text: "A mutex that guards all three", correct: true }
+      - { text: "One `std::atomic<std::vector<std::string>>`", why: "Atomics are for small values that the processor can handle in one step.", mistake: atomic-anything }
+      - { text: "No protection, because each value is changed only once", why: "Several gates book at the same time.", mistake: no-lock-needed }
+    explain: "Atomics protect one value at a time. When several values must change together, so that nobody sees a half-done booking, use a mutex."
+exercises:
+  - id: page-views
+    title: Page views
+    level: warm-up
+    concept: atomic
+    story: "Up to ten web servers count the visits of the booking page. `views` is already a `std::atomic<int>`."
+    task: "Write the body of `server`: add 1 to `views` once for each visit. The input has one number for each server. `main` starts the servers and prints `Views: 12`."
+    hints:
+      - "How often must each server add 1?"
+      - "A `for` loop over `visits`."
+      - "`for (int i = 0; i < visits; i++) { views++; }`"
+    mustUse:
+      - { pattern: "\\bviews\\s*(\\+\\+|\\+=)|\\+\\+\\s*views\\b|\\bviews\\s*\\.\\s*fetch_add\\b", say: "The output is right. Now let each server add its visits to `views`." }
+    tests:
+      - { stdin: "5 7", expect: "Views: 12", about: "two servers" }
+      - { stdin: "1000 1000 1000 1000", expect: "Views: 4000", about: "four busy servers" }
+      - { stdin: "0", expect: "Views: 0", hidden: true, about: "a server without visits" }
+      - { stdin: "", expect: "Views: 0", hidden: true, about: "no servers" }
+    solutionNotes: "`views += visits;` once would also be right and faster: one atomic step instead of many. Each step is safe, so how many you take is your choice."
+  - id: ticket-numbers
+    title: No number twice
+    level: core
+    concept: fetch-add
+    story: "Every ticket has a number, and no two tickets may have the same one. Up to ten gates hand out tickets at the same time."
+    task: "Change `gate`: instead of `0`, every ticket gets the next number from `next_number`, which starts at 1. Use the value that `fetch_add` gives back. `main` collects all numbers and prints `Numbers 1 to 7, each once` if no number is missing or given twice."
+    hints:
+      - "Reading `next_number` and then adding 1 are two steps. Which call does both in one?"
+      - "`next_number.fetch_add(1)` adds 1 and gives back the value from before."
+      - "`mine.push_back(next_number.fetch_add(1));`"
+    mustUse:
+      - { pattern: "\\bfetch_add\\b|\\+\\+\\s*next_number|next_number\\s*\\+\\+", say: "The output is right, but only by luck. Take each number with `next_number.fetch_add(1)`." }
+    tests:
+      - { stdin: "3 4", expect: "Numbers 1 to 7, each once", about: "two gates" }
+      - { stdin: "200 200 200 200 200", expect: "Numbers 1 to 1000, each once", about: "five busy gates" }
+      - { stdin: "0 0", expect: "No tickets", hidden: true, about: "gates that sell nothing" }
+      - { stdin: "1", expect: "Numbers 1 to 1, each once", hidden: true, about: "one ticket" }
+    solutionNotes: "Each gate writes only into its own vector, so the vectors need no lock. The only shared value is the counter, and `fetch_add` hands out each number exactly once. `next_number++` gives back the old value too, so it would also be right."
+  - id: last-seat-cas
+    title: The last seat, without a mutex
+    level: stretch
+    required: false
+    concept: compare-exchange
+    story: "Leila wants the last-seat check of the mutex lesson without a mutex, as a test of speed."
+    task: "Write `sell_one`: if a seat is left, take it and give back `true`, otherwise give back `false`. The check and the change must be one indivisible step, so use `compare_exchange_weak` in a loop. The first number of the input is the count of seats, the others are the wishes of the gates. `main` prints the three counts."
+    hints:
+      - "Look at the seats once. While there is a seat in what you saw, try to change it from what you saw to one less."
+      - "`int seen = seats.load();` and then `while (seen > 0) { ... }`. If the try works, give back `true`."
+      - "`if (seats.compare_exchange_weak(seen, seen - 1)) { return true; }` inside the loop, and `return false;` after it. A failed try puts the fresh value into `seen` by itself."
+    mustUse:
+      - { pattern: "\\bcompare_exchange_(weak|strong)\\b", say: "The output is right, but only by luck. Take the seat with `compare_exchange_weak`, so that the check and the change are one step." }
+    tests:
+      - { stdin: "10 4 3 2", expect: "Sold: 9\nRefused: 0\nSeats left: 1", about: "enough seats" }
+      - { stdin: "500 300 300", expect: "Sold: 500\nRefused: 100\nSeats left: 0", about: "more wishes than seats" }
+      - { stdin: "0 2 2", expect: "Sold: 0\nRefused: 4\nSeats left: 0", hidden: true, about: "no seats" }
+      - { stdin: "6 3 3", expect: "Sold: 6\nRefused: 0\nSeats left: 0", hidden: true, about: "exactly enough" }
+    solutionNotes: "No gate ever waits: a gate that loses the race simply tries again with the fresh value. That is fast for one number. For anything bigger than one number, the mutex of the earlier lesson is simpler and safer."
+ownWords:
+  prompt: "Explain to Leila what `std::atomic<int>` gives, what `fetch_add` gives back, and why `if (seats > 0) seats--;` is still wrong with an atomic."
+  model: "A std::atomic<int> is a number whose operations happen in one indivisible step, so ++ from many threads loses nothing and needs no mutex. fetch_add adds and gives back the old value, so each thread can get its own number. But two atomic steps in a row are not one step: between the check seats > 0 and seats--, another thread can take the last seat. compare_exchange_weak writes only if the value is still the one I saw, and otherwise gives me the new value to try again. For several values that change together, a mutex is better."
+check:
+  - id: c-output
+    type: output
+    concept: atomic
+    prompt: "What does this program print?"
+    code: |
+      #include <atomic>
+      #include <iostream>
+      #include <thread>
+      #include <vector>
+
+      std::atomic<int> count{0};
+
+      int main() {
+          std::vector<std::thread> workers;
+          for (int i = 0; i < 5; i++) {
+              workers.push_back(std::thread([] {
+                  for (int k = 0; k < 20; k++) {
+                      count++;
+                  }
+              }));
+          }
+          for (std::thread& t : workers) {
+              t.join();
+          }
+          std::cout << count << "\n";
+          return 0;
+      }
+    answer: "100"
+    hint: "Five threads, twenty each, and no addition is lost."
+    explain: "5 times 20 is 100. The atomic counter needs no mutex for this."
+  - id: c-what
+    type: choice
+    concept: atomic
+    prompt: "What does `std::atomic` protect?"
+    options:
+      - { text: "Every variable in the same function", why: "It protects exactly one object: itself.", mistake: atomic-anything }
+      - { text: "Each single operation on this one value", correct: true }
+      - { text: "A series of operations on this value, such as a check and a change", why: "Each operation is safe alone. What did the check-then-act demo show?", mistake: atomic-pair }
+      - { text: "The order in which threads finish", why: "Threads still finish in any order.", mistake: atomic-orders-threads }
+    explain: "One operation, one value, one indivisible step. Everything bigger needs `compare_exchange` or a mutex."
+  - id: c-fetch
+    type: output
+    concept: fetch-add
+    prompt: "What does this print?"
+    code: |
+      #include <atomic>
+      #include <iostream>
+
+      int main() {
+          std::atomic<int> n{7};
+          int a = n.fetch_add(3);
+          int b = n.fetch_add(3);
+          std::cout << a << " " << b << " " << n << "\n";
+          return 0;
+      }
+    answer: "7 10 13"
+    hint: "Each call gives back the value from before its own addition."
+    explain: "The first call gives 7 and makes 10. The second gives 10 and makes 13."
+  - id: c-bug
+    type: bug
+    concept: check-then-act
+    prompt: "`free_cabins` is a `std::atomic<int>`. Two dispatchers may send out the same last cabin. Choose the line that makes the check and the change two separate steps."
+    code: |
+      bool dispatch() {
+          if (free_cabins > 0) {
+              free_cabins--;
+              return true;
+          }
+          return false;
+      }
+    line: 3
+    hint: "Between line 2 and this line, another dispatcher can do the same."
+    explain: "The decrease does not check again. Use a loop with `free_cabins.compare_exchange_weak(seen, seen - 1)`, or a mutex around both lines."
+  - id: c-blank
+    type: blank
+    concept: atomic
+    prompt: "Fill the gap, so that both threads can add to `total` without losing anything."
+    code: |
+      #include <atomic>
+      #include <iostream>
+      #include <thread>
+
+      ____ total{0};
+
+      int main() {
+          std::thread a([] { for (int i = 0; i < 1000; i++) { total++; } });
+          std::thread b([] { for (int i = 0; i < 1000; i++) { total++; } });
+          a.join();
+          b.join();
+          std::cout << total << "\n";
+          return 0;
+      }
+    accept: ["std::atomic<int>", "std::atomic_int", "std::atomic<long>", "std::atomic<long long>", "std::atomic<unsigned>", "std::atomic<unsigned int>"]
+    hint: "The type from `<atomic>`, with the type of the number in angle brackets."
+    explain: "`std::atomic<int> total{0};` makes every `++` one indivisible step. The result is 2000 on every run."
+  - id: c-copy
+    type: choice
+    concept: atomic
+    prompt: "Why does `std::atomic<int> copy = views;` not compile?"
+    options:
+      - { text: "An atomic can only be made with braces", why: "The message is about a deleted function. Which one?", mistake: atomic-braces }
+      - { text: "Copying an atomic is not allowed, because a copy would read and write in two steps", correct: true }
+      - { text: "`views` is still being changed", why: "The compiler does not know what threads do. It refuses before the program runs.", mistake: copy-locked }
+      - { text: "Atomics must be outside of all functions", why: "A local atomic is fine. The trouble is the copy.", mistake: atomic-global-only }
+    explain: "Copying would read one atomic and write another, which is not one indivisible step. If you want the value, write `int now = views.load();`."
+  - id: c-choose
+    type: choice
+    concept: atomic-or-mutex
+    prompt: "Which job is a good fit for a `std::atomic<int>`?"
+    options:
+      - { text: "Moving tickets from one box to another", why: "Two values change together. Can one atomic protect that?", mistake: atomic-pair }
+      - { text: "Keeping a list of all names that booked today", why: "A vector of names is not one small value.", mistake: atomic-anything }
+      - { text: "A flag or a counter that many threads change, such as the visitors of today", correct: true }
+      - { text: "Waking a thread when a booking comes", why: "A thread that waits on an atomic has to keep asking. What did the last lesson use?", mistake: atomic-instead-cv }
+    explain: "Atomics shine for single counters and flags. For values that belong together, or for waiting, use a mutex or a condition variable."
+references:
+  - { title: "cppreference: std::atomic", url: "https://en.cppreference.com/w/cpp/atomic/atomic" }
+  - { title: "cppreference: std::atomic::fetch_add", url: "https://en.cppreference.com/w/cpp/atomic/atomic/fetch_add" }
+  - { title: "cppreference: std::atomic::compare_exchange_weak", url: "https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange" }
+  - { title: "C++ Core Guidelines: CP.100 Don't use lock-free programming unless you absolutely have to", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconc-lockfree" }

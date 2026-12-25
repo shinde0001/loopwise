@@ -1,0 +1,270 @@
+id: restore-tests
+title: "A backup is only real after a restore"
+tagline: Bring the data back on purpose, check it against what was packed, and keep the proof.
+minutes: 30
+concepts: [trial-restore, manifest-check, restore-one-file, restore-record]
+requires: [backup-strategies, rsync-style-sync, exit-codes-and-alerts]
+goals:
+  - Restore a backup into a fresh folder from mktemp -d and count what came back
+  - Check restored files against a manifest of checksums made at backup time
+  - Bring back one file from an archive by its exact name, or look at it with -O
+  - Record every restore test, and notice when the last good one is too old
+example:
+  output: "restore test ok: 3 files as packed\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: the backup comes first."
+    "3": "The manifest: a SHA-256 checksum for every book file, made now."
+    "4": "Packs the books and the manifest together, so that they travel as one."
+    "5": "A comment: now the test."
+    "6": "A new, empty folder with a name that nobody else uses."
+    "7": "Unpacks the archive into it."
+    "8": "Goes there, because the names in the manifest start with books/. If cd fails, the test stops."
+    "9": "Checks every restored file against the manifest. --quiet prints only the files that fail."
+    "10": "All files are as they were packed. find counts them."
+    "11": "Otherwise:"
+    "12": "The test failed."
+    "13": "The end of the if."
+demos:
+  empty-backup: { output: "backup: done\nfiles in the archive: 0\n" }
+  trial: { output: "restored copy equals the original\n" }
+  manifest: { output: "--- against the originals:\nFiles books/science.txt and RESTORED/books/science.txt differ\n--- against the manifest:\nbooks/history.txt: OK\nbooks/novels.txt: OK\nbooks/science.txt: OK\n" }
+  one-file: { output: "books/novels.txt\nback: The Long River\nMonday done\nTuesday done\n" }
+  record: { output: "2026-06-10 restore-test archive=full-2026-06-07.tar.gz files=3 result=ok\n2026-06-10 restore-test archive=incr-2026-06-09.tar.gz files=0 result=failed\n" }
+  inside: { output: "passed=1 failed=2\n" }
+  write-it: { output: "backup: done\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: trial-restore
+    prompt: "What would have found the empty backups on the first night?"
+    options:
+      - { text: "Unpacking the archive and counting the files that come back", correct: true }
+      - { text: "Checking that tar ended with status 0", why: "It did, every night.", mistake: status-proves-backup }
+      - { text: "Checking that the archive file exists", why: "It existed, every night.", mistake: exists-means-good }
+    explain: "Only looking at what comes back shows what the backup really holds."
+  - id: mktemp-why
+    type: choice
+    concept: trial-restore
+    prompt: "Why does a restore test unpack into `$(mktemp -d)`, not into the home folder?"
+    options:
+      - { text: "So it cannot overwrite live files, and only restored files are there", correct: true }
+      - { text: "Because tar can only unpack into temporary folders", why: "tar unpacks anywhere, which is the danger.", mistake: tar-needs-temp }
+      - { text: "So the restore is faster", why: "The speed is the same. What about the files already there?", mistake: temp-is-fast }
+    explain: "A fresh folder makes the test safe, and any file in it came from the archive."
+  - id: diff-quiet
+    type: output
+    concept: trial-restore
+    prompt: "What does this print?"
+    code: |
+      tar -czf b.tar.gz books
+      mkdir r
+      tar -xzf b.tar.gz -C r
+      diff -r books r/books && echo 'equal'
+    answer: "equal"
+    hint: "What does diff print when two folders are the same?"
+    explain: "Nothing, and its status is 0, so the echo runs."
+  - id: manifest-why
+    type: choice
+    concept: manifest-check
+    prompt: "Why check a restore against a manifest instead of the original files?"
+    options:
+      - { text: "The originals may have changed since the backup, or be gone", correct: true }
+      - { text: "Because diff cannot compare folders", why: "diff -r can. The problem is what you compare with.", mistake: diff-no-folders }
+      - { text: "Because checksums are shorter to print", why: "That is not why it is right.", mistake: sums-are-short }
+    explain: "The manifest is a picture of the files at backup time, the thing that the backup must match."
+  - id: manifest-place
+    type: choice
+    concept: manifest-check
+    prompt: "When must the manifest be made?"
+    options:
+      - { text: "At the moment of the backup, from the same files", correct: true }
+      - { text: "At the moment of the restore test", why: "Then it describes the restored files, and always matches them.", mistake: manifest-at-restore }
+      - { text: "Once, when the files are first created", why: "Files change. The manifest must describe this backup.", mistake: manifest-once }
+    explain: "Made with the backup and packed into it, it travels with the data it describes."
+  - id: one-name
+    type: output
+    concept: restore-one-file
+    prompt: "The archive lists `books/novels.txt`. What is printed?"
+    code: |
+      tar -czf backup.tar.gz books
+      tar -xzf backup.tar.gz novels.txt 2> /dev/null
+      echo "status $?"
+    answer: "status 2"
+    hint: "Is `novels.txt` a name that the archive holds?"
+    explain: "tar finds no member called novels.txt and ends with status 2. The name must be books/novels.txt."
+  - id: check-order
+    type: order
+    concept: trial-restore
+    prompt: "A restore test, from the cheapest check to the most thorough. Put the lines in order."
+    lines: ["tar -czf backup.tar.gz books", "[[ -s backup.tar.gz ]] || exit 1", "tar -tzf backup.tar.gz > /dev/null || exit 1", "dir=$(mktemp -d) && tar -xzf backup.tar.gz -C \"$dir\"", "find \"$dir\" -type f | wc -l"]
+    hint: "Can you read an archive that does not exist? Can you count files that are not unpacked?"
+    explain: "Make it, see that it exists, see that tar can read it, unpack it, count what came back."
+  - id: rotten-ask
+    type: choice
+    concept: manifest-check
+    prompt: "An archive can be read, and all three files come back. One of them was damaged on the disk after the backup. Which check notices?"
+    options:
+      - { text: "`sha256sum -c` against the manifest", correct: true }
+      - { text: "`tar -tzf`", why: "The archive can still be read. What about the content of one file?", mistake: list-checks-content }
+      - { text: "Counting the files", why: "The number is right.", mistake: count-checks-content }
+    explain: "Only a checksum compares the content with what was packed."
+  - id: cut-output
+    type: output
+    concept: trial-restore
+    prompt: "What does the test print for the cut archive?"
+    code: |
+      tar -czf good.tar.gz books
+      head -c 80 good.tar.gz > cut.tar.gz
+      if tar -tzf cut.tar.gz > /dev/null 2>&1; then echo 'readable'; else echo 'cannot read'; fi
+    answer: "cannot read"
+    hint: "Only the first 80 bytes are left."
+    explain: "tar reads to the end and finds the archive cut off. The status is not 0."
+  - id: count-output
+    type: output
+    concept: trial-restore
+    prompt: "The folder was empty at backup time. How many files come back?"
+    code: |
+      mkdir -p mnt/hill
+      tar -czf backup.tar.gz -C mnt/hill .
+      dir=$(mktemp -d)
+      tar -xzf backup.tar.gz -C "$dir"
+      find "$dir" -type f | wc -l
+    answer: "0"
+    hint: "What was in mnt/hill?"
+    explain: "The backup worked and held nothing. A count of 0 must fail the test."
+  - id: record-bug
+    type: bug
+    concept: restore-record
+    prompt: "This test always records success. Which line is in the wrong place?"
+    code: |
+      #!/bin/bash
+      dir=$(mktemp -d)
+      echo "2026-06-10 restore-test result=ok" >> restore.log
+      tar -xzf backup.tar.gz -C "$dir"
+      (cd "$dir" && sha256sum -c --quiet MANIFEST.sha256)
+    line: 3
+    hint: "When is the result known?"
+    explain: "The line is written before the restore and the check. Write it after, with the real result."
+exercises:
+  - id: one-file
+    title: Just that one
+    level: warm-up
+    concept: restore-one-file
+    story: "Bo deleted a book list by mistake. Only that one should come back, not all of them."
+    task: "Bring back only `books/NAME` from `backup.tar.gz`, where NAME is the input. Print `back: NAME`, or `not in the backup: NAME` if the archive does not hold it, with no other messages. Then `ls books` shows what is there."
+    hints:
+      - "How does tar unpack a single file, and which exact name does the archive use?"
+      - "Give the member name after the archive: `books/$name`. tar fails if it is not there."
+      - "`if tar -xzf backup.tar.gz \"books/$name\" 2> /dev/null; then`"
+    tests:
+      - { stdin: "novels.txt\n", expect: "back: novels.txt\nnovels.txt", about: "one list back" }
+      - { stdin: "history.txt\n", expect: "back: history.txt\nhistory.txt", about: "another list" }
+      - { stdin: "poems.txt\n", expect: "not in the backup: poems.txt", hidden: true, about: "a name that the archive does not hold" }
+    solutionNotes: "The names in an archive are paths as they were packed. `tar -tzf` shows them when you are not sure."
+  - id: restore-test
+    title: The full restore test
+    level: core
+    concept: manifest-check
+    story: "Wren wants one function that tests an archive the way a bad day would."
+    task: "Write `restore_test ARCHIVE`. Print `ARCHIVE: FAILED, missing or empty` if the file is missing or empty; `ARCHIVE: FAILED, cannot read` if tar cannot list it. Otherwise unpack it into a fresh `mktemp -d` folder and count the files without the manifest: `FAILED, no files` for 0, `FAILED, checksums differ` if `sha256sum -c` fails in that folder, else `ok, N files`. End with status 1 for every failure, 0 for ok. Show no other messages, and remove the folder."
+    hints:
+      - "Which checks are cheap, and which need the unpacked files? Do them in that order."
+      - "`[[ -s $archive ]]`, then `tar -tzf`, then `mktemp -d`, `find \"$dir\" -type f ! -name MANIFEST.sha256 | wc -l`, then `sha256sum -c --quiet` inside the folder."
+      - "Run the checksum check in a subshell, `(cd \"$dir\" && sha256sum -c --quiet MANIFEST.sha256 > /dev/null 2>&1)`, so the script stays where it is."
+    mustUse: [{ pattern: "\\bmktemp\\b", say: "Restore into a folder made with mktemp -d." }, { pattern: "sha256sum[^\\n]*-c|sha256sum[^\\n]*--check", say: "Check with sha256sum -c." }]
+    tests:
+      - { stdin: "good.tar.gz\ncut.tar.gz\n", expect: "good.tar.gz: ok, 3 files\ncut.tar.gz: FAILED, cannot read\nfailed: 1", about: "a good and a cut archive" }
+      - { stdin: "empty.tar.gz\nrotten.tar.gz\n", expect: "empty.tar.gz: FAILED, no files\nrotten.tar.gz: FAILED, checksums differ\nfailed: 2", about: "an empty backup and a changed file" }
+      - { stdin: "nothing.tar.gz\ngood.tar.gz\n", expect: "nothing.tar.gz: FAILED, missing or empty\ngood.tar.gz: ok, 3 files\nfailed: 1", hidden: true, about: "a missing archive" }
+    solutionNotes: "Each check catches what the earlier ones cannot. The function's status lets the caller count failures and alert."
+  - id: last-good-test
+    title: When was the last good test?
+    level: stretch
+    required: false
+    concept: restore-record
+    story: "Wren checks the restore log every Monday. Ines wants a script to do it."
+    task: "The input is restore.log, oldest line first, each ending in `result=ok` or `result=failed`. Find the newest line with `result=ok`. Print `last good restore test: DAY (days=N)`, where N is the days from DAY to today. If N is more than 7, also print `ALERT: no good restore test for N days`. Without any good test, print only `ALERT: no good restore test at all`."
+    hints:
+      - "Which line do you need, and which field holds its day?"
+      - "`grep ' result=ok$' | tail -n 1 | cut -d' ' -f1` gives the day of the newest good test."
+      - "Days are seconds divided by 86400: `$(( ($(date -u -d \"$today\" +%s) - $(date -u -d \"$last\" +%s)) / 86400 ))`."
+    tests:
+      - { stdin: "2026-06-03 restore-test archive=a.tar.gz files=3 result=ok\n2026-06-09 restore-test archive=b.tar.gz files=3 result=ok\n", expect: "last good restore test: 2026-06-09 (days=1)", about: "a good test yesterday" }
+      - { stdin: "2026-05-30 restore-test archive=a.tar.gz files=3 result=ok\n2026-06-06 restore-test archive=b.tar.gz files=0 result=failed\n", expect: "last good restore test: 2026-05-30 (days=11)\nALERT: no good restore test for 11 days", about: "the newest test failed" }
+      - { stdin: "2026-06-03 restore-test archive=a.tar.gz files=3 result=ok\n", expect: "last good restore test: 2026-06-03 (days=7)", about: "exactly a week" }
+      - { stdin: "2026-06-09 restore-test archive=a.tar.gz files=0 result=failed\n", expect: "ALERT: no good restore test at all", hidden: true, about: "no good test at all" }
+    solutionNotes: "This is the heartbeat again, now for the backups themselves: silence is suspicious, not reassuring."
+ownWords:
+  prompt: "Explain to Wren how you now know that the backups of Hill really work."
+  model: "Every backup packs a manifest of SHA-256 checksums made at the same moment. Every night a restore test checks that the archive exists and can be read, unpacks it into a fresh folder from mktemp -d, counts the files, and checks them with sha256sum -c against the manifest. That catches an empty folder, a cut archive and damaged content. Each test writes a line with the day, the archive, the number of files and the result, and a check alerts when the last good test is more than a week old."
+check:
+  - id: c-real
+    type: choice
+    concept: trial-restore
+    prompt: "When is a backup proven to work?"
+    options:
+      - { text: "When a restore from it was checked and found right", correct: true }
+      - { text: "When the backup job ended with status 0", why: "The empty backups at Hill ended with 0.", mistake: status-proves-backup }
+      - { text: "When the archive is larger than yesterday's", why: "Size says nothing about whether the right files are in it.", mistake: size-proves-backup }
+    explain: "Only bringing it back, and checking, proves it."
+  - id: c-mktemp
+    type: blank
+    concept: trial-restore
+    prompt: "Fill the gap (an option) so that mktemp makes a folder, not a file: `dir=$(mktemp ____)`"
+    accept: ["-d", "--directory"]
+    hint: "d for directory."
+    explain: "`mktemp -d` makes a new, empty folder with a unique name."
+  - id: c-manifest
+    type: choice
+    concept: manifest-check
+    prompt: "What is a manifest in a backup?"
+    options:
+      - { text: "A list of checksums of the packed files, made at backup time", correct: true }
+      - { text: "The log of the backup job", why: "A log says what happened. What does a manifest describe?", mistake: manifest-is-log }
+      - { text: "A second copy of the archive", why: "It holds no file contents.", mistake: manifest-is-copy }
+    explain: "With it, a restore can prove that every file is exactly as it was packed."
+  - id: c-one
+    type: output
+    concept: restore-one-file
+    prompt: "What does this print?"
+    code: |
+      tar -czf backup.tar.gz logs
+      tar -xzf backup.tar.gz -O logs/backup.log | tail -n 1
+    answer: "Friday failed"
+    hint: "-O sends the file to the screen. Look at the last line of logs/backup.log."
+    explain: "The file is printed from the archive, not written to disk."
+  - id: c-empty
+    type: choice
+    concept: trial-restore
+    prompt: "tar packs an empty folder. What does it report?"
+    options:
+      - { text: "Nothing special: status 0, a valid archive with no files", correct: true }
+      - { text: "An error, because there is nothing to pack", why: "An empty folder is a valid thing to pack.", mistake: tar-refuses-empty }
+      - { text: "A warning on the screen", why: "Look at the demo at the start.", mistake: tar-warns-empty }
+    explain: "So the test must count the files that come back."
+  - id: c-order
+    type: choice
+    concept: trial-restore
+    prompt: "Why check `tar -tzf` before unpacking?"
+    options:
+      - { text: "It is cheap and finds a cut or damaged archive before anything is written", correct: true }
+      - { text: "Because tar -x cannot read an archive that was not listed first", why: "tar -x reads without a list.", mistake: list-needed }
+      - { text: "Because listing repairs small faults", why: "It only reads.", mistake: list-repairs }
+    explain: "Cheap checks first. A damaged archive fails fast, and leaves no half-unpacked files."
+  - id: c-days
+    type: output
+    concept: restore-record
+    prompt: "How many days lie between the last good test and today?"
+    code: |
+      last=2026-06-01
+      today=2026-06-10
+      echo $(( ($(date -u -d "$today" +%s) - $(date -u -d "$last" +%s)) / 86400 ))
+    answer: "9"
+    hint: "86400 seconds are one day."
+    explain: "From 1 June to 10 June: nine days. More than seven, so the check alerts."
+references:
+  - { title: "GNU tar manual: Extracting Specific Files", url: "https://www.gnu.org/software/tar/manual/html_node/extracting-files.html" }
+  - { title: "man7.org: sha256sum(1)", url: "https://man7.org/linux/man-pages/man1/sha256sum.1.html" }
+  - { title: "man7.org: mktemp(1)", url: "https://man7.org/linux/man-pages/man1/mktemp.1.html" }
+  - { title: "Wikipedia: Backup (Testing)", url: "https://en.wikipedia.org/wiki/Backup" }

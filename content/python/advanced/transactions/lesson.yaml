@@ -1,0 +1,397 @@
+id: transactions
+title: "All or nothing: transactions"
+tagline: Changes that belong together become final together, or not at all.
+minutes: 35
+concepts: [update-delete, check-constraint, transaction, rollback, with-connection]
+requires: [first-sql, sqlite-from-python]
+goals:
+  - Change and remove rows with UPDATE and DELETE, and check rowcount
+  - Let the table guard a rule with CHECK, and catch IntegrityError
+  - Group changes into one transaction with commit and rollback, or with db
+  - Explain how the journal keeps a transaction whole after a crash
+example:
+  output: |
+    Noor paid
+    Sam has not enough credit
+    [('Noor', 240), ('Sam', 50)]
+    [('Noor', 4)]
+  lines:
+    "1": "Loads the module that talks to SQLite."
+    "3": "A new, empty database in memory."
+    "4": "The customers and their credit in cents. CHECK refuses any credit below 0."
+    "5": "The trips, with the name of the customer who rode."
+    "6": "Two customers: Noor with 300 cents, Sam with 50."
+    "7": "Makes the start final, so that a later rollback cannot undo it."
+    "10": "One function for the whole piece of work: ending a trip."
+    "11": "Everything in this block is one transaction."
+    "12": "First step: store the trip."
+    "13": "Second step: take 5 cents a minute from the credit. If that breaks the CHECK, SQLite raises IntegrityError."
+    "16": "Two trips end, one after the other."
+    "17": "The IntegrityError travels out of the function, so the try must be around the call."
+    "18": "Ends the trip. If anything fails, `with db:` undoes both steps."
+    "19": "Reached only when both steps were committed."
+    "20": "The CHECK refused the payment."
+    "21": "Sam's 25 minutes cost 125 cents, more than the 50 there are."
+    "22": "Noor paid 60 cents. Sam still has all 50."
+    "23": "Only Noor's trip is stored. Sam's trip was undone together with the refused payment."
+demos:
+  half-done: { output: "stopped: no such table: trip\n[('Noor', 240)]\n[]\n" }
+  update: { output: "changed: 1\ndeleted: 1\nchanged: 0\n[('Noor', 300), ('Sam', 150)]\n" }
+  no-where: { output: "changed: 3\n[('Noor', 0), ('Priyanka', 0), ('Sam', 0)]\n" }
+  check: { fails: constraint-failed }
+  rollback: { output: "refused, everything undone\n[('Sam', 50)]\n[]\n" }
+  with-db: { output: "refused: CHECK constraint failed: credit >= 0\n[('Noor', 240), ('Sam', 50)]\n[('Noor', 4, 12)]\n" }
+  journal: { output: "before: False\nduring: True\nafter:  False\n" }
+  two-views: { output: "desk sees:   (240,)\noffice sees: (300,)\nafter commit\noffice sees: (240,)\n" }
+  write-it: { output: "bike 4 got a new brake\nno chain in stock for bike 9\n[('brake', 1), ('chain', 0)]\n[(4, 'brake')]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: transaction
+    prompt: "What would have prevented a payment without a trip?"
+    options:
+      - { text: "Storing the trip first and charging after it", why: "Then a crash in between leaves a trip that nobody paid for. Is that better?", mistake: order-fixes-it }
+      - { text: "A second program that looks for such payments every night", why: "That finds the damage. Does it prevent it?", mistake: repair-later }
+      - { text: "Making both changes final together, or neither of them", correct: true }
+      - { text: "Calling commit more often, so that less is lost", why: "The commit after the first step is exactly what made the payment final alone.", mistake: commit-often }
+    explain: "The two changes belong together. They must become final in one moment, or not at all."
+  - id: rowcount-output
+    type: output
+    concept: update-delete
+    prompt: "Two changes and their counts. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?)", [(4, 12), (7, 25), (4, 8)])
+      print(db.execute("DELETE FROM trips WHERE bike = 4").rowcount)
+      print(db.execute("UPDATE trips SET minutes = 30 WHERE bike = 9").rowcount)
+      print(db.execute("SELECT * FROM trips").fetchall())
+    answer: "2\n0\n[(7, 25)]"
+    hint: "How many rows have bike 4? And bike 9?"
+    explain: "The DELETE removes both trips of bike 4. The UPDATE finds no bike 9 and changes nothing, without an error."
+  - id: check-choice
+    type: choice
+    concept: check-constraint
+    prompt: "Why put the rule \"credit never below 0\" into the table with CHECK, and not only into the Python program?"
+    options:
+      - { text: "Because CHECK makes the program run faster", why: "Speed is not the point. Who else writes to this table?", mistake: check-is-speed }
+      - { text: "Because then every program that writes to the table must follow it", correct: true }
+      - { text: "Because Python cannot compare a number with 0", why: "Python can. What about the program that a colleague writes next year?", mistake: python-cannot }
+    explain: "A rule in the table guards the data for every program, also those you do not know about."
+  - id: all-or-nothing
+    type: choice
+    concept: transaction
+    prompt: "A transaction holds three changes. The second one fails, and the program rolls back. What is final?"
+    options:
+      - { text: "The first change, because it ran before the failure", why: "Was there a commit after it?", mistake: partial-commit }
+      - { text: "None of the three", correct: true }
+      - { text: "The first and the third", why: "Did the third even run? And did anything get committed?", mistake: skip-failed }
+    explain: "A rollback undoes every change of the transaction, the ones before the failure too."
+  - id: rollback-output
+    type: output
+    concept: rollback
+    prompt: "A change, then a rollback. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT, credit INTEGER)")
+      db.execute("INSERT INTO customers VALUES ('Noor', 300)")
+      db.commit()
+      db.execute("UPDATE customers SET credit = 0 WHERE name = 'Noor'")
+      print(db.execute("SELECT credit FROM customers").fetchone())
+      db.rollback()
+      print(db.execute("SELECT credit FROM customers").fetchone())
+    answer: "(0,)\n(300,)"
+    hint: "The connection sees its own change at once. What does rollback undo?"
+    explain: "Before the rollback, the connection sees its change. The rollback takes it back to the last commit."
+  - id: crash-choice
+    type: choice
+    concept: transaction
+    prompt: "A program runs an INSERT and an UPDATE on a file, and the computer loses power before `commit()`. What is in the file at the next start?"
+    options:
+      - { text: "The INSERT, because it finished first", why: "Was it ever committed?", mistake: partial-commit }
+      - { text: "Both, because SQLite writes every change at once", why: "Then what would commit be for?", mistake: no-transaction }
+      - { text: "Neither: the state of the last commit", correct: true }
+    explain: "Without a commit, the transaction did not happen. SQLite's journal puts the old content back."
+  - id: with-output
+    type: output
+    concept: with-connection
+    prompt: "An exception inside `with db:`. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER)")
+      db.commit()
+      try:
+          with db:
+              db.execute("INSERT INTO trips VALUES (4)")
+              raise ValueError("bad minutes")
+      except ValueError as error:
+          print("caught:", error)
+      print(db.execute("SELECT * FROM trips").fetchall())
+    answer: "caught: bad minutes\n[]"
+    hint: "What does `with db:` do when an exception leaves the block?"
+    explain: "The exception left the block, so `with db:` rolled back the INSERT and let the exception go on to the except."
+  - id: predict-delete
+    type: output
+    concept: update-delete
+    prompt: "A DELETE and an UPDATE with a computed value. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("Sam", 50), ("Amara", 0)])
+      db.execute("DELETE FROM customers WHERE credit = 0")
+      db.execute("UPDATE customers SET credit = credit * 2 WHERE credit < 100")
+      print(db.execute("SELECT * FROM customers ORDER BY name").fetchall())
+    answer: "[('Noor', 300), ('Sam', 100)]"
+    hint: "First Amara leaves. Who has less than 100 then?"
+    explain: "Amara is deleted. Only Sam has less than 100, and 50 doubled is 100."
+  - id: predict-with-error
+    type: output
+    concept: with-connection
+    prompt: "A CHECK inside `with db:`. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT, credit INTEGER CHECK (credit >= 0))")
+      db.execute("CREATE TABLE trips (name TEXT)")
+      db.execute("INSERT INTO customers VALUES ('Sam', 50)")
+      db.commit()
+      try:
+          with db:
+              db.execute("INSERT INTO trips VALUES ('Sam')")
+              db.execute("UPDATE customers SET credit = credit - 40")
+              db.execute("UPDATE customers SET credit = credit - 40")
+      except sqlite3.IntegrityError:
+          print("refused")
+      print(db.execute("SELECT credit FROM customers").fetchone(), len(db.execute("SELECT * FROM trips").fetchall()))
+    answer: "refused\n(50,) 0"
+    hint: "The second UPDATE would make the credit -30. What does the rollback undo?"
+    explain: "The second UPDATE breaks the CHECK. `with db:` rolls back all three changes: the trip and the first UPDATE too."
+  - id: fill-rollback
+    type: blank
+    concept: rollback
+    prompt: "Fill the gap, so that the refused trip leaves nothing behind and the program prints `[]`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT, credit INTEGER CHECK (credit >= 0))")
+      db.execute("CREATE TABLE trips (name TEXT)")
+      db.execute("INSERT INTO customers VALUES ('Sam', 50)")
+      db.commit()
+      try:
+          db.execute("INSERT INTO trips VALUES ('Sam')")
+          db.execute("UPDATE customers SET credit = credit - 125")
+          db.commit()
+      except sqlite3.IntegrityError:
+          db.____()
+      print(db.execute("SELECT * FROM trips").fetchall())
+    accept: ["rollback"]
+    hint: "Which call undoes every change since the last commit?"
+    explain: "`db.rollback()` takes back the INSERT that had already run."
+  - id: bug-commit-between
+    type: bug
+    concept: transaction
+    prompt: "A refused payment leaves a stored trip behind. Choose the line that causes it."
+    code: |
+      def end_trip(name, bike, price):
+          try:
+              db.execute("INSERT INTO trips VALUES (?, ?)", (name, bike))
+              db.commit()
+              db.execute("UPDATE customers SET credit = credit - ? WHERE name = ?", (price, name))
+              db.commit()
+          except sqlite3.IntegrityError:
+              db.rollback()
+    line: 4
+    hint: "When does the trip become final, and can a rollback still take it back?"
+    explain: "The commit in line 4 ends the transaction after the first step. The rollback can then only undo the UPDATE. Remove line 4."
+  - id: predict-two-views
+    type: output
+    concept: transaction
+    prompt: "Two connections to one file. What does this print?"
+    code: |
+      import sqlite3
+
+      a = sqlite3.connect("hire.db")
+      a.execute("CREATE TABLE trips (bike INTEGER)")
+      a.commit()
+      b = sqlite3.connect("hire.db")
+      a.execute("INSERT INTO trips VALUES (4)")
+      print(len(a.execute("SELECT * FROM trips").fetchall()), len(b.execute("SELECT * FROM trips").fetchall()))
+      a.commit()
+      print(len(b.execute("SELECT * FROM trips").fetchall()))
+    answer: "1 0\n1"
+    hint: "Which connection sees a change before its commit?"
+    explain: "Only `a` sees its own open change. `b` sees the state of the last commit, and gets the row after `a.commit()`."
+exercises:
+  - id: top-up
+    title: Top up the credit
+    level: warm-up
+    concept: update-delete
+    story: "Customers pay money at the desk, and Sam adds it to their credit."
+    task: "Read lines such as `Sam 200` (a name and cents) until `end`. Add the cents to that customer's credit. If no customer has that name, print `no customer Amara` and go on. The starter prints all credits at the end."
+    hints:
+      - "Which SQL changes a row that is already there? How do you know that it found nobody?"
+      - "`UPDATE customers SET credit = credit + ? WHERE name = ?` with `(int(cents), name)`."
+      - "The cursor of the UPDATE has `rowcount`. If it is 0, print the message."
+    tests:
+      - { stdin: "Sam 200\nNoor 5\nend", expect: "Noor: 305\nPriyanka: 0\nSam: 250", about: "two top-ups" }
+      - { stdin: "Amara 100\nend", expect: "no customer Amara\nNoor: 300\nPriyanka: 0\nSam: 50", about: "an unknown name" }
+      - { stdin: "Priyanka 10\nPriyanka 15\nsam 1\nend", expect: "no customer sam\nNoor: 300\nPriyanka: 25\nSam: 50", hidden: true, about: "two top-ups for one customer, and a name with a small letter" }
+    solutionNotes: "`credit = credit + ?` lets the database work out the new value from the old one. Reading the credit into Python, adding there and writing it back takes two steps, and another connection could change the credit in between."
+  - id: pay-for-ride
+    title: Pay for a ride
+    level: core
+    concept: transaction
+    story: "This is the bug from the opening: a trip and its payment must never be apart."
+    task: "Read lines such as `Noor 4 12` (name, bike, minutes) until `end`. Store the trip and take 5 cents a minute from the credit, as one transaction. Print `Noor paid 60`. If the credit is too low, print `Sam: not enough credit`; if there is no such customer, print `no customer Amara`. In both cases, the trip must not be stored. The starter prints the credits and the number of stored trips."
+    hints:
+      - "The starter commits after each step. How many transactions does that make, and what does a refusal leave behind?"
+      - "Put both `execute` lines into one `with db:` block, and catch `sqlite3.IntegrityError` around it."
+      - "For an unknown name, the UPDATE changes 0 rows. Raise your own exception inside the `with db:` block when `rowcount` is 0, so that the trip is rolled back too."
+    mustUse:
+      - { pattern: "\\bwith\\s+db\\b|\\.rollback\\(\\)", say: "The output is right. Now make the two changes one transaction, with `with db:` or `rollback()`." }
+    tests:
+      - { stdin: "Noor 4 12\nSam 7 25\nend", expect: "Noor paid 60\nSam: not enough credit\nNoor: 240\nPriyanka: 0\nSam: 50\ntrips stored: 1", about: "one trip paid, one refused" }
+      - { stdin: "Amara 1 3\nend", expect: "no customer Amara\nNoor: 300\nPriyanka: 0\nSam: 50\ntrips stored: 0", about: "an unknown customer" }
+      - { stdin: "Sam 7 10\nSam 2 1\nend", expect: "Sam paid 50\nSam: not enough credit\nNoor: 300\nPriyanka: 0\nSam: 0\ntrips stored: 1", hidden: true, about: "the credit reaches exactly 0, then is too low" }
+      - { stdin: "Priyanka 2 0\nNoor 1 60\nNoor 1 1\nend", expect: "Priyanka paid 0\nNoor paid 300\nNoor: not enough credit\nNoor: 0\nPriyanka: 0\nSam: 50\ntrips stored: 2", hidden: true, about: "a free trip, and a customer who spends everything" }
+    solutionNotes: "An exception of your own, raised inside `with db:`, undoes the trip just like the IntegrityError does. Checking the credit with a SELECT first would also work, but the CHECK in the table is the guard that no program can forget."
+  - id: move-bikes
+    title: The van moves bikes
+    level: stretch
+    required: false
+    concept: rollback
+    story: "Each evening, a van takes bikes from full stations to empty ones. A bike must never vanish from one station without arriving at the other."
+    task: "The stations Harbour (10 bikes, 12 docks), Park (2 of 8) and Market (7 of 10) are in the table `stations`, with rules: bikes never below 0 and never more than the docks. Read lines such as `move Harbour Park 3` until `end`. Move the bikes as one transaction and print `moved 3 from Harbour to Park`. If a rule would break or a station does not exist, change nothing and print `refused: ` and the line. The starter prints the stations at the end."
+    hints:
+      - "Two UPDATEs, and three ways to fail: too few bikes, too few docks, an unknown name. Which of them raise an error by themselves?"
+      - "The CHECKs raise IntegrityError. An unknown station only shows as `rowcount == 0`: raise your own exception for it."
+      - "Put both UPDATEs into `with db:`, and catch both kinds of error with `except (sqlite3.IntegrityError, UnknownStationError):`."
+    mustUse:
+      - { pattern: "\\bwith\\s+db\\b|\\.rollback\\(\\)", say: "The output is right. Now make the two UPDATEs one transaction." }
+    tests:
+      - { stdin: "move Harbour Park 6\nend", expect: "moved 6 from Harbour to Park\nHarbour: 4 of 12\nMarket: 7 of 10\nPark: 8 of 8", about: "a move that fills Park exactly" }
+      - { stdin: "move Park Harbour 3\nend", expect: "refused: move Park Harbour 3\nHarbour: 10 of 12\nMarket: 7 of 10\nPark: 2 of 8", about: "too few bikes at Park" }
+      - { stdin: "move Market Harbour 3\nend", expect: "refused: move Market Harbour 3\nHarbour: 10 of 12\nMarket: 7 of 10\nPark: 2 of 8", hidden: true, about: "too few free docks at the target" }
+      - { stdin: "move Market Mars 2\nmove Mars Park 1\nmove Market Park 6\nend", expect: "refused: move Market Mars 2\nrefused: move Mars Park 1\nmoved 6 from Market to Park\nHarbour: 10 of 12\nMarket: 1 of 10\nPark: 8 of 8", hidden: true, about: "unknown stations, then a good move" }
+    solutionNotes: "Both rules about bikes and docks live in the table, so the program never repeats them. If a station gets more docks one day, only one row changes, and the program stays the same."
+ownWords:
+  prompt: "Sam asks why the desk program cannot charge a customer for a missing trip any more. Explain what a transaction is and what `with db:` does."
+  model: "A transaction groups changes that belong together, such as storing the trip and taking the payment. Either all of them become final with commit, or rollback undoes all of them; nobody ever sees the middle. The old program committed after each step, so a crash in between left half. with db: commits once when the block ends normally, and rolls back when an error leaves the block. A CHECK in the table refuses a credit below 0, and that error rolls back the trip too."
+check:
+  - id: c-transaction
+    type: choice
+    concept: transaction
+    prompt: "What is a transaction?"
+    options:
+      - { text: "A group of changes that become final together, or not at all", correct: true }
+      - { text: "Any single UPDATE or DELETE", why: "A transaction can hold many statements. What is special about them?", mistake: transaction-is-statement }
+      - { text: "A copy of the database for safety", why: "That is a backup. What does a transaction promise?", mistake: transaction-is-backup }
+    explain: "All or nothing: that is the whole promise."
+  - id: c-rowcount
+    type: output
+    concept: update-delete
+    prompt: "What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("Sam", 50)])
+      cursor = db.execute("UPDATE customers SET credit = credit + 10")
+      print(cursor.rowcount)
+      print(db.execute("SELECT credit FROM customers ORDER BY name").fetchall())
+    answer: "2\n[(310,), (60,)]"
+    hint: "Without WHERE, which rows change?"
+    explain: "No WHERE: both rows change. Noor comes first by name."
+  - id: c-with
+    type: choice
+    concept: with-connection
+    prompt: "What does `with db:` do when the block ends without an error?"
+    options:
+      - { text: "It closes the connection", why: "That is what `with open(...)` does with a file. Is a connection the same?", mistake: with-closes }
+      - { text: "It commits the transaction", correct: true }
+      - { text: "It rolls back, to be safe", why: "Then no change would ever become final.", mistake: with-rolls-back }
+    explain: "Without an error, `with db:` commits. With an error, it rolls back. It never closes."
+  - id: c-rollback
+    type: output
+    concept: rollback
+    prompt: "A commit, two inserts and a rollback. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER)")
+      db.execute("INSERT INTO trips VALUES (4)")
+      db.commit()
+      db.execute("INSERT INTO trips VALUES (7)")
+      db.execute("INSERT INTO trips VALUES (9)")
+      db.rollback()
+      print(db.execute("SELECT * FROM trips").fetchall())
+    answer: "[(4,)]"
+    hint: "What was final at the last commit?"
+    explain: "The rollback undoes both inserts since the commit. Bike 4 stays."
+  - id: c-check
+    type: blank
+    concept: check-constraint
+    prompt: "Fill the gap, so that a credit below 0 is refused and the program prints `refused`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT, credit INTEGER ____ (credit >= 0))")
+      db.execute("INSERT INTO customers VALUES ('Sam', 50)")
+      try:
+          db.execute("UPDATE customers SET credit = -5")
+      except sqlite3.IntegrityError:
+          print("refused")
+    accept: ["CHECK", "check"]
+    hint: "Which word gives a column a rule?"
+    explain: "`CHECK (credit >= 0)` makes the table refuse every change that breaks the rule."
+  - id: c-bug
+    type: bug
+    concept: with-connection
+    prompt: "The trip of an unknown customer is stored, although nobody pays. Choose the line to repair."
+    code: |
+      try:
+          with db:
+              db.execute("INSERT INTO trips VALUES (?, ?)", (name, bike))
+              cursor = db.execute("UPDATE customers SET credit = credit - ? WHERE name = ?", (price, name))
+              if cursor.rowcount == 0:
+                  print("no customer", name)
+      except sqlite3.IntegrityError:
+          print("not enough credit")
+    line: 6
+    hint: "Printing does not leave the block. What makes `with db:` roll back?"
+    explain: "Line 6 only prints, so the block ends normally and commits the trip. Raise an exception there instead, and catch it outside."
+  - id: c-order
+    type: order
+    concept: rollback
+    prompt: "Build a program that tries a change, refuses it and prints `[(50,)]`. One line does not belong."
+    lines:
+      - "import sqlite3"
+      - "db = sqlite3.connect(\":memory:\")"
+      - "db.execute(\"CREATE TABLE c (credit INTEGER CHECK (credit >= 0))\")"
+      - "db.execute(\"INSERT INTO c VALUES (50)\")"
+      - "db.commit()"
+      - "try:"
+      - "    db.execute(\"UPDATE c SET credit = credit - 80\")"
+      - "except sqlite3.IntegrityError:"
+      - "    db.rollback()"
+      - "print(db.execute(\"SELECT * FROM c\").fetchall())"
+    extra: ["db.execute(\"INSERT INTO c VALUES (-30)\")"]
+    hint: "The commit belongs before the try, the rollback into the except."
+    explain: "The start is committed, the refused UPDATE is rolled back. The extra line breaks the CHECK outside of any try, so the program would stop."
+references:
+  - { title: "Python documentation: sqlite3, controlling transactions", url: "https://docs.python.org/3.10/library/sqlite3.html#controlling-transactions" }
+  - { title: "SQLite: Atomic commit in SQLite", url: "https://www.sqlite.org/atomiccommit.html" }
+  - { title: "Wikipedia: ACID", url: "https://en.wikipedia.org/wiki/ACID" }

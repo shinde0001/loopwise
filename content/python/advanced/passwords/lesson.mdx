@@ -1,0 +1,238 @@
+=== open | A copy of the user table
+
+The app now has accounts. Each customer picks a name and a password. Sam wrote the first version of the login:
+
+<Code name="plain" title="The first login" />
+
+It works. Then Amara finds an old backup of the user table on a shared drive that half the office can open.
+
+<Say who="Amara" role="servers">Nobody broke in. But if somebody had copied this file, what would they have now? And what if a thousand people have accounts?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Keep a fingerprint, not the password
+
+The program never needs to **know** a password. It only needs to **check** one: is the text typed now the same as the text chosen at sign-up? For that, a kind of fingerprint of the password is enough.
+
+### A hash is a fingerprint
+
+A **hash function** turns any text into a short value of fixed length, called a **hash** or **digest**. Three things make it useful:
+
+- The same input always gives the same hash.
+- A tiny change in the input gives a completely different hash.
+- There is no way back from the hash to the input, except guessing.
+
+The module `hashlib` comes with Python. It works on **bytes**, the raw numbers that a text is stored as. `"summer24".encode()` turns a text into bytes. A text written as `b"summer24"` is bytes from the start.
+
+<Code name="fingerprint" title="Three fingerprints" edit />
+
+`hexdigest()` writes the hash as 64 **hex digits** (0 to 9 and a to f). The program prints only the first 16.
+
+<Ask id="same-input" />
+
+<Ask id="hex-length" />
+
+So at sign-up, you store the hash. At login, you hash the typed text again and compare the two hashes. The password itself is never stored.
+
+### The first problem: twins
+
+Ana and Ben both chose `summer24`. Their hashes are equal, so a thief sees at once who shares a password. Worse: a thief can hash the 10,000 most common passwords once, and then look up every account in that list.
+
+The answer is a **salt**: a few random bytes, different for every user, that are mixed into the password before hashing. The salt is stored next to the hash. It is not a secret. Its only job is to make every hash different, so that each account must be attacked on its own.
+
+Random bytes for security come from the module `secrets`. `secrets.token_bytes(16)` gives 16 bytes that nobody can predict.
+
+<Code name="twins" title="The same password, with and without salt" edit />
+
+<Ask id="salt-secret" />
+
+### The second problem: speed
+
+`sha256` was made to be fast. A graphics card can compute billions of these hashes in a second. Even with a salt, a thief who stole the table can try millions of guesses for each account.
+
+For passwords, you want the opposite: a hash that is **slow on purpose**. Python has two in `hashlib`:
+
+| Function | What makes it slow |
+|---|---|
+| `hashlib.scrypt(password, salt=..., n=..., r=..., p=...)` | It needs a lot of memory and many steps. `n` sets the cost. |
+| `hashlib.pbkdf2_hmac("sha256", password, salt, rounds)` | It repeats the hash `rounds` times, for example 600,000 times. |
+
+One check of a password then takes a few hundredths of a second. A customer does not notice that at login. A thief notices it for every single guess.
+
+<Ask id="why-slow" />
+
+### Comparing without a hint
+
+To compare the two hashes, do not use `==`. Comparing with `==` can stop at the first byte that differs, so a wrong guess that starts right may take a tiny bit longer. Over many tries, such small differences can tell an attacker something. `hmac.compare_digest(a, b)` from the module `hmac` is made to take the same time, wherever the difference is.
+
+<Ask id="compare-why" />
+
+### Try it
+
+<HashLabPy />
+
+<Note>
+
+**The idea in three lines**
+
+Store a slow hash of the password, never the password.
+
+Give every user their own random salt, stored next to the hash.
+
+Check with the same salt, and compare with hmac.compare_digest.
+
+</Note>
+
+=== inside | What a stored record looks like
+
+A real system stores more than the salt and the hash. It also stores **which function** and **which settings** made the hash. Then you can raise the cost in two years, when computers are faster, and still check the old records.
+
+<Code name="record" title="One line for one user" edit />
+
+The parts are joined with `$`. The `salt.hex()` and `digest.hex()` turn bytes into hex digits, so the record is a normal text that fits into a database column. The program prints only the lengths, because the salt is new in every run.
+
+### Why scrypt needs memory
+
+`n=2**14` and `r=8` make scrypt fill about 16 megabytes of memory for one check, and jump around in it. A graphics card has thousands of small cores, but not 16 megabytes for each of them. So the trick that makes `sha256` cheap to attack does not work as well.
+
+<Ask id="record-settings" />
+
+### Why a hash and not encryption
+
+**Encryption** can be undone with a key. If the passwords were encrypted, the key would have to live on the server too, and whoever steals both has every password. A hash has no key and no way back. That is exactly what you want.
+
+<Deeper title="For the curious: settings, pepper and other tools">
+
+The guide of the security group OWASP (the "Password Storage Cheat Sheet") suggests scrypt with `n=2**17`, `r=8`, `p=1`, or PBKDF2 with SHA-256 and 600,000 rounds. This lesson uses `n=2**14`, so that every run here stays short. Bigger values need more memory, and `hashlib.scrypt` then needs the setting `maxmem`.
+
+Some systems also add a **pepper**: one more secret value, kept outside the database, for example in a setting of the server. A thief who only has the database then cannot even start guessing.
+
+Outside the standard library, many teams use **bcrypt** or **Argon2** (packages `bcrypt` and `argon2-cffi`). Argon2 won a public competition for password hashing in 2015.
+
+</Deeper>
+
+=== read | Sign-up and login
+
+The whole idea in a few lines: make a record at sign-up, check a password against it later.
+
+<Read />
+
+Change `"Summer24"` in the last line to `"summer24"`. Before you run it, say what it prints.
+
+<Code name="example" title="Records with salt and scrypt" edit />
+
+=== predict | What does the check say?
+
+<Ask id="predict-encode" />
+
+<Ask id="predict-digest" />
+
+<Ask id="bug-one-salt" />
+
+<Ask id="order-check" />
+
+=== write | The same with PBKDF2
+
+PBKDF2 is the other slow hash in `hashlib`. It takes the name of a fast hash and a number of rounds.
+
+<Code name="write-it" title="PBKDF2 records" edit />
+
+<Try>
+
+- Print `len(record[0])`. How long is the salt?
+- Make two records of `"blue-bike-42"` and compare them with `==`. Why are they different?
+- Set `ROUNDS = 1` and run it again. It still works. What did you lose?
+
+</Try>
+
+=== solve | Three logins
+
+<Exercise id="safe-login" />
+
+<Exercise id="sign-up" />
+
+<Exercise id="raise-cost" />
+
+=== judge | Use it well
+
+### Which hash for what?
+
+| Stored value | Hash | Why |
+|---|---|---|
+| A password that a person chose | `scrypt` or `pbkdf2_hmac`, with a salt | People choose short, common passwords. Guessing must be slow. |
+| A long random key, for example 32 bytes from `secrets` | `sha256` is fine | Nobody can guess 32 random bytes, however fast the hash. |
+| A file, to see if it changed | `sha256` | Speed is good here, and there is no secret. |
+
+<Ask id="which-hash" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="sha256 is a hash, so it is safe">
+
+`hashlib.sha256(password.encode())` is not wrong because it is a bad hash. It is wrong because it is fast. For passwords, use one of the slow ones.
+
+</Trap>
+
+<Trap title="One salt for everybody">
+
+A salt made once at the start of the program is the same for every user. Then twins have equal records again.
+
+<Code name="one-salt" title="One salt for all" />
+
+</Trap>
+
+<Trap title="The password in a log">
+
+A line like `print("login", name, password)` writes the password into a log file, where many people can read it. Never write a password anywhere. Not in a log, not in an error message.
+
+</Trap>
+
+<Trap title="A clever scheme of your own">
+
+Hashing twice, mixing the name in, reversing the text: these feel safer and are not. Use `scrypt` or `pbkdf2_hmac` as they are, with good settings.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Django**, a large web framework for Python, stores passwords with PBKDF2 and a salt by default.
+- **Linux** keeps salted, slow hashes of its users' passwords in the file `/etc/shadow`.
+- **Have I Been Pwned** is a public service that collects passwords from stolen tables. Many sites use it to refuse passwords that are already known.
+
+### Interview questions
+
+<Interview q="Why should a password not be stored as a plain sha256 hash?">
+sha256 is fast, so an attacker with the table can try billions of guesses per second, and equal passwords give equal hashes. Use a slow password hash such as scrypt, PBKDF2 or Argon2, with a random salt for each user.
+</Interview>
+
+<Interview q="What is a salt, and does it have to be secret?">
+Random bytes, different for each user, mixed into the password before hashing and stored next to the hash. It does not have to be secret. It makes equal passwords look different and stops lookup tables made in advance.
+</Interview>
+
+<Interview q="Why use hmac.compare_digest instead of ==?">
+== can stop at the first differing byte, so the time it takes leaks how much of a guess was right. compare_digest is designed to take the same time, so it leaks nothing through timing.
+</Interview>
+
+### What this connects to
+
+The **dictionary** of users and the **bytes** of a file are old friends. The **random** module of earlier lessons is fine for games and tests, but never for salts and keys: use **secrets**.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Asked again and again
+
+Logins are safe now. Amara looks at the requests of the app.
+
+<Say who="Amara" role="servers">The app sends the name and the password with every single request. A hundred requests an hour, a hundred chances to leak it. And every request costs us a slow hash.</Say>
+
+The server should check the password once, and then recognise the customer in another way.
+
+**Next time:** tokens and sessions.
+
+<Finish />

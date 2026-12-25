@@ -1,0 +1,270 @@
+=== open | Ten seats free
+
+The booking server speaks a clean protocol now. On Tuesday night, Kofi installs a new version and starts it again. On Wednesday morning, the first counter asks:
+
+```text
+FREE -> FREE 10
+```
+
+<Say who="Rafael" role="control room">Ten? Yesterday we sold seven seats for the first cabin. Did the new version forget them?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">And even if we wrote them into a file: next week Leila wants "all bookings of lift 4, the largest first". Do I write a search for every question?</Say>
+
+<Say who="Edda" role="chief engineer">No. We put the bookings into a database, and we ask it questions.</Say>
+
+=== understand | Tables and questions
+
+A **database** is a program, or a library, that keeps data safe outside of your program and answers questions about it. The data survives when your program ends.
+
+**SQLite** is a small database that lives inside your program, as a library. It keeps everything in one file. It needs no server of its own. It is in every phone and in every web browser, so it is one of the most used programs in the world.
+
+### Tables, rows and columns
+
+A database keeps its data in **tables**. A table is like a sheet with fixed columns:
+
+| id | name | lift | seats |
+|---|---|---|---|
+| 1 | Weber | 4 | 2 |
+| 2 | Okafor | 1 | 4 |
+| 3 | Lund | 4 | 1 |
+
+Each **column** has a name and a type. Each **row** is one booking. `id` is a number that the database gives to each new row by itself, so that every row can be found again.
+
+<Ask id="table-words" />
+
+### SQL, the language of questions
+
+You talk to the database in **SQL** (often said "sequel"). SQL is its own small language, written in a text. The words are often written in capitals, so that they stand out from the names.
+
+| SQL | What it does |
+|---|---|
+| `CREATE TABLE booking (id INTEGER PRIMARY KEY, lift INTEGER, seats INTEGER)` | makes a table |
+| `INSERT INTO booking (lift, seats) VALUES (4, 2)` | adds a row |
+| `SELECT lift, seats FROM booking` | gives these columns of every row |
+| `... WHERE lift = 4` | keeps only the rows that fit |
+| `... ORDER BY seats DESC` | sorts, here from large to small (`DESC`) |
+| `SELECT COUNT(*), SUM(seats) FROM booking` | counts the rows and adds up a column |
+
+You say **what** you want, and the database finds out **how** to get it. You write no loop.
+
+<Ask id="where-means" />
+
+### Try it
+
+<SelectLabCpp />
+
+### One answer per group
+
+`GROUP BY` puts rows with the same value together. Then `SUM` or `COUNT` work inside each group:
+
+```sql
+SELECT lift, SUM(seats) FROM booking GROUP BY lift
+```
+
+This gives one row for each lift, with the seats of all its bookings added up.
+
+<Ask id="group-by" />
+
+### SQLite in C++: owners for every handle
+
+SQLite is written in C. Its functions give you plain pointers: one for the open database (`sqlite3*`) and one for each prepared question (`sqlite3_stmt*`). Each must be closed with its own function. That is a job for `std::unique_ptr` with a **deleter**, from the module on ownership:
+
+```cpp
+struct CloseDb {
+    void operator()(sqlite3* db) const { sqlite3_close(db); }
+};
+using Db = std::unique_ptr<sqlite3, CloseDb>;
+```
+
+Now a `Db` closes its database at every way out, also after an exception. `.get()` gives the plain pointer to the functions of SQLite.
+
+<Ask id="why-deleter" />
+
+### Four steps for every question
+
+A text of SQL becomes a **statement** in four steps:
+
+1. **prepare**: SQLite checks the SQL and makes a plan. Mistakes in the SQL are found here.
+2. **bind**: values go into the places marked with `?`.
+3. **step**: runs it. Each call gives one row of the answer (`SQLITE_ROW`), until it says `SQLITE_DONE`.
+4. **reset** to run it again with new values, or **finalize** to free it. The owner finalizes.
+
+<Ask id="what-prepare" />
+
+<Ask id="step-row" />
+
+Here is all of it together: a table, three bookings, and one question.
+
+<Code name="example" title="Bookings in a table" edit />
+
+<Note>
+
+**The idea in three lines**
+
+- A database keeps data in tables outside of the program, so it survives a restart, and answers questions in SQL.
+- Every database and every statement gets an owner: `std::unique_ptr` with a deleter.
+- Values always go into SQL through `?` and `bind`, never pasted into the text.
+
+</Note>
+
+=== inside | What SQLite does with your text
+
+`:memory:` keeps the database in memory, for one run. A file name keeps it on disk. In the sandbox, a file under `/work` works, and it is thrown away after the run. This program "restarts" by closing the database and opening it again:
+
+<Code name="restart" title="The bookings survive" edit />
+
+### Mistakes in the SQL
+
+The compiler sees SQL only as a text. It cannot check it. SQLite checks it in `prepare`, while the program runs, and `sqlite3_errmsg` tells you what is wrong:
+
+<Code name="sql-errors" title="Two mistakes, two messages" edit />
+
+So check the result of every call, and throw with the message of SQLite. The helper functions of the example do that once, for all statements.
+
+### Why ? and bind
+
+What if you paste a value into the text of the SQL? It works for `Weber`. Now look at what a stranger can type into the name field:
+
+<Code name="injection" title="A name that changes the question" edit />
+
+The pasted text closed the quote and added `OR '1'='1'`, which is true for every row. The database did exactly what the SQL said. This is called **SQL injection**, and it is one of the most common attacks on real systems. With `?`, the name is only ever a value. No quote, and no other trick, can change the SQL.
+
+<Ask id="injection" />
+
+<Deeper title="For the curious: NULL, types and the plan">
+
+A column may hold no value at all: `NULL`. `SUM` over no rows gives `NULL`, and `sqlite3_column_int` turns it into 0. When the difference matters, ask `sqlite3_column_type` first. `NOT NULL` in `CREATE TABLE` forbids `NULL` in a column.
+
+SQLite is relaxed about types: a column `INTEGER` may store a text, unless the table is made `STRICT` (SQLite 3.37 or newer). Most other databases are strict.
+
+`EXPLAIN QUERY PLAN SELECT ...` shows how SQLite will find the rows. Without help, it reads the whole table. An **index** (`CREATE INDEX ... ON booking (lift)`) is a sorted search tree on a column, like the trees of the module on data structures. Then `WHERE lift = 4` finds the rows in a few steps.
+
+</Deeper>
+
+=== read | Bookings in a table
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a booking `{2, 8}`. In which place does lift 2 appear in the output, and why? Then change `ORDER BY lift` to `ORDER BY SUM(seats) DESC`.
+
+=== predict | What does the database answer?
+
+<Ask id="predict-count" />
+
+<Ask id="predict-order" />
+
+<Ask id="predict-bug" />
+
+=== write | The large lifts
+
+Type a program that asks for every lift with more than 5 seats. Texts come back as `const unsigned char*`, so a `reinterpret_cast` turns them into normal C text first, and then into a `std::string`.
+
+<Code name="write-it" title="Lifts with many seats" edit />
+
+<Try>
+
+- Bind 10 instead of 5. Which lifts are left?
+- Change `DESC` to `ASC`. What changes?
+- Write `SELECT nam, seats` with a mistake. Where does the program stop, and with which message?
+- Add a lift `('Kofi''s test', 2)`. Two quotes inside an SQL text stand for one. Better still: add it with `?` and `sqlite3_bind_text`.
+
+</Try>
+
+=== solve | Questions for the database
+
+<Exercise id="count-bookings" />
+
+<Exercise id="find-customer" />
+
+<Exercise id="busy-lifts" />
+
+=== judge | Use it well
+
+### When a database, and when not?
+
+| The need | A good way |
+|---|---|
+| Data that must survive, with questions that change | a database |
+| One program on one computer, a few users | SQLite |
+| Many servers that write at the same time | a database server, such as PostgreSQL |
+| A list of settings that people edit by hand | a text file |
+| Data of one run only, such as a cache | a container in memory |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Pasting values into SQL">
+
+Even when the value comes from your own program today, it may come from a customer tomorrow. Use `?` and `bind` for every value, always. Then you never have to think about it again.
+
+</Trap>
+
+<Trap title="Forgetting reset">
+
+A statement that has run must be reset before it gets new values. Without `sqlite3_reset`, `bind` fails, and the next `step` runs with the old values. Check what `bind` gives back.
+
+</Trap>
+
+<Trap title="Relying on an order without ORDER BY">
+
+Without `ORDER BY`, SQL promises no order. Today the rows come in the order of insertion; after an index or a new version, they may not. Tests that compare the output break at random.
+
+</Trap>
+
+<Trap title="Not checking the results">
+
+Every `sqlite3_` function returns a code. A query with a typo returns no rows if you do not look, and the program shows "0 bookings" instead of an error. Throw with `sqlite3_errmsg`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every phone** keeps messages, contacts and settings in SQLite databases.
+- **Web browsers** keep their history and bookmarks in SQLite.
+- **Shops and banks** use database servers that speak SQL too. The `SELECT` that you learned here works there almost the same.
+
+### Interview questions
+
+<Interview q="What is a prepared statement, and why use it?">
+A statement that is parsed and planned once, with placeholders for values. Values are bound separately, so they can never be interpreted as SQL, which prevents SQL injection. It also saves work when the same statement runs many times.
+</Interview>
+
+<Interview q="What is the difference between WHERE and HAVING?">
+WHERE filters rows before grouping; HAVING filters groups after GROUP BY, so it can use aggregates such as SUM or COUNT.
+</Interview>
+
+<Interview q="How do you manage a C library handle like sqlite3* in C++?">
+With RAII: a std::unique_ptr with a custom deleter that calls sqlite3_close (or sqlite3_finalize for statements). The handle is released on every path, including exceptions, and ownership is explicit.
+</Interview>
+
+### What this connects to
+
+The **custom deleters** of the first module own the handles. **Trees** from the module on data structures are what an index is made of. **Error design** decides that a failed call throws, with the message of the database.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Half a booking
+
+The bookings survive every restart now. Then a family books a ride up and a ride down, together. The ride up is stored. While the ride down is stored, the disk is full.
+
+```text
+up:   seat 12 booked
+down: ERR disk full
+```
+
+<Say who="Leila" role="speed and safety">Now they have half a trip. And what if two counters store the last seat at the same moment?</Say>
+
+Two changes that belong together must happen together, or not at all.
+
+**Next time:** all or nothing: transactions.
+
+<Finish />

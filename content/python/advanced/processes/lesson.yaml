@@ -1,0 +1,308 @@
+id: processes
+title: "Processes for heavy work"
+tagline: For work that only calculates, start several Python programs at once, each on a core of its own.
+minutes: 35
+concepts: [process, process-pool, main-guard, pickling]
+requires: [locks-and-queues]
+goals:
+  - Explain why threads do not speed up calculations, and processes do
+  - Spread work over a `multiprocessing.Pool` with `map`, under the main guard
+  - Say what travels between processes, and what never does
+  - Choose between threads and processes for a given job
+example:
+  output: |
+    [9600241, 7199899, 4800041]
+    True
+  lines:
+    "1": "`Pool` starts a few helper processes and gives them work."
+    "4": "The heavy work for one day: a stand-in for real statistics, which only calculates."
+    "5": "A sum over every trip of the day. No waiting, only calculating."
+    "8": "The main guard. Only the main program runs the lines below it, never a helper process."
+    "9": "Three days of trips: 200000, 149996 and 99992 numbers."
+    "10": "A pool of 2 helper processes. `with` stops them at the end of the block."
+    "11": "`map` sends each day to a free helper, and collects the results in the order of the input."
+    "12": "The three totals, in the order of the days."
+    "13": "The same work in the main program alone gives the same numbers, only later."
+demos:
+  threads-calc: { output: "[9600241, 7199899, 4800041]\n" }
+  another-process: { output: "Harbour ran in another process: True\nPark ran in another process: True\nLake ran in another process: True\n" }
+  own-memory: { output: "the worker's list grew to [1, 2]\nthe main program's list: []\n" }
+  lambda: { fails: exception }
+  executor: { output: "9600241\n[9600241, 7199899]\n" }
+  write-it: { output: "[[12, 45, 8], [90, 33, 61], [70, 5, 88], [14]]\n[45, 90, 88, 14] 90\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: process
+    prompt: "The night report only calculates. Four threads do not make it faster. What could?"
+    options:
+      - { text: "More threads, for example forty", why: "How many threads may calculate Python code at the same moment?", mistake: more-threads }
+      - { text: "Several separate Python programs, each calculating a part on its own core", correct: true }
+      - { text: "A longer timeout", why: "The report does not wait for anybody.", mistake: timeout-speeds-up }
+    explain: "Each Python program has its own GIL. Four programs on four cores can calculate at the same time."
+  - id: what-process
+    type: choice
+    concept: process
+    prompt: "What is the difference between a thread and a process?"
+    options:
+      - { text: "A process is a whole running program with its own memory; threads live inside one process and share its memory", correct: true }
+      - { text: "A process is a faster thread", why: "A process is heavier to start. What does it have that a thread does not?", mistake: process-is-faster-thread }
+      - { text: "There is none; the words mean the same", why: "Look at `own-memory`: would two threads see different lists?", mistake: thread-is-process }
+    explain: "Every program you run is a process. A process can start helper processes; each gets its own memory and its own Python."
+  - id: map-order
+    type: output
+    concept: process-pool
+    prompt: "What does this print?"
+    code: |
+      from multiprocessing import Pool
+
+
+      def price(minutes):
+          return 50 + 2 * minutes
+
+
+      if __name__ == "__main__":
+          with Pool(2) as pool:
+              print(pool.map(price, [30, 10, 45]))
+    answer: "[110, 70, 140]"
+    hint: "`map` keeps the order of the input."
+    explain: "The helpers may finish in any order, but `map` returns the results in the order of the list."
+  - id: own-memory-why
+    type: choice
+    concept: pickling
+    prompt: "In `own-memory`, the worker's list grew, but the main program's list is still empty. Why?"
+    options:
+      - { text: "The helper process has its own copy of every name, and changes only its copy", correct: true }
+      - { text: "`append` does not work in a pool", why: "It worked: the helper's list grew to 2.", mistake: append-fails }
+      - { text: "The list is emptied when the pool ends", why: "The main program's list was never filled. Which list did `note` change?", mistake: pool-clears }
+    explain: "Processes share nothing by themselves. Only the arguments travel to the helper, and only the return value comes back."
+  - id: what-travels
+    type: choice
+    concept: pickling
+    prompt: "What travels from the main program to a helper process in `pool.map(day_total, days)`?"
+    options:
+      - { text: "Nothing: the helper reads `days` from the main program's memory", why: "Can a process look into another's memory?", mistake: shared-memory }
+      - { text: "The name of the function, and a copy of each day's list", correct: true }
+      - { text: "The whole program, with all its names, for each day", why: "Only what the call needs is sent.", mistake: whole-program-copied }
+    explain: "Python packs the arguments into bytes (this is called **pickling**), sends them, and unpacks them in the helper. The result travels back the same way."
+  - id: lambda-why
+    type: choice
+    concept: pickling
+    prompt: "Why does `pool.map(lambda m: 50 + 2 * m, minutes)` fail with a `PicklingError`?"
+    options:
+      - { text: "A lambda has no name that the helper could look up, so it cannot be sent", correct: true }
+      - { text: "A pool can only run functions without arguments", why: "`map` gives one argument to each call.", mistake: pool-no-args }
+      - { text: "Lambdas are too slow for processes", why: "Speed is not the problem. What must the helper find?", mistake: lambda-slow }
+    explain: "The helper receives only the name of the function and looks it up in the program. Use a function defined with `def` at the top level."
+  - id: guard-why
+    type: choice
+    concept: main-guard
+    prompt: "Why must the pool stand under `if __name__ == \"__main__\":`?"
+    options:
+      - { text: "On Windows and macOS, every helper runs the file again from the top; without the guard, each would start a pool of its own", correct: true }
+      - { text: "Pools work only inside an `if`", why: "Python does not care about the `if` itself. What does it keep from happening?", mistake: guard-is-syntax }
+      - { text: "It makes the helpers faster", why: "The guard changes what runs, not how fast.", mistake: guard-is-speed }
+    explain: "A helper that starts fresh imports your file to find the function. The guard keeps the main part from running in it."
+  - id: predict-guard
+    type: output
+    concept: main-guard
+    prompt: "A file is run as a program, and the same function as a helper would see it. What does this print?"
+    code: |
+      def where():
+          if __name__ == "__main__":
+              return "main program"
+          return "imported"
+
+
+      print(where())
+    answer: "main program"
+    hint: "Which value does `__name__` have in the file that you run?"
+    explain: "In the file you run, `__name__` is `\"__main__\"`. In a helper that imports it, it is another name, so the guarded part is skipped."
+  - id: which-tool
+    type: choice
+    concept: process-pool
+    prompt: "Which job should get a pool of processes?"
+    options:
+      - { text: "Ask 40 stations for their bike counts over the network", why: "Where does that job spend its time?", mistake: processes-for-waiting }
+      - { text: "Compress the photos of 200 damaged bikes", correct: true }
+      - { text: "Add up 10 numbers", why: "Starting a process takes longer than adding 10 numbers.", mistake: processes-for-tiny }
+    explain: "Processes pay off for big calculations. Waiting jobs are cheaper with threads, tiny jobs with nothing at all."
+  - id: bug-guard
+    type: bug
+    concept: main-guard
+    prompt: "This program works on Linux, but on Windows it fails at once. Choose the line that should stand under the main guard."
+    code: |
+      from multiprocessing import Pool
+
+
+      def double(n):
+          return n * 2
+
+
+      pool = Pool(2)
+      print(pool.map(double, [1, 2, 3]))
+    line: 8
+    hint: "What would a helper that runs this file from the top do on line 8?"
+    explain: "A helper on Windows runs the file again, reaches line 8, and tries to start a pool of its own. Put the last two lines under `if __name__ == \"__main__\":`."
+  - id: order-pool
+    type: order
+    concept: process-pool
+    prompt: "Let a pool find the size of three numbers with the built-in function `abs`, and print `[1, 2, 3]`. One line does not belong."
+    lines: ["from multiprocessing import Pool", "if __name__ == \"__main__\":", "    with Pool(2) as pool:", "        print(pool.map(abs, [-1, -2, 3]))"]
+    extra: ["        print(pool.map(lambda n: abs(n), [-1, -2, 3]))"]
+    hint: "The helper must be able to find the function by its name."
+    explain: "`abs` has a name that every helper knows. A lambda has no such name and cannot be sent."
+exercises:
+  - id: prices
+    title: Prices in a pool
+    level: warm-up
+    concept: pickling
+    story: "Priyanka tried to calculate trip prices in a pool, and got an error about pickling."
+    task: "Read trip minutes on one line. The starter maps a lambda in a pool, which fails. Write a top-level function `price(m)` that returns `50 + 2 * m`, map it in the pool, and put the main part under the main guard. Print `30 minutes: 110 cents` for each trip, in the input order."
+    hints:
+      - "Read the error: what can Python not send to the helper?"
+      - "Write `def price(m):` at the top level of the file, and give `pool.map` its name."
+      - "Move everything from `minutes = ...` on into `if __name__ == \"__main__\":`, four spaces further right."
+    mustUse:
+      - { pattern: "__name__\\s*==", say: "The output is right on Linux. Now add the main guard, so that it also works on Windows and macOS." }
+      - { pattern: "def\\s+price\\(", say: "The output is right. Now write the function `price` with `def`." }
+    tests:
+      - { stdin: "30 10", expect: "30 minutes: 110 cents\n10 minutes: 70 cents", about: "two trips" }
+      - { stdin: "45", expect: "45 minutes: 140 cents", about: "one trip" }
+      - { stdin: "0 1 120", expect: "0 minutes: 50 cents\n1 minutes: 52 cents\n120 minutes: 290 cents", hidden: true, about: "a free start and a long trip" }
+    solutionNotes: "On Linux, Python 3.10 starts helpers by copying the running program (fork), so the missing guard goes unnoticed. On Windows and macOS, helpers start fresh and import the file. The guard makes the same file correct everywhere."
+  - id: night-report
+    title: The night report
+    level: core
+    concept: process-pool
+    story: "Noor wants one line per station: how many trips, how many minutes, and the longest trip. The real report is heavy, so it should use two processes."
+    task: "Each input line until `end` is a station and its trip minutes, such as `Park 30 45 12`. The function `report` is ready. Make the reports in a `Pool` of 2 processes and print them in the input order, such as `Park: 3 trips, 87 minutes, longest 45`, or `Lake: no trips`."
+    hints:
+      - "Which method of a pool gives one result per item, in the order of the items?"
+      - "`with Pool(2) as pool:` and `pool.map(report, lines)`."
+      - "Print each text of the result in a `for` loop, after `map` has returned."
+    mustUse:
+      - { pattern: "Pool\\(|ProcessPoolExecutor\\(", say: "The output is right. Now make the reports in a pool of processes." }
+    tests:
+      - { stdin: "Park 30 45 12\nHarbour 90\nend", expect: "Park: 3 trips, 87 minutes, longest 45\nHarbour: 1 trips, 90 minutes, longest 90", about: "two stations" }
+      - { stdin: "Lake\nPark 5\nend", expect: "Lake: no trips\nPark: 1 trips, 5 minutes, longest 5", about: "a station without trips" }
+      - { stdin: "end", expect: "", hidden: true, about: "no station at all" }
+      - { stdin: "A 1\nB 2\nC 3\nD 4\nE 5\nend", expect: "A: 1 trips, 1 minutes, longest 1\nB: 1 trips, 2 minutes, longest 2\nC: 1 trips, 3 minutes, longest 3\nD: 1 trips, 4 minutes, longest 4\nE: 1 trips, 5 minutes, longest 5", hidden: true, about: "more stations than processes" }
+    solutionNotes: "Each line travels to a helper as text, and each report comes back as text. Nothing is shared, so nothing needs a lock. `ProcessPoolExecutor(max_workers=2)` with `map` works the same way."
+  - id: chunks
+    title: Big pieces, few trips
+    level: stretch
+    required: false
+    concept: pickling
+    story: "Sending every single trip to a helper costs more than the calculation. Amara suggests: cut the list into a few big pieces."
+    task: "The first input line holds trip minutes, the second a chunk size. Cut the trips into chunks of that size, the last one may be shorter. Let `summary(chunk)` return the number of trips, the total minutes, and the number of trips over 60 minutes, as a tuple. Map it over the chunks in a pool of 2, add the parts up, and print `trips:`, `minutes:`, `over 60:` and `chunks:`."
+    hints:
+      - "How do you cut a list into pieces of `size` items with slices?"
+      - "`[trips[i:i + size] for i in range(0, len(trips), size)]` gives the chunks."
+      - "`summary` returns `(len(chunk), sum(chunk), sum(1 for t in chunk if t > 60))`. Add the first, second and third parts of all tuples."
+    mustUse:
+      - { pattern: "Pool\\(|ProcessPoolExecutor\\(", say: "The output is right. Now summarise the chunks in a pool of processes." }
+    tests:
+      - { stdin: "12 45 61 90 33 70 5\n3", expect: "trips: 7\nminutes: 316\nover 60: 3\nchunks: 3", about: "seven trips in chunks of three" }
+      - { stdin: "60 61\n5", expect: "trips: 2\nminutes: 121\nover 60: 1\nchunks: 1", about: "one chunk, and a trip of exactly 60" }
+      - { stdin: "1 2 3 4\n1", expect: "trips: 4\nminutes: 10\nover 60: 0\nchunks: 4", hidden: true, about: "chunks of one" }
+      - { stdin: "\n4", expect: "trips: 0\nminutes: 0\nover 60: 0\nchunks: 0", hidden: true, about: "no trips at all" }
+    solutionNotes: "Each chunk travels once, and three small numbers come back. With a million trips and four processes, a chunk size of about a quarter of a million sends four packages instead of a million. `pool.map` also has a `chunksize` argument that does the same for you."
+ownWords:
+  prompt: "Noor asks why the night report got faster with a pool of processes but not with threads, and what the price is. Explain it."
+  model: "In Python 3.10, only one thread at a time can run Python code, because of the GIL, so threads that only calculate take turns. A process is a separate Python program with its own memory and its own GIL, so a pool of processes can calculate on several cores at the same time. The price: starting a process takes time, and everything it needs must be pickled and sent as a copy, and only the return value comes back. So the function must be defined at the top level, the main part needs the main guard, and the pieces of work must be big enough to be worth it."
+check:
+  - id: c-why
+    type: choice
+    concept: process
+    prompt: "Why can four processes calculate at the same time, when four threads cannot?"
+    options:
+      - { text: "Each process has its own Python, with its own GIL", correct: true }
+      - { text: "Processes have no GIL at all", why: "Each one is a full Python program. What comes with each?", mistake: process-no-gil }
+      - { text: "Processes run on a faster part of the computer", why: "All of them use the same kind of cores.", mistake: process-is-faster-thread }
+    explain: "The GIL belongs to one running Python. Four Pythons have four."
+  - id: c-memory
+    type: output
+    concept: pickling
+    prompt: "A helper changes a dictionary. What does the main program print?"
+    code: |
+      from multiprocessing import Pool
+
+      bikes = {"Park": 4}
+
+
+      def hire(station):
+          bikes[station] -= 1
+          return bikes[station]
+
+
+      if __name__ == "__main__":
+          with Pool(1) as pool:
+              print(pool.map(hire, ["Park"]))
+          print(bikes["Park"])
+    answer: "[3]\n4"
+    hint: "Which `bikes` did the helper change?"
+    explain: "The helper changed its own copy and returned 3. The main program's dictionary still says 4."
+  - id: c-guard-blank
+    type: blank
+    concept: main-guard
+    prompt: "Fill in the value that `__name__` has in the file that you run."
+    code: |
+      if __name__ == "____":
+          print("this is the main program")
+    accept: ["__main__"]
+    hint: "Two underscores, a word, two underscores."
+    explain: "`if __name__ == \"__main__\":` is true only in the program that was started, not in a file that was imported."
+  - id: c-choose
+    type: choice
+    concept: process-pool
+    prompt: "A job asks 100 web services and waits for each. Which tool fits best?"
+    options:
+      - { text: "A pool of processes", why: "Each process costs a start and memory. Is anything calculated?", mistake: processes-for-waiting }
+      - { text: "A pool of threads", correct: true }
+      - { text: "Neither: one after another is as fast", why: "With threads, the waits overlap.", mistake: waiting-is-work }
+    explain: "Waiting is the job of threads. Processes are for calculating."
+  - id: c-bug
+    type: bug
+    concept: pickling
+    prompt: "This pool fails with `PicklingError`. Choose the line to change."
+    code: |
+      from multiprocessing import Pool
+
+      if __name__ == "__main__":
+          with Pool(2) as pool:
+              print(pool.map(lambda trip: trip * 2, [10, 20]))
+    line: 5
+    hint: "What cannot be sent to a helper?"
+    explain: "Define `def double(trip): return trip * 2` at the top level, and map `double`."
+  - id: c-executor
+    type: output
+    concept: process-pool
+    prompt: "`ProcessPoolExecutor` has the same methods as the thread pool. What does this print?"
+    code: |
+      from concurrent.futures import ProcessPoolExecutor
+
+
+      def longest(trips):
+          return max(trips)
+
+
+      if __name__ == "__main__":
+          with ProcessPoolExecutor(max_workers=2) as pool:
+              future = pool.submit(longest, [12, 90, 45])
+              print(future.result())
+    answer: "90"
+    hint: "`submit` returns a future, `result` waits for the value."
+    explain: "Changing `ThreadPoolExecutor` to `ProcessPoolExecutor` moves the work into processes, with the same code around it."
+  - id: c-order
+    type: order
+    concept: main-guard
+    prompt: "Guard the main part, so that a helper that imports the file prints nothing. It prints `report done`. One line does not belong."
+    lines: ["def report():", "    return \"report done\"", "if __name__ == \"__main__\":", "    print(report())"]
+    extra: ["if __name__ == \"main\":"]
+    hint: "The name has two underscores on each side."
+    explain: "`\"main\"` without underscores is never the value of `__name__`, so nothing would ever run."
+references:
+  - { title: "Python documentation: multiprocessing", url: "https://docs.python.org/3.10/library/multiprocessing.html" }
+  - { title: "Python documentation: concurrent.futures.ProcessPoolExecutor", url: "https://docs.python.org/3.10/library/concurrent.futures.html#processpoolexecutor" }
+  - { title: "Python documentation: pickle", url: "https://docs.python.org/3.10/library/pickle.html" }

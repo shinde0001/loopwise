@@ -1,0 +1,201 @@
+=== open | Forty minutes
+
+The morning report reads the loans of all five branches. Last year it took two minutes. Now it takes forty, and Bo waits every morning.
+
+<Say who="Tariq" role="Hill branch">It must be the sort. Sorting is always slow.</Say>
+
+<Say who="Ines" role="system administrator">Perhaps. Or perhaps not. We will look before we change anything.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Measure, do not guess
+
+People are bad at guessing where a program spends its time. The slow part is often a small line that nobody suspects, because it runs thousands of times. So the first rule of speed is: **measure first**, then change the one place that matters.
+
+### time: how long in total
+
+Put `time` in front of a command, and Bash prints how long it took when it ends:
+
+```text
+$ time bash report.sh
+real    0m2.417s
+user    0m1.310s
+sys     0m1.122s
+```
+
+`real` is the time on the clock on the wall. `user` is the time the processor spent in the programs themselves, and `sys` the time it spent in the system for them, for example to start new programs. Your numbers will differ on every run, and on every machine. That is why this course never prints a time: it counts things that stay the same.
+
+<Ask id="time-fields" />
+
+### Programs are what costs
+
+In a Bash script, the most expensive thing is usually **starting programs**. A **builtin** such as `echo`, `read` or `[[` is part of Bash and runs inside it. A **program** such as `cut`, `tr` or `date` is a separate file. To run it, the system must make a new process, load the file and start it, every single time. `type -t` tells you which is which:
+
+<Code name="builtin-or-program" title="Inside Bash, or a file?" />
+
+<Ask id="which-program" />
+
+### Count the programs
+
+The tool **strace** watches a program and writes down every request that it makes to the system. With `-e trace=execve` it notes only one kind of request: "start this program". `-f` follows every child process too, and `-o` writes the notes into a file. Counting the lines then counts the programs:
+
+<Code name="count-programs" title="One program, or fourteen" />
+
+The count includes the `bash` that runs the script. The loop starts one `cut` for each of the 13 lines of `loans.csv`.
+
+<Ask id="count-loop" />
+
+<Note>
+
+**The idea in three lines**
+
+- Measure before you change anything: the slow part is rarely where people guess.
+- In Bash, starting programs costs most, and a program inside a loop starts again for every line.
+- Count programs with strace and steps with bash -x, because counts stay the same from run to run.
+
+</Note>
+
+=== inside | Which line does the work?
+
+### Every step, with its line number
+
+`bash -x` prints each step before it runs it, on the error stream. The variable **PS4** decides what stands at the start of each of those lines, and `${LINENO}` in it gives the line number:
+
+<Code name="trace-lines" title="Watching the steps" />
+
+A step in a subshell, such as inside `$( )`, gets one more `+`. Write the trace into a file, count the line numbers with `sort | uniq -c`, and the busiest lines come to the top.
+
+<Ask id="ps4-output" />
+
+<Ask id="uniq-count" />
+
+### Growth: what one more line costs
+
+A report that is fast for 100 lines can be slow for 100 000. So the important question is how the count **grows** with the input:
+
+<Code name="grows" title="Ten times the lines, ten times the programs" />
+
+Each line of input costs one more program. For a log of a million lines, that is a million programs.
+
+<Ask id="grows-q" />
+
+### Halve the search
+
+When a script has many parts, measure halves. Run only the first half: is most of the cost there? Then halve that half. With four parts you need two measurements; with sixteen, four.
+
+<HalvingLabSh />
+
+<Ask id="bisect" />
+
+<Deeper title="For the curious: other tools that measure">
+
+`strace -c` prints a table of all requests to the system with their counts and times. `perf` and `ltrace` look deeper. Inside a script, the variable `SECONDS` holds the seconds since the script started, and `date +%s%N` gives nanoseconds, so you can write the time of each part into a log file. For this course, counts are better: a test can compare them, and a time cannot be compared.
+
+</Deeper>
+
+=== read | Watching the late report
+
+<Read />
+
+Step through it:
+
+<Trace name="inside" />
+
+=== predict | How many steps?
+
+<Ask id="count-builtins" />
+
+<Ask id="order-measure" />
+
+<Ask id="fill-execve" />
+
+=== write | The member count
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Where do the 10 programs come from? Count them yourself first.
+- Add a line `Dana;Water;science;3` to `loans.csv` with `echo ... >> loans.csv` before the strace. Does the count change?
+- Add a member with a new name. And now?
+- Run `report.sh` under `bash -x` with a `PS4` that shows line numbers.
+
+</Try>
+
+=== solve | Count, then judge
+
+<Exercise id="count-programs" />
+
+<Exercise id="hot-lines" />
+
+<Exercise id="growth" />
+
+=== judge | Use it well
+
+Measure when a script is too slow for the people who wait for it, and only then. Measure the whole first, then the parts, and change one thing at a time, measuring again after each change. Keep the measurements with the change, so that the next person knows why the code looks as it does.
+
+Do not tune a script that runs once a night in two seconds. And a count is a hint, not a verdict: one program that reads a huge file can cost more than a hundred small ones. When the count looks innocent and the script is still slow, measure the time of each part.
+
+<Trap title="Guessing the slow part">
+
+Most guesses are wrong. One measurement saves a day of changing the wrong line.
+
+</Trap>
+
+<Trap title="Measuring with a tiny input">
+
+Ten lines hide what a million lines cost. Measure with two sizes and look at the growth.
+
+</Trap>
+
+<Trap title="Comparing one run of each">
+
+Times vary from run to run. Run each version several times, or count what does not vary.
+
+</Trap>
+
+<Trap title="Forgetting the programs in a substitution">
+
+`$(echo "$x" | cut ...)` looks small, but it starts a subshell and a program on every pass of the loop.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every programming language** has a **profiler**: a tool that says which lines run how often and for how long.
+- **Web teams** measure the slowest one percent of requests, not the average.
+- **Database people** ask the database to explain how it will run a query before they change it.
+
+### Interview questions
+
+<Interview q="Your script is slow. What is the first thing you do?">
+Measure it, with time for the whole and with counts or times for its parts, before changing anything.
+</Interview>
+
+<Interview q="Why is a loop over a file with cut inside often slow?">
+cut is a program. It is started once for every line, and starting a program costs far more than a builtin such as read or a parameter expansion.
+</Interview>
+
+<Interview q="How can you see which lines of a Bash script run most often?">
+Run it with bash -x and PS4 set to show ${LINENO}, write the trace into a file and count the line numbers with sort and uniq -c.
+</Interview>
+
+### What this connects to
+
+`bash -x` and `PS4` come from the debugging lesson of Bash Beginner, and `sort | uniq -c` from Bash Beginner too. New is to use them for counting, and the tool strace.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Found it
+
+The count shows it: the morning report starts three programs for every loan: `cut`, `tr` and `date`. Five branches, 40 000 loans: 120 000 programs every morning.
+
+<Say who="Bo" role="library desk">So, can it start fewer?</Say>
+
+**Next time:** fewer programs, more speed. The same report with builtins and one pass of awk.
+
+<Finish />

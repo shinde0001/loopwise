@@ -1,0 +1,480 @@
+id: the-fastest-ride
+kind: project
+title: The fastest ride
+tagline: A route planner for the whole city, with the fewest changes, the fastest ride, and roads closed for roadworks.
+minutes: 120
+after: graphs-and-paths
+context:
+  - "The app gets a route planner. A customer names two stations, and the planner says how to ride: with the fewest changes of bike, or as fast as possible. Amara wants every answer at once, also on the busiest Saturday, and Sam wants it to know about roadworks."
+  - "Your program reads one command from each line. It builds the map from the roads it is told about, and then answers questions about it. The starter only knows `quit`. Everything stays in memory while the program runs, and every run starts with an empty map."
+rules:
+  - "Every line of input is one command. The last command is always `quit`, which prints `Goodbye`."
+  - "The words of a command are separated by one space. Station names are single words, and capital letters count."
+  - "Every command has all its words, and the minutes are whole numbers above 0."
+  - "Where two ways would take the same number of minutes, the tests avoid asking for them."
+starter: |
+  def main():
+      while True:
+          words = input().split()
+          if words == ["quit"]:
+              break
+          print("Unknown command")
+      print("Goodbye")
+
+
+  main()
+stages:
+  - id: network
+    title: "The network"
+    level: warm-up
+    concept: graph
+    story: "The planner starts with a map of the city in memory: every road between two stations, with its minutes by bike."
+    task: "Handle two commands. `road A B MINUTES` adds a road between two stations, in both directions, and prints `Road Harbour - Park: 6 minutes`; a station exists from its first road on. If A and B are the same, print `Same station` and add nothing. `next NAME` prints the station and its neighbours in the order in which the roads were added, such as `Park: Harbour 6, Museum 5`, or `No such station`. Every other line prints `Unknown command`."
+    hints:
+      - "Which structure gives you the neighbours of a station in one look?"
+      - "A dictionary from each station to a list of its roads. A small dataclass `Road` with `to` and `minutes` keeps each entry readable."
+      - "Put it into a class `Network` with `add`, `has` and `next_to`. `add` appends to the lists of both ends, with `setdefault(name, [])`."
+    mustUse:
+      - { pattern: "\\bclass\\s+Network\\b", say: "The output is right. Now keep the roads in a class `Network`, so that the next stages can add searches to it." }
+    tests:
+      - { stdin: "road Harbour Park 6\nroad Harbour Museum 15\nroad Park Museum 5\nnext Park\nnext Museum\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Harbour - Museum: 15 minutes\nRoad Park - Museum: 5 minutes\nPark: Harbour 6, Museum 5\nMuseum: Harbour 15, Park 5\nGoodbye", about: "three roads" }
+      - { stdin: "road Park Park 3\nnext Moon\nhello\nnext Park\nquit", expect: "Same station\nNo such station\nUnknown command\nNo such station\nGoodbye", about: "a road to itself, a station that does not exist, an unknown command" }
+      - { stdin: "road Harbour Park 6\nroad Park Harbour 9\nnext Harbour\nnext Park\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Park - Harbour: 9 minutes\nHarbour: Park 6, Park 9\nPark: Harbour 6, Harbour 9\nGoodbye", hidden: true, about: "two roads between the same stations" }
+      - { stdin: "quit", expect: "Goodbye", hidden: true, about: "a day that ends at once" }
+    solution: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Road:
+          to: str
+          minutes: int
+
+
+      class Network:
+          def __init__(self):
+              self.roads = {}
+
+          def add(self, a, b, minutes):
+              self.roads.setdefault(a, []).append(Road(b, minutes))
+              self.roads.setdefault(b, []).append(Road(a, minutes))
+
+          def has(self, name):
+              return name in self.roads
+
+          def next_to(self, name):
+              parts = [f"{road.to} {road.minutes}" for road in self.roads[name]]
+              return f"{name}: {', '.join(parts)}"
+
+
+      def main():
+          net = Network()
+          while True:
+              words = input().split()
+              if words == ["quit"]:
+                  break
+              command = words[0] if words else ""
+              if command == "road" and len(words) == 4:
+                  a, b, minutes = words[1], words[2], int(words[3])
+                  if a == b:
+                      print("Same station")
+                  else:
+                      net.add(a, b, minutes)
+                      print(f"Road {a} - {b}: {minutes} minutes")
+              elif command == "next" and len(words) == 2:
+                  print(net.next_to(words[1]) if net.has(words[1]) else "No such station")
+              else:
+                  print("Unknown command")
+          print("Goodbye")
+
+
+      main()
+    wrong:
+      - { find: "        self.roads.setdefault(b, []).append(Road(a, minutes))\n", put: "", why: "a road goes only one way" }
+      - { find: "            if a == b:", put: "            if False:", why: "a road from a station to itself is added" }
+      - { find: "{', '.join(parts)}", put: "{' '.join(parts)}", why: "the neighbours are not separated by commas" }
+      - { find: "net.next_to(words[1]) if net.has(words[1]) else \"No such station\"", put: "net.next_to(words[1])", why: "a missing station is not checked" }
+    solutionNotes: "The class keeps the map, and `main` only reads commands and prints. The searches of the next stages are methods of `Network` too, so they never need to know how a line of input looks. Two roads between the same stations are both kept: the fastest search will choose the better one."
+  - id: hops
+    title: "The fewest changes"
+    level: core
+    concept: fewest-steps
+    story: "Customers with heavy bags want to change bikes as rarely as possible."
+    task: "Add `hops A B`. It prints `Harbour to Zoo: 3 roads` for the fewest roads from A to B, or `No such station` if one of them does not exist, or `No way` if B cannot be reached. From a station to itself, it is 0 roads."
+    hints:
+      - "Which search from the lesson counts roads, ring by ring?"
+      - "A method `hops(self, start, goal)` with breadth-first search: a dictionary `steps = {start: 0}` and a `deque`."
+      - "Return `steps.get(goal)`, which is `None` if the search never reached the goal. Check `has` for both names before you call it."
+    mustUse:
+      - { pattern: "\\bdeque\\s*\\(", say: "The output is right. Now count the roads with breadth-first search and a `deque`." }
+    tests:
+      - { stdin: "road Harbour Park 6\nroad Harbour Museum 15\nroad Park Museum 5\nroad Park Market 20\nroad Museum Market 7\nroad Market Zoo 4\nhops Harbour Zoo\nhops Zoo Park\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Harbour - Museum: 15 minutes\nRoad Park - Museum: 5 minutes\nRoad Park - Market: 20 minutes\nRoad Museum - Market: 7 minutes\nRoad Market - Zoo: 4 minutes\nHarbour to Zoo: 3 roads\nZoo to Park: 2 roads\nGoodbye", about: "the city" }
+      - { stdin: "road A B 1\nroad C D 1\nhops A D\nhops A Moon\nhops B B\nquit", expect: "Road A - B: 1 minutes\nRoad C - D: 1 minutes\nNo way\nNo such station\nB to B: 0 roads\nGoodbye", about: "two parts, a station that does not exist, the same station" }
+      - { stdin: "road A B 5\nroad B C 5\nroad C D 5\nroad A D 100\nhops A D\nquit", expect: "Road A - B: 5 minutes\nRoad B - C: 5 minutes\nRoad C - D: 5 minutes\nRoad A - D: 100 minutes\nA to D: 1 roads\nGoodbye", hidden: true, about: "one long road against three short ones" }
+      - { stdin: "road Harbour Park 6\nroad Harbour Museum 15\nroad Park Museum 5\nroad Park Market 20\nroad Museum Market 7\nroad Market Zoo 4\nhops Museum Zoo\nnext Zoo\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Harbour - Museum: 15 minutes\nRoad Park - Museum: 5 minutes\nRoad Park - Market: 20 minutes\nRoad Museum - Market: 7 minutes\nRoad Market - Zoo: 4 minutes\nMuseum to Zoo: 2 roads\nZoo: Market 4\nGoodbye", hidden: true, about: "from the middle of the city" }
+    solution: |
+      from collections import deque
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Road:
+          to: str
+          minutes: int
+
+
+      class Network:
+          def __init__(self):
+              self.roads = {}
+
+          def add(self, a, b, minutes):
+              self.roads.setdefault(a, []).append(Road(b, minutes))
+              self.roads.setdefault(b, []).append(Road(a, minutes))
+
+          def has(self, name):
+              return name in self.roads
+
+          def next_to(self, name):
+              parts = [f"{road.to} {road.minutes}" for road in self.roads[name]]
+              return f"{name}: {', '.join(parts)}"
+
+          def hops(self, start, goal):
+              steps = {start: 0}
+              queue = deque([start])
+              while queue:
+                  station = queue.popleft()
+                  for road in self.roads[station]:
+                      if road.to not in steps:
+                          steps[road.to] = steps[station] + 1
+                          queue.append(road.to)
+              return steps.get(goal)
+
+
+      def main():
+          net = Network()
+          while True:
+              words = input().split()
+              if words == ["quit"]:
+                  break
+              command = words[0] if words else ""
+              if command == "road" and len(words) == 4:
+                  a, b, minutes = words[1], words[2], int(words[3])
+                  if a == b:
+                      print("Same station")
+                  else:
+                      net.add(a, b, minutes)
+                      print(f"Road {a} - {b}: {minutes} minutes")
+              elif command == "next" and len(words) == 2:
+                  print(net.next_to(words[1]) if net.has(words[1]) else "No such station")
+              elif command == "hops" and len(words) == 3:
+                  a, b = words[1], words[2]
+                  if not net.has(a) or not net.has(b):
+                      print("No such station")
+                  else:
+                      count = net.hops(a, b)
+                      print("No way" if count is None else f"{a} to {b}: {count} roads")
+              else:
+                  print("Unknown command")
+          print("Goodbye")
+
+
+      main()
+    wrong:
+      - { find: "steps[road.to] = steps[station] + 1", put: "steps[road.to] = steps[station]", why: "the roads are not counted" }
+      - { find: "            if not net.has(a) or not net.has(b):\n                print(\"No such station\")\n            else:\n                count", put: "            if not net.has(a):\n                print(\"No such station\")\n            else:\n                count", why: "only the start is checked" }
+      - { find: "return steps.get(goal)", put: "return steps.get(goal, 0)", why: "a station that cannot be reached counts as 0 roads" }
+    solutionNotes: "Breadth-first search gives the fewest roads because the queue hands out the stations in rings: all stations one road away before any station two roads away. The minutes do not matter here, so the long road from A to D wins."
+  - id: fastest
+    title: "The fastest ride"
+    level: core
+    concept: dijkstra
+    story: "Most customers do not mind changing bikes. They want to arrive as early as possible."
+    task: "Add `fastest A B`. It prints `Harbour to Zoo: 22 minutes via Park, Museum, Market`, with the stations between A and B in the order of the ride, or `Harbour to Park: 6 minutes, direct` when there is no station between them. It prints `No such station`, `Already there` if A and B are the same, or `No way`."
+    hints:
+      - "Which search from the lesson always goes on from the nearest station?"
+      - "A method `fastest(self, start, goal)` with Dijkstra's algorithm: `best`, `came_from` and a heap of `(minutes, station)`. It returns the minutes and the way, or `None`."
+      - "Build the way backwards from the goal with `came_from`, and turn it around. The stations between are `way[1:-1]`."
+    mustUse:
+      - { pattern: "\\bheappush\\b", say: "The output is right. Now find the fastest ride with a heap, the way Dijkstra's algorithm does." }
+    tests:
+      - { stdin: "road Harbour Park 6\nroad Harbour Museum 15\nroad Park Museum 5\nroad Park Market 20\nroad Museum Market 7\nroad Market Zoo 4\nfastest Harbour Zoo\nfastest Harbour Park\nfastest Museum Harbour\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Harbour - Museum: 15 minutes\nRoad Park - Museum: 5 minutes\nRoad Park - Market: 20 minutes\nRoad Museum - Market: 7 minutes\nRoad Market - Zoo: 4 minutes\nHarbour to Zoo: 22 minutes via Park, Museum, Market\nHarbour to Park: 6 minutes, direct\nMuseum to Harbour: 11 minutes via Park\nGoodbye", about: "the city" }
+      - { stdin: "road A B 1\nroad C D 1\nfastest A D\nfastest A A\nfastest A Moon\nquit", expect: "Road A - B: 1 minutes\nRoad C - D: 1 minutes\nNo way\nAlready there\nNo such station\nGoodbye", about: "no way, the same station, a station that does not exist" }
+      - { stdin: "road A B 5\nroad B C 5\nroad C D 5\nroad A D 100\nfastest A D\nhops A D\nquit", expect: "Road A - B: 5 minutes\nRoad B - C: 5 minutes\nRoad C - D: 5 minutes\nRoad A - D: 100 minutes\nA to D: 15 minutes via B, C\nA to D: 1 roads\nGoodbye", hidden: true, about: "the fewest roads are not the fastest" }
+      - { stdin: "road Harbour Park 9\nroad Park Harbour 4\nroad Park Zoo 3\nfastest Harbour Park\nfastest Zoo Harbour\nquit", expect: "Road Harbour - Park: 9 minutes\nRoad Park - Harbour: 4 minutes\nRoad Park - Zoo: 3 minutes\nHarbour to Park: 4 minutes, direct\nZoo to Harbour: 7 minutes via Park\nGoodbye", hidden: true, about: "two roads between the same stations" }
+    solution: |
+      import heapq
+      from collections import deque
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Road:
+          to: str
+          minutes: int
+
+
+      class Network:
+          def __init__(self):
+              self.roads = {}
+
+          def add(self, a, b, minutes):
+              self.roads.setdefault(a, []).append(Road(b, minutes))
+              self.roads.setdefault(b, []).append(Road(a, minutes))
+
+          def has(self, name):
+              return name in self.roads
+
+          def next_to(self, name):
+              parts = [f"{road.to} {road.minutes}" for road in self.roads[name]]
+              return f"{name}: {', '.join(parts)}"
+
+          def hops(self, start, goal):
+              steps = {start: 0}
+              queue = deque([start])
+              while queue:
+                  station = queue.popleft()
+                  for road in self.roads[station]:
+                      if road.to not in steps:
+                          steps[road.to] = steps[station] + 1
+                          queue.append(road.to)
+              return steps.get(goal)
+
+          def fastest(self, start, goal):
+              best = {start: 0}
+              came_from = {}
+              heap = [(0, start)]
+              while heap:
+                  minutes, station = heapq.heappop(heap)
+                  if minutes > best[station]:
+                      continue
+                  for road in self.roads[station]:
+                      new = minutes + road.minutes
+                      if road.to not in best or new < best[road.to]:
+                          best[road.to] = new
+                          came_from[road.to] = station
+                          heapq.heappush(heap, (new, road.to))
+              if goal not in best:
+                  return None
+              way = [goal]
+              while way[-1] != start:
+                  way.append(came_from[way[-1]])
+              return best[goal], list(reversed(way))
+
+
+      def main():
+          net = Network()
+          while True:
+              words = input().split()
+              if words == ["quit"]:
+                  break
+              command = words[0] if words else ""
+              if command == "road" and len(words) == 4:
+                  a, b, minutes = words[1], words[2], int(words[3])
+                  if a == b:
+                      print("Same station")
+                  else:
+                      net.add(a, b, minutes)
+                      print(f"Road {a} - {b}: {minutes} minutes")
+              elif command == "next" and len(words) == 2:
+                  print(net.next_to(words[1]) if net.has(words[1]) else "No such station")
+              elif command == "hops" and len(words) == 3:
+                  a, b = words[1], words[2]
+                  if not net.has(a) or not net.has(b):
+                      print("No such station")
+                  else:
+                      count = net.hops(a, b)
+                      print("No way" if count is None else f"{a} to {b}: {count} roads")
+              elif command == "fastest" and len(words) == 3:
+                  a, b = words[1], words[2]
+                  if not net.has(a) or not net.has(b):
+                      print("No such station")
+                  elif a == b:
+                      print("Already there")
+                  else:
+                      result = net.fastest(a, b)
+                      if result is None:
+                          print("No way")
+                      else:
+                          minutes, way = result
+                          between = way[1:-1]
+                          if between:
+                              print(f"{a} to {b}: {minutes} minutes via {', '.join(between)}")
+                          else:
+                              print(f"{a} to {b}: {minutes} minutes, direct")
+              else:
+                  print("Unknown command")
+          print("Goodbye")
+
+
+      main()
+    wrong:
+      - { find: "list(reversed(way))", put: "way", why: "the way is not turned around" }
+      - { find: "            elif a == b:", put: "            elif False:", why: "the same station is not caught" }
+      - { find: "                    if between:", put: "                    if True:", why: "a direct ride is printed with an empty via" }
+      - { find: "new = minutes + road.minutes", put: "new = road.minutes", why: "only the last road is counted" }
+    solutionNotes: "The heap always gives the waiting station with the fewest minutes, so a station's time is certain when it comes out. `came_from` is updated together with `best`, so it always points along the best way found so far."
+  - id: roadworks
+    title: "Roadworks"
+    level: stretch
+    required: false
+    concept: graph
+    story: "The city closes streets for roadworks, sometimes for a day, sometimes for a month. The planner must not send anybody through them."
+    task: "Add `block A B` and `unblock A B`. They close or open every road between A and B, in both directions, and print `Blocked Park - Museum` or `Open Park - Museum`, or `No such road` if there is no road between them, also when a station does not exist. `next`, `hops` and `fastest` use only open roads. A station whose roads are all blocked still exists: `next` prints it with nothing after the colon, such as `Zoo:`."
+    hints:
+      - "Where should the information \"blocked\" live, so that both searches and `next` see it?"
+      - "Give `Road` a field `open: bool = True`, and a method `open_roads(name)` in `Network` that the searches use instead of the full list."
+      - "`block` must look in the list of A for roads to B, and in the list of B for roads to A. Return whether it found any."
+    mustUse:
+      - { pattern: "\\bopen\\b", say: "The output is right. Now mark each road as open or blocked, so that every search can ask." }
+    tests:
+      - { stdin: "road Harbour Park 6\nroad Harbour Museum 15\nroad Park Museum 5\nroad Park Market 20\nroad Museum Market 7\nroad Market Zoo 4\nblock Park Museum\nnext Park\nfastest Harbour Zoo\nunblock Museum Park\nfastest Harbour Zoo\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Harbour - Museum: 15 minutes\nRoad Park - Museum: 5 minutes\nRoad Park - Market: 20 minutes\nRoad Museum - Market: 7 minutes\nRoad Market - Zoo: 4 minutes\nBlocked Park - Museum\nPark: Harbour 6, Market 20\nHarbour to Zoo: 26 minutes via Museum, Market\nOpen Museum - Park\nHarbour to Zoo: 22 minutes via Park, Museum, Market\nGoodbye", about: "roadworks in the city" }
+      - { stdin: "road A B 1\nblock A Moon\nroad C D 1\nblock A C\nblock A B\nhops A B\nnext A\nquit", expect: "Road A - B: 1 minutes\nNo such road\nRoad C - D: 1 minutes\nNo such road\nBlocked A - B\nNo way\nA:\nGoodbye", about: "no such road, and a station with only blocked roads" }
+      - { stdin: "road Harbour Park 6\nroad Harbour Museum 15\nroad Park Museum 5\nroad Park Market 20\nroad Museum Market 7\nroad Market Zoo 4\nblock Zoo Market\nfastest Market Zoo\nhops Market Zoo\nnext Market\nquit", expect: "Road Harbour - Park: 6 minutes\nRoad Harbour - Museum: 15 minutes\nRoad Park - Museum: 5 minutes\nRoad Park - Market: 20 minutes\nRoad Museum - Market: 7 minutes\nRoad Market - Zoo: 4 minutes\nBlocked Zoo - Market\nNo way\nNo way\nMarket: Park 20, Museum 7\nGoodbye", hidden: true, about: "blocked, named from the other end" }
+      - { stdin: "road Harbour Park 9\nroad Park Harbour 4\nroad Harbour Museum 2\nroad Museum Park 3\nblock Harbour Park\nfastest Harbour Park\nunblock Park Harbour\nfastest Harbour Park\nquit", expect: "Road Harbour - Park: 9 minutes\nRoad Park - Harbour: 4 minutes\nRoad Harbour - Museum: 2 minutes\nRoad Museum - Park: 3 minutes\nBlocked Harbour - Park\nHarbour to Park: 5 minutes via Museum\nOpen Park - Harbour\nHarbour to Park: 4 minutes, direct\nGoodbye", hidden: true, about: "two roads between the same stations" }
+    solution: |
+      import heapq
+      from collections import deque
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Road:
+          to: str
+          minutes: int
+          open: bool = True
+
+
+      class Network:
+          def __init__(self):
+              self.roads = {}
+
+          def add(self, a, b, minutes):
+              self.roads.setdefault(a, []).append(Road(b, minutes))
+              self.roads.setdefault(b, []).append(Road(a, minutes))
+
+          def has(self, name):
+              return name in self.roads
+
+          def open_roads(self, name):
+              return [road for road in self.roads[name] if road.open]
+
+          def next_to(self, name):
+              parts = [f"{road.to} {road.minutes}" for road in self.open_roads(name)]
+              return f"{name}:" + (" " + ", ".join(parts) if parts else "")
+
+          def hops(self, start, goal):
+              steps = {start: 0}
+              queue = deque([start])
+              while queue:
+                  station = queue.popleft()
+                  for road in self.open_roads(station):
+                      if road.to not in steps:
+                          steps[road.to] = steps[station] + 1
+                          queue.append(road.to)
+              return steps.get(goal)
+
+          def fastest(self, start, goal):
+              best = {start: 0}
+              came_from = {}
+              heap = [(0, start)]
+              while heap:
+                  minutes, station = heapq.heappop(heap)
+                  if minutes > best[station]:
+                      continue
+                  for road in self.open_roads(station):
+                      new = minutes + road.minutes
+                      if road.to not in best or new < best[road.to]:
+                          best[road.to] = new
+                          came_from[road.to] = station
+                          heapq.heappush(heap, (new, road.to))
+              if goal not in best:
+                  return None
+              way = [goal]
+              while way[-1] != start:
+                  way.append(came_from[way[-1]])
+              return best[goal], list(reversed(way))
+
+          def set_open(self, a, b, value):
+              found = False
+              for x, y in [(a, b), (b, a)]:
+                  for road in self.roads.get(x, []):
+                      if road.to == y:
+                          road.open = value
+                          found = True
+              return found
+
+
+      def main():
+          net = Network()
+          while True:
+              words = input().split()
+              if words == ["quit"]:
+                  break
+              command = words[0] if words else ""
+              if command == "road" and len(words) == 4:
+                  a, b, minutes = words[1], words[2], int(words[3])
+                  if a == b:
+                      print("Same station")
+                  else:
+                      net.add(a, b, minutes)
+                      print(f"Road {a} - {b}: {minutes} minutes")
+              elif command == "next" and len(words) == 2:
+                  print(net.next_to(words[1]) if net.has(words[1]) else "No such station")
+              elif command == "hops" and len(words) == 3:
+                  a, b = words[1], words[2]
+                  if not net.has(a) or not net.has(b):
+                      print("No such station")
+                  else:
+                      count = net.hops(a, b)
+                      print("No way" if count is None else f"{a} to {b}: {count} roads")
+              elif command == "fastest" and len(words) == 3:
+                  a, b = words[1], words[2]
+                  if not net.has(a) or not net.has(b):
+                      print("No such station")
+                  elif a == b:
+                      print("Already there")
+                  else:
+                      result = net.fastest(a, b)
+                      if result is None:
+                          print("No way")
+                      else:
+                          minutes, way = result
+                          between = way[1:-1]
+                          if between:
+                              print(f"{a} to {b}: {minutes} minutes via {', '.join(between)}")
+                          else:
+                              print(f"{a} to {b}: {minutes} minutes, direct")
+              elif command in ("block", "unblock") and len(words) == 3:
+                  a, b = words[1], words[2]
+                  if not net.set_open(a, b, command == "unblock"):
+                      print("No such road")
+                  elif command == "block":
+                      print(f"Blocked {a} - {b}")
+                  else:
+                      print(f"Open {a} - {b}")
+              else:
+                  print("Unknown command")
+          print("Goodbye")
+
+
+      main()
+    wrong:
+      - { find: "for x, y in [(a, b), (b, a)]:", put: "for x, y in [(a, b)]:", why: "a road is blocked in one direction only" }
+      - { find: "for road in self.open_roads(name)]", put: "for road in self.roads[name]]", why: "next shows blocked roads" }
+      - { find: "            for road in self.open_roads(station):\n                if road.to not in steps:", put: "            for road in self.roads[station]:\n                if road.to not in steps:", why: "hops rides through blocked roads" }
+      - { find: "            for road in self.open_roads(station):\n                new =", put: "            for road in self.roads[station]:\n                new =", why: "fastest rides through blocked roads" }
+      - { find: "command == \"unblock\")", put: "False)", why: "unblock does not open the road" }
+    solutionNotes: "A flag on each road is simpler than removing it: `unblock` does not need to know the minutes again, and two roads between the same stations stay apart. Because every search asks `open_roads`, there is one place that decides what is open."
+debrief:
+  idea: "Your planner keeps **the map** apart from **the questions**. The class `Network` holds the stations as keys of a dictionary and the roads as lists of neighbours. Each question runs a fresh search on it: breadth-first search when every road counts as one, Dijkstra's algorithm when the minutes count. The way itself comes from one extra dictionary, `came_from`, that remembers where each best time came from. Roadworks are a flag on each road, asked in one place, `open_roads`."
+  cost: "A `hops` question costs O(stations + roads), a `fastest` question about O(roads times log roads). For the 300 stations and about 1,000 roads of the city, that is a few thousand steps for each customer. If the same questions came again and again, you could keep their answers in a dictionary, and empty it whenever a road is added, blocked or opened."
+  other:
+    - { title: "A table instead of lists", text: "The roads could live in a table with one row and one column for each station. Asking about one road is then one look, but the table needs stations times stations places, and the searches must look at every place of a row. In a city where most stations have three or four roads, lists of neighbours are smaller and faster." }
+    - { title: "Removing a blocked road", text: "`block` could remove the road from both lists, and `unblock` could add it again. Then the searches need no check. But `unblock` must know the minutes again, and two roads between the same stations would be hard to tell apart. A flag is simpler." }
+    - { title: "One search for both questions", text: "Dijkstra's algorithm with every road counted as 1 minute also gives the fewest roads. It works, but the heap costs O(log n) for each step, where the deque of breadth-first search costs O(1). Choose the simplest search that answers the question." }
+  mistakes:
+    - "Adding a road in one direction only. The planner then finds the way to the zoo, but not the way back."
+    - "Forgetting to turn around the way that comes from `came_from`. The stations are right, but the customer reads them from the goal back to the start."
+    - "Printing a station that was never reached as 0 roads, instead of `No way`."
+    - "Blocking a road only in the list of the first station named. `block Zoo Market` then leaves the ride from Market to Zoo open."
+  spot: "Train and bus planners, deliveries between warehouses, the cables of a computer network, the moves of a figure in a game: whenever things are connected and you want the cheapest way through them, build a graph, and choose the search by what one step costs."

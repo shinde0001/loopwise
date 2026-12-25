@@ -6,7 +6,7 @@ import { count, Goals } from "./start";
 
 const add = (won: Set<string>, ids: readonly (string | false)[]) => new Set([...won, ...ids.filter((x): x is string => !!x)]);
 const Out = ({ lines, empty }: { lines: readonly string[]; empty: string }) => (
-  <pre className="out" aria-label="Screen">{lines.length ? lines.join("\n") : <span className="muted">{empty}</span>}</pre>
+  <pre className="out" aria-label="Screen">{lines.length ? lines.join("\n") : <em>{empty}</em>}</pre>
 );
 const list = (items: readonly string[]) => `[${items.map((x) => `'${x}'`).join(", ")}]`;
 
@@ -158,7 +158,7 @@ export function PipeLabPy() {
           <label>long from <select value={s.limit} onChange={(e) => change({ limit: Number(e.target.value) })}>{[10, 30, 50, 80].map((n) => <option key={n}>{n}</option>)}</select></label>
           <label>stop after <select value={s.take} onChange={(e) => change({ take: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select></label>
         </div>
-        <pre className="out" style={{ overflowX: "auto" }}>{pipeCode(s)}</pre>
+        <pre className="out" style={{ overflowX: "auto" }} tabIndex={0} aria-label="The pipeline">{pipeCode(s)}</pre>
         <Out lines={r.log} empty="" />
         <p className="lab-says" aria-live="polite">{s.lazy ? "Generators" : "Lists"}: <b>{r.read}</b> of {RIDES.length} lines were read.</p>
         <Goals items={PIPE_GOALS} won={won} />

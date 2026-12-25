@@ -1,0 +1,201 @@
+=== open | Eight processors, one at work
+
+Every night the logs of each branch are packed into an archive. The script packs one branch, then the next. The machine in the server room has eight **processors** (the parts of a computer that do the calculating), and seven of them wait.
+
+<Say who="Tariq" role="Hill branch">Start them all at once, then. All fifty folders.</Say>
+
+<Say who="Ines" role="system administrator">All fifty at once, and the machine spends its time switching between them. Some at once. Not all.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Several at a time, with a limit
+
+### A limit of jobs
+
+You know `&` and `wait` from Bash Intermediate: `&` starts a job in the background, `wait` waits for it. The new part is a **limit**: at most N jobs at the same time. When one ends, the next starts. Think of a post office with three counters: the queue can be long, but only three people are served at a time.
+
+<SlotLabSh />
+
+<Ask id="slots-total" />
+
+### xargs -P
+
+`xargs` reads words from its input and starts a command with them. With `-P 3` it keeps up to three of those commands running at the same time:
+
+<Code name="xargs-limit" title="Five jobs, three at a time" />
+
+`sh -c '...' _ {}` hands the name to the little script as `$1` (the `_` fills `$0`). Each job writes into its **own** file, and the script prints the files after xargs has ended, so the order on the screen is the same on every run.
+
+When any of the commands fails, xargs ends with status **123**:
+
+<Code name="xargs-fail" title="One of three failed" />
+
+<Ask id="xargs-status" />
+
+### A limit in a loop: wait -n
+
+Without xargs, a counter does it. `wait -n` waits until **any one** job ends. So before starting a new job, the loop waits for one place to become free:
+
+```bash
+if (( running >= limit )); then
+  wait -n
+  running=$((running - 1))
+fi
+job "$b" &
+running=$((running + 1))
+```
+
+<Ask id="fill-wait-n" />
+
+### How many at once?
+
+`nproc` prints the number of processors. For work that calculates, such as packing, about that many jobs make sense; more only make them take turns. For work that mostly **waits**, for example for an answer from another machine, more jobs can help. Measure with a few limits, and keep the best one in a settings file.
+
+<Ask id="nproc-q" />
+
+<Note>
+
+**The idea in three lines**
+
+- Several jobs at once finish sooner, but only up to a limit.
+- `xargs -P N` and a `wait -n` loop both keep at most N jobs running.
+- Each job writes its own file; the script reports after `wait`, in a fixed order.
+
+</Note>
+
+=== inside | When jobs share things
+
+### Results and statuses
+
+`wait -n` tells you that **some** job ended, but not clearly which one. So each job writes its own status into a file next to its result: `{ tar ...; echo "$?" > "out/$b.status"; } &`. After the last `wait`, the script reads the files in the order of the list.
+
+<Code name="inside" title="Five branches, two at a time" />
+
+<Ask id="status-file" />
+
+### A file that several jobs change
+
+Two jobs that add to the same counter file can both read `5`, both write `6`, and one addition is lost. The result is wrong only sometimes, which makes it very hard to find. This is called a **race**: the result depends on which job happens to run first.
+
+A lock from the module "Scripts that run alone" prevents it. `9> count.lock` opens the lock file as number 9, and `flock 9` waits until no other job holds a lock on it. So reading, adding and writing happen for one job at a time:
+
+<Code name="lock-counter" title="Ten jobs, one counter" />
+
+<Ask id="race-why" />
+
+<Ask id="lock-blank" />
+
+<Deeper title="For the curious: GNU parallel">
+
+**GNU parallel** is a program made for this job: `parallel -j 4 gzip ::: *.log` packs the logs four at a time, keeps the output of each job together, can retry failed jobs, and can even send jobs to other machines over ssh. It is not part of every system, and it is not installed on Loopwise, so this lesson uses xargs and `wait -n`, which are always there.
+
+</Deeper>
+
+=== read | Packing, two at a time
+
+<Read />
+
+Step through it, and watch `running`:
+
+<Trace name="inside" />
+
+=== predict | Who waits?
+
+<Ask id="limit-output" />
+
+<Ask id="order-limit" />
+
+<Ask id="own-files" />
+
+=== write | Sort four files at once
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it several times. Is the order of the lines always the same? Why?
+- Move the `echo` line into the first loop, right after `sort ... &`. What can go wrong now?
+- Put it back, and add a limit of 2 with `wait -n`.
+- Add `nothing.txt` to the list, and report `failed` for it from a status file.
+
+</Try>
+
+=== solve | Together, but in order
+
+<Exercise id="xargs-limit" />
+
+<Exercise id="two-at-a-time" />
+
+<Exercise id="safe-total" />
+
+=== judge | Use it well
+
+Work in parallel when there are many independent jobs that each take a while: packing, copying, asking machines, converting files. **Independent** means that no job needs the result of another, and that they do not write to the same place, or only through a lock.
+
+Do not do it for a job that is fast anyway, or when the jobs fight over one resource: ten copies to the same slow disk are not faster than two. And keep it simple. A parallel script is harder to read and to test, so measure first that it really helps.
+
+<Trap title="No limit">
+
+Five hundred jobs at once overload the machine. Use `xargs -P` or a `wait -n` loop.
+
+</Trap>
+
+<Trap title="Jobs that print">
+
+Their lines mix in an order that changes. Write to files, print after `wait`.
+
+</Trap>
+
+<Trap title="A shared file without a lock">
+
+Read, change, write from several jobs loses changes, but only sometimes. Use `flock`, or give each job its own file and add them up at the end.
+
+</Trap>
+
+<Trap title="{} inside the text of sh -c">
+
+`xargs -I{} sh -c 'echo {}'` pastes the name into code, where a strange name can become a command. Pass it as an argument: `sh -c 'echo "$1"' _ {}`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **make -j 8** builds a program with eight jobs at a time.
+- **Backup tools** copy several folders at once, with a limit for the network.
+- **Build services** run the tests of a project in several parts at the same time.
+
+### Interview questions
+
+<Interview q="How do you run at most four jobs at a time in Bash?">
+With xargs -P 4, or in a loop that counts the running jobs and calls wait -n before starting a new one when four are running.
+</Interview>
+
+<Interview q="What is a race, and how do you avoid it in a script?">
+Two jobs change the same thing, and the result depends on which runs first. Give each job its own file, or let them take turns with flock.
+</Interview>
+
+<Interview q="How do you know which of several background jobs failed?">
+Keep each job's number from $! and wait for each one, or let each job write its status into its own file and read the files after wait.
+</Interview>
+
+### What this connects to
+
+Background jobs, `wait`, xargs and `flock` all come from earlier lessons. New is the limit, and the rule that jobs share nothing, or share it through a lock.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Fast, and open to everyone
+
+The night jobs are now fast. Wren reads the backup folder and looks up.
+
+<Say who="Wren" role="auditor">These archives hold the names of every member. Who on this machine can read them?</Say>
+
+The answer is: everybody. The files were made with the usual permissions, and nobody ever looked at them again.
+
+**Next time:** permissions in depth: who may read, change and enter, for files and for folders.
+
+<Finish />

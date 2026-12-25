@@ -1,0 +1,729 @@
+id: the-trip-archive
+kind: project
+title: The trip archive
+tagline: One program that keeps every trip in a database, answers questions about them, charges for them all or nothing, and cannot be tricked by a name.
+minutes: 120
+after: safe-queries
+context:
+- 'Until now, the trips lived in files and lists. The city wants one archive: every trip stored safely, every customer charged correctly, and answers for Noor in one line. You write the archive now, with everything from this module.'
+- The starter reads one command from each line until `end` and prints the lines that `answer` gives back. The database lives in memory, so every run starts with an empty archive. Your part is `answer` and the functions behind it.
+rules:
+- Every line of input is one command. The words are separated by one space. The last line is `end`.
+- Names of customers and stations are one word, without spaces. They may contain quotes, such as `O'Neill` or `Queen's`.
+- 'Bike numbers and minutes are whole numbers of at least 1, and a credit is a whole number of at least 0. A command with a wrong number of words, a wrong number or an unknown first word answers `error: bad command`.'
+- Names are compared exactly, with capital letters. Pass every value to SQLite with a placeholder.
+- Keep the part marked "You do not need to change this part".
+starter: |
+  import sqlite3
+
+  db = sqlite3.connect(":memory:")
+
+
+  def answer(line):
+      return ["error: bad command"]
+
+
+  # ---------- You do not need to change this part ----------
+  while True:
+      line = input()
+      if line == "end":
+          break
+      for out in answer(line):
+          print(out)
+stages:
+- id: store
+  title: Store the trips
+  level: warm-up
+  concept: placeholder
+  story: First, the archive only has to remember. Noor wants to see that every trip arrives, with its number.
+  task: 'Make a table for the trips, with a number that SQLite gives each trip (`INTEGER PRIMARY KEY`). `add NAME BIKE STATION MINUTES` stores a trip and answers `ok`. `trips` answers one line for each trip in the order of their numbers, such as `1: Noor, bike 4, Harbour, 12 min`, or `no trips`.'
+  hints:
+  - Which columns does a trip need, and which of them does SQLite fill by itself?
+  - '`CREATE TABLE trips (id INTEGER PRIMARY KEY, name TEXT, bike INTEGER, station TEXT, minutes INTEGER)`, and an INSERT that names the four other columns, with four `?`.'
+  - 'Check the command with `words = line.split(" ")`, `len(words) == 5` and `isdigit()`. For `trips`: `SELECT ... ORDER BY id`, and `no trips` when the list is empty.'
+  mustUse: []
+  tests:
+  - stdin: |-
+      add Noor 4 Harbour 12
+      add Sam 7 Park 25
+      trips
+      end
+    expect: |-
+      ok
+      ok
+      1: Noor, bike 4, Harbour, 12 min
+      2: Sam, bike 7, Park, 25 min
+    about: two trips
+    hidden: false
+  - stdin: |-
+      trips
+      fly away
+      add Noor 4 Harbour
+      end
+    expect: |-
+      no trips
+      error: bad command
+      error: bad command
+    about: an empty archive and two wrong commands
+    hidden: false
+  - stdin: |-
+      add Noor 0 Harbour 12
+      add Noor 4 Harbour x
+      add Noor 4 Harbour 5
+      trips
+      end
+    expect: |-
+      error: bad command
+      error: bad command
+      ok
+      1: Noor, bike 4, Harbour, 5 min
+    about: bike 0 and minutes that are no number
+    hidden: true
+  - stdin: |-
+      add Sam 12 Park 40
+      add Noor 4 Market 8
+      add Amara 9 Harbour 31
+      trips
+      end
+    expect: |-
+      ok
+      ok
+      ok
+      1: Sam, bike 12, Park, 40 min
+      2: Noor, bike 4, Market, 8 min
+      3: Amara, bike 9, Harbour, 31 min
+    about: the order of the numbers, not of the minutes
+    hidden: true
+  solutionNotes: The trip number is the primary key, and SQLite chooses it. Without ORDER BY the list might look right today and change tomorrow.
+  solution: |
+    import sqlite3
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE trips (id INTEGER PRIMARY KEY, name TEXT, bike INTEGER, station TEXT, minutes INTEGER)")
+
+
+    def whole(text, least):
+        return text.isdigit() and int(text) >= least
+
+
+    def add_trip(name, bike, station, minutes):
+        with db:
+            db.execute("INSERT INTO trips (name, bike, station, minutes) VALUES (?, ?, ?, ?)", (name, bike, station, minutes))
+        return "ok"
+
+
+    def list_trips():
+        question = "SELECT id, name, bike, station, minutes FROM trips ORDER BY id"
+        lines = [f"{i}: {name}, bike {bike}, {station}, {minutes} min" for i, name, bike, station, minutes in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def answer(line):
+        words = line.split(" ")
+        command = words[0]
+        if command == "add" and len(words) == 5 and whole(words[2], 1) and whole(words[4], 1):
+            return [add_trip(words[1], int(words[2]), words[3], int(words[4]))]
+        if command == "trips" and len(words) == 1:
+            return list_trips()
+        return ["error: bad command"]
+
+
+    # ---------- You do not need to change this part ----------
+    while True:
+        line = input()
+        if line == "end":
+            break
+        for out in answer(line):
+            print(out)
+  wrong:
+  - find: ORDER BY id
+    put: ORDER BY minutes
+    why: the trips are sorted by their minutes instead of their numbers
+  - find: whole(words[2], 1)
+    put: whole(words[2], 0)
+    why: bike 0 is accepted
+  - find: return lines or ["no trips"]
+    put: return lines
+    why: an empty archive prints nothing
+- id: ask
+  title: Questions about the trips
+  level: core
+  concept: group-by
+  story: 'Noor wants answers, not lists: how busy is one station, and which stations are the busiest?'
+  task: '`station NAME` answers `Harbour: trips 2, minutes 43`, or `Museum: no trips`. `busiest` answers one line for each station with trips, such as `Harbour 2`: the most trips first, with equal counts by name. Without any trip it answers `no trips`. Let the database count.'
+  hints:
+  - One command needs one number for one station, the other one line per station. Which parts of SQL make that?
+  - '`SELECT COUNT(*), SUM(minutes) FROM trips WHERE station = ?` gives one row. `GROUP BY station` gives one row per station.'
+  - '`SELECT station, COUNT(*) AS n FROM trips GROUP BY station ORDER BY n DESC, station`. COUNT is 0 when the station has no trips, and SUM is then None.'
+  mustUse: []
+  tests:
+  - stdin: |-
+      add Noor 4 Harbour 12
+      add Sam 7 Park 25
+      add Noor 9 Harbour 31
+      station Harbour
+      station Museum
+      busiest
+      end
+    expect: |-
+      ok
+      ok
+      ok
+      Harbour: trips 2, minutes 43
+      Museum: no trips
+      Harbour 2
+      Park 1
+    about: a station with trips, one without, and the busiest
+    hidden: false
+  - stdin: |-
+      busiest
+      station
+      station Park Lane
+      end
+    expect: |-
+      no trips
+      error: bad command
+      error: bad command
+    about: no trips, and station commands with too few or too many words
+    hidden: false
+  - stdin: |-
+      add A 1 Park 5
+      add B 2 Market 6
+      add C 3 Park 7
+      add D 4 Market 8
+      add E 5 Harbour 9
+      busiest
+      end
+    expect: |-
+      ok
+      ok
+      ok
+      ok
+      ok
+      Market 2
+      Park 2
+      Harbour 1
+    about: two stations with the same count
+    hidden: true
+  - stdin: |-
+      add Noor 4 harbour 12
+      station Harbour
+      station harbour
+      end
+    expect: |-
+      ok
+      Harbour: no trips
+      harbour: trips 1, minutes 12
+    about: names with a small letter are other stations
+    hidden: true
+  solutionNotes: 'Both questions send only their answer to Python: one row, or one row per station. The counting of a million trips stays inside SQLite.'
+  solution: |
+    import sqlite3
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE trips (id INTEGER PRIMARY KEY, name TEXT, bike INTEGER, station TEXT, minutes INTEGER)")
+
+
+    def whole(text, least):
+        return text.isdigit() and int(text) >= least
+
+
+    def add_trip(name, bike, station, minutes):
+        with db:
+            db.execute("INSERT INTO trips (name, bike, station, minutes) VALUES (?, ?, ?, ?)", (name, bike, station, minutes))
+        return "ok"
+
+
+    def list_trips():
+        question = "SELECT id, name, bike, station, minutes FROM trips ORDER BY id"
+        lines = [f"{i}: {name}, bike {bike}, {station}, {minutes} min" for i, name, bike, station, minutes in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def station_report(station):
+        question = "SELECT COUNT(*), SUM(minutes) FROM trips WHERE station = ?"
+        count, total = db.execute(question, (station,)).fetchone()
+        if count == 0:
+            return f"{station}: no trips"
+        return f"{station}: trips {count}, minutes {total}"
+
+
+    def busiest():
+        question = "SELECT station, COUNT(*) AS n FROM trips GROUP BY station ORDER BY n DESC, station"
+        lines = [f"{station} {n}" for station, n in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def answer(line):
+        words = line.split(" ")
+        command = words[0]
+        if command == "add" and len(words) == 5 and whole(words[2], 1) and whole(words[4], 1):
+            return [add_trip(words[1], int(words[2]), words[3], int(words[4]))]
+        if command == "trips" and len(words) == 1:
+            return list_trips()
+        if command == "station" and len(words) == 2:
+            return [station_report(words[1])]
+        if command == "busiest" and len(words) == 1:
+            return busiest()
+        return ["error: bad command"]
+
+
+    # ---------- You do not need to change this part ----------
+    while True:
+        line = input()
+        if line == "end":
+            break
+        for out in answer(line):
+            print(out)
+  wrong:
+  - find: ORDER BY n DESC, station
+    put: ORDER BY station
+    why: the busiest stations are sorted by name only
+  - find: SUM(minutes)
+    put: MAX(minutes)
+    why: the longest trip is shown instead of the sum
+  - find: 'if count == 0:'
+    put: 'if count < 0:'
+    why: a station without trips shows None minutes
+- id: pay
+  title: Customers who pay
+  level: core
+  concept: transaction
+  story: From now on, every trip is paid from the customer's credit. Customers get their own table, and a trip that cannot be paid must not exist at all.
+  task: '`customer NAME CREDIT` stores a customer and answers `ok`, or `error: Noor exists`. `add` now costs 5 cents a minute: it stores the trip and takes the price from the credit as one transaction, and answers `ok, 60 cents`. If there is no such customer, it answers `refused: no customer Amara`; if the credit is too low, `refused: not enough credit`. Then nothing is stored. `credit NAME` answers `Noor: 240 cents` or `refused: no customer Amara`. The trips refer to their customer by its id, and `trips` still shows the name.'
+  hints:
+  - Two tables now, and two changes that belong together. Which rules can the tables guard by themselves?
+  - '`customers (id INTEGER PRIMARY KEY, name TEXT UNIQUE, credit INTEGER CHECK (credit >= 0))`. The trips get `customer_id`. In `add`, find the id, INSERT, UPDATE, all inside one `with db:`.'
+  - Raise your own exception inside `with db:` when the customer is missing, and catch it and `sqlite3.IntegrityError` outside. `trips` needs `JOIN customers ON trips.customer_id = customers.id`.
+  mustUse:
+  - pattern: \bwith\s+db\b|\.rollback\(\)
+    say: The output is right. Now make the trip and its payment one transaction.
+  tests:
+  - stdin: |-
+      customer Noor 300
+      customer Sam 50
+      add Noor 4 Harbour 12
+      add Sam 7 Park 25
+      credit Noor
+      credit Sam
+      trips
+      end
+    expect: |-
+      ok
+      ok
+      ok, 60 cents
+      refused: not enough credit
+      Noor: 240 cents
+      Sam: 50 cents
+      1: Noor, bike 4, Harbour, 12 min
+    about: one trip paid, one refused
+    hidden: false
+  - stdin: |-
+      add Amara 1 Park 3
+      credit Amara
+      customer Noor 10
+      customer Noor 20
+      trips
+      end
+    expect: |-
+      refused: no customer Amara
+      refused: no customer Amara
+      ok
+      error: Noor exists
+      no trips
+    about: an unknown customer, and the same name twice
+    hidden: false
+  - stdin: |-
+      customer Sam 50
+      add Sam 7 Park 10
+      add Sam 7 Park 1
+      credit Sam
+      station Park
+      busiest
+      end
+    expect: |-
+      ok
+      ok, 50 cents
+      refused: not enough credit
+      Sam: 0 cents
+      Park: trips 1, minutes 10
+      Park 1
+    about: a credit that reaches exactly 0
+    hidden: true
+  - stdin: |-
+      customer Noor 300
+      customer Sam 0
+      add Sam 1 Park 5
+      add Noor 2 Market 6
+      trips
+      station Park
+      end
+    expect: |-
+      ok
+      ok
+      refused: not enough credit
+      ok, 30 cents
+      1: Noor, bike 2, Market, 6 min
+      Park: no trips
+    about: a refused trip leaves nothing behind
+    hidden: true
+  - stdin: |-
+      customer Noor x
+      customer Noor -5
+      customer Noor
+      credit
+      end
+    expect: |-
+      error: bad command
+      error: bad command
+      error: bad command
+      error: bad command
+    about: wrong customer commands
+    hidden: true
+  solutionNotes: The CHECK and the UNIQUE live in the tables, so no later program can forget them. The refused trip is undone by the rollback, and its number is free again for the next trip.
+  solution: |
+    import sqlite3
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT UNIQUE, credit INTEGER CHECK (credit >= 0))")
+    db.execute("CREATE TABLE trips (id INTEGER PRIMARY KEY, customer_id INTEGER, bike INTEGER, station TEXT, minutes INTEGER)")
+    PRICE = 5
+
+
+    class RefusedError(Exception):
+        pass
+
+
+    def whole(text, least):
+        return text.isdigit() and int(text) >= least
+
+
+    def add_customer(name, credit):
+        try:
+            with db:
+                db.execute("INSERT INTO customers (name, credit) VALUES (?, ?)", (name, credit))
+        except sqlite3.IntegrityError:
+            return f"error: {name} exists"
+        return "ok"
+
+
+    def add_trip(name, bike, station, minutes):
+        price = minutes * PRICE
+        try:
+            with db:
+                row = db.execute("SELECT id FROM customers WHERE name = ?", (name,)).fetchone()
+                if row is None:
+                    raise RefusedError(f"no customer {name}")
+                db.execute(
+                    "INSERT INTO trips (customer_id, bike, station, minutes) VALUES (?, ?, ?, ?)",
+                    (row[0], bike, station, minutes),
+                )
+                db.execute("UPDATE customers SET credit = credit - ? WHERE id = ?", (price, row[0]))
+        except RefusedError as error:
+            return f"refused: {error}"
+        except sqlite3.IntegrityError:
+            return "refused: not enough credit"
+        return f"ok, {price} cents"
+
+
+    def credit_of(name):
+        row = db.execute("SELECT credit FROM customers WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            return f"refused: no customer {name}"
+        return f"{name}: {row[0]} cents"
+
+
+    def list_trips():
+        question = """
+            SELECT trips.id, customers.name, trips.bike, trips.station, trips.minutes
+            FROM trips JOIN customers ON trips.customer_id = customers.id
+            ORDER BY trips.id
+        """
+        lines = [f"{i}: {name}, bike {bike}, {station}, {minutes} min" for i, name, bike, station, minutes in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def station_report(station):
+        question = "SELECT COUNT(*), SUM(minutes) FROM trips WHERE station = ?"
+        count, total = db.execute(question, (station,)).fetchone()
+        if count == 0:
+            return f"{station}: no trips"
+        return f"{station}: trips {count}, minutes {total}"
+
+
+    def busiest():
+        question = "SELECT station, COUNT(*) AS n FROM trips GROUP BY station ORDER BY n DESC, station"
+        lines = [f"{station} {n}" for station, n in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def answer(line):
+        words = line.split(" ")
+        command = words[0]
+        if command == "customer" and len(words) == 3 and whole(words[2], 0):
+            return [add_customer(words[1], int(words[2]))]
+        if command == "add" and len(words) == 5 and whole(words[2], 1) and whole(words[4], 1):
+            return [add_trip(words[1], int(words[2]), words[3], int(words[4]))]
+        if command == "trips" and len(words) == 1:
+            return list_trips()
+        if command == "station" and len(words) == 2:
+            return [station_report(words[1])]
+        if command == "busiest" and len(words) == 1:
+            return busiest()
+        if command == "credit" and len(words) == 2:
+            return [credit_of(words[1])]
+        return ["error: bad command"]
+
+
+    # ---------- You do not need to change this part ----------
+    while True:
+        line = input()
+        if line == "end":
+            break
+        for out in answer(line):
+            print(out)
+  wrong:
+  - find: |2-
+              with db:
+                  row = db.execute(
+    put: |2-
+              if True:
+                  row = db.execute(
+    why: a refused trip is not rolled back
+  - find: CHECK (credit >= 0)
+    put: CHECK (credit > 0)
+    why: a credit of exactly 0 is refused
+  - find: name TEXT UNIQUE
+    put: name TEXT
+    why: two customers may have the same name
+- id: safe
+  title: Names with quotes, and sorting
+  level: core
+  concept: allowed-list
+  story: The archive goes online for the partner companies. Names with quotes must work, nothing typed may change a question, and the partners want to choose the order of the list.
+  task: '`trips` may now have one more word: `trips minutes` sorts the longest first, `trips bike` and `trips station` sort by that column, `trips id` is the normal order. With equal values, the smaller trip number comes first. Any other word answers `error: cannot sort by age`. Names such as `O''Neill` and `Queen''s` must work in every command, and no typed name may find what it should not.'
+  hints:
+  - A column cannot be a placeholder. Where does the program keep the names it allows?
+  - 'A dictionary such as `{"minutes": "trips.minutes DESC, trips.id", ...}`. Check `if sort not in SORTS:` before you build the SQL.'
+  - 'Look at every `execute` once more: does any of them paste a value into its text? Every value goes through `?`.'
+  mustUse: []
+  tests:
+  - stdin: |-
+      customer Noor 300
+      add Noor 4 Harbour 12
+      add Noor 9 Park 25
+      add Noor 2 Market 3
+      trips minutes
+      trips bike
+      end
+    expect: |-
+      ok
+      ok, 60 cents
+      ok, 125 cents
+      ok, 15 cents
+      2: Noor, bike 9, Park, 25 min
+      1: Noor, bike 4, Harbour, 12 min
+      3: Noor, bike 2, Market, 3 min
+      3: Noor, bike 2, Market, 3 min
+      1: Noor, bike 4, Harbour, 12 min
+      2: Noor, bike 9, Park, 25 min
+    about: sorted by minutes and by bike
+    hidden: false
+  - stdin: |-
+      customer O'Neill 100
+      add O'Neill 4 Queen's 12
+      credit O'Neill
+      station Queen's
+      trips station
+      end
+    expect: |-
+      ok
+      ok, 60 cents
+      O'Neill: 40 cents
+      Queen's: trips 1, minutes 12
+      1: O'Neill, bike 4, Queen's, 12 min
+    about: names with quotes
+    hidden: false
+  - stdin: |-
+      trips age
+      trips minutes DESC
+      end
+    expect: |-
+      error: cannot sort by age
+      error: bad command
+    about: a column that is not allowed, and a word too many
+    hidden: false
+  - stdin: |-
+      customer Noor 300
+      customer Sam 0
+      credit x'OR'1'='1
+      station x'OR'1'='1
+      add x'OR'1'='1 4 Park 5
+      trips station;DROP
+      end
+    expect: |-
+      ok
+      ok
+      refused: no customer x'OR'1'='1
+      x'OR'1'='1: no trips
+      refused: no customer x'OR'1'='1
+      error: cannot sort by station;DROP
+    about: typed attacks in names and in the sort
+    hidden: true
+  - stdin: |-
+      customer Noor 300
+      add Noor 4 Park 5
+      add Noor 2 Park 5
+      add Noor 4 Market 6
+      trips bike
+      trips minutes
+      end
+    expect: |-
+      ok
+      ok, 25 cents
+      ok, 25 cents
+      ok, 30 cents
+      2: Noor, bike 2, Park, 5 min
+      1: Noor, bike 4, Park, 5 min
+      3: Noor, bike 4, Market, 6 min
+      3: Noor, bike 4, Market, 6 min
+      1: Noor, bike 4, Park, 5 min
+      2: Noor, bike 2, Park, 5 min
+    about: equal values are sorted by trip number
+    hidden: true
+  solutionNotes: Every value travels through a placeholder, and every word of SQL comes from the program itself. That is why no name, whatever it contains, can change a question.
+  solution: |
+    import sqlite3
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT UNIQUE, credit INTEGER CHECK (credit >= 0))")
+    db.execute("CREATE TABLE trips (id INTEGER PRIMARY KEY, customer_id INTEGER, bike INTEGER, station TEXT, minutes INTEGER)")
+    PRICE = 5
+    SORTS = {
+        "id": "trips.id",
+        "bike": "trips.bike, trips.id",
+        "minutes": "trips.minutes DESC, trips.id",
+        "station": "trips.station, trips.id",
+    }
+
+
+    class RefusedError(Exception):
+        pass
+
+
+    def whole(text, least):
+        return text.isdigit() and int(text) >= least
+
+
+    def add_customer(name, credit):
+        try:
+            with db:
+                db.execute("INSERT INTO customers (name, credit) VALUES (?, ?)", (name, credit))
+        except sqlite3.IntegrityError:
+            return f"error: {name} exists"
+        return "ok"
+
+
+    def add_trip(name, bike, station, minutes):
+        price = minutes * PRICE
+        try:
+            with db:
+                row = db.execute("SELECT id FROM customers WHERE name = ?", (name,)).fetchone()
+                if row is None:
+                    raise RefusedError(f"no customer {name}")
+                db.execute(
+                    "INSERT INTO trips (customer_id, bike, station, minutes) VALUES (?, ?, ?, ?)",
+                    (row[0], bike, station, minutes),
+                )
+                db.execute("UPDATE customers SET credit = credit - ? WHERE id = ?", (price, row[0]))
+        except RefusedError as error:
+            return f"refused: {error}"
+        except sqlite3.IntegrityError:
+            return "refused: not enough credit"
+        return f"ok, {price} cents"
+
+
+    def credit_of(name):
+        row = db.execute("SELECT credit FROM customers WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            return f"refused: no customer {name}"
+        return f"{name}: {row[0]} cents"
+
+
+    def list_trips(sort):
+        if sort not in SORTS:
+            return [f"error: cannot sort by {sort}"]
+        question = """
+            SELECT trips.id, customers.name, trips.bike, trips.station, trips.minutes
+            FROM trips JOIN customers ON trips.customer_id = customers.id
+            ORDER BY """ + SORTS[sort]
+        lines = [f"{i}: {name}, bike {bike}, {station}, {minutes} min" for i, name, bike, station, minutes in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def station_report(station):
+        question = "SELECT COUNT(*), SUM(minutes) FROM trips WHERE station = ?"
+        count, total = db.execute(question, (station,)).fetchone()
+        if count == 0:
+            return f"{station}: no trips"
+        return f"{station}: trips {count}, minutes {total}"
+
+
+    def busiest():
+        question = "SELECT station, COUNT(*) AS n FROM trips GROUP BY station ORDER BY n DESC, station"
+        lines = [f"{station} {n}" for station, n in db.execute(question)]
+        return lines or ["no trips"]
+
+
+    def answer(line):
+        words = line.split(" ")
+        command = words[0]
+        if command == "customer" and len(words) == 3 and whole(words[2], 0):
+            return [add_customer(words[1], int(words[2]))]
+        if command == "add" and len(words) == 5 and whole(words[2], 1) and whole(words[4], 1):
+            return [add_trip(words[1], int(words[2]), words[3], int(words[4]))]
+        if command == "trips" and len(words) <= 2:
+            return list_trips(words[1] if len(words) == 2 else "id")
+        if command == "station" and len(words) == 2:
+            return [station_report(words[1])]
+        if command == "busiest" and len(words) == 1:
+            return busiest()
+        if command == "credit" and len(words) == 2:
+            return [credit_of(words[1])]
+        return ["error: bad command"]
+
+
+    # ---------- You do not need to change this part ----------
+    while True:
+        line = input()
+        if line == "end":
+            break
+        for out in answer(line):
+            print(out)
+  wrong:
+  - find: row = db.execute("SELECT credit FROM customers WHERE name = ?", (name,)).fetchone()
+    put: row = db.execute(f"SELECT credit FROM customers WHERE name = '{name}'").fetchone()
+    why: the credit question pastes the name into the SQL
+  - find: count, total = db.execute(question, (station,)).fetchone()
+    put: count, total = db.execute(question.replace("?", f"'{station}'")).fetchone()
+    why: the station question pastes the name into the SQL
+  - find: ORDER BY """ + SORTS[sort]
+    put: ORDER BY """ + sort
+    why: the typed word goes into the SQL instead of the text from the list
+debrief:
+  idea: 'Each fact lives in one place: a customer once, a trip once, joined by an id. The tables guard their own rules with PRIMARY KEY, UNIQUE and CHECK. Every change that belongs together is one transaction, and every value reaches SQLite through a placeholder, so the program writes all of the SQL and the users only supply values.'
+  cost: A database adds a second language and a schema that must be planned. A schema is hard to change once millions of rows depend on it, and every question costs a little more than a look into a Python dictionary. In return the data survives crashes, many programs can share it, and new questions need one line of SQL instead of a new loop.
+  other:
+  - title: A CSV or JSON file
+    text: Simple, and fine for a few hundred rows that one program reads. But every question is a loop, two writers can destroy the file, and a crash in the middle of writing leaves half a file.
+  - title: A database server such as PostgreSQL
+    text: The same SQL, but a separate program that many computers can reach over the network, with users and rights. The next step when one file on one machine is not enough.
+  - title: An ORM such as SQLAlchemy
+    text: A library that turns rows into Python objects and writes the SQL for you, with placeholders inside. Less SQL to type, but you still need to know what it sends.
+  mistakes:
+  - A commit after each step, so that a crash leaves a trip without its payment.
+  - A list printed without ORDER BY, which looks right until the data grows.
+  - A value pasted into SQL with an f-string, which breaks on O'Neill and opens the door to an attack.
+  - A column name from the user put straight into ORDER BY.
+  - COUNT(*) where SUM can be None, or the other way round.
+  spot: 'Read every `execute` and ask two questions: is every value a `?`, and does every word of the SQL come from the program? Then look at every function that changes data, and ask: if the program stopped after this line, would the database be in a state that makes sense?'

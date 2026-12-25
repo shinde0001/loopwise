@@ -1,0 +1,240 @@
+=== open | Minus one bike
+
+Two partners hired the last bike at Park in the same moment. Here is the hire, shortened, with two desks in two threads:
+
+<Code name="race" title="Two desks, one bike" />
+
+<Say who="Sam" role="hire desk">Each desk checks that a bike is there before it hires. How can both of them pass?</Say>
+
+<Say who="Noor" role="data work">And how do we know it will not happen with the trips, the money, the totals? It may already have happened, and nobody noticed.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | One at a time, where it matters
+
+### A race
+
+Look at the steps of the two desks on a time line:
+
+| Time | Desk Hotel | Desk Tours | bikes |
+|---|---|---|---|
+| 1 | checks: 1 bike, good | | 1 |
+| 2 | (writes the booking) | checks: 1 bike, good | 1 |
+| 3 | takes one | (writes the booking) | 0 |
+| 4 | | takes one | -1 |
+
+Each desk did the right thing. The problem is the **gap** between the check and the change. The other thread can run in that gap. When a result depends on which thread happens to run first, that is called a **race condition**.
+
+<Ask id="what-race" />
+
+A race is hard to find, because it needs bad luck in timing. The demo makes the gap long on purpose, so you see it every time. In real code, the gap is a millionth of a second, and the bug appears once a month.
+
+Step through the two desks yourself. You decide which desk takes the next step:
+
+<RaceLabPy />
+
+### A lock
+
+A **lock** is a thing that only one thread can hold at a time. `threading.Lock()` makes one. A thread that wants a lock while another holds it **waits**, until the lock is given back.
+
+```python
+lock = threading.Lock()
+
+
+def hire(partner):
+    with lock:
+        if bikes["Park"] > 0:
+            bikes["Park"] -= 1
+```
+
+`with lock:` takes the lock at the start of the block and gives it back at the end, also after an error. Now the check and the change happen together: while desk Hotel is inside the block, desk Tours waits at `with lock:`.
+
+Think of the key to the bike store room. Only the person with the key may count the bikes and take one. Everyone else waits at the door.
+
+<Ask id="what-lock" />
+
+<Ask id="same-lock" />
+
+The rules for locks:
+
+- **One lock for one set of shared data**, made once, used by every thread that touches the data.
+- **The check and the change inside the same block.**
+- **Keep the block short.** Every other thread waits while you hold it.
+
+<Ask id="lock-short" />
+
+### A queue
+
+Often a better idea is not to share the data at all. Let one thread own it, and let the others **send** it what to do. The tool for sending is a **queue**: `queue.Queue()`.
+
+- `q.put(item)` adds an item at the end.
+- `q.get()` takes the item at the front. If the queue is empty, it **waits** until something arrives.
+- Both are safe from many threads at once. The queue has its own lock inside.
+
+<Ask id="queue-what" />
+
+<Ask id="get-waits" />
+
+A thread that waits for work in a queue never knows that the work is over. So the other side sends an agreed signal, usually `None`, which means: stop.
+
+<Note>
+
+**The idea in three lines**
+
+- When two threads change the same data, the result can depend on luck: a race condition.
+- A `Lock` lets one thread at a time do the check and the change together.
+- A `Queue` passes items from thread to thread, so that only one thread changes the data.
+
+</Note>
+
+<Deeper title="For the curious: a deadlock">
+
+Two vans move bikes between Park and Lake. Each needs both station locks. Van 1 takes the Park lock and then wants the Lake lock. Van 2 has taken the Lake lock and wants the Park lock. Each waits for the other, for ever: a **deadlock**. The usual cure is a fixed order: every thread takes the locks in the same order, for example sorted by station name. Then the second van waits at the first lock, and nothing is stuck.
+
+</Deeper>
+
+=== inside | What a lock and a queue do
+
+A lock has two states, free and held. `acquire()` takes a free lock, or waits until it is free. `release()` gives it back. The operating system wakes one waiting thread when that happens. `with lock:` is only a safe way to write `acquire` and `release`.
+
+Python's `Queue` is a list with a lock and a bell. `put` takes the lock, adds the item, and rings the bell. `get` takes the lock; if the list is empty, it gives the lock back and sleeps until the bell rings. That is why a waiting worker costs nothing while it waits.
+
+Here, two stations put their reports into one queue, and one writer thread adds them up. Only the writer touches `totals`, so `totals` needs no lock:
+
+<Code name="queue-writer" title="Many senders, one writer" />
+
+<Ask id="predict-queue" />
+
+And here are three workers that share a queue of jobs. Each one takes the next station when it is free. One `None` per worker stops them all:
+
+<Code name="workers" title="Three workers, six jobs" />
+
+<Ask id="stop-signal" />
+
+<Deeper title="For the curious: is `count += 1` safe?">
+
+`count += 1` is three steps: read, add, write. Another thread can run between them, so the answer is no in general. In Python 3.10, such a loss is very rare in practice, because Python switches threads only at certain moments. That makes it worse, not better: the bug is rare enough to pass every test. Use a lock for every shared value that is changed.
+
+</Deeper>
+
+=== read | Read every line
+
+The two desks again, now with a lock.
+
+<Read />
+
+Remove the line `with lock:`, and move the four lines below it four spaces to the left. Run it a few times.
+
+<Code name="example" title="One bike, one hire" edit />
+
+=== predict | Who waits, who goes?
+
+<Ask id="predict-locked" />
+
+<Ask id="bug-check-outside" />
+
+<Ask id="order-worker" />
+
+=== write | Moving bikes
+
+Vans move bikes from Park to Harbour. Both numbers change under one lock, so a bike is never in two places, or in none.
+
+<Code name="write-it" title="Moves under a lock" edit />
+
+<Try>
+
+- Start five vans. How many messages say `Park is empty`?
+- Remove the `with lock:` line and indent the rest four spaces less. Does the output change? Why is it still wrong?
+- Give each van its own lock, made inside `move`. What does that protect?
+
+</Try>
+
+=== solve | Taking turns
+
+<Exercise id="last-bike" />
+
+<Exercise id="report-queue" />
+
+<Exercise id="worker-pool" />
+
+=== judge | Use it well
+
+### Lock or queue?
+
+| A lock fits when | A queue fits when |
+|---|---|
+| a few lines read and change a shared value | one thread produces work, another does it |
+| the shared data is small | many threads report to one place |
+| the locked part is fast | work should be spread over a few workers |
+
+Many good designs use no lock at all in their own code: each piece of data has one owner thread, and everybody else sends it messages through a queue.
+
+### Mistakes nearly everyone makes
+
+<Trap title="A new lock in every call">
+
+`lock = threading.Lock()` inside the function gives each call its own lock. Nobody ever waits, and nothing is protected. Make the lock once.
+
+</Trap>
+
+<Trap title="The check outside the lock">
+
+`if bikes > 0:` and then `with lock: bikes -= 1` still has the gap. The check and the change belong into the same block.
+
+</Trap>
+
+<Trap title="Slow work while holding the lock">
+
+A web request inside `with lock:` makes every other thread wait for it. Get the data first, then lock, change and leave.
+
+</Trap>
+
+<Trap title="One None for many workers">
+
+Each worker stops at one `None`. With three workers and one `None`, two of them wait for ever, and the program never ends.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Databases** use locks inside, so that two bookings of the last seat cannot both succeed. Transactions from the module on SQL build on that.
+- **Web servers** hand incoming requests to worker threads through a queue.
+- **Logging** in big programs often sends every message through a queue to one writer.
+
+### Interview questions
+
+<Interview q="What is a race condition, and how do you prevent one?">
+The result depends on the timing of threads, typically when one thread checks a value and another changes it before the first one acts. Prevent it by doing the check and the change under one shared lock, or by letting only one thread own the data.
+</Interview>
+
+<Interview q="What is a deadlock?">
+Two or more threads each hold a lock and wait for a lock that another one holds, so none can continue. Take locks always in the same order, hold them briefly, or use a timeout.
+</Interview>
+
+<Interview q="Why is queue.Queue useful with threads?">
+It is thread-safe, get blocks until an item is available, and it keeps the order of arrival. It decouples producers from consumers, so the shared data can have a single owner.
+</Interview>
+
+### What this connects to
+
+**Threads** from the last lesson, which share all names. **`with`** from Python Intermediate, which makes sure the lock is given back. **Transactions** in the module on databases solve the same problem inside SQLite.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | The night report
+
+The bike counts are safe now. Then Noor brings the night report.
+
+<Say who="Noor" role="data work">Every night we calculate the statistics of all trips of the day. It takes an hour, and it does not wait for anything: it only calculates. I put it into four threads, and it still takes an hour.</Say>
+
+You know why: the GIL lets only one thread calculate at a time. The cure is another kind of helper.
+
+**Next time:** processes for heavy work.
+
+<Finish />

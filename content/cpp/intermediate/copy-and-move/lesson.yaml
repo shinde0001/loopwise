@@ -1,0 +1,357 @@
+id: copy-and-move
+title: Copying and moving
+tagline: Know what the compiler writes for every class, when it copies, when it moves, and why the best class writes none of it.
+minutes: 35
+concepts: [copy-constructor, move, moved-from, rule-of-zero]
+requires: [shared-ptr]
+goals:
+  - Say which functions the compiler writes for a class, and that they work member by member
+  - Tell from a line of code whether it copies, moves, or only looks
+  - Use `std::move` to hand over a member that cannot or should not be copied, and treat the old object with care
+  - Follow the rule of zero, and recognise what goes wrong in hand-written copy functions
+example:
+  output: |
+    night: 2, copy: 3
+    archive: 2, night: 0
+  lines:
+    "2": "Announces `std::string`, for the name of the log."
+    "3": "Announces `std::move`."
+    "4": "Announces `std::vector`, for the winds."
+    "6": "A log of wind measurements. It does not write a single copy function."
+    "7": "What follows may be used by everybody."
+    "8": "The constructor keeps the name."
+    "9": "Adds one measurement to the end of the vector."
+    "10": "How many measurements the log holds."
+    "12": "What follows belongs to the class alone."
+    "13": "The first member, a text."
+    "14": "The second member, a vector of whole numbers."
+    "15": "The end of the class. The compiler adds what it needs to copy, move and destroy a `Log`."
+    "18": "Makes a log called night."
+    "19": "The first measurement."
+    "20": "The second one. Now night holds 2."
+    "21": "A copy. The compiler-written copy constructor copies `name_` and then `winds_`."
+    "22": "Changes only the copy. The two logs share nothing."
+    "23": "Prints 2 and 3: the original has not changed."
+    "24": "A move. `std::move` allows the move constructor to take the members of night instead of copying them."
+    "25": "The archive has the 2 winds. The vector of night was taken, so it is empty: 0."
+demos:
+  nobody-wrote: { fails: deleted-function }
+  move-cabin: { output: "On the track: cabin 4\nBrake on the track: yes\nBrake left in c4: no\n" }
+  tracer: { output: "Log b = a;\n  copy\nby_value(a);\n  copy\n  sees 2\nby_reference(a);\n  sees 2\nLog c = make();\nLog d = std::move(a);\n  move\n" }
+  destructor-copies: { output: "copy\na still has 2 winds\n" }
+  const-move: { output: "copy\na still has 2 winds\n" }
+  half-copy: { output: "c4: 12, spare: 0\n" }
+  write-it: { output: "evening: 3\nin the week: 2\nnew morning: 1\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: copy-constructor
+    prompt: "Kofi never wrote `Cabin(const Cabin&)`. Where does the function in the message come from?"
+    options:
+      - { text: "From `std::unique_ptr`, which adds it to every class", why: "Would a class without any pointer have no such function?", mistake: pointer-adds-copy }
+      - { text: "The compiler writes it for every class, and here it could not", correct: true }
+      - { text: "From an old version of the file", why: "The compiler sees only the text you give it now.", mistake: old-file }
+      - { text: "It is a function that C++ forbids in all classes", why: "Then no class at all could be copied. But `std::string` and `std::vector` can.", mistake: copy-forbidden }
+    explain: "The compiler writes a copy constructor for every class. It copies member by member, and one member here, the `unique_ptr`, cannot be copied. So the whole function is marked as deleted."
+  - id: member-by-member
+    type: choice
+    concept: copy-constructor
+    prompt: "`Log copy = night;` In which way does the compiler-written copy constructor copy the log?"
+    options:
+      - { text: "It copies the bytes of the object, without asking the members", why: "Then two vectors would share the same measurements. Did `copy.add(60)` change night?", mistake: copy-bytes }
+      - { text: "It copies only the members that are `public`", why: "`name_` and `winds_` are private, and both are copied.", mistake: copy-public-only }
+      - { text: "It copies each member with that member's own copy", correct: true }
+      - { text: "It makes `copy` a second name for night", why: "That is what a reference does. Does changing copy change night?", mistake: copy-is-reference }
+    explain: "Member by member, in the order in which they are declared: `name_` is copied by `std::string`, `winds_` by `std::vector`. Each member knows how to copy itself."
+  - id: which-copies
+    type: choice
+    concept: copy-constructor
+    prompt: "`Log a;` exists. Which line makes a copy of `a`?"
+    options:
+      - { text: "`const Log& view = a;`", why: "A reference is a second name. Is there a new `Log`?", mistake: reference-copies }
+      - { text: "`void f(const Log& l);` and the call `f(a);`", why: "What does the `&` in the parameter mean?", mistake: reference-copies }
+      - { text: "`void f(Log l);` and the call `f(a);`", correct: true }
+      - { text: "`Log b = std::move(a);`", why: "`std::move` asks for something else than a copy. What?", mistake: move-is-copy }
+    explain: "A parameter without `&` is a new object, made from the argument. Each call copies the whole log."
+  - id: what-move-does
+    type: choice
+    concept: move
+    prompt: "What does `std::move(night)` do on its own?"
+    options:
+      - { text: "It moves the members of night into a new object", why: "In the lab, `check(std::move(a))` with a `const Log&` moved nothing. Why?", mistake: move-moves }
+      - { text: "It marks night as an object that may be taken from, and moves nothing yet", correct: true }
+      - { text: "It destroys night", why: "night still exists after the move. The example prints its size.", mistake: move-destroys }
+      - { text: "It makes a copy, then empties night", why: "A copy is what a move tries to avoid.", mistake: move-is-copy }
+    explain: "`std::move` is only a permission. The move happens when a new object is made from it, by the move constructor, or by a move assignment."
+  - id: moved-from
+    type: choice
+    concept: moved-from
+    prompt: "After `Shift b = std::move(a);`, what may you do with `a`?"
+    options:
+      - { text: "Nothing at all, `a` is gone", why: "`a` is still a variable, and its destructor will still run.", mistake: move-destroys }
+      - { text: "Read its old values: they are still there", why: "Its members may have been taken. Which guarantee would that need?", mistake: moved-keeps }
+      - { text: "Give it a new value, or let it die. Read it only where the type promises what it holds", correct: true }
+      - { text: "Only call `std::move(a)` again", why: "A second move would hand over what is left, which may be nothing.", mistake: move-twice }
+    explain: "The standard library promises that a moved-from object is valid, but its value is not fixed in general. `std::vector` promises that it is empty after its move constructor. For anything else, give it a new value first."
+  - id: zero-rule
+    type: choice
+    concept: rule-of-zero
+    prompt: "What does the rule of zero say?"
+    options:
+      - { text: "Write no copy, move or destructor of your own; let members such as `std::vector` and `std::unique_ptr` do it", correct: true }
+      - { text: "A class should have zero members", why: "Then it would hold nothing. The rule is about functions.", mistake: zero-members }
+      - { text: "Write all five functions yourself, so that nothing is hidden", why: "That is how the half copy happened.", mistake: write-all-five }
+      - { text: "Never copy an object; always move it", why: "Copies are fine when you need two independent objects.", mistake: never-copy }
+    explain: "If each member cleans up and copies itself correctly, the compiler-written functions are correct too. Every function you write by hand is one more place to forget a member."
+  - id: predict-output
+    type: output
+    concept: copy-constructor
+    prompt: "Two crews and a function that adds a radio. What does this print?"
+    code: |
+      #include <iostream>
+      #include <vector>
+
+      struct Crew {
+          std::vector<int> radios{1, 2};
+      };
+
+      void add_radio(Crew c) {
+          c.radios.push_back(3);
+      }
+
+      int main() {
+          Crew day;
+          Crew night = day;
+          night.radios.push_back(9);
+          add_radio(day);
+          std::cout << day.radios.size() << night.radios.size() << "\n";
+          return 0;
+      }
+    answer: "23"
+    hint: "Which lines work on `day` itself, and which on copies?"
+    explain: "`night` is a copy and gets 3 radios. `add_radio` works on a copy of `day`, so `day` keeps 2. Printed without a space: 23."
+  - id: predict-move
+    type: output
+    concept: moved-from
+    prompt: "The winds go to the archive, then `winds` gets a new value. What does this print?"
+    code: |
+      #include <iostream>
+      #include <utility>
+      #include <vector>
+
+      int main() {
+          std::vector<int> winds{40, 55, 60};
+          std::vector<int> archive = std::move(winds);
+          winds = {10};
+          std::cout << archive.size() << " " << winds.size() << "\n";
+          return 0;
+      }
+    answer: "3 1"
+    hint: "After the move, `winds` gets a new value. How many items does it hold then?"
+    explain: "The archive has taken the 3 winds. `winds` gets a new value with one item, which is the safe way to use a moved-from object again."
+  - id: predict-trace
+    type: choice
+    concept: move
+    prompt: "In the program with the Tracer, `Log c = make();` prints nothing at all. Why?"
+    options:
+      - { text: "`make()` gives back nothing", why: "`c` has 3 winds afterwards. Where did they come from?", mistake: return-nothing }
+      - { text: "The Tracer does not report a return", why: "A copy or a move would call the same constructors as before.", mistake: tracer-blind }
+      - { text: "The compiler built `fresh` directly in the place of `c`, so there was nothing to copy or move", correct: true }
+      - { text: "A return always copies, but quietly", why: "The Tracer prints for every copy. Did it print?", mistake: return-copies }
+    explain: "This is called copy elision. When a function returns a local object, the compiler may make it in the caller's place. If it does not, it moves. So returning by value is cheap. Do not write `std::move` in the return: it would only stop the compiler from skipping the move."
+  - id: predict-bug
+    type: bug
+    concept: rule-of-zero
+    prompt: "Copies of a `Cabin` always have 0 guests. Choose the line that causes it."
+    code: |
+      class Cabin {
+      public:
+          Cabin(int number, int guests) : number_(number), guests_(guests) {}
+          Cabin(const Cabin& other) : number_(other.number_) {}
+          int guests() const { return guests_; }
+      private:
+          int number_;
+          int guests_ = 0;
+      };
+    line: 4
+    hint: "Which members does the hand-written copy constructor copy?"
+    explain: "It copies `number_` and forgets `guests_`, which keeps its start value 0. Delete the line: the compiler-written copy constructor copies every member."
+  - id: dtor-trap
+    type: choice
+    concept: rule-of-zero
+    prompt: "`struct Log` gets an empty destructor `~Log() {}`. What changes for `Log b = std::move(a);`?"
+    options:
+      - { text: "Nothing, an empty function does nothing", why: "Look at the screen of the demo. Which word does the Tracer print?", mistake: empty-dtor-harmless }
+      - { text: "The compiler refuses the move", why: "The program compiles and runs.", mistake: dtor-refuses-move }
+      - { text: "The log is moved twice", why: "One line, one new object. How many constructors run?", mistake: move-twice }
+      - { text: "The compiler no longer writes a move constructor, so the log is copied", correct: true }
+    explain: "A destructor of your own tells the compiler that this class does something special. To be careful, it then writes no move functions, and every move quietly becomes a copy."
+exercises:
+  - id: no-copies
+    title: Three copies too many
+    level: warm-up
+    concept: copy-constructor
+    story: "Kofi's night log prints `copy` far too often, and the winds do not even arrive."
+    task: "The program reads winds until the input ends, adds them to the log, then prints them and their total. Change only the three parameter lists, so that no copy is made and the winds really arrive in the log."
+    hints:
+      - "Which of the three functions must change the log, and which only look at it?"
+      - "A function that changes the original takes `Log&`. A function that only looks takes `const Log&`."
+      - "`void add_wind(Log& log, int wind)`, `void print(const Log& log)` and `int total(const Log& log)`."
+    tests:
+      - { stdin: "40 55", expect: "winds: 40 55\ntotal: 95", about: "two winds" }
+      - { stdin: "30", expect: "winds: 30\ntotal: 30", about: "one wind" }
+      - { stdin: "", expect: "winds:\ntotal: 0", hidden: true, about: "no winds" }
+      - { stdin: "10 20 30 40", expect: "winds: 10 20 30 40\ntotal: 100", hidden: true, about: "more winds" }
+    solutionNotes: "The parameter says what the function does with the object. `Log&`: it changes the original. `const Log&`: it only looks. `Log`: it wants its own copy, which is rarely what you mean for a large object."
+  - id: hand-over
+    title: Hand over the crew
+    level: core
+    concept: move
+    story: "Each crew of the control room gets a radio of its own. A radio cannot be copied, so a crew cannot be copied either."
+    task: "Words are names, until the input ends. The word `end` closes the current crew: hand it over to `shifts` and start a new crew, whose radio has the number of its shift. A crew without names is not handed over. At the end of the input, hand over the last crew too, if it has names."
+    hints:
+      - "Try `shifts.push_back(crew);` first and read the message. Why can a `Crew` not be copied?"
+      - "`shifts.push_back(std::move(crew));` hands the crew over. After that, `crew` has lost its radio, so give it a new value."
+      - "`crew = Crew(static_cast<int>(shifts.size()) + 1);` starts the next crew with the right radio."
+    mustUse: [{ pattern: "std::move", say: "The output is right. Now hand each crew over with `std::move`." }]
+    tests:
+      - { stdin: "Edda Rafael end Kofi end", expect: "Shift 1: Edda Rafael (radio 1)\nShift 2: Kofi (radio 2)", about: "two crews" }
+      - { stdin: "Ana end end Bo", expect: "Shift 1: Ana (radio 1)\nShift 2: Bo (radio 2)", about: "an empty crew, and no end at the end" }
+      - { stdin: "", expect: "No shifts", hidden: true, about: "no names" }
+      - { stdin: "end Lin Mo Ivo", expect: "Shift 1: Lin Mo Ivo (radio 1)", hidden: true, about: "end first" }
+    solutionNotes: "The compiler wrote the move constructor and move assignment of `Crew`: they move the vector of names and the `unique_ptr` to the radio. After the move, `crew` is given a new value at once, so nobody reads what is left of it."
+  - id: rule-of-zero
+    title: Less code, fewer mistakes
+    level: stretch
+    required: false
+    concept: rule-of-zero
+    story: "A former colleague wrote the copy functions of `Cabin` by hand. The spare list of cabins has lost all its guests."
+    task: "The program reads pairs of cabin number and guests, copies the list, and prints the copy and the last cabin. Make the copies correct. Follow the rule of zero."
+    hints:
+      - "Which members does each hand-written function copy? Which does it forget?"
+      - "The compiler-written functions copy every member. When are they correct for `Cabin`?"
+      - "Delete the copy constructor, the copy assignment and the empty destructor. Nothing else needs to change."
+    mustUse:
+      - { pattern: "^(?![^]*Cabin\\s*\\(\\s*const\\s+Cabin)(?![^]*operator\\s*=)", say: "The output is right. Now delete the hand-written copy functions: the compiler writes correct ones." }
+      - { pattern: "^(?![^]*~\\s*Cabin)", say: "The output is right. Now delete the empty destructor too: it stops the compiler from writing the move functions." }
+    tests:
+      - { stdin: "4 12\n7 3", expect: "Cabin 4: 12 guests\nCabin 7: 3 guests\nLast: Cabin 7: 3 guests", about: "two cabins" }
+      - { stdin: "2 8", expect: "Cabin 2: 8 guests\nLast: Cabin 2: 8 guests", about: "one cabin" }
+      - { stdin: "", expect: "", hidden: true, about: "no cabins" }
+      - { stdin: "1 0\n5 20\n9 14", expect: "Cabin 1: 0 guests\nCabin 5: 20 guests\nCabin 9: 14 guests\nLast: Cabin 9: 14 guests", hidden: true, about: "three cabins, one empty" }
+    solutionNotes: "Both members are plain values, so the compiler-written functions are exactly right. The class is shorter, and when a member is added next year, the copies include it without anybody remembering."
+ownWords:
+  prompt: "Explain to Kofi which functions the compiler writes for a class, what `std::move` does, and why the rule of zero protects them."
+  model: "For every class, the compiler writes a copy constructor, a copy assignment, a move constructor, a move assignment and a destructor. They work member by member, so a class with a std::string and a std::vector copies and moves correctly by itself. If one member cannot be copied, like a unique_ptr, the copy is deleted, but moving still works. std::move moves nothing by itself; it only allows a move, and the old object must then get a new value before it is read, unless its type promises what it holds. The rule of zero says: write none of these functions, choose members that clean up themselves. Hand-written ones can forget a member, and a destructor of your own even switches the moves off."
+check:
+  - id: c-output
+    type: output
+    concept: copy-constructor
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <string>
+
+      struct Sign {
+          std::string text = "open";
+      };
+
+      void close(Sign& s) { s.text = "closed"; }
+      void paint(Sign s) { s.text = "new"; }
+
+      int main() {
+          Sign top;
+          Sign bottom = top;
+          close(top);
+          paint(bottom);
+          std::cout << top.text << " " << bottom.text << "\n";
+          return 0;
+      }
+    answer: "closed open"
+    hint: "Which function receives the original, and which a copy?"
+    explain: "`close` takes a reference and changes `top`. `paint` changes only its own copy, so `bottom` stays open."
+  - id: c-written
+    type: choice
+    concept: copy-constructor
+    prompt: "A class has a `std::string` and a `std::unique_ptr<Brake>` as members, and no special functions of its own. What can its objects do?"
+    options:
+      - { text: "Be copied and moved", why: "Can each member be copied?", mistake: pointer-adds-copy }
+      - { text: "Be copied, but not moved", why: "Which member cannot be copied?", mistake: copy-not-move }
+      - { text: "Be moved, but not copied", correct: true }
+      - { text: "Neither, until you write the functions yourself", why: "The compiler writes what the members allow.", mistake: write-all-five }
+    explain: "Member by member: the string can do both, the `unique_ptr` can only be moved. So the class can be moved, and its copy is deleted."
+  - id: c-move
+    type: output
+    concept: moved-from
+    prompt: "One copy and one move of the same vector. What does this print?"
+    code: |
+      #include <iostream>
+      #include <utility>
+      #include <vector>
+
+      int main() {
+          std::vector<int> a{1, 2, 3, 4};
+          std::vector<int> b = a;
+          std::vector<int> c = std::move(a);
+          std::cout << a.size() << b.size() << c.size() << "\n";
+          return 0;
+      }
+    answer: "044"
+    hint: "`b` is a copy. `c` is made by moving. What does the move constructor of a vector leave behind?"
+    explain: "The copy leaves `a` as it was. The move constructor takes the items, and for `std::vector` it promises that `a` is empty afterwards: 0, 4, 4."
+  - id: c-bug
+    type: bug
+    concept: rule-of-zero
+    prompt: "Moving a `Log` copies all its winds, and the program has become slow. Choose the line that causes it."
+    code: |
+      struct Log {
+          std::string name;
+          std::vector<int> winds;
+          ~Log() {}
+      };
+    line: 4
+    hint: "Which line tells the compiler that this class does something special?"
+    explain: "A destructor of your own stops the compiler from writing the move functions, so every move is a copy. The destructor does nothing anyway: delete it."
+  - id: c-order
+    type: order
+    concept: move
+    prompt: "Build a program that hands a vector over and prints `3 1`. One line does not belong."
+    lines: ["#include <iostream>", "#include <utility>", "#include <vector>", "int main() {", "    std::vector<int> today{5, 6, 7};", "    std::vector<int> archive = std::move(today);", "    today = {8};", "    std::cout << archive.size() << \" \" << today.size() << \"\\n\";", "    return 0;", "}"]
+    extra: ["    std::vector<int>& archive = today;"]
+    hint: "The archive takes the items, then the old vector gets a new value."
+    explain: "`std::move` lets the archive take the three items. Then `today` gets a new value with one item, before it is read."
+  - id: c-blank
+    type: blank
+    concept: move
+    prompt: "A `std::unique_ptr<int>` cannot be copied. Fill the gap, so that the program prints `7`."
+    code: |
+      #include <iostream>
+      #include <memory>
+      #include <utility>
+      #include <vector>
+
+      int main() {
+          auto p = std::make_unique<int>(7);
+          std::vector<std::unique_ptr<int>> all;
+          all.push_back(____);
+          std::cout << *all[0] << "\n";
+          return 0;
+      }
+    accept: ["std::move(p)"]
+    hint: "Give the vector permission to take `p`."
+    explain: "`std::move(p)` lets `push_back` take the owner. `p` is empty afterwards, which is promised for a `unique_ptr`."
+  - id: c-const
+    type: choice
+    concept: move
+    prompt: "`const Log a;` and then `Log b = std::move(a);`. What happens?"
+    options:
+      - { text: "`a` is moved, as always with `std::move`", why: "A move takes from `a`, so it changes `a`. Is that allowed for a `const` object?", mistake: move-moves }
+      - { text: "The compiler refuses it", why: "The demo compiles. Which constructor could still take a `const Log`?", mistake: dtor-refuses-move }
+      - { text: "`a` is copied, quietly", correct: true }
+      - { text: "`b` becomes a second name for `a`", why: "`b` is a new `Log`, not a reference.", mistake: copy-is-reference }
+    explain: "A `const` object must not change, so it cannot be taken from. The copy constructor accepts it, and the move silently becomes a copy."
+references:
+  - { title: "cppreference: Copy constructors", url: "https://en.cppreference.com/w/cpp/language/copy_constructor" }
+  - { title: "cppreference: Move constructors", url: "https://en.cppreference.com/w/cpp/language/move_constructor" }
+  - { title: "cppreference: The rule of three/five/zero", url: "https://en.cppreference.com/w/cpp/language/rule_of_three" }
+  - { title: "C++ Core Guidelines: C.20 If you can avoid defining default operations, do", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-zero" }

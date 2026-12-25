@@ -1,0 +1,331 @@
+id: many-machines
+title: "The same job on many machines"
+tagline: "One list, one loop, every branch: keep going when one fails, and say who it was."
+minutes: 30
+concepts: [host-loop, collect-failures, ssh-stdin, parallel-hosts]
+requires: [ssh-basics]
+goals:
+  - Run the same remote command for every machine in a list
+  - Keep going after a failure, and report the failed machines at the end
+  - Explain why ssh in a while read loop swallows the list, and fix it with -n
+  - Ask many machines at once and print the answers in a fixed order after wait
+example:
+  output: "central: 55% used\nharbour: 41% used\nhill: 87% used\npark: 12% used\nNo answer from: river"
+  lines:
+    "2": "A comment for people: what the script is for."
+    "3": "A comment: the next function pretends to be ssh. Each machine is a folder."
+    "4": "This pretend ssh copies one more habit of the real one: it reads its standard input."
+    "5": "The function has the same name as the real program."
+    "6": "With -n, the input must be empty."
+    "7": "Removes the -n."
+    "8": "Calls itself again, with the empty file /dev/null as its input."
+    "9": "And ends with the status of that call."
+    "10": "End of the -n part."
+    "11": "The name of the machine."
+    "12": "The rest of the arguments is the command."
+    "13": "An unknown machine is a missing folder."
+    "14": "The message of the real ssh, on the error stream."
+    "15": "Status 255: nothing ran."
+    "16": "End of the check."
+    "17": "Runs the command in the machine's folder, keeps its status, reads the rest of the input like the real ssh, and ends with the kept status."
+    "18": "End of the pretend ssh."
+    "19": "A comment: what the practice machines hold."
+    "20": "Four machines for this run. River is not among them."
+    "21": "Harbour uses 41 percent of its disk."
+    "22": "Hill, 87 percent."
+    "23": "Park, 12 percent."
+    "24": "Central, 55 percent."
+    "26": "The list of machines, written once."
+    "27": "An empty array for the names of the machines that do not answer."
+    "28": "The same steps for each machine."
+    "29": "Asks the machine with an empty input. The error stream of ssh is hidden, and the if tests the status."
+    "30": "Prints the answer."
+    "31": "Otherwise..."
+    "32": "...the name goes into the list, and the loop goes on."
+    "33": "End of the if."
+    "34": "End of the loop."
+    "35": "Did any machine fail?"
+    "36": "Prints all failed names on one line."
+    "37": "Status 1, so that a person or an alert notices."
+    "38": "End of the if."
+demos:
+  eaten: { output: "harbour answered\nThe loop is over.\n", warns: true }
+  fixed: { output: "harbour answered\nhill answered\npark answered\nThe loop is over.\n" }
+  timeout: { output: "timeout gave status 124\nin time: status 0\n" }
+  parallel: { output: "harbour: 41% used\nhill: failed\npark: 12% used\n" }
+  inside: { output: "central: 55% used\nharbour: 41% used\nhill: 87% used\npark: 12% used\nNo answer from: river\n" }
+  write-it: { warns: true }
+asks:
+  - id: open-guess
+    type: choice
+    concept: collect-failures
+    prompt: "Five branches, and River has no power today. What should the morning report do?"
+    options:
+      - { text: "Stop at River, so that nobody reads half a report", why: "Then the four good numbers are lost too, and the cause stays hidden in the middle.", mistake: stop-at-first-host }
+      - { text: "Skip River without a word, so that the report looks clean", why: "Who learns that River is down?", mistake: silence-is-safe }
+      - { text: "Show the four answers and name River at the end", correct: true }
+    explain: "Each machine is its own question. One failure must not hide the others, and it must not be hidden either."
+  - id: loop-array
+    type: output
+    concept: host-loop
+    prompt: "What does this print?"
+    code: |
+      ssh() { (cd "machines/$1" && BRANCH=$1 bash -c "${*:2}"); }
+      mkdir -p machines/harbour machines/park
+      hosts=(harbour park)
+      for host in "${hosts[@]}"; do
+        ssh "$host" 'echo "$BRANCH is up"'
+      done
+    answer: "harbour is up\npark is up"
+    hint: "Which shell fills in $BRANCH, and once for each machine?"
+    explain: "The loop runs the same command on each machine in the list. Each machine fills in its own name."
+  - id: keep-going
+    type: choice
+    concept: collect-failures
+    prompt: "Why does the loop write `|| failed+=(\"$host\")` after the ssh, and not `|| exit 1`?"
+    options:
+      - { text: "exit is not allowed inside a for loop", why: "It is allowed. Think about the machines that come after the failed one.", mistake: exit-not-in-loop }
+      - { text: "So that the next machines are still asked, and the failure is still known", correct: true }
+      - { text: "So that the script ends with status 0", why: "The failed list is there to be reported, and the status at the end can still be 1.", mistake: collect-hides-failure }
+    explain: "Collect, go on, report at the end. The final exit 1 keeps the failure visible."
+  - id: eaten-output
+    type: choice
+    concept: ssh-stdin
+    prompt: "`hosts.txt` holds the names a, b and c, and all three machines exist. The ssh is the real one. Which machines are asked?"
+    code: |
+      while read -r h; do
+        ssh "$h" 'uptime'
+      done < hosts.txt
+    options:
+      - { text: "Only a", correct: true }
+      - { text: "a, b and c, one after the other", why: "What else reads from hosts.txt while a is being asked?", mistake: ssh-ignores-stdin }
+      - { text: "None, because ssh cannot run inside a loop", why: "The first ssh does run. What happens to the rest of the file?", mistake: no-ssh-in-loop }
+    explain: "The first ssh reads b and c from its input and sends them to machine a. Then read finds nothing more, and the loop ends without an error."
+  - id: fill-n
+    type: blank
+    concept: ssh-stdin
+    prompt: "Fill the gap so that ssh cannot swallow the list of machines."
+    code: |
+      ssh() { if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi; (cd "machines/$1" && bash -c "${*:2}"; cat > /dev/null); }
+      mkdir -p machines/a machines/b
+      printf '%s\n' a b > hosts.txt
+      while read -r h; do
+        ssh ____ "$h" 'echo here'
+      done < hosts.txt
+    accept: ["-n"]
+    hint: "One letter, after a dash: n for no input."
+    explain: "ssh -n reads from /dev/null, so the names stay for read."
+  - id: timeout-status
+    type: output
+    concept: parallel-hosts
+    prompt: "`sleep 3` would wait three seconds. What does this print?"
+    code: |
+      timeout 0.1 sleep 3 || echo "gave up with $?"
+      echo "next step"
+    answer: "gave up with 124\nnext step"
+    hint: "Which status does timeout give when it had to stop the command?"
+    explain: "timeout ends sleep after 0.1 seconds and returns 124. The || part prints it."
+  - id: wait-status
+    type: output
+    concept: parallel-hosts
+    prompt: "Two jobs run in the background. What does this print?"
+    code: |
+      (exit 3) &
+      first=$!
+      (exit 0) &
+      second=$!
+      wait "$second"
+      echo "second: $?"
+      wait "$first"
+      echo "first: $?"
+    answer: "second: 0\nfirst: 3"
+    hint: "wait with a job number returns the status of that job."
+    explain: "The order of the lines comes from the order of the waits, not from which job ended first."
+  - id: parallel-files
+    type: choice
+    concept: parallel-hosts
+    prompt: "Why does each background ssh write into its own file `out/HOST.txt`?"
+    options:
+      - { text: "ssh cannot write on the screen from the background", why: "It can, and that is the problem.", mistake: background-cannot-print }
+      - { text: "Files are faster than the screen", why: "The speed is not the point here. What would the lines look like?", mistake: files-are-faster }
+      - { text: "Jobs end in any order, and their lines would mix", correct: true }
+    explain: "Printing after wait, in the order of the list, gives the same report on every run."
+  - id: order-loop
+    type: order
+    concept: collect-failures
+    prompt: "Ask each machine, collect the names of those that fail, and report them. One line does not belong."
+    lines:
+      - "ssh() { [[ -d machines/$1 ]] || return 255; (cd \"machines/$1\" && bash -c \"${*:2}\"); }"
+      - "mkdir -p machines/hill"
+      - "failed=()"
+      - "for host in hill river; do"
+      - "  ssh \"$host\" true || failed+=(\"$host\")"
+      - "done"
+      - "echo \"failed: ${failed[*]}\""
+    extra: ["  ssh \"$host\" true || exit 1"]
+    hint: "The list starts empty, before the loop."
+    explain: "It prints failed: river. With exit 1 inside the loop, the report would never come."
+  - id: summary-output
+    type: output
+    concept: collect-failures
+    prompt: "Only Hill exists. What does this print?"
+    code: |
+      ssh() { [[ -d machines/$1 ]] || return 255; (cd "machines/$1" && bash -c "${*:2}"); }
+      mkdir -p machines/hill
+      failed=()
+      for host in oak hill river; do
+        ssh "$host" true || failed+=("$host")
+      done
+      echo "${#failed[@]} failed: ${failed[*]}"
+    answer: "2 failed: oak river"
+    hint: "Count the names that went into the array."
+    explain: "Oak and River give 255, Hill gives 0. The array keeps the order of the loop."
+  - id: stop-first
+    type: choice
+    concept: collect-failures
+    prompt: "The script starts with `set -e`, and the loop line is `ssh -n \"$host\" 'cat used.txt'`. River is down. What happens?"
+    options:
+      - { text: "The script ends at River, and the later machines are never asked", correct: true }
+      - { text: "set -e ignores failures of ssh", why: "ssh is a command like any other, and its status is 255.", mistake: e-ignores-ssh }
+      - { text: "River is skipped and the loop goes on", why: "Nothing tests the status of that ssh.", mistake: e-skips-item }
+    explain: "An untested failure ends the script under set -e. Test each ssh with if or ||."
+exercises:
+  - id: every-branch
+    title: Do not stop at River
+    level: warm-up
+    concept: collect-failures
+    story: "Tariq's member count stops at the first branch that is down."
+    task: "For each machine in `hosts`, print `NAME: N members`. A machine that does not answer gives `NAME: no answer`. At the end print `3 of 4 answered`, with the real numbers. Keep `set -euo pipefail`, and show no other messages."
+    hints:
+      - "Under set -e, which line ends the script when River is down?"
+      - "Put the ssh into the condition of an if, and hide its error stream."
+      - "`if n=$(ssh -n \"$host\" 'wc -l < members.txt' 2> /dev/null); then`"
+    mustUse: [{ pattern: "\\bif\\b[^\\n]*ssh|ssh[^\\n]*\\|\\|", say: "Test each ssh with if or ||." }]
+    tests:
+      - { expect: "harbour: 4 members\nhill: 6 members\nriver: no answer\npark: 2 members\n3 of 4 answered", about: "four machines, one down" }
+    solutionNotes: "A tested failure does not end the script. The counter and the final line keep the failure visible."
+  - id: hosts-from-input
+    title: The list on standard input
+    level: core
+    concept: ssh-stdin
+    story: "Ines keeps the machine names in a file and pipes it into the script. Only the first machine ever answers."
+    task: "Machine names arrive on standard input, one on each line. Skip empty lines. For each name print `NAME: N% used` from `cat used.txt` on that machine, or `NAME: no answer`. At the end print `asked 3, no answer 1`, with the real numbers. Show no other messages."
+    hints:
+      - "Who else reads standard input inside the loop?"
+      - "Give ssh an empty input with an option, and count both numbers in the loop."
+      - "`if used=$(ssh -n \"$host\" 'cat used.txt' 2> /dev/null); then` and `[[ -z $host ]] && continue` for empty lines."
+    mustUse: [{ pattern: "ssh\\s+-n|<\\s*/dev/null", say: "Stop ssh from reading the list: use ssh -n." }]
+    tests:
+      - { stdin: "harbour\nhill\npark\n", expect: "harbour: 41% used\nhill: 87% used\npark: 12% used\nasked 3, no answer 0", about: "three good machines" }
+      - { stdin: "park\nriver\nharbour\n", expect: "park: 12% used\nriver: no answer\nharbour: 41% used\nasked 3, no answer 1", about: "one machine down in the middle" }
+      - { stdin: "central\n\nhill\n", expect: "central: 55% used\nhill: 87% used\nasked 2, no answer 0", hidden: true, about: "an empty line" }
+    solutionNotes: "Without -n, the first ssh reads the rest of the list. The loop then ends early, and no error message says so."
+  - id: all-at-once
+    title: Ask them all at once
+    level: stretch
+    required: false
+    concept: parallel-hosts
+    story: "With fifty machines, one after the other takes too long."
+    task: "Machine names arrive on standard input, one on each line. Start the question `cat used.txt` for all machines at once in the background, each writing into `out/NAME.txt`. Then print `NAME: N% used` or `NAME: no answer` in the order of the input."
+    hints:
+      - "What must the script remember for each machine while the jobs run?"
+      - "Keep the names in an array and the job numbers in an associative array, and use wait with each number."
+      - "`ssh -n \"$host\" 'cat used.txt' > \"out/$host.txt\" 2> /dev/null &` and `job[$host]=$!`, later `if wait \"${job[$host]}\"; then`."
+    mustUse: [{ pattern: "&\\s*(\\n|$)", say: "Start each ssh in the background with &." }, { pattern: "\\bwait\\b", say: "Wait for the jobs before you print." }]
+    tests:
+      - { stdin: "harbour\nhill\npark\n", expect: "harbour: 41% used\nhill: 87% used\npark: 12% used", about: "three machines" }
+      - { stdin: "park\nriver\nharbour\n", expect: "park: 12% used\nriver: no answer\nharbour: 41% used", about: "one machine down" }
+      - { stdin: "river\ncentral\noak\nhill\n", expect: "river: no answer\ncentral: 55% used\noak: no answer\nhill: 87% used", hidden: true, about: "two machines down" }
+    solutionNotes: "The jobs may end in any order, but the report follows the list, because it is printed after wait from the files."
+ownWords:
+  prompt: "Explain to Tariq why the loop over `hosts.txt` asked only the first branch, and what fixes it."
+  model: "The names of the machines came into the loop on standard input. ssh also reads standard input, to send it to the remote machine, so the first ssh took all the other names with it. Then read found nothing and the loop ended. ssh -n, or < /dev/null after the ssh, gives it an empty input instead."
+check:
+  - id: c-eat
+    type: bug
+    concept: ssh-stdin
+    prompt: "This loop asks only the first machine in `hosts.txt`. Which line is the reason?"
+    code: |
+      while read -r host; do
+        echo "asking $host"
+        ssh "$host" 'df -h /'
+      done < hosts.txt
+    line: 3
+    hint: "Which command reads standard input, apart from read?"
+    explain: "ssh reads the rest of hosts.txt. Write ssh -n."
+  - id: c-n
+    type: choice
+    concept: ssh-stdin
+    prompt: "What does `ssh -n hill 'uptime'` change?"
+    options:
+      - { text: "ssh reads its input from /dev/null", correct: true }
+      - { text: "ssh does not print anything", why: "The output still comes back.", mistake: n-means-quiet }
+      - { text: "ssh runs the command without a new line", why: "That is what -n means for echo, not for ssh.", mistake: n-like-echo }
+    explain: "-n is short for: no standard input. The remote command gets an empty input."
+  - id: c-fail-list
+    type: output
+    concept: collect-failures
+    prompt: "Only Park exists. What does this print?"
+    code: |
+      ssh() { [[ -d machines/$1 ]] || return 255; (cd "machines/$1" && bash -c "${*:2}"); }
+      mkdir -p machines/park
+      failed=()
+      for h in park hill; do
+        if ssh "$h" 'echo "ok"'; then :; else failed+=("$h"); fi
+      done
+      echo "missing: ${failed[*]}"
+    answer: "ok\nmissing: hill"
+    hint: "Park prints ok. What happens with Hill?"
+    explain: "Park answers with ok. Hill gives 255 and goes into the list."
+  - id: c-timeout
+    type: choice
+    concept: parallel-hosts
+    prompt: "A night script calls `timeout 60 ssh -n hill 'backup-now'` and gets status 124. What happened?"
+    options:
+      - { text: "Hill was not found", why: "That would be 255 from ssh.", mistake: timeout-is-dns }
+      - { text: "The job took more than 60 seconds and was stopped", correct: true }
+      - { text: "backup-now ended with an error of its own", why: "Then the status would be the one of backup-now.", mistake: timeout-is-remote-error }
+    explain: "timeout uses 124 for: I had to stop it. The job on Hill may be half done, so the script must report it."
+  - id: c-parallel
+    type: choice
+    concept: parallel-hosts
+    prompt: "Which way gives the same report on every run when five machines are asked at once?"
+    options:
+      - { text: "Each job echoes its line as soon as it has the answer", why: "Which job finishes first?", mistake: background-order-fixed }
+      - { text: "Each job writes its own file, and the script prints them after wait", correct: true }
+      - { text: "All jobs append to one file report.txt", why: "The lines are kept, but in what order?", mistake: shared-file-ordered }
+    explain: "The order of finishing changes from run to run. The order of printing should not."
+  - id: c-wait
+    type: output
+    concept: parallel-hosts
+    prompt: "What does this print?"
+    code: |
+      for n in 2 0 1; do
+        (exit "$n") &
+        jobs_list+=("$!")
+      done
+      failed=0
+      for j in "${jobs_list[@]}"; do
+        wait "$j" || failed=$((failed + 1))
+      done
+      echo "failed: $failed"
+    answer: "failed: 2"
+    hint: "How many jobs end with a status that is not 0?"
+    explain: "The jobs end with 2, 0 and 1. Two of them failed."
+  - id: c-order
+    type: order
+    concept: host-loop
+    prompt: "Read machine names from a file and ask each one safely. Put the lines in order."
+    lines:
+      - "ssh() { (cd \"machines/$1\" && bash -c \"${*:2}\"); }"
+      - "mkdir -p machines/hill machines/park"
+      - "printf '%s\\n' hill park > hosts.txt"
+      - "while read -r host; do"
+      - "  ssh \"$host\" 'echo up' < /dev/null"
+      - "done < hosts.txt"
+    hint: "Machines and the list first, then the loop."
+    explain: "The list must exist before the loop reads it."
+references:
+  - { title: "OpenBSD manual: ssh(1), the option -n", url: "https://man.openbsd.org/ssh" }
+  - { title: "ShellCheck wiki: SC2095", url: "https://www.shellcheck.net/wiki/SC2095" }
+  - { title: "GNU coreutils: timeout", url: "https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html" }

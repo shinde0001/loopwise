@@ -1,0 +1,246 @@
+=== open | A screen that keeps the sensor alive
+
+The gate screen shows the wind. The control room owns the wind sensor with a `std::shared_ptr`. Rafael gave the screen a `shared_ptr` too, so that it can reach the sensor:
+
+<Code name="open" title="The screen is an owner" edit />
+
+<Say who="Rafael" role="control room">The control room switched the sensor off. The screen did not notice, and the sensor kept running until the end of the program.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Leila" role="speed and safety">A screen that shows an old value as if it were new. For wind, that is dangerous.</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">A plain `Wind*` would not keep it alive. But then the screen reads a sensor that no longer exists.</Say>
+
+<Say who="Edda" role="chief engineer">The screen needs to watch, not own. And it needs to ask, every time: is it still there?</Say>
+
+=== understand | A pointer that watches
+
+A `std::weak_ptr<Wind>` is made from a `shared_ptr`. It knows where the sensor is, but it is **not an owner**: it does not add 1 to the count, so it never keeps the sensor alive.
+
+```cpp
+auto control = std::make_shared<Wind>(42);   // the owner: count 1
+std::weak_ptr<Wind> screen = control;          // a watcher: count still 1
+```
+
+Think of a shop and its phone number. Having the number does not make you the owner, and it does not keep the shop open. When you call, either somebody answers, or the line is dead. You find out by calling.
+
+<Ask id="what-weak" />
+
+### lock(): ask, and hold it for a moment
+
+You cannot use `->` on a `weak_ptr`. The sensor might be gone already. Instead, you ask with `lock()`. It gives you a `shared_ptr`:
+
+- If the sensor still exists, you get an owner of it. While you hold it, the sensor cannot end.
+- If it is gone, you get an empty `shared_ptr`.
+
+The usual way is to make the variable inside the `if`:
+
+```cpp
+if (std::shared_ptr<Wind> w = screen.lock()) {
+    // here the sensor is safe: w is an owner
+} else {
+    // the sensor is gone
+}
+```
+
+A variable made in the condition of an `if` lives only in the `if` and its `else`. An empty `shared_ptr` counts as false, so the first block runs only when there is a sensor.
+
+<Code name="example" title="The screen watches" edit />
+
+<Ask id="lock-what" />
+
+### Why not a plain pointer?
+
+A `Wind*` does not keep the sensor alive either. But it cannot tell you that the sensor is gone. It keeps the old address:
+
+<Code name="raw" title="A plain pointer to a sensor that is gone" edit />
+
+A `weak_ptr` can tell, because it shares the control block with the owners. More on that in a moment.
+
+<Ask id="raw-why" />
+
+### Owners that own each other
+
+You saw this at the end of the last course: a station owns its cabins, and each cabin owns its station back. Then nobody's count reaches 0. Here, the program ends without a single goodbye:
+
+<Code name="cycle" title="A station and a cabin that own each other" edit />
+
+Ownership should go in one direction: the station owns the cabin. The cabin only needs to find its station. That is a watcher:
+
+<Code name="cycle-fixed" title="One owner, one watcher" edit />
+
+<Ask id="cycle-fix" />
+
+### Try it
+
+<WatchLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A `weak_ptr` watches an object that `shared_ptr`s own, without keeping it alive.
+- `lock()` gives an owner for a moment, or an empty one if the object is gone: always check it.
+- Use it for a way back (cabin to station), for screens and for caches, wherever owning would keep something alive too long.
+
+</Note>
+
+=== inside | Two counts in the control block
+
+The control block of a `shared_ptr` holds two counts:
+
+| Count | Who adds 1 | What happens at 0 |
+|---|---|---|
+| owners (strong count) | each `shared_ptr` | the object is destroyed |
+| watchers (weak count) | each `weak_ptr` | the control block itself is freed |
+
+So when the last owner ends, the sensor's destructor runs at once, but the control block stays as long as a watcher exists. That is how `screen.lock()` can still answer "gone": it reads the owner count in the block, sees 0, and gives back an empty `shared_ptr`. `screen.expired()` asks the same question. `screen.use_count()` gives the number of owners.
+
+<Ask id="two-counts" />
+
+`lock()` adds 1 to the owner count while you hold its result. So the object cannot disappear in the middle of your `if`, even if every other owner lets go:
+
+<Code name="hold" title="Holding it while you use it" edit />
+
+<Ask id="hold-why" />
+
+Never use `lock()` without checking the result. If the sensor is gone, `lock()->value_` uses an empty pointer:
+
+<Code name="no-check" title="Using lock() without a check" edit />
+
+<Deeper title="For the curious: why not check expired() first?">
+
+`if (!screen.expired()) { screen.lock()->value_ ... }` looks fine, and in a program that does one thing at a time it works. But when several parts of a program run at the same time, which you will learn in the module "Work side by side", the last owner can let go between the check and the `lock()`. `lock()` does the check and the taking in one step. That is why the `if` with `lock()` is the safe pattern. A detail about memory: with `make_shared`, the object and the control block are one piece of memory. The object is destroyed when the owners reach 0, but that piece of memory is given back only when the watchers reach 0 too.
+
+</Deeper>
+
+=== read | The screen watches
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add `std::cout << "watchers do not count: " << control.use_count() << "\n";` after the line that prints the owners, and add a second `weak_ptr` before it. Then change `std::weak_ptr<Wind> screen` to `std::shared_ptr<Wind> screen`. Which lines of the output change, and when is the sensor switched off now?
+
+=== predict | Still there?
+
+<Ask id="predict-count" />
+
+<Ask id="predict-lock" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-cycle" />
+
+=== write | Counting owners
+
+Type the program yourself:
+
+<Code name="write-it" title="Owners and one watcher" edit />
+
+<Try>
+
+- Before you run it: which number of owners does each line print?
+- Add `std::weak_ptr<Wind> other = second;` after `watch`. Does any number change?
+- Before `second.reset();`, add `auto held = watch.lock();`. When is the sensor switched off now?
+- After the last line, write `std::cout << watch.lock()->value_ << "\n";`. Read what the memory check says.
+- Make `watch` from `first` after `first.reset();`. What does it watch?
+
+</Try>
+
+=== solve | Watch, do not own
+
+<Exercise id="screen" />
+
+<Exercise id="cycle" />
+
+<Exercise id="cache" />
+
+=== judge | Use it well
+
+### Owner, watcher, or neither?
+
+| The part | Use |
+|---|---|
+| keeps the object alive, alone | `std::unique_ptr` |
+| keeps the object alive, together with others | `std::shared_ptr` |
+| wants to reach a shared object, if it still exists | `std::weak_ptr` |
+| uses an object that is sure to live longer, for one call | a reference, `const T&` or `T&` |
+| goes back to an owner that always lives longer | a reference member or a plain `T*`, owning nothing |
+
+A `weak_ptr` exists only next to `shared_ptr`. If nothing is shared, you do not need it: a `unique_ptr` owner and references are simpler.
+
+### Mistakes nearly everyone makes
+
+<Trap title="lock() without a check">
+
+<Code name="no-check" title="An empty pointer" edit />
+
+Always write `if (auto w = watch.lock())`. If you need the object for longer, keep `w` for as long as you need it, and no longer.
+
+</Trap>
+
+<Trap title="A shared_ptr back to the owner">
+
+<Code name="cycle" title="Nobody reaches 0" edit />
+
+The memory check on Loopwise does not report memory that is never given back, so this program looks fine. Only the missing goodbyes show it. Ownership in a circle is never given back.
+
+</Trap>
+
+<Trap title="Keeping the result of lock() forever">
+
+`std::shared_ptr<Wind> w = screen.lock();` stored in a member makes the screen an owner again: the first problem is back. Keep the result only in a local variable.
+
+</Trap>
+
+<Trap title="A weak_ptr to a unique_ptr object">
+
+A `weak_ptr` can only be made from a `shared_ptr`. Do not change an owner to `shared_ptr` only to watch it. If the owner surely lives longer than the watcher, a reference is enough.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Caches**: keep a `weak_ptr` to each loaded thing. If somebody still uses it, reuse it; if not, load it again. The last exercise builds one.
+- **Observers**: a sensor that tells several screens about new values keeps `weak_ptr`s to them, so a closed screen simply disappears from the list.
+- **Trees with a way back**: a child knows its parent through a `weak_ptr` (or a plain pointer when the parent surely lives longer).
+
+### Interview questions
+
+<Interview q="What is std::weak_ptr for?">
+It refers to an object managed by shared_ptr without owning it, so it does not keep the object alive. You call lock() to get a shared_ptr if the object still exists. It is used to break ownership cycles, for caches, and for observers that must not extend the lifetime of what they watch.
+</Interview>
+
+<Interview q="How does a weak_ptr know that its object is gone?">
+It points to the control block, which holds a strong count and a weak count. The object is destroyed when the strong count reaches 0, but the control block stays until the weak count also reaches 0. lock() and expired() read the strong count there.
+</Interview>
+
+<Interview q="Why prefer if (auto p = w.lock()) over if (!w.expired())?">
+lock() checks and acquires ownership in one atomic step. With expired() the object could be destroyed between the check and the use, for example by another thread. Holding the shared_ptr from lock() also keeps the object alive for the whole block.
+</Interview>
+
+### What this connects to
+
+**`std::shared_ptr`** from the last course counts owners. `weak_ptr` uses the same control block with a second count. Together with **custom deleters** and **move-only types**, you can now say for every resource exactly who owns it, who only watches, and how it is given back. The project of this module puts all of it together.
+
+=== prove | Show that it only watches
+
+<OwnWords />
+
+Now the check. You need **80%** to open the project and the next module.
+
+<Check />
+
+=== next | The cabins of the whole region
+
+The screen at the gate watches the sensor now. When the control room switches it off, the screen says so at once.
+
+Then Edda brings the plan for the winter. All mountains of the region share one pool of spare cabins. A line borrows a cabin, and it must come back to the pool, exactly once, whatever happens on the line. The board in the control room watches every cabin that is out.
+
+<Say who="Edda" role="chief engineer">Everything you learned in this module, in one program. Then we look at the rest of the language.</Say>
+
+**Next:** the project "The cabin pool", and then the module "Modern tools", which begins with work that the compiler does for you: `constexpr`.
+
+<Finish />

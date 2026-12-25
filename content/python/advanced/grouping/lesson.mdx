@@ -1,0 +1,258 @@
+=== open | Twelve lines from a million rows
+
+Noor wants one line for each station: how many trips, and how many minutes in all. You know how to do that in Python:
+
+<Code name="in-python" title="Fetch everything, count in Python" />
+
+It is right. But every single trip travels from the database to Python, only to be added up. With a million trips, a million rows make the trip for three lines of answer. And the dictionary of lists needs care: one wrong index, and the minutes land in the count.
+
+<Ask id="open-guess" />
+
+<Say who="Amara" role="runs the servers">When fifty people open that report at the same time, that is fifty million rows on the move. Can the database not send just the answer?</Say>
+
+=== understand | Counting inside the database
+
+To keep the questions short, this lesson uses one table again, with the station name in each trip:
+
+| bike | station | minutes |
+|---|---|---|
+| 4 | Harbour | 12 |
+| 7 | Park | 25 |
+| 9 | Harbour | 31 |
+| 4 | Market | 8 |
+| 12 | Park | 40 |
+| 7 | Harbour | 19 |
+
+### One answer from many rows: COUNT and SUM
+
+`COUNT(*)` counts rows. `SUM(minutes)` adds up a column. Each of them takes many rows and gives back **one** value. Such a function is called an **aggregate function**, from "aggregate": to collect into one whole.
+
+<Code name="whole-table" title="The whole table in one row" edit />
+
+`MIN` and `MAX` give the smallest and the largest value. `AVG` gives the average, the mean. It is always a `float`, even when all the minutes are whole numbers: 135 divided by 6 is 22.5.
+
+<Ask id="count-output" />
+
+<Ask id="avg-type" />
+
+### One line per group: GROUP BY
+
+`GROUP BY station` puts the rows with the same station into one **group**. Each group then gives one row of the answer, and the aggregate functions work inside each group:
+
+```sql
+SELECT station, COUNT(*), SUM(minutes)
+FROM trips
+GROUP BY station
+```
+
+Think of a pile of receipts on a desk. You first sort them into piles, one for each station. Then you count each pile and add up its minutes. You write one line for each pile.
+
+<Code name="group-by" title="One line for each station" edit />
+
+Choose what to group by and what to count. The lab shows the piles and the line that each pile gives.
+
+<GroupByLabPy />
+
+<Ask id="group-output" />
+
+<Ask id="group-rows" />
+
+### Names for results: AS
+
+`COUNT(*) AS trips` gives the result column a name. `ORDER BY` can use that name, which is shorter and clearer than writing `COUNT(*)` again:
+
+<Code name="as-name" title="The busiest station first" edit />
+
+<Ask id="as-order" />
+
+### Choosing groups: HAVING
+
+`WHERE` and `HAVING` both keep and throw away, but at different times:
+
+- **`WHERE` chooses rows, before** they go into the piles. It cannot know a count yet.
+- **`HAVING` chooses groups, after** they have been counted.
+
+<Code name="where-having" title="Long trips per station, or busy stations" edit />
+
+The first question counts only the trips of more than 20 minutes, so Harbour has one. Market has none, and does not appear. The second counts all trips, then keeps the stations with more than one.
+
+<Ask id="where-or-having" />
+
+### The order of the parts
+
+The parts of a question always stand in this order. The database works in a different order, which explains a lot:
+
+| Written | What it does | Done as step |
+|---|---|---|
+| `SELECT` | the columns and results | 5 |
+| `FROM` ... `JOIN` | the tables | 1 |
+| `WHERE` | which rows | 2 |
+| `GROUP BY` | which piles | 3 |
+| `HAVING` | which piles stay | 4 |
+| `ORDER BY` | the order of the lines | 6 |
+| `LIMIT` | how many lines | 7 |
+
+Because `WHERE` runs before the piles exist, it cannot use `COUNT`. Because `ORDER BY` runs after `SELECT`, it can use a name made with `AS`.
+
+<Note>
+
+**The idea in three lines**
+
+COUNT, SUM, MIN, MAX and AVG turn many rows into one value.\
+GROUP BY makes one pile for each value of a column, and gives one line for each pile.\
+WHERE chooses rows before the piles are made, HAVING chooses piles after they are counted.
+
+</Note>
+
+=== inside | How SQLite makes the piles
+
+SQLite does not keep every pile in memory at once. It brings the rows into the order of the group column. Then it walks through them, keeps a running count and sum for the current pile, and writes one line out each time the station changes. Its plan says so:
+
+<Code name="plan" title="The plan of a GROUP BY" />
+
+`USE TEMP B-TREE FOR GROUP BY` means: SQLite sorts the rows by station in a temporary structure first. Only the finished lines go to Python: three tuples instead of six rows, or twelve instead of a million.
+
+### Empty values and empty groups
+
+Aggregate functions skip NULL. `COUNT(*)` counts rows, but `COUNT(minutes)` counts only the rows where `minutes` has a value. And when there are no rows at all, `COUNT` gives 0, but `SUM` gives NULL, which is `None` in Python:
+
+<Code name="nulls" title="NULL and nothing" edit />
+
+This matters when you print: a `SUM` can be `None`, so check it before you add or compare it.
+
+<Deeper title="For the curious: a column that is neither grouped nor counted">
+
+In `SELECT station, bike, SUM(minutes) ... GROUP BY station`, the column `bike` is neither the group nor an aggregate. A station has several bikes: which one should the line show? Most databases refuse such a question. SQLite answers it, with the bike of some row of the group.
+
+There is one special rule. With exactly one `MIN` or `MAX` in the question, SQLite takes the other columns from the row that has this smallest or largest value:
+
+<Code name="loose-column" title="The bike of the longest trip of each station" />
+
+This is useful, but only SQLite does it. Other databases need another way, for example a join with a second question.
+
+`COALESCE(SUM(minutes), 0)` gives 0 instead of NULL when there is nothing to add up. `TOTAL(minutes)` does the same in SQLite, as a float.
+
+</Deeper>
+
+=== read | Read every line
+
+The busy stations, with their trips and minutes, the most minutes first.
+
+<Read />
+
+Change `HAVING COUNT(*) >= 2` to `HAVING SUM(minutes) > 10`. Say which stations appear, then run it.
+
+<Code name="example" title="Busy stations" edit />
+
+=== predict | What comes out of the piles?
+
+All questions use the six trips from the table at the top of this lesson.
+
+<Ask id="predict-max" />
+
+<Ask id="predict-having" />
+
+<Ask id="fill-group" />
+
+<Ask id="bug-where-count" />
+
+<Ask id="predict-bike-groups" />
+
+=== write | What the repairs cost
+
+The workshop wants to know which part costs them most.
+
+<Code name="write-it" title="Repairs by part" edit />
+
+<Try>
+
+- Group by `bike` instead of `part`. What do the lines show now?
+- Add `HAVING COUNT(*) > 1`. Which part is left?
+- Add `WHERE bike = 4` before `GROUP BY`. What changes?
+- Add `AVG(cents)` to the SELECT. What type does it print?
+
+</Try>
+
+=== solve | Questions that count
+
+In the first two tasks, the input holds trips such as `4 Harbour 12` (bike, station, minutes), then `end`. The starter puts them into the table `trips`.
+
+<Exercise id="per-station" />
+
+<Exercise id="bike-totals" />
+
+<Exercise id="station-report" />
+
+=== judge | Use it well
+
+### In the database, or in Python?
+
+| Count in SQL when | Count in Python when |
+|---|---|
+| there are many rows and few lines of answer | the rows are in Python already, for another reason |
+| the data lives in the database anyway | the rule is hard to say in SQL, for example a text pattern of your own |
+| many people ask the same question | there are only a few rows |
+
+### Mistakes nearly everyone makes
+
+<Trap title="COUNT in WHERE">
+
+`WHERE COUNT(*) > 1` is refused: when `WHERE` runs, nothing has been counted yet. Conditions on groups belong in `HAVING`.
+
+</Trap>
+
+<Trap title="A SUM that is None">
+
+The sum of no rows is NULL, not 0. `total + 5` then stops with a `TypeError`. Check for `None`, or ask for `COALESCE(SUM(minutes), 0)`.
+
+</Trap>
+
+<Trap title="COUNT(*) after a LEFT JOIN">
+
+A station without trips still has one row after a `LEFT JOIN`, so `COUNT(*)` says 1. `COUNT(trips.bike)` counts only real trips and says 0.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Dashboards**, the screens full of numbers in an office, are mostly `GROUP BY` questions.
+- **Bills**: the sum of a customer's trips in a month is one aggregate.
+- **Data analysis** starts with counting and grouping, before anything else.
+
+### Interview questions
+
+<Interview q="What is the difference between WHERE and HAVING?">
+WHERE filters rows before they are grouped and cannot use aggregate functions. HAVING filters groups after the aggregates are computed.
+</Interview>
+
+<Interview q="What is the difference between COUNT(*) and COUNT(column)?">
+COUNT(*) counts rows. COUNT(column) counts the rows where that column is not NULL. After a LEFT JOIN, the difference shows the rows without a partner.
+</Interview>
+
+<Interview q="Why aggregate in the database instead of in the application?">
+Only the result travels to the application, not every row. The database can also use its indexes and its sorting, and the code in the application stays short.
+</Interview>
+
+### What this connects to
+
+`GROUP BY` with `COUNT(*)` does the work of a **Counter**, inside the database. Grouping after sorting is the same idea as **`itertools.groupby`**: groups of rows that stand next to each other.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Half a payment
+
+The reports are fast now. Then Sam calls from the desk.
+
+<Say who="Sam" role="hire desk">A customer was charged for a trip that is not in the system. The program stopped between the two steps.</Say>
+
+Ending a trip is two changes: store the trip, take the price from the customer's credit. If the program stops between them, one has happened and the other has not.
+
+**Next time:** all or nothing: transactions.
+
+<Finish />

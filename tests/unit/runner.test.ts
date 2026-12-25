@@ -41,21 +41,23 @@ describe("mistakes are reported clearly", () => {
 });
 
 describe("hostile programs end cleanly", () => {
-  const loop: Record<Language, string> = { c: c("while(1){}"), cpp: "int main(){volatile int x=0;while(1)x=x+1;}", python: "while True: pass", bash: "while true; do :; done" };
+  const loop: Record<Language, string> = { c: c("while(1){}"), cpp: "int main(){volatile int x=0;while(1)x=x+1;}", python: "while True: pass", bash: "while true; do :; done", rust: "fn main() { let mut x: u64 = 0; loop { x = x.wrapping_add(1); std::hint::black_box(x); } }" };
   const flood: Record<Language, string> = {
     c: c('while(1) puts("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");'),
     cpp: '#include <iostream>\nint main(){while(1)std::cout<<"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n";}',
     python: "while True: print('a'*100)", bash: "yes aaaaaaaaaaaaaaaaaaaaaaaa",
+    rust: 'fn main() { loop { println!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); } }',
   };
   const hog: Record<Language, string> = {
     c: c("while(1){char*p=malloc(1<<20); if(!p) return 1; memset(p,1,1<<20);}"),
     cpp: "#include <vector>\nint main(){std::vector<char> v; while(1) v.insert(v.end(), 1<<20, 'x');}",
-    python: "x=[]\nwhile True: x.append(bytearray(1<<20))", bash: "x=$(head -c 400000000 /dev/zero | tr '\\0' a)",
+    python: "x=[]\nwhile True: x.append(bytearray(1<<20))", rust: "fn main() { let mut v: Vec<Vec<u8>> = Vec::new(); loop { v.push(vec![1u8; 1 << 20]); } }", bash: "x=$(head -c 400000000 /dev/zero | tr '\\0' a)",
   };
   const home: Record<Language, string> = {
     c: c('printf("%d %d", access("/home",F_OK), access("/etc/passwd",F_OK));'),
     cpp: '#include <iostream>\n#include <unistd.h>\nint main(){std::cout<<access("/home",F_OK)<<" "<<access("/etc/passwd",F_OK);}',
     python: "import os\nprint(*[-1 if not os.path.exists(p) else 0 for p in ('/home','/etc/passwd')], end='')",
+    rust: 'fn main() { let f = |p: &str| if std::path::Path::new(p).exists() { 0 } else { -1 }; print!("{} {}", f("/home"), f("/etc/passwd")); }',
     // The practice folder is the only thing in /home.
     bash: '[[ $(ls -A /home) == student ]] && printf -- -1; [[ $(cut -d: -f1 /etc/passwd) == student ]] && printf " -1"',
   };
@@ -64,6 +66,7 @@ describe("hostile programs end cleanly", () => {
     c: netC(""), cpp: netC(""),
     python: "import socket\ntry:\n  socket.create_connection(('1.1.1.1',53),2); print(0,end='')\nexcept OSError: print(-1,end='')",
     bash: '(exec 3<>/dev/tcp/1.1.1.1/53) 2>/dev/null && printf 0 || printf -- -1',
+    rust: 'fn main() { print!("{}", if std::net::TcpStream::connect("1.1.1.1:53").is_ok() { 0 } else { -1 }); }',
   };
   for (const l of LANGUAGES) {
     it(`${l}: infinite loop`, async () => expect((await run(l, loop[l])).status).toBe("timeout"));

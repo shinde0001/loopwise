@@ -1,0 +1,320 @@
+id: parallel-work
+title: "Work in parallel, safely"
+tagline: "Several jobs at once, never too many, each with its own file, and a report in a fixed order."
+minutes: 30
+concepts: [job-limit, own-output, status-files, shared-lock]
+requires: [fewer-processes]
+goals:
+  - Keep at most N jobs running with xargs -P or with a wait -n loop
+  - Let each job write its own file, and report after wait in a fixed order
+  - Find out which job failed, from xargs status 123 or from status files
+  - Explain a race on a shared file, and prevent it with flock
+example:
+  output: "harbour: 4 entries\nhill: 4 entries\npark: 4 entries\nriver: failed\noak: 4 entries"
+  lines:
+    "2": "A comment for people: what the script does."
+    "3": "Four branch folders for this run. River gets none, so its packing will fail."
+    "4": "Makes the folder of one branch."
+    "5": "Copies the three logs into it."
+    "6": "End of the loop."
+    "7": "A folder for the archives and the status files."
+    "9": "The list, in the order of the report."
+    "10": "At most two jobs at the same time."
+    "11": "How many jobs run right now."
+    "12": "One job for each branch."
+    "13": "Are both places taken?"
+    "14": "Then wait until any one of the jobs ends."
+    "15": "One place is free again."
+    "16": "End of the if."
+    "17": "The job in the background: pack the branch, then write tar's status into a file of its own."
+    "18": "One more job is running."
+    "19": "End of the loop."
+    "20": "Waits for all jobs that are still running. Nothing is printed before this line."
+    "22": "The report, in the order of the list."
+    "23": "Reads the status that the job wrote. 0 means that tar worked."
+    "24": "Counts the entries in the archive: the folder and its three logs."
+    "25": "Otherwise..."
+    "26": "...the job failed."
+    "27": "End of the if."
+    "28": "End of the report."
+demos:
+  xargs-limit: { output: "xargs ended with status 0\npacked harbour\npacked hill\npacked park\npacked river\npacked oak\n" }
+  xargs-fail: { output: "xargs ended with status 123\n" }
+  lock-counter: { output: "count: 10\n" }
+  inside: { output: "harbour: 4 entries\nhill: 4 entries\npark: 4 entries\nriver: failed\noak: 4 entries\n" }
+  write-it: { output: "access.log: 09:02 OK search Water\nbackup.log: Friday failed\ndoor.log: main 08:55 open\nmembers.txt: Amara\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: job-limit
+    prompt: "Fifty folders, eight processors. How many packing jobs should run at the same time?"
+    options:
+      - { text: "One, so that nothing can go wrong", why: "Then seven processors wait, every night.", mistake: one-is-safest }
+      - { text: "All fifty, so that they all finish soonest", why: "Eight processors cannot do fifty jobs at once. The jobs take turns, and the turns cost time too.", mistake: no-limit }
+      - { text: "About eight, starting the next when one ends", correct: true }
+    explain: "A limit near the number of processors keeps all of them busy without fighting."
+  - id: slots-total
+    type: choice
+    concept: job-limit
+    prompt: "In the lab, why is the work never done in fewer than 4 steps, however many slots there are?"
+    options:
+      - { text: "Harbour alone needs 4 steps, and one job cannot be split", correct: true }
+      - { text: "xargs cannot run more than four jobs", why: "-P can be much larger.", mistake: xargs-max-four }
+      - { text: "The jobs must run in the order of the list", why: "They start in that order, but they run at the same time.", mistake: order-means-serial }
+    explain: "The longest job is the floor. More slots only help while some slot still has a queue."
+  - id: xargs-status
+    type: output
+    concept: status-files
+    prompt: "One of the three names does not exist. What does this print?"
+    code: |
+      printf '%s\n' todo.txt nothing.txt members.txt |
+        xargs -P 3 -I{} wc -l {} > /dev/null 2>&1
+      echo "status $?"
+    answer: "status 123"
+    hint: "xargs has a special status for: at least one command failed."
+    explain: "wc fails for nothing.txt, so xargs ends with 123. It does not say which one; for that, each job needs its own status file."
+  - id: fill-wait-n
+    type: blank
+    concept: job-limit
+    prompt: "Fill the gap so that the loop waits for any one job when two are running."
+    code: |
+      running=0
+      for _ in 1 2 3; do
+        if (( running >= 2 )); then
+          wait ____
+          running=$((running - 1))
+        fi
+        sleep 0.1 &
+        running=$((running + 1))
+      done
+      wait
+      echo "all done"
+    accept: ["-n"]
+    hint: "An option of wait: the next one that ends."
+    explain: "wait -n returns as soon as any one background job ends. Then one place is free."
+  - id: status-file
+    type: output
+    concept: status-files
+    prompt: "Two jobs write their statuses. What does this print?"
+    code: |
+      mkdir -p out
+      for f in todo.txt nothing.txt; do
+        { wc -l < "$f" > /dev/null; echo "$?" > "out/$f.status"; } 2> /dev/null &
+      done
+      wait
+      for f in todo.txt nothing.txt; do
+        echo "$f: $(< "out/$f.status")"
+      done
+    answer: "todo.txt: 0\nnothing.txt: 1"
+    hint: "Which file can wc read?"
+    explain: "Each job keeps its own status in its own file. After wait, the report reads them in a fixed order."
+  - id: race-why
+    type: choice
+    concept: shared-lock
+    prompt: "Ten jobs add 1 to a number in `count.txt` without a lock. Why can the result be 9?"
+    options:
+      - { text: "Two jobs read the same old number, and both write old + 1", correct: true }
+      - { text: "One job did not start at all", why: "All ten ran. Look at the moment between reading and writing.", mistake: job-skipped }
+      - { text: "echo cannot write into a file that another job has open", why: "It can, and that is part of the problem.", mistake: file-busy }
+    explain: "Reading and writing are two steps. Between them, another job can read the same number. A lock makes the two steps one turn."
+  - id: limit-output
+    type: output
+    concept: own-output
+    prompt: "The jobs end in any order. What does this print, on every run?"
+    code: |
+      mkdir -p out
+      for b in hill harbour park; do
+        { sleep 0.1; echo "packed $b"; } > "out/$b.txt" &
+      done
+      wait
+      cat out/hill.txt out/harbour.txt out/park.txt
+    answer: "packed hill\npacked harbour\npacked park"
+    hint: "When is anything printed on the screen?"
+    explain: "The jobs write only into their files. cat prints them after wait, in the order that the script chooses."
+  - id: order-limit
+    type: order
+    concept: job-limit
+    prompt: "Run three jobs, at most two at a time, and print one line when all are done. One line does not belong."
+    lines:
+      - "running=0"
+      - "for _ in 1 2 3; do"
+      - "  if (( running >= 2 )); then wait -n; running=$((running - 1)); fi"
+      - "  sleep 0.1 &"
+      - "  running=$((running + 1))"
+      - "done"
+      - "wait"
+      - "echo \"all done\""
+    extra: ["  echo \"started\" &"]
+    hint: "Check for a free place before you start."
+    explain: "The check comes before each start. The extra line would print from the background, in no fixed order."
+  - id: own-files
+    type: choice
+    concept: own-output
+    prompt: "Why does each job write into `out/NAME.txt` instead of all jobs writing into `out/all.txt`?"
+    options:
+      - { text: "Bash cannot write to one file from several jobs", why: "It can, but what would the file look like?", mistake: one-file-impossible }
+      - { text: "The lines in one shared file come in a changing order, and one result can no longer be told from another", correct: true }
+      - { text: "Small files are faster to write than one big file", why: "Speed is not the point.", mistake: small-files-faster }
+    explain: "With one file per job, nothing is shared, so nothing can mix. The report decides the order."
+  - id: lock-blank
+    type: blank
+    concept: shared-lock
+    prompt: "Fill the gap with the command that waits for the lock on the file opened as number 9."
+    code: |
+      echo 0 > count.txt
+      {
+        ____ 9
+        n=$(< count.txt)
+        echo $((n + 1)) > count.txt
+      } 9> count.lock
+      cat count.txt
+    accept: ["flock"]
+    hint: "The tool from the lesson on locks."
+    explain: "flock 9 takes the lock on count.lock. Another job with the same block waits until this one has written."
+  - id: nproc-q
+    type: choice
+    concept: job-limit
+    prompt: "A job asks 200 branch machines for one number each, and mostly waits for their answers. A good limit?"
+    options:
+      - { text: "Exactly the number from nproc, never more", why: "The jobs mostly wait, so the processors are not what is short.", mistake: always-nproc }
+      - { text: "More than nproc, for example 20, measured", correct: true }
+      - { text: "All 200 at once", why: "Each one still costs a connection and some memory.", mistake: no-limit }
+    explain: "Jobs that wait do not use the processors much. Try a few limits and keep the best."
+exercises:
+  - id: xargs-limit
+    title: Three counters
+    level: warm-up
+    concept: job-limit
+    story: "The line counts of the branches run one after the other."
+    task: "Branch names arrive on standard input. Count the lines of `branches/NAME/loans.csv` with `xargs -P 3`, each into `out/NAME.txt`, and then print `NAME: N lines` in the order of the input. All names exist."
+    hints:
+      - "Which option of xargs keeps several commands running?"
+      - "Give xargs the names, and let sh -c do the redirect, with the name as $1."
+      - "`printf '%s\\n' \"${names[@]}\" | xargs -P 3 -I{} sh -c 'wc -l < \"branches/$1/loans.csv\" > \"out/$1.txt\"' _ {}`"
+    mustUse: [{ pattern: "xargs[^\\n]*-P", say: "Use xargs with -P." }]
+    tests:
+      - { stdin: "harbour\nhill\npark\n", expect: "harbour: 13 lines\nhill: 6 lines\npark: 3 lines", about: "three branches" }
+      - { stdin: "park\nharbour\n", expect: "park: 3 lines\nharbour: 13 lines", about: "another order" }
+      - { stdin: "hill\n", expect: "hill: 6 lines", hidden: true, about: "one branch" }
+    solutionNotes: "The redirect must happen inside each job, so it is part of the sh -c text. The name comes in as $1, never pasted into the code."
+  - id: two-at-a-time
+    title: Two at a time, and who failed
+    level: core
+    concept: status-files
+    story: "All counts start at once, and the report says ok even for a branch without a loans file."
+    task: "Branch names arrive on standard input. Run the count for at most two branches at a time, with `wait -n`. Each job writes its status into `out/NAME.status`. After all jobs, print `NAME: ok` or `NAME: failed (status N)` in the order of the input, and then `failed: K`. Show no error messages."
+    hints:
+      - "Where does each job leave its status, and when may the report read it?"
+      - "A counter of running jobs, wait -n when it reaches 2, and a block { ...; echo \"$?\" > \"out/$name.status\"; } with its errors sent away."
+      - "`{ wc -l < \"branches/$name/loans.csv\" > \"out/$name.txt\"; echo \"$?\" > \"out/$name.status\"; } 2> /dev/null &`"
+    mustUse: [{ pattern: "wait\\s+-n", say: "Keep the limit with wait -n." }]
+    tests:
+      - { stdin: "harbour\nhill\npark\n", expect: "harbour: ok\nhill: ok\npark: ok\nfailed: 0", about: "three good branches" }
+      - { stdin: "oak\nhill\nriver\npark\n", expect: "oak: failed (status 1)\nhill: ok\nriver: failed (status 1)\npark: ok\nfailed: 2", about: "a branch without a file, and one that does not exist" }
+      - { stdin: "river\n", expect: "river: failed (status 1)\nfailed: 1", hidden: true, about: "only a missing branch" }
+    solutionNotes: "The redirect of the whole block catches the message about the missing file, which comes from the shell before wc even starts."
+  - id: safe-total
+    title: One total, many jobs
+    level: stretch
+    required: false
+    concept: shared-lock
+    story: "The total of loans is sometimes right and sometimes too small."
+    task: "Three jobs add their counts to `total.txt` at the same time. Make `add` take a lock with `flock`, so that the total is always right. Leave the rest as it is."
+    hints:
+      - "Which two steps of add must never be split by another job?"
+      - "Put them in a block that is opened with a lock file as number 9, and lock it first."
+      - "`{ flock 9; n=$(< total.txt); echo $((n + $1)) > total.txt; } 9> total.lock`"
+    mustUse: [{ pattern: "\\bflock\\b", say: "Take a lock with flock." }]
+    tests:
+      - { expect: "loans in all branches: 19", about: "the total of three branches" }
+    solutionNotes: "Without the lock the answer is right on most runs, which is exactly why a race is dangerous. With it, the read and the write are one turn."
+ownWords:
+  prompt: "Explain to Tariq why the night job runs only a few packing jobs at a time, and how the report stays in order."
+  model: "The machine has eight processors, so about eight jobs keep them all busy; more would only take turns. A wait -n loop starts a new job only when one ends. Each job writes its archive and its status into files of its own, and nothing is printed from the background. After the last wait, the report reads the files in the order of the list, so it looks the same on every run."
+check:
+  - id: c-xargs
+    type: choice
+    concept: job-limit
+    prompt: "What does `-P 4` do in `xargs -P 4 -I{} gzip {}`?"
+    options:
+      - { text: "It gives gzip four names at a time", why: "That is -n 4. -P is about something else.", mistake: p-is-n }
+      - { text: "It keeps up to four gzip commands running at the same time", correct: true }
+      - { text: "It packs with strength 4", why: "That would be an option of gzip, not of xargs.", mistake: p-is-level }
+    explain: "-P sets how many commands may run in parallel."
+  - id: c-123
+    type: output
+    concept: status-files
+    prompt: "Two runs of xargs. What does this print?"
+    code: |
+      printf '%s\n' a b | xargs -I{} sh -c 'exit 0' _ {}
+      echo "first: $?"
+      printf '%s\n' a b | xargs -I{} sh -c 'test "$1" = a' _ {}
+      echo "second: $?"
+    answer: "first: 0\nsecond: 123"
+    hint: "In the second run, the command fails for b."
+    explain: "When any command that xargs started fails with a status from 1 to 125, xargs ends with 123."
+  - id: c-print
+    type: bug
+    concept: own-output
+    prompt: "The report comes in a different order on every run. Which line is the reason?"
+    code: |
+      for b in harbour hill park; do
+        tar -czf "out/$b.tar.gz" "branches/$b" &
+        echo "$b packed" &
+      done
+      wait
+    line: 3
+    hint: "Who prints, and when?"
+    explain: "The echo runs in the background too, before the packing is done. Print after wait, in the order of the list."
+  - id: c-race
+    type: choice
+    concept: shared-lock
+    prompt: "A script with many jobs gives the right total on 99 runs of 100. What is the most likely cause of the wrong one?"
+    options:
+      - { text: "A race on a shared file", correct: true }
+      - { text: "A typing mistake in the script", why: "A typing mistake would be wrong on every run.", mistake: typo-is-random }
+      - { text: "The disk was full once", why: "That gives an error message, not a silently wrong number.", mistake: disk-full }
+    explain: "A result that is wrong only sometimes points to jobs that change the same thing without taking turns."
+  - id: c-wait-n
+    type: output
+    concept: job-limit
+    prompt: "What does this print?"
+    code: |
+      (sleep 0.2; exit 3) &
+      (exit 5) &
+      wait -n
+      echo "first to end: $?"
+      wait
+    answer: "first to end: 5"
+    hint: "Which job ends first, and whose status does wait -n give?"
+    explain: "The second job ends at once with 5, the first one after 0.2 seconds. wait -n returns with the status of the first job to end."
+  - id: c-fill
+    type: blank
+    concept: own-output
+    prompt: "Fill the gap so that each job writes into a file named after its branch."
+    code: |
+      mkdir -p out
+      for b in hill park; do
+        echo "packed $b" > ____ &
+      done
+      wait
+      cat out/hill.txt out/park.txt
+    accept: ["\"out/$b.txt\"", "out/$b.txt", "out/\"$b\".txt", "\"out/${b}.txt\""]
+    hint: "The folder, the name from the loop, and .txt."
+    explain: "One file for each job: nothing is shared, so nothing can mix."
+  - id: c-order
+    type: order
+    concept: shared-lock
+    prompt: "Let two jobs add to one counter safely. Put the lines in order."
+    lines:
+      - "echo 0 > n.txt"
+      - "add() { { flock 9; echo $(( $(< n.txt) + 1 )) > n.txt; } 9> n.lock; }"
+      - "add & add &"
+      - "wait"
+      - "cat n.txt"
+    hint: "The file and the function before the jobs, and the result after wait."
+    explain: "It prints 2, on every run."
+references:
+  - { title: "GNU findutils: xargs, running commands in parallel", url: "https://www.gnu.org/software/findutils/manual/html_node/find_html/Controlling-Parallelism.html" }
+  - { title: "Bash manual: job control builtins (wait -n)", url: "https://www.gnu.org/software/bash/manual/html_node/Job-Control-Builtins.html" }
+  - { title: "man7.org: flock(1)", url: "https://man7.org/linux/man-pages/man1/flock.1.html" }

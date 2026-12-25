@@ -1,0 +1,224 @@
+=== open | Does it work? Wrong question
+
+Wren brings a script that has closed the day at the library for three years. It has never failed:
+
+```bash
+#!/bin/bash
+# Run by cron every evening, as root.
+password="Lib-2026-night"
+branch=$1
+echo "Closing the day"
+cd /var/library/reports
+count=$(bash -c "grep -c '^$branch ' loans.txt")
+echo "$branch: $count loans" > /tmp/report.txt
+send-report --password "$password" /tmp/report.txt
+rm /tmp/report.txt
+echo "Done"
+```
+
+<Say who="Ines" role="system administrator">It works every evening. What is there to review?</Say>
+
+<Say who="Wren" role="auditor">I do not ask whether it works. I ask what happens when something goes wrong, and who could make it go wrong.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Five questions for every script
+
+A **review** is a careful reading of a script by somebody who did not write it, before it is trusted. A good review does not read the script once from top to bottom. It reads it once for each of five questions.
+
+### 0. What does shellcheck say?
+
+Let the tool go first. shellcheck finds missing quotes, an unchecked `cd`, and many more mistakes, in a second. People then spend their time on what no tool can judge.
+
+<Ask id="shellcheck-q" />
+
+### 1. What if a step fails?
+
+Does the script stop (`set -euo pipefail`)? Does it check that its tools exist, and that every `cd` worked? Is the clean-up in a `trap ... EXIT`, so that it also happens when the script stops early?
+
+<Code name="cleanup" title="The trap cleans up, even after a failure" />
+
+<Ask id="fail-q" />
+
+### 2. What if the input is hostile?
+
+Arguments, files, names from the desk: is each one quoted, passed after `--`, never glued into code, and checked against an allow-list?
+
+### 3. Who else can see or change its files?
+
+Is the umask strict? Are secrets in their own file with mode 600, and never in arguments, traces or exports? Are work files made with `mktemp`, and not with a fixed name in `/tmp`?
+
+<Ask id="files-q" />
+
+### 4. Who runs it, and where?
+
+As which account? With which PATH? From which folder? A script that runs as root, or from cron, gets everything it needs from the script itself: its own PATH, its own folder, and the fewest rights that are enough.
+
+<ReviewLabSh />
+
+<Ask id="area-q" />
+
+<Note>
+
+**The idea in three lines**
+
+- Let shellcheck go first, then read the script once for each question.
+- Ask what happens when a step fails, and when the input is hostile.
+- Ask who else can see or change its files, and who runs it with which rights.
+
+</Note>
+
+=== inside | Two traps behind fixed names
+
+### A fixed name in /tmp
+
+Everybody may write in `/tmp`. If a script always writes to `/tmp/report.txt`, somebody else can create that name first, as a **link** to a file of yours. The script then writes over your file. The folder `shared` plays `/tmp` here:
+
+<Code name="shared-link" title="A link prepared before the script runs" />
+
+`mktemp` makes a new file or folder with a name that nobody can guess, and only you may use it:
+
+<Code name="mktemp-mode" title="mktemp: new, random, private" />
+
+<Ask id="mktemp-q" />
+
+### A PATH that somebody else chose
+
+When a script types `date`, Bash looks for a program called `date` in each folder of `PATH`, in order. If a folder that others can write to comes first, their program runs, with your rights:
+
+<Code name="path-trap" title="The first date in PATH wins" />
+
+So a script that runs as root or from cron sets `PATH=/usr/bin:/bin` at the top.
+
+<Ask id="path-q" />
+
+### The script after the review
+
+<Code name="inside" title="The close-day script, reviewed" />
+
+<Deeper title="For the curious: least privilege and sudo">
+
+**Least privilege** means: give a script the fewest rights that are enough. The close-day job needs to read the loans and send one report; it does not need root. Run it as its own account (here `library`), which owns only its folders. If a person must run something as root, a rule for sudo can allow exactly one script, with exact arguments, instead of all of root. And a script that runs as root must never run files that ordinary users can change, or `source` settings from a folder they can write to.
+
+</Deeper>
+
+=== read | The close-day script, reviewed
+
+<Read />
+
+Step through it, and name the question that each line answers:
+
+<Trace name="inside" />
+
+=== predict | Read it as Wren does
+
+<Ask id="predict-trap" />
+
+<Ask id="predict-path" />
+
+<Ask id="order-top" />
+
+<Ask id="bug-review" />
+
+=== write | Review a small script
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Read it with the five questions. Which line writes to a fixed name in `/tmp`?
+- Replace it with `work=$(mktemp -d)` and `trap 'rm -rf -- "$work"' EXIT`, and write to `"$work/count.txt"`.
+- Add `set -euo pipefail` and a check of the branch with `^[a-z]+$`.
+- Run it again: is the output still `hill: 2 loans`?
+
+</Try>
+
+=== solve | Fix what the review found
+
+<Exercise id="temp-file" />
+
+<Exercise id="check-cd" />
+
+<Exercise id="own-path" />
+
+=== judge | Use it well
+
+Review every script before it runs alone, as root, or with other people's input; and again whenever it changes. A script that only you run, by hand, once, needs less. The five questions take a few minutes, and the problems they find are the ones that turn a small mistake into a lost night of work or a leaked password.
+
+A review is also not a test. Tests show that the script does what it should; a review asks what else it could be made to do. Keep both.
+
+<Trap title="It has never failed">
+
+Never failing so far says nothing about the evening when the folder is missing, or the input is hostile.
+
+</Trap>
+
+<Trap title="Reading only once">
+
+One reading notices style. Read once per question.
+
+</Trap>
+
+<Trap title="Fixed names in /tmp">
+
+Use `mktemp`, and a trap that removes it.
+
+</Trap>
+
+<Trap title="Root because it is easier">
+
+Every mistake then has every right. Give the script its own account.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Code review** in every software team: nobody's change goes in unread.
+- **Security audits** walk through the same questions for whole systems.
+- **CIS benchmarks** are long checklists of this kind for Linux machines.
+
+### Interview questions
+
+<Interview q="What do you look for when you review a shell script?">
+shellcheck first. Then: does it stop on errors and clean up, is the input quoted and checked, are temporary files made with mktemp and secrets kept out of arguments, and does it run with its own PATH and the fewest rights?
+</Interview>
+
+<Interview q="Why not write to /tmp/report.txt?">
+Anybody can create that name first, for example as a link to another file, and the script would write over it. mktemp makes a new name that nobody can guess.
+</Interview>
+
+<Interview q="Why should a cron job set PATH?">
+The PATH it gets may be short, or may include folders that others can write to. Setting it at the top makes every command name mean the program you expect.
+</Interview>
+
+### What this connects to
+
+Every lesson of the Bash courses meets here: quoting and tests from the Beginner course, strict mode, traps and `find` from the Intermediate course, logs, locks, ssh, tests and permissions from this one.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Looking back, and what is not here
+
+This was the last lesson of the Bash courses. Look at where you started: you typed `pwd` and `ls`, and wondered where you were. Now you can:
+
+- move through files and folders, and search, combine and change text with grep, sed, awk and pipes;
+- write scripts with variables, decisions, loops, functions, arrays and options, that others can use;
+- make them strict, careful with every name, and honest about failures with exit statuses and traps;
+- let them run alone at night, with locks, logs and alerts, and make backups that you have tested by bringing them back;
+- reach other machines, test your scripts, make them faster, and keep them safe from other users and hostile input;
+- read somebody else's script, and say what would go wrong.
+
+What these courses did **not** cover, honestly:
+
+- **Real machines.** Every ssh here was pretend, and nothing ran as root. On real servers you will meet keys, sudo, systemd and firewalls, and you will practise them there, carefully.
+- **The interactive shell.** Prompts, shortcuts, completion and dotfiles were only touched.
+- **Other shells.** zsh, fish and plain POSIX sh differ in many details.
+- **Bigger tools.** When a script grows past a few hundred lines, or needs real data structures, a language such as Python is the better tool. Configuration tools such as Ansible manage many machines better than ssh loops.
+
+<Say who="Wren" role="auditor">The close-day script passes. Next time, the review is yours.</Say>
+
+<Finish />

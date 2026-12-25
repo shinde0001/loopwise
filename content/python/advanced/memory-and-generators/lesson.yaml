@@ -1,0 +1,327 @@
+id: memory-and-generators
+title: "Using less memory"
+tagline: Measure the peak, stream the rows one at a time, and keep a small summary instead of everything.
+minutes: 35
+concepts: [memory-peak, streaming, small-summary, slots]
+requires: [faster-python]
+goals:
+  - Measure the memory of a program with `tracemalloc`, and say what the peak is
+  - Stream a file or a generator instead of building a list
+  - Keep a summary with `Counter` or `deque(maxlen=...)` instead of the rows
+  - Say which jobs need every value at once, and save memory on many objects with `__slots__`
+example:
+  output: |
+    2224000
+    2224000
+    the stream needed less than a tenth: True
+  lines:
+    "1": "`tracemalloc` counts the memory that Python takes for new values."
+    "3": "Writes a test file at the start. Every run begins with a fresh folder."
+    "4": "50,000 trips."
+    "5": "Each line: a station from 0 to 11, a comma, and minutes from 0 to 89."
+    "8": "The first way: everything into a list first."
+    "9": "Opens the file for reading. `with` closes it at the end."
+    "10": "`readlines()` builds a list of all 50,000 lines at once."
+    "11": "Adds up the minutes, the second part of each line."
+    "14": "The second way: a stream."
+    "15": "Opens the same file."
+    "16": "The file gives one line at a time to the generator expression. Each line is forgotten after its minutes are added."
+    "19": "Starts counting memory from here."
+    "20": "Runs the list way and prints the total."
+    "21": "`get_traced_memory()` gives the memory now and the peak. `[1]` is the peak."
+    "22": "Sets the peak back to the memory of this moment, so the next part is measured on its own."
+    "23": "Runs the stream way. The same total."
+    "24": "The peak of the stream way."
+    "25": "Stops counting."
+    "26": "Prints a comparison with a wide margin, because the exact numbers change between Python versions."
+demos:
+  all-rows: { output: "rows kept: 50000\ntotal minutes: 2224000\n" }
+  measure: { output: "the list needs more than 2 MB: True\nafter del, almost nothing: True\nthe peak remembers the list: True\n" }
+  keep-little: { output: "stations: 12 busiest: [(0, 4167)]\nlast three rides: [47, 48, 49]\n" }
+  sorted-needs-all: { output: "start\nread 0\nread 1\nread 2\nread 3\nread 4\n[0, 1, 2, 3, 4]\n" }
+  slots: { output: "True\nslots need less memory: True\nless than two thirds: True\n" }
+  freed: { output: "row 1 freed\ntwo rows made\nrow 2 freed\nend\n" }
+  write-it: { output: "longest ride: 89\nlast five stations: [11, 0, 1, 2, 3]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: streaming
+    prompt: "The report only needs the total of the minutes. What does it keep that it does not need?"
+    options:
+      - { text: "The file, which stays open too long", why: "`with` closes it. What is still in memory after the loop?", mistake: open-file-memory }
+      - { text: "Every row, as a dictionary in a list, until the end", correct: true }
+      - { text: "The total, which grows too large", why: "One number, however large, is tiny.", mistake: total-is-big }
+      - { text: "Nothing, Python frees the rows by itself", why: "Each row is still in the list `rows`. Can Python free it?", mistake: auto-free }
+    explain: "Each row is used once, for the total. Keeping all of them makes the memory grow with the data."
+  - id: peak-meaning
+    type: choice
+    concept: memory-peak
+    prompt: "What does the peak of `tracemalloc` tell you?"
+    options:
+      - { text: "The most memory that was taken at any one moment", correct: true }
+      - { text: "The memory that is taken right now", why: "That is the first of the two numbers.", mistake: peak-is-now }
+      - { text: "The memory of all values added up, also the freed ones", why: "Freed memory is counted out again.", mistake: peak-is-total }
+    explain: "A server stops a program when the peak does not fit, even if the program would need little a moment later."
+  - id: stream-which
+    type: choice
+    concept: streaming
+    prompt: "In the lab, why does streaming keep 2 rows alive, and not 1?"
+    options:
+      - { text: "The generator makes every row twice", why: "Each line becomes one row.", mistake: rows-twice }
+      - { text: "While the next row is read, the one just used still has a name", correct: true }
+      - { text: "Python always keeps a copy of the last row", why: "Only names keep values alive.", mistake: python-copies }
+    explain: "The loop name still refers to the old row until it gets the new one. Two rows, however long the file is."
+  - id: deque-maxlen
+    type: output
+    concept: small-summary
+    prompt: "A deque with room for three. What does this print?"
+    code: |
+      from collections import deque
+
+      last = deque(maxlen=3)
+      for minutes in [10, 20, 30, 40, 50]:
+          last.append(minutes)
+      print(list(last), len(last))
+    answer: "[30, 40, 50] 3"
+    hint: "When a fourth value comes in, the oldest drops out."
+    explain: "The deque never holds more than three values, however many come in."
+  - id: must-keep
+    type: choice
+    concept: streaming
+    prompt: "Which job cannot be done with one or two rows in memory?"
+    options:
+      - { text: "The longest ride of the year", why: "Keep the longest so far, and compare each new ride with it.", mistake: max-needs-all }
+      - { text: "The number of rides per station", why: "One `Counter` with twelve numbers is enough.", mistake: count-needs-all }
+      - { text: "All rides, sorted by length", correct: true }
+    explain: "To sort, every ride must be known: the shortest may come last. For data bigger than memory, the database sorts on disk."
+  - id: slots-price
+    type: choice
+    concept: slots
+    prompt: "What do you give up with `__slots__ = (\"station\", \"minutes\")`?"
+    options:
+      - { text: "The object can no longer get other attributes, such as `row.note`", correct: true }
+      - { text: "The attributes can no longer be changed", why: "`row.minutes = 5` still works.", mistake: slots-frozen }
+      - { text: "The class can no longer have methods", why: "Methods live in the class, not in the object.", mistake: slots-no-methods }
+    explain: "Without the dictionary, there is no room for attribute names that were not declared."
+  - id: still-alive
+    type: output
+    concept: memory-peak
+    prompt: "The row is also in a list. What does this print?"
+    code: |
+      class Row:
+          def __init__(self, number):
+              self.number = number
+
+          def __del__(self):
+              print("row", self.number, "freed")
+
+
+      row = Row(1)
+      kept = [row]
+      row = None
+      print("after the new row")
+      kept.clear()
+      print("after clear")
+    answer: "after the new row\nrow 1 freed\nafter clear"
+    hint: "Row 1 is still in the list when `row` is set to `None`."
+    explain: "As long as the list refers to row 1, it stays alive. When the list is cleared, nothing refers to it any more."
+  - id: predict-deque
+    type: output
+    concept: small-summary
+    prompt: "A count per station while streaming. What does this print?"
+    code: |
+      from collections import Counter
+
+      counts = Counter()
+      for line in ["1,30", "2,45", "1,5", "3,10", "1,20"]:
+          station = line.split(",")[0]
+          counts[station] += 1
+      print(counts.most_common(1), len(counts))
+    answer: "[('1', 3)] 3"
+    hint: "Station 1 appears three times. How many different stations are there?"
+    explain: "The counter holds three numbers, however many lines come in."
+  - id: predict-freed
+    type: output
+    concept: streaming
+    prompt: "A generator that is used twice. What does this print?"
+    code: |
+      def minutes():
+          yield 30
+          yield 45
+
+
+      stream = minutes()
+      print(sum(stream), sum(stream))
+    answer: "75 0"
+    hint: "Is anything left after the first `sum`?"
+    explain: "A stream is used up after one pass, and the second pass finds nothing, without an error."
+  - id: bug-readlines
+    type: bug
+    concept: streaming
+    prompt: "This sum should stream, but its memory grows with the file. Choose the line to change."
+    code: |
+      total = 0
+      with open("trips.txt") as file:
+          lines = file.readlines()
+          for line in lines:
+              total += int(line.split(",")[1])
+      print(total)
+    line: 3
+    hint: "Which line reads the whole file at once?"
+    explain: "`readlines()` builds a list of all lines. Write `for line in file:` and drop the list."
+  - id: order-stream
+    type: order
+    concept: streaming
+    prompt: "Build a generator that hands out the minutes of each line, and print their sum: `80`. One line does not belong."
+    lines: ["def minutes(lines):", "    for line in lines:", "        yield int(line.split(\",\")[1])", "print(sum(minutes([\"1,30\", \"2,45\", \"1,5\"])))"]
+    extra: ["        return int(line.split(\",\")[1])"]
+    hint: "Hand out each value, do not end the function."
+    explain: "With `return`, the function would end at the first line and `sum` would get a number instead of a stream."
+exercises:
+  - id: stream-sum
+    title: The total in a small space
+    level: warm-up
+    concept: streaming
+    story: "The total of the minutes must fit into 1 MB of memory, even for a big year. The starter reads the whole file first."
+    task: "The input is a number of trips, and the starter writes the file. Keep those lines and the measurement. Change only how the file is read, so that the peak stays under 1 MB, also for 200,000 trips."
+    hints:
+      - "Which line puts every line of the file into memory at once?"
+      - "The file itself gives one line at a time in a `for` loop."
+      - "Put the loop inside the `with`: `for line in file: total += int(line.split(\",\")[1])`."
+    tests:
+      - { stdin: "10", expect: "total: 45\nunder 1 MB: True", about: "a small file" }
+      - { stdin: "1000", expect: "total: 44100\nunder 1 MB: True", about: "a thousand trips" }
+      - { stdin: "0", expect: "total: 0\nunder 1 MB: True", hidden: true, about: "an empty file" }
+      - { stdin: "200000", expect: "total: 8899300\nunder 1 MB: True", hidden: true, about: "a big year" }
+    solutionNotes: "The memory of the stream does not depend on the size of the file. `sum(int(line.split(\",\")[1]) for line in file)` does the same in one line."
+  - id: last-lines
+    title: The last lines of the log
+    level: core
+    concept: small-summary
+    story: "When a station screen fails, Amara wants the last lines of its log. The log can be very long."
+    task: "The first input line is a number N, then the lines of the log, then `end`. Print the last N lines of the log, in their order, without keeping all lines in memory."
+    hints:
+      - "How many lines must the program hold at most, at any moment?"
+      - "A `deque` with `maxlen` drops the oldest line by itself."
+      - "`last = deque(maxlen=keep)`, `last.append(line)` in the loop, then print every line of `last`."
+    mustUse:
+      - { pattern: "deque\\s*\\([^)]*maxlen", say: "The output is right. Now keep at most N lines, with a `deque` and `maxlen`." }
+    tests:
+      - { stdin: "3\nstart\nbike 4 out\nbike 9 out\nerror: dock 2\nrestart\nend", expect: "bike 9 out\nerror: dock 2\nrestart", about: "the last three of five lines" }
+      - { stdin: "10\nstart\nrestart\nend", expect: "start\nrestart", about: "fewer lines than asked for" }
+      - { stdin: "0\nstart\nrestart\nend", expect: "", hidden: true, about: "no lines asked for" }
+      - { stdin: "1\nend", expect: "", hidden: true, about: "an empty log" }
+    solutionNotes: "`lines[-keep:]` has a trap: with `keep = 0` it is `lines[0:]`, the whole list. The deque has no such trap, and it never holds more than N lines."
+  - id: daily-top
+    title: The busiest station of each day
+    level: stretch
+    required: false
+    concept: small-summary
+    story: "Noor wants, for each day, the station with the most rides. The lines come sorted by day, a whole year of them."
+    task: "Lines `DAY STATION` until `end`, sorted by day. For each day, print `DAY STATION` with the station that has the most rides that day; equal counts go to the station that comes first in the alphabet. Keep only the counts of the current day."
+    hints:
+      - "When does the program know that a day is complete?"
+      - "Keep the current day and a `Counter`. When a line has a new day, report the old day and start a fresh `Counter`. Do not forget the last day after the loop."
+      - "`min(counts, key=lambda s: (-counts[s], s))` finds the most rides, with ties going to the first name."
+    tests:
+      - { stdin: "mon Park\nmon Harbour\nmon Park\ntue Museum\ntue Harbour\nwed Park\nend", expect: "mon Park\ntue Harbour\nwed Park", about: "three days, one tie" }
+      - { stdin: "sat Museum\nend", expect: "sat Museum", about: "one ride" }
+      - { stdin: "end", expect: "", hidden: true, about: "no rides" }
+      - { stdin: "d1 Park\nd1 Museum\nd1 Museum\nd1 Park\nd1 Harbour\nd2 Park\nd2 Park\nd3 Zoo\nd3 Art\nend", expect: "d1 Museum\nd2 Park\nd3 Art", hidden: true, about: "a tie of two, and a tie at the end" }
+    solutionNotes: "The memory is one `Counter` of one day, however long the year. `itertools.groupby` does the same splitting into days, also as a stream."
+ownWords:
+  prompt: "Amara asks why the report no longer runs out of memory, and whether that will last. Explain what you changed and why it keeps working when there are more trips."
+  model: "Before, the report kept every row of the year in a list, so its memory grew with the data. Now it streams: the file gives one line at a time, each row is used and then forgotten, so only one or two rows exist at a moment. What the report needs is a summary, like a total, a Counter per station or a deque of the last rides, and that stays small. I measured the peak with tracemalloc to check it. It will keep working with more trips, except for jobs that need every row at once, like sorting, which belong in the database."
+check:
+  - id: c-peak
+    type: choice
+    concept: memory-peak
+    prompt: "Which number of `tracemalloc` shows whether a report fits on the server?"
+    options:
+      - { text: "The memory now, at the end of the report", why: "At the end, most values may be freed already.", mistake: peak-is-now }
+      - { text: "The peak, the most memory at any moment", correct: true }
+      - { text: "The size of the input file", why: "The memory depends on what the program keeps, not on the file.", mistake: file-size-is-memory }
+    explain: "If the peak does not fit, the program is stopped, whatever happens later."
+  - id: c-stream
+    type: output
+    concept: streaming
+    prompt: "Which lines run when? What does this print?"
+    code: |
+      def rows():
+          for n in [1, 2, 3]:
+              print("read", n)
+              yield n
+
+
+      total = 0
+      for r in rows():
+          total += r
+          print("used", r)
+    answer: "read 1\nused 1\nread 2\nused 2\nread 3\nused 3"
+    hint: "A generator makes the next row only when the loop asks for it."
+    explain: "Read, use, read, use: one row at a time."
+  - id: c-sorted
+    type: output
+    concept: streaming
+    prompt: "The same generator, but sorted. What does this print?"
+    code: |
+      def rows():
+          for n in [3, 1, 2]:
+              print("read", n)
+              yield n
+
+
+      for r in sorted(rows()):
+          print("used", r)
+    answer: "read 3\nread 1\nread 2\nused 1\nused 2\nused 3"
+    hint: "Can `sorted` give the smallest value before it has seen every value?"
+    explain: "`sorted` must read everything first. Then the loop gets the values in order."
+  - id: c-blank
+    type: blank
+    concept: small-summary
+    prompt: "Fill the gap, so that the deque keeps only the last 100 rides."
+    code: |
+      from collections import deque
+
+      last = deque(____=100)
+      for n in range(500):
+          last.append(n)
+      print(len(last), last[0])
+    accept: ["maxlen"]
+    hint: "The longest the deque may get."
+    explain: "`maxlen=100` drops the oldest value when the 101st comes in. This prints `100 400`."
+  - id: c-slots
+    type: choice
+    concept: slots
+    prompt: "A program makes a million small `Reading` objects. What does `__slots__` save?"
+    options:
+      - { text: "The small dictionary of attributes in every object", correct: true }
+      - { text: "The methods, which are no longer copied into every object", why: "Methods are never copied into objects.", mistake: slots-no-methods }
+      - { text: "The values of the attributes", why: "The values still have to be stored.", mistake: slots-no-values }
+    explain: "Each object normally has its own attribute dictionary. With slots, the attributes sit in fixed places instead."
+  - id: c-bug
+    type: bug
+    concept: streaming
+    prompt: "This pipeline should stream, but one line builds a list of everything. Choose it."
+    code: |
+      with open("trips.txt") as file:
+          lines = (line.strip() for line in file)
+          parts = [line.split(",") for line in lines]
+          minutes = (int(p[1]) for p in parts)
+          print(sum(minutes))
+    line: 3
+    hint: "Square brackets or round brackets?"
+    explain: "The list comprehension holds every row. With round brackets, it becomes a generator expression and the pipeline streams."
+  - id: c-order
+    type: order
+    concept: small-summary
+    prompt: "Build a program that prints the last two rides, `[45, 5]`. One line does not belong."
+    lines: ["from collections import deque", "last = deque(maxlen=2)", "for minutes in [30, 45, 5]:", "    last.append(minutes)", "print(list(last))"]
+    extra: ["last = deque([30, 45, 5])"]
+    hint: "Make the small deque first, then fill it in the loop."
+    explain: "A deque without `maxlen` keeps everything. With `maxlen=2`, only the last two remain."
+references:
+  - { title: "Python documentation: tracemalloc", url: "https://docs.python.org/3.10/library/tracemalloc.html" }
+  - { title: "Python documentation: collections.deque", url: "https://docs.python.org/3.10/library/collections.html#collections.deque" }
+  - { title: "Python documentation: __slots__", url: "https://docs.python.org/3.10/reference/datamodel.html#slots" }
+  - { title: "Python HOWTO: Functional programming, generators", url: "https://docs.python.org/3.10/howto/functional.html#generators" }

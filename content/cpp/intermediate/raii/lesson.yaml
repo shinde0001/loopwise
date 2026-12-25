@@ -1,0 +1,409 @@
+id: raii
+title: "RAII: cleaning up by itself"
+tagline: Let an object take a resource in its constructor and give it back in its destructor, so that no way out can forget it.
+minutes: 30
+concepts: [raii, guard-object, deleted-copy, rule-of-zero]
+requires: [lifetime]
+goals:
+  - Write a guard class that takes a resource in its constructor and gives it back in its destructor
+  - Replace giving back by hand with a guard, also in functions with several ways out
+  - Forbid copying a guard with `= delete`, and say why a copy would be dangerous
+  - Know when a class needs no destructor at all (the rule of zero)
+example:
+  output: |
+    Panel locked
+    Too windy, the cabin stays
+    Panel unlocked
+    Panel locked
+    Cabin sent
+    Panel unlocked
+    Locked at the end: no
+  lines:
+    "3": "The control panel. It only knows whether it is locked."
+    "4": "`true` while somebody works with the panel."
+    "5": "Locks the panel."
+    "6": "Notes that it is locked."
+    "7": "Prints it, so that you can watch it."
+    "8": "The end of `lock`."
+    "9": "Unlocks the panel."
+    "10": "Notes that it is free again."
+    "11": "Prints it."
+    "12": "The end of `unlock`."
+    "13": "The end of `Panel`."
+    "15": "The guard: a class whose only job is to hold the lock."
+    "16": "What follows may be used from outside."
+    "17": "The constructor gets the panel and keeps a reference to it."
+    "18": "Taking the resource: the panel is locked when the guard is made."
+    "19": "The end of the constructor."
+    "20": "The destructor runs on every way out of the block where the guard lives."
+    "21": "Giving the resource back."
+    "22": "The end of the destructor."
+    "23": "Forbids making a copy of a guard."
+    "24": "Forbids `=` between two guards."
+    "26": "What follows is private."
+    "27": "A reference to the panel, so that the guard works on the real one and not a copy."
+    "28": "The end of the class."
+    "30": "Sends a cabin, if the wind allows it."
+    "31": "The guard with a name. From here to the end of the function, the panel is locked."
+    "32": "Too much wind?"
+    "33": "Says why the cabin stays."
+    "34": "An early way out. The destructor of `lock` runs here too."
+    "35": "The end of the test."
+    "36": "The normal case."
+    "37": "The end of the function, the second way out: the panel is unlocked."
+    "40": "The panel of the station."
+    "41": "A windy day: the early way out."
+    "42": "A calm day: the normal way out."
+    "43": "Shows that the panel is free after both."
+demos:
+  forgotten: { output: "Panel locked\nToo windy, the cabin stays\nLocked at the end: yes\n" }
+  no-name: { output: "Panel locked\nPanel unlocked\nChanging the speed\n" }
+  copied: { output: "Panel locked\nWorking\nPanel unlocked\nPanel unlocked\n" }
+  refused: { fails: deleted-function }
+  two-guards: { output: "Brake held\nDoors held\nRepairing the cabin\nDoors released\nBrake released\n" }
+  write-it: { output: "3 seats reserved\n4 seats reserved\nFree during the trip: 1\n4 seats given back\n3 seats given back\nFree after the trip: 8\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: raii
+    prompt: "Why does the panel stay locked after a windy check?"
+    options:
+      - { text: "`lock` is called twice", why: "Count the calls of `lock` in the run. How many are there?", mistake: locked-twice }
+      - { text: "The early `return` leaves the function before the line with `unlock`", correct: true }
+      - { text: "`unlock` only works when the wind is low", why: "`unlock` does not even know the wind. Is it reached at all?", mistake: unlock-depends }
+      - { text: "The panel is a copy, so the real one is never unlocked", why: "The function takes a `Panel&`. Which panel does it change?", mistake: param-same-object }
+    explain: "The giving back stands at only one of the two ways out. Every new `return` is a new chance to forget it."
+  - id: what-raii
+    type: choice
+    concept: raii
+    prompt: "What is the idea of RAII?"
+    options:
+      - { text: "A resource is given back by a timer, a few seconds after its last use", why: "C++ does not wait. At which moment does a destructor run?", mistake: garbage-collected }
+      - { text: "Every function must give back its resources before each `return`", why: "That is exactly what Kofi wanted to stop relying on.", mistake: by-hand-is-raii }
+      - { text: "An object takes a resource in its constructor and gives it back in its destructor", correct: true }
+      - { text: "The compiler finds and closes all forgotten locks", why: "The compiler only calls destructors. Who wrote what the destructor does?", mistake: compiler-cleans }
+    explain: "The giving back is tied to the end of an object. Since the compiler calls the destructor on every way out, nothing can be forgotten."
+  - id: every-exit
+    type: output
+    concept: raii
+    prompt: "The guard prints `L` when it locks and `U` when it unlocks. What does this print?"
+    code: |
+      #include <iostream>
+
+      class Guard {
+      public:
+          Guard() { std::cout << "L"; }
+          ~Guard() { std::cout << "U"; }
+          Guard(const Guard&) = delete;
+          Guard& operator=(const Guard&) = delete;
+      };
+
+      void send(int wind) {
+          Guard g;
+          if (wind > 50) {
+              std::cout << "W";
+              return;
+          }
+          std::cout << "S";
+      }
+
+      int main() {
+          send(70);
+          send(10);
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "LWULSU"
+    hint: "Two calls, two different ways out. Does the guard care which one?"
+    explain: "The first call returns early, the second one reaches the end. Both times the guard unlocks as the last thing."
+  - id: guard-name
+    type: choice
+    concept: guard-object
+    prompt: "Which line keeps the panel locked until the end of the function?"
+    options:
+      - { text: "`PanelLock{panel};`", why: "An object without a name ends where?", mistake: temp-lives-long }
+      - { text: "`Panel copy = panel;`", why: "This copies the panel. Is anything locked?", mistake: copy-locks }
+      - { text: "`panel.lock();`", why: "That locks it. Who unlocks it on the early way out?", mistake: by-hand-is-raii }
+      - { text: "`PanelLock lock(panel);`", correct: true }
+    explain: "Only a guard with a name lives until the end of its block. A temporary ends at the `;` of its line."
+  - id: copy-twice
+    type: choice
+    concept: deleted-copy
+    prompt: "A `PanelLock` without the two `= delete` lines is copied once. What goes wrong?"
+    options:
+      - { text: "The panel is locked twice and never unlocked", why: "Does a copy call the constructor that locks? Look at the demo.", mistake: copy-locks }
+      - { text: "Nothing, a copy of a reference changes nothing", why: "Count the destructors that run at the end.", mistake: copy-harmless }
+      - { text: "Both guards unlock the panel, so it is unlocked twice", correct: true }
+      - { text: "The compiler refuses it anyway", why: "Without `= delete`, the demo compiled and ran.", mistake: copy-refused }
+    explain: "A copy is a second object with its own destructor. Two guards for one lock give it back twice."
+  - id: delete-syntax
+    type: choice
+    concept: deleted-copy
+    prompt: "How do you forbid copying a `Seat` object?"
+    options:
+      - { text: "`Seat(const Seat&) = delete;`", correct: true }
+      - { text: "`delete Seat(const Seat&);`", why: "`= delete` is written after the function, like a value.", mistake: delete-place }
+      - { text: "`private: Seat copy;`", why: "This is a member called `copy`. Does it forbid anything?", mistake: delete-member }
+      - { text: "`~Seat() = delete;`", why: "That forbids the destructor. Could a `Seat` then end at all?", mistake: delete-dtor }
+    explain: "The function that copies is written as usual, with `= delete` at the end. Every use is now an error at compile time."
+  - id: order-two
+    type: choice
+    concept: guard-object
+    prompt: "`Hold brake(\"Brake\");` comes before `Hold doors(\"Doors\");` in the same block. What is released first at the end?"
+    options:
+      - { text: "The brake, because it was held first", why: "Remember the plates on a pile.", mistake: same-order }
+      - { text: "Both at the same time", why: "Destructors run one after the other. In which order?", mistake: same-moment }
+      - { text: "The doors, because they were held last", correct: true }
+      - { text: "It depends on the compiler", why: "The order is fixed by the language.", mistake: order-unspecified }
+    explain: "Last taken, first given back. The doors are unlocked while the brake still holds the cabin."
+  - id: predict-break
+    type: output
+    concept: raii
+    prompt: "`L` when the guard locks, `U` when it unlocks, the same `Guard` as before. What does this print?"
+    code: |
+      #include <iostream>
+
+      class Guard {
+      public:
+          Guard() { std::cout << "L"; }
+          ~Guard() { std::cout << "U"; }
+          Guard(const Guard&) = delete;
+          Guard& operator=(const Guard&) = delete;
+      };
+
+      int main() {
+          for (int i = 1; i <= 3; i++) {
+              Guard g;
+              if (i == 2) {
+                  break;
+              }
+              std::cout << i;
+          }
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "L1ULU"
+    hint: "The guard lives inside the loop. What happens to it at `break`?"
+    explain: "Round 1 locks, prints 1 and unlocks. Round 2 locks and leaves with `break`, and the guard still unlocks."
+  - id: predict-noname
+    type: output
+    concept: guard-object
+    prompt: "The same `Guard`. This time it has no name. What does this print?"
+    code: |
+      #include <iostream>
+
+      class Guard {
+      public:
+          Guard() { std::cout << "L"; }
+          ~Guard() { std::cout << "U"; }
+          Guard(const Guard&) = delete;
+          Guard& operator=(const Guard&) = delete;
+      };
+
+      int main() {
+          Guard{};
+          std::cout << "W";
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "LUW"
+    hint: "Where does an object without a name end?"
+    explain: "The temporary guard ends at the `;` of its own line, before the work. Give it a name."
+  - id: predict-compile
+    type: choice
+    concept: deleted-copy
+    prompt: "`PanelLock` has its copy forbidden with `= delete`. Which line does the compiler refuse?"
+    options:
+      - { text: "`PanelLock lock(panel);`", why: "This makes a new guard from a panel, not from a guard.", mistake: copy-refused }
+      - { text: "`PanelLock other = lock;`", correct: true }
+      - { text: "`Panel& p = panel;`", why: "This is a second name for the panel. No guard is copied.", mistake: copy-refused }
+      - { text: "`void check(const PanelLock& g);`", why: "A reference is no copy. What does `&` mean?", mistake: reference-copies }
+    explain: "Making a guard from another guard is a copy, and it is forbidden. A reference to a guard is fine."
+  - id: predict-bug
+    type: bug
+    concept: guard-object
+    prompt: "This function uses a guard, and the log shows `Panel unlocked` twice for each cabin. Choose the line to remove."
+    code: |
+      void send_cabin(Panel& panel, int wind) {
+          PanelLock lock(panel);
+          if (wind > 50) {
+              return;
+          }
+          std::cout << "Cabin sent\n";
+          panel.unlock();
+      }
+    line: 7
+    hint: "Who unlocks the panel at the end of the function already?"
+    explain: "The guard unlocks at the `}`. The unlock by hand is a second one. With a guard, give back nothing by hand."
+exercises:
+  - id: door-lock
+    title: Doors that unlock themselves
+    level: warm-up
+    concept: guard-object
+    story: "Each cabin locks its doors when it leaves and unlocks them when it arrives. Rafael wants this in the log."
+    task: "Read cabin numbers until the input ends. `DoorLock` already prints `Cabin 3: doors locked`. Give it a destructor that prints `Cabin 3: doors unlocked`, and forbid copying it with `= delete`. Do not change `main`."
+    hints:
+      - "Which function of `DoorLock` runs at the `}` of the loop?"
+      - "Write `~DoorLock()` in the public part, and the two lines with `= delete` for the copy and for `=`."
+      - "`DoorLock(const DoorLock&) = delete;` and `DoorLock& operator=(const DoorLock&) = delete;`"
+    mustUse:
+      - { pattern: "~\\s*DoorLock\\s*\\(", say: "The output is right. Now let a destructor `~DoorLock()` print the line." }
+      - { pattern: "DoorLock\\s*\\(\\s*const\\s+DoorLock\\s*&\\s*\\w*\\s*\\)\\s*=\\s*delete", say: "The output is right. Now forbid copying the guard: `DoorLock(const DoorLock&) = delete;`." }
+    tests:
+      - { stdin: "3 5", expect: "Cabin 3: doors locked\nCabin 3 travels\nCabin 3: doors unlocked\nCabin 5: doors locked\nCabin 5 travels\nCabin 5: doors unlocked", about: "two cabins" }
+      - { stdin: "1", expect: "Cabin 1: doors locked\nCabin 1 travels\nCabin 1: doors unlocked", about: "one cabin" }
+      - { stdin: "", expect: "", hidden: true, about: "no cabins" }
+    solutionNotes: "The guard lives exactly one round of the loop. The forbidden copy costs two lines and protects the next person who passes a `DoorLock` by value."
+  - id: three-exits
+    title: Every way out
+    level: core
+    concept: raii
+    story: "Kofi's function has three ways out now: wind, open doors, and the normal one. Only the normal one unlocks the panel."
+    task: "Each line has the wind and the state of the doors, for example `20 closed`. Write a guard class `PanelLock` and use it in `send_cabin`, so that the panel is unlocked after every check. Remove the unlock by hand. The output of each check must end with `Panel unlocked`, and the last line must be `Locked at the end: no`."
+    hints:
+      - "How many ways out does `send_cabin` have, and how many of them unlock?"
+      - "Copy the idea of the lesson: the constructor calls `panel_.lock()`, the destructor calls `panel_.unlock()`, and a member `Panel& panel_;` holds the panel."
+      - "Write `PanelLock lock(panel);` as the first line of `send_cabin`, and delete `panel.lock();` and `panel.unlock();` there."
+    mustUse:
+      - { pattern: "~\\s*PanelLock\\s*\\(", say: "The output is right. Now let a guard `PanelLock` unlock the panel in its destructor." }
+      - { pattern: "^(?![^]*unlock\\s*\\(\\s*\\)\\s*;[^]*unlock\\s*\\(\\s*\\)\\s*;)", say: "The output is right. Now remove the unlock by hand: only the destructor of the guard should call it." }
+    tests:
+      - { stdin: "20 closed", expect: "Panel locked\nCabin sent\nPanel unlocked\nLocked at the end: no", about: "a calm day" }
+      - { stdin: "60 closed\n20 open", expect: "Panel locked\nToo windy\nPanel unlocked\nPanel locked\nDoors not closed\nPanel unlocked\nLocked at the end: no", about: "both early ways out" }
+      - { stdin: "", expect: "Locked at the end: no", hidden: true, about: "no checks" }
+      - { stdin: "51 open\n50 closed", expect: "Panel locked\nToo windy\nPanel unlocked\nPanel locked\nCabin sent\nPanel unlocked\nLocked at the end: no", hidden: true, about: "wind and doors both wrong, and wind just at the limit" }
+    solutionNotes: "The function got shorter, and a fourth `return` next year cannot leave the panel locked. The guard does the work in one place."
+  - id: reservation
+    title: A seat for every group
+    level: stretch
+    required: false
+    concept: guard-object
+    story: "A cabin has 8 seats. Groups ride one after the other. Kofi wants the seats to come back by themselves after each ride."
+    task: "Read group sizes until the input ends. Each group has at least one person. Write a guard `Reservation` that takes the seats of a group from `free_seats_` if there are enough, and gives exactly those seats back in its destructor. Use it in `ride`: print `Group of 3 rides, 5 seats left` while the seats are reserved, or `Group of 9: no room`. `main` prints the free seats at the end, which must be 8 again."
+    hints:
+      - "What must the guard remember, so that its destructor gives back the right number, also 0?"
+      - "Members `Cabin& cabin_;` and `int seats_ = 0;`. In the constructor, take the seats only if `seats <= cabin_.free_seats_`. Add `bool ok() const` that says whether seats were taken."
+      - "In `ride`: `Reservation r(cabin, group); if (!r.ok()) { ... return; }` and then print with `cabin.free_seats_`. The destructor: `cabin_.free_seats_ += seats_;`."
+    mustUse:
+      - { pattern: "~\\s*Reservation\\s*\\(", say: "The output is right. Now let a guard `Reservation` give the seats back in its destructor." }
+      - { pattern: "=\\s*delete", say: "The output is right. Now forbid copying the `Reservation`, so that seats cannot be given back twice." }
+    tests:
+      - { stdin: "3 4", expect: "Group of 3 rides, 5 seats left\nGroup of 4 rides, 4 seats left\nFree seats: 8", about: "two groups" }
+      - { stdin: "9", expect: "Group of 9: no room\nFree seats: 8", about: "a group that is too big" }
+      - { stdin: "8 12 1", expect: "Group of 8 rides, 0 seats left\nGroup of 12: no room\nGroup of 1 rides, 7 seats left\nFree seats: 8", hidden: true, about: "a full cabin, then no room, then one person" }
+      - { stdin: "", expect: "Free seats: 8", hidden: true, about: "no groups" }
+    solutionNotes: "The guard remembers what it really took. If there was no room it took 0, and it gives back 0. A guard that gives back what it was asked for, and not what it took, would create seats out of nothing."
+ownWords:
+  prompt: "Explain to Kofi how a guard class makes sure that the panel is always unlocked, and why the guard must not be copied."
+  model: "A guard is an object that takes a resource in its constructor and gives it back in its destructor. This is called RAII. I make it with a name at the start of the function: PanelLock lock(panel). The compiler calls the destructor on every way out of the block, at every return and break and at the end, so the panel is always unlocked and nobody has to remember it. The guard must have a name, or it ends at once. It must not be copied, because two guards would unlock twice, so I forbid the copy with = delete. A class that only holds strings, vectors or guards needs no destructor of its own: that is the rule of zero."
+check:
+  - id: c-output
+    type: output
+    concept: raii
+    prompt: "`L` when the guard locks, `U` when it unlocks. What does this print?"
+    code: |
+      #include <iostream>
+
+      class Guard {
+      public:
+          Guard() { std::cout << "L"; }
+          ~Guard() { std::cout << "U"; }
+          Guard(const Guard&) = delete;
+          Guard& operator=(const Guard&) = delete;
+      };
+
+      int check(int doors) {
+          Guard g;
+          if (doors == 0) {
+              return 0;
+          }
+          std::cout << "C";
+          return 1;
+      }
+
+      int main() {
+          int sent = check(1) + check(0);
+          std::cout << sent << "\n";
+          return 0;
+      }
+    answer: "LCULU1"
+    hint: "The first call reaches the second `return`, the second call the first one."
+    explain: "Each call locks and unlocks once, whichever `return` it takes. Only the first call prints `C`, and the sum is 1."
+  - id: c-idea
+    type: choice
+    concept: raii
+    prompt: "Why is a guard safer than `lock()` at the start and `unlock()` at the end?"
+    options:
+      - { text: "It is faster, because the compiler optimises it", why: "Speed is not the point. What can no longer be forgotten?", mistake: guard-faster }
+      - { text: "Its destructor runs on every way out of the block, also on early ones", correct: true }
+      - { text: "It locks the panel twice, so once is surely enough", why: "It locks once. What does it do at the end?", mistake: locked-twice }
+      - { text: "It checks that nobody else uses the panel", why: "The guard only locks and unlocks. What makes the unlock certain?", mistake: guard-checks }
+    explain: "The compiler puts the destructor call at every way out, including a `return` that somebody adds next year."
+  - id: c-bug
+    type: bug
+    concept: guard-object
+    prompt: "The panel is unlocked before the speed changes. Choose the line with the mistake."
+    code: |
+      void change_speed(Panel& panel, int speed) {
+          PanelLock{panel};
+          set_speed(speed);
+          std::cout << "Speed changed\n";
+      }
+    line: 2
+    hint: "How long does an object without a name live?"
+    explain: "The guard has no name, so it ends at the `;` of line 2. Write `PanelLock lock(panel);`."
+  - id: c-order
+    type: order
+    concept: guard-object
+    prompt: "Build a program that prints `work` and then `off`, without switching the light off by hand. One line does not belong."
+    lines: ["#include <iostream>", "struct Light {", "    ~Light() { std::cout << \"off\\n\"; }", "};", "int main() {", "    Light hall;", "    std::cout << \"work\\n\";", "    return 0;", "}"]
+    extra: ["    hall.~Light();"]
+    hint: "Who calls the destructor of `hall`, and when?"
+    explain: "The compiler calls `~Light()` at the end of `main`. Calling it by hand as well would end the object twice."
+  - id: c-blank
+    type: blank
+    concept: deleted-copy
+    prompt: "Fill the gap, so that every copy of a `Ticket` is refused by the compiler. The program prints `ok`."
+    code: |
+      #include <iostream>
+
+      class Ticket {
+      public:
+          Ticket() {}
+          Ticket(const Ticket&) = ____;
+          Ticket& operator=(const Ticket&) = delete;
+      };
+
+      int main() {
+          Ticket t;
+          std::cout << "ok\n";
+          return 0;
+      }
+    accept: ["delete"]
+    hint: "The same word as in the line below it."
+    explain: "`= delete` forbids the copy. The program itself makes no copy, so it compiles and prints `ok`."
+  - id: c-zero
+    type: choice
+    concept: rule-of-zero
+    prompt: "`class Station { std::string name_; std::vector<int> winds_; };` What does it need to clean up after itself?"
+    options:
+      - { text: "A destructor that empties `winds_`", why: "Who gives back the memory of a vector when it ends?", mistake: dtor-needed }
+      - { text: "A destructor and two `= delete` lines", why: "Is there anything here that must not be copied?", mistake: dtor-needed }
+      - { text: "A call of a cleaning function at the end of `main`", why: "The members already have destructors. Who calls them?", mistake: by-hand-is-raii }
+      - { text: "Nothing: its members clean up for themselves", correct: true }
+    explain: "This is the rule of zero. `std::string` and `std::vector` are RAII types, so `Station` needs no destructor of its own."
+  - id: c-where
+    type: choice
+    concept: raii
+    prompt: "Which of these is NOT an example of RAII?"
+    options:
+      - { text: "`std::vector`, which gives back its memory in its destructor", why: "Taken in the constructor or when it grows, given back in the destructor. That is RAII.", mistake: vector-not-raii }
+      - { text: "A function `close_all()` that must be called at the end of `main`", correct: true }
+      - { text: "`std::ofstream`, which closes its file in its destructor", why: "The file is closed when the object ends. That is RAII.", mistake: vector-not-raii }
+      - { text: "`PanelLock`, which unlocks in its destructor", why: "The lesson's own guard.", mistake: vector-not-raii }
+    explain: "A function that somebody must remember to call is the old danger. RAII ties the giving back to the end of an object."
+references:
+  - { title: "cppreference: RAII", url: "https://en.cppreference.com/w/cpp/language/raii" }
+  - { title: "C++ Core Guidelines: R.1 Manage resources automatically using resource handles and RAII", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii" }
+  - { title: "C++ Core Guidelines: C.20 If you can avoid defining default operations, do", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-zero" }
+  - { title: "Wikipedia: Resource acquisition is initialization", url: "https://en.wikipedia.org/wiki/Resource_acquisition_is_initialization" }

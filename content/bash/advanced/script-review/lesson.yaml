@@ -1,0 +1,306 @@
+id: script-review
+title: "Reviewing a script"
+tagline: "shellcheck first, then five questions: failures, input, files, secrets, and who runs it."
+minutes: 35
+concepts: [review-questions, temp-files, own-path, least-rights]
+requires: [hostile-input]
+goals:
+  - Review a script with shellcheck and five questions, one reading for each
+  - Replace fixed names in /tmp with mktemp, and clean up with a trap
+  - Set PATH and check every cd in scripts that run alone or as root
+  - Explain why a script should run with the fewest rights that are enough
+example:
+  output: "hill: 2 loans"
+  lines:
+    "2": "A comment for people: what it does, who runs it and how."
+    "3": "Failures: stop at the first step that fails."
+    "4": "Who runs it: its own PATH, whatever PATH cron or a user gives."
+    "5": "Files: everything it makes is private."
+    "7": "Failures: check each tool before the work starts..."
+    "8": "...and stop with a clear message if one is missing."
+    "9": "End of the check."
+    "11": "The loans of today, for this practice run."
+    "13": "Input: the branch from the first argument, hill if there is none."
+    "14": "Input: only small letters are allowed."
+    "15": "Anything else is refused, shown safely with %q."
+    "16": "And the script stops."
+    "17": "End of the check."
+    "19": "Files: a new private folder with a name nobody can guess."
+    "20": "Failures: it is removed when the script ends, however it ends."
+    "21": "The branch reaches grep after --. No lines is not an error here, so || true."
+    "22": "Prints the count of lines for the branch."
+demos:
+  cleanup: { output: "working\ncleaned up\nthe job ended with status 1\n" }
+  shared-link: { output: "notes.txt now holds: hill: 2 loans\n" }
+  mktemp-mode: { output: "a new folder, made just now: yes\nits mode: 700\nthe report: hill: 2 loans\n" }
+  path-trap: { output: "not the real date: any command could be here\nnow date is: /usr/bin/date\n" }
+  inside: { output: "hill: 2 loans\n" }
+  write-it: { output: "hill: 2 loans\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: review-questions
+    prompt: "The close-day script has worked every evening for three years. What does that tell Wren?"
+    options:
+      - { text: "That it is safe", why: "It says nothing about the evening when something goes wrong.", mistake: works-is-safe }
+      - { text: "That it works when nothing goes wrong, and nothing more", correct: true }
+      - { text: "That it needs no review, because it is old", why: "Old scripts were often written before anybody thought of the dangers.", mistake: old-is-safe }
+    explain: "A review asks about the bad evening: a missing folder, a hostile branch, another user."
+  - id: shellcheck-q
+    type: choice
+    concept: review-questions
+    prompt: "Why run shellcheck before people read the script?"
+    options:
+      - { text: "It finds the common mistakes in a second, so people can think about the rest", correct: true }
+      - { text: "It proves that the script is safe", why: "It cannot know who runs the script, or what the input means.", mistake: shellcheck-proves }
+      - { text: "It runs the script with test input", why: "shellcheck only reads the script.", mistake: shellcheck-runs }
+    explain: "A tool for the mechanical part, people for the judgement."
+  - id: fail-q
+    type: output
+    concept: review-questions
+    prompt: "A step fails inside the subshell. What does this print?"
+    code: |
+      (
+        set -e
+        trap 'echo "trap: clean up"' EXIT
+        echo "step 1"
+        false
+        echo "step 2"
+      )
+      echo "after: $?"
+    answer: "step 1\ntrap: clean up\nafter: 1"
+    hint: "set -e stops at false. Does the trap still run?"
+    explain: "The subshell stops at false, the trap on EXIT runs anyway, and the status 1 comes out."
+  - id: files-q
+    type: choice
+    concept: temp-files
+    prompt: "Which line makes a safe work file?"
+    options:
+      - { text: "`tmp=/tmp/close-day.txt`", why: "Anybody can create that name first.", mistake: fixed-tmp }
+      - { text: "`tmp=/tmp/close-day.$$`", why: "$$ is the process number, which others can guess.", mistake: pid-tmp }
+      - { text: "`tmp=$(mktemp)`", correct: true }
+    explain: "mktemp makes a new file that did not exist, with a random name and mode 600."
+  - id: area-q
+    type: choice
+    concept: review-questions
+    prompt: "`cd /var/library/reports` has no `|| exit 1`. Which question of the review finds it?"
+    options:
+      - { text: "What if a step fails?", correct: true }
+      - { text: "What if the input is hostile?", why: "The folder name is fixed in the script.", mistake: wrong-area }
+      - { text: "Who runs it?", why: "That is about accounts and PATH.", mistake: wrong-area-who }
+    explain: "If cd fails, every later step runs in the wrong folder."
+  - id: mktemp-q
+    type: output
+    concept: temp-files
+    prompt: "What does this print?"
+    code: |
+      tmp=$(mktemp)
+      trap 'rm -f -- "$tmp"' EXIT
+      stat -c '%a' "$tmp"
+    answer: "600"
+    hint: "Who should be able to read a work file?"
+    explain: "mktemp gives the new file mode 600, whatever the umask."
+  - id: path-q
+    type: choice
+    concept: own-path
+    prompt: "A root cron job types `date`. PATH starts with `/home/bo/bin`. What can Bo do?"
+    options:
+      - { text: "Nothing, because the job runs as root", why: "Root runs whatever program is found first.", mistake: root-is-safe }
+      - { text: "Put a program called date in /home/bo/bin, and the job runs it as root", correct: true }
+      - { text: "Only see the date", why: "The first date in PATH can be any program.", mistake: date-only }
+    explain: "The script sets PATH=/usr/bin:/bin at the top, so that names mean the programs it expects."
+  - id: predict-trap
+    type: output
+    concept: temp-files
+    prompt: "The work folder and its trap. What does this print?"
+    code: |
+      keep=keep.txt
+      (
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT
+        echo "$work" > "$keep"
+        exit 3
+      )
+      echo "status $?"
+      [[ -d $(< "$keep") ]] && echo "still there" || echo "gone"
+    answer: "status 3\ngone"
+    hint: "Does the trap run on exit 3?"
+    explain: "The trap on EXIT runs however the subshell ends, so the folder is removed."
+  - id: predict-path
+    type: output
+    concept: own-path
+    prompt: "A fake wc, before and after the script sets PATH. What does this print?"
+    code: |
+      mkdir -p bin
+      printf '#!/bin/bash\necho fake\n' > bin/wc
+      chmod +x bin/wc
+      PATH="$PWD/bin:$PATH"
+      echo "a b" | wc -w
+      PATH=/usr/bin:/bin
+      echo "a b" | wc -w
+    answer: "fake\n2"
+    hint: "Which wc is found first, before and after PATH is set?"
+    explain: "The fake comes first in the first PATH. After PATH=/usr/bin:/bin, the real wc counts two words."
+  - id: order-top
+    type: order
+    concept: review-questions
+    prompt: "Put the top of a reviewed script in order. One line does not belong."
+    lines:
+      - "#!/bin/bash"
+      - "set -euo pipefail"
+      - "PATH=/usr/bin:/bin"
+      - "umask 077"
+      - "work=$(mktemp -d)"
+      - "trap 'rm -rf -- \"$work\"' EXIT"
+      - "echo \"ready\""
+    extra: ["work=/tmp/close-day"]
+    hint: "Rules first, then the work folder and its clean-up."
+    explain: "It prints ready. The extra line is the fixed name that the review removes."
+  - id: bug-review
+    type: bug
+    concept: least-rights
+    prompt: "Which line would Wren stop first in a script that runs as root?"
+    code: |
+      set -euo pipefail
+      PATH=/usr/bin:/bin
+      cd /var/library || exit 1
+      source /home/bo/settings.sh
+      echo "settings read"
+    line: 4
+    hint: "Who can change the file that root runs?"
+    explain: "Bo can write any command into that file, and root would run it. Root may only run files that only root can change."
+exercises:
+  - id: temp-file
+    title: No fixed name in /tmp
+    level: warm-up
+    concept: temp-files
+    story: "The review found /tmp/library-report.txt: a fixed name, and a file left behind after each run."
+    task: "In close_day, make the work file with mktemp instead of the fixed name, and remove it with a trap on EXIT. The review lines at the end then print nothing."
+    hints:
+      - "Which line chooses the name of the file?"
+      - "mktemp prints the name of a new file. A trap in the function runs when the subshell ends."
+      - "`tmp=$(mktemp)` and `trap 'rm -f -- \"$tmp\"' EXIT`"
+    mustUse:
+      - { pattern: "\\bmktemp\\b", say: "Make the file with mktemp." }
+      - { pattern: "\\btrap\\b", say: "Remove it with a trap on EXIT." }
+    tests:
+      - { expect: "hill: 2 loans", about: "the report, and nothing left behind" }
+    solutionNotes: "mktemp gives a new, private name; the trap removes it however the job ends. For several files, mktemp -d makes a folder."
+  - id: check-cd
+    title: A cd that fails
+    level: core
+    concept: review-questions
+    story: "A folder name from the desk was wrong. cd failed, and the script deleted the old files in the wrong folder."
+    task: "If cd fails, print `no such folder: NAME` and leave the subshell with status 1, before anything is deleted. Send the message of cd itself to /dev/null."
+    hints:
+      - "What happens to the lines after a cd that failed?"
+      - "if ! cd ...; then ...; fi, with 2> /dev/null after the cd."
+      - "`if ! cd -- \"$folder\" 2> /dev/null; then echo \"no such folder: $folder\"; exit 1; fi`"
+    mustUse: [{ pattern: "\\bcd\\b", say: "Keep the cd, and check it." }]
+    tests:
+      - { stdin: "reports\n", expect: "removed in reports\nleft here: keep.old", about: "a folder that exists" }
+      - { stdin: "archive\n", expect: "no such folder: archive\nleft here: keep.old", about: "a folder that does not exist" }
+      - { stdin: "Reports\n", expect: "no such folder: Reports\nleft here: keep.old", about: "a capital letter too many" }
+      - { stdin: "spare\n", expect: "removed in spare\nleft here: keep.old", hidden: true, about: "the other folder" }
+    solutionNotes: "An unchecked cd is the classic way to delete the wrong files. set -e would also stop it, but then with the message of cd."
+  - id: own-path
+    title: The script's own PATH
+    level: stretch
+    required: false
+    concept: own-path
+    story: "The review found that the job uses whatever grep comes first in PATH, and somebody has put a fake one there."
+    task: "At the start of your part, set PATH to `/usr/bin:/bin`, and print `using ` followed by the grep that is found, with command -v."
+    hints:
+      - "Which grep runs now, and why?"
+      - "Set PATH before the first command that uses it."
+      - "`PATH=/usr/bin:/bin` and `echo \"using $(command -v grep)\"`"
+    mustUse:
+      - { pattern: "PATH=/usr/bin:/bin", say: "Set PATH to /usr/bin:/bin." }
+      - { pattern: "command\\s+-v", say: "Show the grep with command -v." }
+    tests:
+      - { expect: "using /usr/bin/grep\nhill: 2 loans", about: "the real grep, found through the script's own PATH" }
+    solutionNotes: "A script that runs alone decides its own PATH. command -v shows which program a name means."
+ownWords:
+  prompt: "Explain to Ines why the close-day script needed a review, although it never failed, and what the review checks."
+  model: "Never failing only means that nothing went wrong yet. The review runs shellcheck, then reads the script once for each question: what if a step fails, so strict mode, checked cd and a trap; what if the input is hostile, so quotes, -- and an allow-list; who else can see or change its files, so umask, mktemp and secrets in a file with mode 600; and who runs it, so its own PATH and an account with the fewest rights instead of root."
+check:
+  - id: c-questions
+    type: choice
+    concept: review-questions
+    prompt: "Which question belongs to a review, but not to a test?"
+    options:
+      - { text: "Does it print the right count for hill?", why: "That is what a test checks.", mistake: test-question }
+      - { text: "What else could another user make this script do?", correct: true }
+      - { text: "Is the output in the right order?", why: "That is a test as well.", mistake: test-order }
+    explain: "Tests check what it should do; a review asks what else it could do."
+  - id: c-tmp
+    type: choice
+    concept: temp-files
+    prompt: "What can go wrong with `echo \"$report\" > /tmp/report.txt`?"
+    options:
+      - { text: "Another user prepares /tmp/report.txt as a link, and the script writes over the file it points to", correct: true }
+      - { text: "/tmp is too small", why: "Size is not the danger here.", mistake: tmp-size }
+      - { text: "Nothing, if the script runs as root", why: "Then it can write over any file on the machine.", mistake: root-tmp }
+    explain: "A fixed name in a shared folder can be prepared by somebody else. mktemp avoids it."
+  - id: c-trap
+    type: output
+    concept: temp-files
+    prompt: "The job stops with exit 2. What does this print?"
+    code: |
+      (
+        trap 'echo "clean"' EXIT
+        echo "work"
+        exit 2
+        echo "more"
+      )
+      echo "status $?"
+    answer: "work\nclean\nstatus 2"
+    hint: "When does a trap on EXIT run?"
+    explain: "exit ends the subshell; the trap runs on the way out and keeps the status."
+  - id: c-path
+    type: blank
+    concept: own-path
+    prompt: "Fill the gap with the PATH that a cron job should set."
+    code: |
+      PATH=____
+      command -v ls > /dev/null && echo "ls found"
+    accept: ["/usr/bin:/bin"]
+    hint: "The two folders of the system's own programs."
+    explain: "It prints ls found. Only folders that only root can change are searched."
+  - id: c-root
+    type: choice
+    concept: least-rights
+    prompt: "The close-day job reads loans and sends one report. Which account should run it?"
+    options:
+      - { text: "root, so that it never lacks a right", why: "Then every mistake has every right.", mistake: root-easy }
+      - { text: "Its own account, which may read the loans and nothing more", correct: true }
+      - { text: "Bo's account, because Bo uses it", why: "Then the job could change Bo's files, and Bo the job's.", mistake: person-account }
+    explain: "Least privilege: the fewest rights that are enough."
+  - id: c-cd
+    type: bug
+    concept: review-questions
+    prompt: "Which line can delete files in the wrong folder?"
+    code: |
+      folder=old-reports
+      cd "$folder"
+      rm -f -- *.txt
+      echo "cleaned"
+    line: 2
+    hint: "What if the folder does not exist?"
+    explain: "If cd fails, rm runs in the current folder. Write cd \"$folder\" || exit 1."
+  - id: c-order
+    type: order
+    concept: temp-files
+    prompt: "Make a work folder, clean it up on exit, and use it. Put the lines in order."
+    lines:
+      - "set -euo pipefail"
+      - "work=$(mktemp -d)"
+      - "trap 'rm -rf -- \"$work\"' EXIT"
+      - "echo 'hill: 2 loans' > \"$work/report.txt\""
+      - "cat -- \"$work/report.txt\""
+    hint: "The folder, then its clean-up, then the work."
+    explain: "It prints hill: 2 loans, and the folder is gone when the script ends."
+references:
+  - { title: "ShellCheck", url: "https://www.shellcheck.net/" }
+  - { title: "man7.org: mktemp(1)", url: "https://man7.org/linux/man-pages/man1/mktemp.1.html" }
+  - { title: "Google Shell Style Guide", url: "https://google.github.io/styleguide/shellguide.html" }

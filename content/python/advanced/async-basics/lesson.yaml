@@ -1,0 +1,370 @@
+id: async-basics
+title: "async and await"
+tagline: "One thread that never sits idle: while one task waits, the next one runs."
+minutes: 35
+concepts: [coroutine, await, event-loop, gather]
+requires: [processes]
+goals:
+  - Write a coroutine with `async def`, and run it with `asyncio.run`
+  - Say what happens at each `await`, and why `time.sleep` blocks everything
+  - Run several coroutines at the same time with `asyncio.gather`, and read its results in order
+  - Start a task with `asyncio.create_task`, and await its result later
+example:
+  output: |
+    asking Harbour
+    asking Park
+    answer from Park
+    answer from Harbour
+    ['Harbour: dry', 'Park: dry']
+  lines:
+    "1": "The module that runs coroutines: `asyncio`."
+    "4": "`async def` makes a coroutine function. Calling it does not run it yet."
+    "5": "Runs as soon as the event loop gives this coroutine its turn."
+    "6": "`await` pauses this coroutine until the sleep is over. Meanwhile, the event loop runs the others."
+    "7": "Runs when the waiting is over and it is this coroutine's turn again."
+    "8": "A coroutine can return a value, like a function."
+    "11": "The main coroutine of the program."
+    "12": "`gather` runs both coroutines at the same time, waits for both, and gives their results in the order of the arguments."
+    "13": "Harbour first, although Park answered first."
+    "16": "`asyncio.run` starts the event loop, runs `main` until it ends, and stops the loop."
+demos:
+  thousand: { output: "1000 answers\nin less than one second: True\n" }
+  not-run: { output: "coroutine\nasking Park\nPark: dry\n" }
+  one-after-another: { output: "asking Harbour\nanswer from Harbour\nasking Park\nanswer from Park\n" }
+  turns: { output: "Hotel serves customer 1\nTours serves customer 1\nHotel serves customer 2\nTours serves customer 2\nHotel is done\nTours serves customer 3\nTours is done\n" }
+  blocking: { output: "Hotel starts\nHotel ends\nTours starts\nTours ends\ntook at least 0.4 seconds: True\n" }
+  task: { output: "main: counting bikes meanwhile\nweather: asking\nmain: bikes counted\nweather: answer\nmain: weather is dry\n" }
+  write-it: { output: "Harbour 7\nPark 4\nOld Mill 8\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: event-loop
+    prompt: "`thousand` waits for a thousand answers in about the time of one, with one single thread. How could that work?"
+    options:
+      - { text: "The thread switches to the next question whenever the current one has to wait", correct: true }
+      - { text: "Python starts a thousand threads secretly", why: "This practice computer allows only about twenty threads. Could it be that?", mistake: async-is-threads }
+      - { text: "The answers are calculated in advance", why: "Each answer needs a wait of 0.2 seconds. Can that be done in advance?", mistake: async-precomputes }
+    explain: "One thread, many tasks. Each task says where it waits, and the thread uses that moment for another task."
+  - id: call-runs
+    type: output
+    concept: coroutine
+    prompt: "A coroutine function is called, but its result is never awaited. What does this print?"
+    code: |
+      import asyncio
+
+
+      async def ask():
+          print("asking")
+          return 4
+
+
+      job = ask()
+      print("made a", type(job).__name__)
+      job.close()
+    answer: "made a coroutine"
+    hint: "Like a generator: calling it runs nothing."
+    explain: "Calling an `async def` function only makes a coroutine object. It runs when somebody awaits it, or when `asyncio.run` gets it. `close()` throws it away cleanly."
+  - id: what-await
+    type: choice
+    concept: await
+    prompt: "What happens at `await asyncio.sleep(0.2)`?"
+    options:
+      - { text: "This coroutine pauses, and the event loop runs other coroutines until the 0.2 seconds are over", correct: true }
+      - { text: "The whole program stops for 0.2 seconds", why: "That is what `time.sleep` does. What is different about `await`?", mistake: await-blocks }
+      - { text: "Python starts a new thread that sleeps", why: "There is only one thread here.", mistake: async-is-threads }
+    explain: "`await` is a point where a coroutine says: I am waiting, someone else may run."
+  - id: await-where
+    type: choice
+    concept: await
+    prompt: "Where may you write `await`?"
+    options:
+      - { text: "Anywhere in a program", why: "Try `await asyncio.sleep(1)` in an ordinary function. What does Python say?", mistake: await-anywhere }
+      - { text: "Only inside an `async def` function", correct: true }
+      - { text: "Only inside `asyncio.run(...)`", why: "`asyncio.run` takes a coroutine. Where are the awaits written?", mistake: await-in-run }
+    explain: "Outside of `async def`, `await` is a SyntaxError. The program starts the first coroutine with `asyncio.run`."
+  - id: predict-sequence
+    type: choice
+    concept: gather
+    prompt: "In `one-after-another`, `main` awaits Harbour, then Park. Why does Park only start after Harbour's answer?"
+    options:
+      - { text: "`await` waits for this one coroutine, and only then goes to the next line", correct: true }
+      - { text: "asyncio always runs coroutines one after another", why: "The example ran two at the same time. What did it use?", mistake: async-sequential }
+      - { text: "Harbour has the longer sleep", why: "Swap the sleeps. Does Park start earlier then?", mistake: sleep-decides-start }
+    explain: "`await x` means: wait here for x. To run two at the same time, give both to `gather` (or make them tasks)."
+  - id: gather-order
+    type: output
+    concept: gather
+    prompt: "What does this print?"
+    code: |
+      import asyncio
+
+
+      async def count(station, seconds):
+          await asyncio.sleep(seconds)
+          return len(station)
+
+
+      async def main():
+          print(await asyncio.gather(count("Harbour", 0.2), count("Park", 0.1)))
+
+
+      asyncio.run(main())
+    answer: "[7, 4]"
+    hint: "`gather` gives the results in the order of its arguments."
+    explain: "Park finished first, but the list follows the order of the call. You never need to sort the results back."
+  - id: predict-turns
+    type: output
+    concept: event-loop
+    prompt: "Two coroutines, each with one `await` inside. What does this print?"
+    code: |
+      import asyncio
+
+
+      async def desk(name):
+          print(name, "one")
+          await asyncio.sleep(0)
+          print(name, "two")
+
+
+      async def main():
+          await asyncio.gather(desk("A"), desk("B"))
+
+
+      asyncio.run(main())
+    answer: "A one\nB one\nA two\nB two"
+    hint: "`sleep(0)` waits for no time, but it still gives the others a turn."
+    explain: "A runs to its `await`, then B runs to its `await`, then A goes on, then B. Each `await` is a turn."
+  - id: blocking-why
+    type: choice
+    concept: event-loop
+    prompt: "In `blocking`, the desks run one after another. Why?"
+    options:
+      - { text: "`time.sleep` does not give the turn away: the one thread just sleeps, and nobody else can run", correct: true }
+      - { text: "`gather` only works with `asyncio.sleep`", why: "`gather` started both. What did the first one do with the thread?", mistake: gather-needs-sleep }
+      - { text: "Two coroutines cannot print at the same time", why: "The prints are not the problem. Which line holds the thread?", mistake: print-blocks }
+    explain: "Inside a coroutine, every slow call that is not awaited blocks the whole event loop. Use `await asyncio.sleep`, and the async versions of slow work."
+  - id: loop-what
+    type: choice
+    concept: event-loop
+    prompt: "What does the **event loop** do?"
+    options:
+      - { text: "It keeps a line of ready coroutines, and runs each one until its next `await`", correct: true }
+      - { text: "It repeats the program in a loop for ever", why: "The program runs once. What is repeated in the loop?", mistake: loop-repeats-program }
+      - { text: "It gives each coroutine a thread of its own", why: "How many threads does `asyncio.run` use for your coroutines?", mistake: async-is-threads }
+    explain: "One thread, one loop: take the next ready coroutine, run it to its `await`, note what it waits for, take the next."
+  - id: predict-task
+    type: output
+    concept: gather
+    prompt: "A task starts at the next `await` of `main`. What does this print?"
+    code: |
+      import asyncio
+
+
+      async def weather():
+          print("weather starts")
+          return "dry"
+
+
+      async def main():
+          job = asyncio.create_task(weather())
+          print("main goes on")
+          print("weather:", await job)
+
+
+      asyncio.run(main())
+    answer: "main goes on\nweather starts\nweather: dry"
+    hint: "`create_task` puts the coroutine in line. When does `main` give the turn away?"
+    explain: "The task waits in the line until `main` reaches an `await`. Then it runs, and `await job` gives its result."
+  - id: bug-sleep
+    type: bug
+    concept: await
+    prompt: "These desks should take turns, but each serves all its customers at once. Choose the line to change."
+    code: |
+      import asyncio
+      import time
+
+
+      async def desk(name, customers):
+          for number in range(customers):
+              print(name, number)
+              time.sleep(0)
+    line: 8
+    hint: "Which kind of sleep gives the turn to another coroutine?"
+    explain: "Write `await asyncio.sleep(0)`. `time.sleep` never gives the turn away."
+  - id: order-async
+    type: order
+    concept: coroutine
+    prompt: "Make a coroutine object first, then let the event loop run it, and print `4`. `asyncio.sleep(0, 4)` waits 0 seconds and returns 4. One line does not belong."
+    lines: ["import asyncio", "job = asyncio.sleep(0, 4)", "result = asyncio.run(job)", "print(result)"]
+    extra: ["result = job()"]
+    hint: "A coroutine object is not a function. Who runs it?"
+    explain: "`job()` would raise a TypeError: a coroutine cannot be called. `asyncio.run(job)` runs it and returns its result."
+exercises:
+  - id: together
+    title: All stations at once
+    level: warm-up
+    concept: gather
+    story: "The weather check asks station after station. Each answer takes a few tenths of a second, and they add up."
+    task: "The input holds pairs of a station and its time in tenths of a second, such as `Park 3 Harbour 1`. The starter awaits `ask` for one station after the other. Ask all stations at the same time with `asyncio.gather`, and print the list of results, in the order of the input."
+    hints:
+      - "Look at the order of the lines `asking ...`. When does the second station start?"
+      - "Make the coroutines first, without `await`: `[ask(station, tenths) for station, tenths in pairs]`."
+      - "`results = await asyncio.gather(*jobs)`. The star gives every coroutine of the list as its own argument."
+    mustUse:
+      - { pattern: "gather\\(", say: "The output is right. Now ask all stations with `asyncio.gather`." }
+    tests:
+      - { stdin: "Park 3 Harbour 1", expect: "asking Park\nasking Harbour\nanswer from Harbour\nanswer from Park\n['Park: 3', 'Harbour: 1']", about: "two stations" }
+      - { stdin: "Park 3 Harbour 1 Lake 2", expect: "asking Park\nasking Harbour\nasking Lake\nanswer from Harbour\nanswer from Lake\nanswer from Park\n['Park: 3', 'Harbour: 1', 'Lake: 2']", about: "three stations" }
+      - { stdin: "Museum 1", expect: "asking Museum\nanswer from Museum\n['Museum: 1']", hidden: true, about: "one station" }
+    solutionNotes: "All `asking` lines come first, because every coroutine runs to its first `await` before any answer arrives. The answers come in the order of their waits, the results in the order of the input."
+  - id: desks
+    title: Desks that take turns
+    level: core
+    concept: await
+    story: "Several desks serve customers. Each desk should serve one customer, then let the next desk serve one, so that no queue stands still."
+    task: "The input holds pairs of a desk and its number of customers, such as `A 2 B 3`. Make `desk` a coroutine that prints `A serves customer 1` for each of its customers, gives the turn away after each one with `await asyncio.sleep(0)`, and prints `A is done` at the end. Run all desks with `asyncio.gather`."
+    hints:
+      - "The starter's `desk` is an ordinary function. What must its first line say?"
+      - "`async def desk(name, customers):`, a loop `for number in range(1, customers + 1):` with the print and `await asyncio.sleep(0)`."
+      - "In `main`, collect `desk(...)` for each pair in a list, and `await asyncio.gather(*desks)`."
+    mustUse:
+      - { pattern: "await\\s+asyncio\\.sleep\\(", say: "The output is right. Now give the turn away with `await asyncio.sleep(0)`." }
+      - { pattern: "gather\\(", say: "The output is right. Now run the desks with `asyncio.gather`." }
+    tests:
+      - { stdin: "A 2 B 3", expect: "A serves customer 1\nB serves customer 1\nA serves customer 2\nB serves customer 2\nA is done\nB serves customer 3\nB is done", about: "two desks" }
+      - { stdin: "A 1 B 1 C 1", expect: "A serves customer 1\nB serves customer 1\nC serves customer 1\nA is done\nB is done\nC is done", about: "three desks, one customer each" }
+      - { stdin: "A 2 B 3 C 1", expect: "A serves customer 1\nB serves customer 1\nC serves customer 1\nA serves customer 2\nB serves customer 2\nC is done\nA is done\nB serves customer 3\nB is done", hidden: true, about: "a desk that finishes early" }
+      - { stdin: "Solo 0", expect: "Solo is done", hidden: true, about: "a desk without customers" }
+    solutionNotes: "The order is fixed by the rules of the loop: each desk runs to its next `await`, then goes to the end of the line. A desk without customers reaches its end at once, with no `await` at all."
+  - id: finish-order
+    title: Finished first, listed last
+    level: stretch
+    required: false
+    concept: gather
+    story: "Priyanka is confused: the station that answers first is not first in the results. They want to see both orders side by side."
+    task: "The input holds pairs of a station and its time in tenths, such as `Park 3 Harbour 1 Lake 2`. Run `ask` for all stations with `asyncio.gather`. In `ask`, after the wait, add the station to the list `finished`. Print `finished: Harbour, Lake, Park` (the order of finishing) and `results: Park 3, Harbour 1, Lake 2` (the results of `gather`)."
+    hints:
+      - "Where in `ask` is the moment of finishing?"
+      - "`finished.append(station)` right after the `await`."
+      - "`results = await asyncio.gather(*jobs)` gives the results in the input order. Join both lists with `\", \".join(...)`."
+    mustUse:
+      - { pattern: "gather\\(", say: "The output is right. Now run the stations with `asyncio.gather`." }
+    tests:
+      - { stdin: "Park 3 Harbour 1 Lake 2", expect: "finished: Harbour, Lake, Park\nresults: Park 3, Harbour 1, Lake 2", about: "three stations" }
+      - { stdin: "A 1 B 2", expect: "finished: A, B\nresults: A 1, B 2", about: "already in order" }
+      - { stdin: "Slow 4 Fast 1 Mid 2 Quick 1", expect: "finished: Fast, Quick, Mid, Slow\nresults: Slow 4, Fast 1, Mid 2, Quick 1", hidden: true, about: "two stations with the same time keep their order" }
+    solutionNotes: "No lock is needed for `finished`: only one coroutine runs at a time, and `append` has no `await` inside. Two equal waits end in the order they started. With threads, both of these facts would be different."
+ownWords:
+  prompt: "Amara asks how one thread can wait for a thousand answers at once. Explain coroutines, `await` and the event loop."
+  model: "async def makes a coroutine function: calling it makes a coroutine object that runs nothing yet. asyncio.run starts the event loop, which holds a line of ready coroutines and runs one at a time. A coroutine runs until it reaches await, for example await asyncio.sleep or a network wait. There it pauses, and the loop runs the next one. When the wait is over, the coroutine is ready again. So a thousand waits overlap in one thread. gather runs several coroutines together and gives their results in order. But a call like time.sleep, which does not await, blocks the whole loop."
+check:
+  - id: c-run
+    type: blank
+    concept: event-loop
+    prompt: "Start the event loop and run `main`. Fill in the function."
+    code: |
+      import asyncio
+
+
+      async def main():
+          print("the loop runs")
+
+
+      asyncio.____(main())
+    accept: ["run"]
+    hint: "The one function that starts everything."
+    explain: "`asyncio.run(main())` starts the loop, runs `main` to its end, and closes the loop."
+  - id: c-await
+    type: choice
+    concept: await
+    prompt: "Why is `time.sleep(1)` inside a coroutine a mistake?"
+    options:
+      - { text: "It holds the only thread for a second, and no other coroutine can run", correct: true }
+      - { text: "It raises an error inside `async def`", why: "It runs without an error. What does the rest of the program do meanwhile?", mistake: sleep-raises }
+      - { text: "It sleeps for 0 seconds in a coroutine", why: "It sleeps the full second.", mistake: sleep-ignored }
+    explain: "Only `await` gives the turn away. Use `await asyncio.sleep(1)`."
+  - id: c-gather
+    type: output
+    concept: gather
+    prompt: "What does this print?"
+    code: |
+      import asyncio
+
+
+      async def price(minutes, seconds):
+          await asyncio.sleep(seconds)
+          return 50 + 2 * minutes
+
+
+      async def main():
+          prices = await asyncio.gather(price(30, 0.2), price(10, 0.1))
+          print(prices)
+
+
+      asyncio.run(main())
+    answer: "[110, 70]"
+    hint: "Which order does `gather` keep?"
+    explain: "The second finished first, but the results follow the order of the arguments."
+  - id: c-turns
+    type: output
+    concept: event-loop
+    prompt: "Two coroutines of different length take turns. What does this print?"
+    code: |
+      import asyncio
+
+
+      async def step(name, n):
+          for i in range(n):
+              print(name, i)
+              await asyncio.sleep(0)
+
+
+      async def main():
+          await asyncio.gather(step("X", 2), step("Y", 1))
+
+
+      asyncio.run(main())
+    answer: "X 0\nY 0\nX 1"
+    hint: "Each `await` is a turn for the next one in line."
+    explain: "X prints 0 and waits, Y prints 0 and waits, X prints 1. Y has no second round."
+  - id: c-coroutine
+    type: choice
+    concept: coroutine
+    prompt: "`ask(\"Park\")` is called, and `ask` is an `async def` function. What do you get?"
+    options:
+      - { text: "A coroutine object, which has not run any line yet", correct: true }
+      - { text: "The return value of `ask`", why: "Did any line of `ask` run?", mistake: call-runs-coroutine }
+      - { text: "An error, because `await` is missing", why: "Python makes the object without complaint, and warns only if it is never awaited.", mistake: call-raises }
+    explain: "Like a generator, a coroutine runs only when it is driven: by `await`, by `gather`, or by `asyncio.run`."
+  - id: c-bug
+    type: bug
+    concept: gather
+    prompt: "This should ask both stations at the same time, but it takes as long as one after another. Choose the line to change."
+    code: |
+      import asyncio
+
+
+      async def ask(station):
+          await asyncio.sleep(0.3)
+          return station
+
+
+      async def main():
+          a = await ask("Park")
+          b = await ask("Lake")
+          print(a, b)
+    line: 10
+    hint: "What does each `await` wait for before the next line runs?"
+    explain: "Write `a, b = await asyncio.gather(ask(\"Park\"), ask(\"Lake\"))` instead of the two awaits."
+  - id: c-order
+    type: order
+    concept: gather
+    prompt: "Run two coroutines together, and print their results `[1, 2]`. One line does not belong."
+    lines: ["import asyncio", "async def main():", "    print(await asyncio.gather(asyncio.sleep(0.2, 1), asyncio.sleep(0.1, 2)))", "asyncio.run(main())"]
+    extra: ["asyncio.run(main)"]
+    hint: "`asyncio.run` needs a coroutine object, so `main` must be called."
+    explain: "`main` is the function, `main()` is the coroutine. `asyncio.run(main)` would raise an error. The results follow the order of the arguments, although the second finished first."
+references:
+  - { title: "Python documentation: Coroutines and Tasks", url: "https://docs.python.org/3.10/library/asyncio-task.html" }
+  - { title: "Python documentation: asyncio", url: "https://docs.python.org/3.10/library/asyncio.html" }
+  - { title: "PEP 492: Coroutines with async and await syntax", url: "https://peps.python.org/pep-0492/" }

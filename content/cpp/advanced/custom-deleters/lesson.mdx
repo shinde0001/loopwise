@@ -1,0 +1,247 @@
+=== open | Not every pointer comes from new
+
+The new wind sensors come with a library from their maker. It is written in C style: `sensor_open(id)` gives you a `Sensor*`, `sensor_read(s)` gives a value, and `sensor_close(s)` gives the sensor back. The library keeps its sensors in its own fixed list of three places. `sensor_report()` says how many are still open.
+
+Kofi remembered the last course: no owning raw pointers. So they put the sensor into a `std::unique_ptr`:
+
+<Code name="open" title="A unique_ptr for a sensor" edit />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The memory check stops it at the end of `check`. I never wrote `delete`.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Leila" role="speed and safety">And with a plain `Sensor*`, every `return` in the middle forgets `sensor_close`. I counted three of those yesterday.</Say>
+
+<Say who="Edda" role="chief engineer">The `unique_ptr` was the right idea. It only needs to know how this library wants its sensors back.</Say>
+
+=== understand | Tell the owner how to give back
+
+A `std::unique_ptr<Sensor>` gives back with `delete`, because that is right for objects made with `new`. Here the sensor lives in the library's own list. `delete` on it is undefined behaviour; here, the memory check stops the program.
+
+So `unique_ptr` has a second, optional type in its angle brackets: the **deleter**, the thing that gives back. You write a small struct that knows the right call:
+
+```cpp
+struct CloseSensor {
+    void operator()(Sensor* s) const {
+        sensor_close(s);
+    }
+};
+```
+
+`operator()` is the operator for round brackets. A struct that has it can be called like a function: `CloseSensor c; c(s);` calls `sensor_close(s)`. You met the same idea with lambdas, which are such objects too.
+
+Now the owner:
+
+```cpp
+std::unique_ptr<Sensor, CloseSensor> s(sensor_open(4));
+```
+
+When `s` ends, it calls `CloseSensor` with the address instead of `delete`. Everything else stays: one owner, no copy, a move hands it over, `s.get()` gives the plain address for the library's functions.
+
+Think of a rental car. A car from the company's own lot goes back to the lot. A car from a partner company must be returned to the partner. The key ring is the same; only the note on it, "return to...", differs.
+
+<Ask id="what-deleter" />
+
+### A short name for a long type
+
+`std::unique_ptr<Sensor, CloseSensor>` is long, and you will write it often. `using` gives a type a second name:
+
+```cpp
+using SensorPtr = std::unique_ptr<Sensor, CloseSensor>;
+```
+
+From then on, `SensorPtr` means exactly that type. It is only a name: nothing new is made.
+
+<Ask id="using-name" />
+
+<Code name="example" title="Every way out closes the sensor" edit />
+
+Sensor 7 leaves `check` early, through `return`. Its owner still ends at the closing brace, and still calls `sensor_close`. Compare it with the plain pointer:
+
+<Code name="raw" title="The same check with a Sensor*" edit />
+
+<Ask id="raw-path" />
+
+### When the library has nothing left
+
+A C library often reports "no sensor" by giving back a null pointer. A `unique_ptr` that holds `nullptr` is empty, and it does not call the deleter at all. So `if (!s)` is the check:
+
+<Code name="full" title="Three places, four sensors" edit />
+
+<Ask id="null-deleter" />
+
+### Shared owners, same idea
+
+A `std::shared_ptr` takes the deleter as a second value, not as a type. It is kept with the count, and called when the last owner ends:
+
+<Code name="shared" title="Two screens, one sensor" edit />
+
+<Ask id="shared-deleter" />
+
+### Try it
+
+<DeleterLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- `delete` is right only for objects made with `new`; a library's resources go back through the library.
+- A deleter tells the smart pointer how to give back: `std::unique_ptr<Sensor, CloseSensor>`.
+- Then every way out of a block gives the resource back, exactly once, and an empty owner calls nothing.
+
+</Note>
+
+=== inside | What the owner does at its end
+
+The destructor of a `unique_ptr` is very short. In words: if I hold an address, call my deleter with it. The default deleter is a struct whose `operator()` calls `delete`. Yours calls `sensor_close`. That is the whole difference.
+
+The deleter is part of the type. `std::unique_ptr<Sensor>` and `std::unique_ptr<Sensor, CloseSensor>` are two different types: you cannot assign one to the other. That is good. A sensor can never end up in an owner that would `delete` it.
+
+A deleter struct with no members takes no memory in the owner. So `SensorPtr` is as small and as fast as a `Sensor*`, as the plain `unique_ptr` was.
+
+<Ask id="type-part" />
+
+A `shared_ptr` keeps its deleter in the control block, next to the count. That is why it is not part of the type: `std::shared_ptr<Sensor>` can hold a sensor that is closed, or an object that is deleted, and both have the same type.
+
+<Deeper title="For the curious: a lambda or a function as the deleter">
+
+Instead of a struct, you can give a lambda. Its type has no name you can write, so `decltype(close)` asks the compiler for it:
+
+<Code name="lambda" title="A lambda as the deleter" edit />
+
+You can also give the function itself: `std::unique_ptr<Sensor, decltype(&sensor_close)> s(sensor_open(5), sensor_close);`. Then the owner stores the address of the function, which makes it twice as large as a plain pointer. The empty struct costs nothing, and its name says what it does. Prefer it.
+
+</Deeper>
+
+=== read | Every way out closes the sensor
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a line `check(5);` after `check(7);`, and predict the whole output first. Then change `SensorPtr s` in `check` to `std::unique_ptr<Sensor> s`. What does the compiler say, and why is that a good thing?
+
+=== predict | Who closes the sensor?
+
+<Ask id="predict-order" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-shared" />
+
+<Ask id="predict-empty" />
+
+=== write | Wind and snow
+
+Type the program yourself:
+
+<Code name="write-it" title="Two sensors, one handover" edit />
+
+<Try>
+
+- Before you run it: which sensor is closed before the report, and which one after it?
+- Remove `wind.reset();`. What does the report say now?
+- Write `SensorPtr spare = snow;` without `std::move`. Read the message: which function is deleted?
+- Change `SensorPtr wind` to `std::unique_ptr<Sensor> wind`. It compiles. What happens at `wind.reset();`, and why?
+- Open a third and a fourth sensor. What does `sensor_open` give the fourth one, and what happens at its end?
+
+</Try>
+
+=== solve | Owners for a C library
+
+<Exercise id="deleter" />
+
+<Exercise id="shared" />
+
+<Exercise id="pool" />
+
+=== judge | Use it well
+
+### Which owner for which resource?
+
+| The resource | Owner |
+|---|---|
+| An object made with `new` (rare) | `std::unique_ptr<T>`, made with `std::make_unique` |
+| A pointer from a library, given back with its own function | `std::unique_ptr<T, Deleter>` |
+| The same, with several owners | `std::shared_ptr<T>(p, close_function)` |
+| A number from a library (a channel, a file number) | a small move-only class of your own, as in the last two lessons |
+| A file of the standard library | `std::ifstream` or `std::ofstream`: they already close themselves |
+
+A `unique_ptr` needs a pointer. For a handle that is a number, writing your own small class is still the honest way.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Putting a library's pointer into a plain unique_ptr">
+
+<Code name="open" title="delete on the library's sensor" edit />
+
+The default deleter calls `delete`. Only memory from `new` may be deleted. Give the owner the library's way to give back.
+
+</Trap>
+
+<Trap title="Closing by hand as well">
+
+If you call `sensor_close(s.get())` yourself and the owner calls it again at its end, the sensor is closed twice. Let the owner do it. If you must close early, call `s.reset()`: it closes and leaves the owner empty.
+
+</Trap>
+
+<Trap title="Calling the deleter on a null pointer">
+
+If you write a deleter for `shared_ptr` that does more than close, check for `nullptr` yourself: a `shared_ptr` made from a null pointer still calls its deleter with it. A `unique_ptr` never calls the deleter for `nullptr`.
+
+</Trap>
+
+<Trap title="Keeping the plain address longer than the owner">
+
+`Sensor* raw = s.get();` is fine for one call. After `s` ends or is reset, `raw` points to a closed sensor. Use `get()` only for the moment of the call.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **C libraries** are everywhere: SQLite (`sqlite3_open` and `sqlite3_close`), OpenSSL, graphics and sound libraries. Every C++ wrapper around them has a deleter like `CloseSensor`. You will use SQLite later in this course.
+- **Operating system handles**: on Windows a `HANDLE` with `CloseHandle`, on Linux a `FILE*` from `fopen` with `fclose`.
+- **Code reviews** ask about every `get()`: "does this address live longer than its owner?"
+
+### Interview questions
+
+<Interview q="How do you manage a resource from a C library with a smart pointer?">
+Give the smart pointer a custom deleter that calls the library's release function. For unique_ptr the deleter is a template argument, usually an empty function object such as `struct CloseSensor { void operator()(Sensor* s) const { sensor_close(s); } };`. For shared_ptr it is passed to the constructor: `std::shared_ptr<Sensor>(sensor_open(4), sensor_close)`.
+</Interview>
+
+<Interview q="Why is the deleter part of the type of unique_ptr, but not of shared_ptr?">
+unique_ptr is designed to cost nothing: the deleter is stored inside it, and an empty deleter takes no space, so its type must be known at compile time. shared_ptr already has a control block on the heap; it stores the deleter there, so shared_ptrs with different deleters can have the same type.
+</Interview>
+
+<Interview q="Does a unique_ptr call its deleter when it holds nullptr?">
+No. Its destructor calls the deleter only if the stored pointer is not null. A shared_ptr constructed from a null pointer with a deleter does call the deleter when the last owner ends.
+</Interview>
+
+### What this connects to
+
+**RAII** said: the destructor gives back. **The rule of five** showed how hard writing that by hand is. A deleter lets `std::unique_ptr`, a move-only type that is already correct, do all of it for any resource. Next, a pointer that does not own at all.
+
+=== prove | Show that every sensor goes back
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A screen that should not keep the sensor alive
+
+The sensors are closed on every path now. Leila's count is zero every evening.
+
+Then Rafael adds a small screen at the gate. It shows the last value of the wind sensor, if the sensor is still running.
+
+<Say who="Rafael" role="control room">If I give the screen a `shared_ptr`, the sensor can never close while the screen is on. And the screen is always on.</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">And a plain pointer does not tell me when the sensor is gone.</Say>
+
+<Say who="Edda" role="chief engineer">The screen must watch the sensor, without owning it.</Say>
+
+**Next time:** watching without owning, `std::weak_ptr`.
+
+<Finish />

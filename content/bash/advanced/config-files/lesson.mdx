@@ -1,0 +1,221 @@
+=== open | Hill is different
+
+The night job now runs on all five branches. At Hill it fails every night: Hill keeps its logs in `var/log`, not in `logs`. And Hill wants its backups kept for 14 days, while the others keep 7.
+
+<Say who="Tariq" role="Hill branch">Can you just add an if for Hill?</Say>
+
+<Say who="Ines" role="system administrator">Today one if. Next month five, and nobody can read the script any more.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Defaults, and a file for each machine
+
+### Values out of the script
+
+The script stays the same for every branch. What differs goes into small **settings files** (also called configuration files): plain text with one `key=value` on each line. The **key** is the name of the setting, the **value** is what it is set to.
+
+```text
+conf/defaults.conf     keep_days=7       log_dir=logs
+conf/hill.conf         keep_days=14      log_dir=var/log
+conf/park.conf         night_hour=3
+```
+
+`defaults.conf` holds the value for everybody. A branch file holds only what is different at that branch. Think of a school timetable: one plan for the whole school, and a small note for the class that has its sport on Thursday instead.
+
+<Ask id="what-goes-where" />
+
+### Read the files, one after the other
+
+The script reads the defaults first, then the branch file. A key that appears again simply **overwrites** the value from before. The last file wins.
+
+<Code name="two-files" title="Two files, one result" />
+
+`IFS='=' read -r key value` cuts each line at the first `=`: the part before goes into `key`, all the rest into `value`. An associative array `conf` keeps the values by name.
+
+<Ask id="last-wins" />
+
+<Ask id="fill-ifs" />
+
+### Read, never run
+
+The quick way to load `key=value` lines is `source conf/hill.conf`. But `source` **runs** the file as Bash code. Whoever can write the settings file can then run any command with the rights of your script:
+
+<Code name="source-danger" title="A settings file that does more" />
+
+Reading line by line takes the same text as plain data. Nothing in it can run.
+
+<Ask id="why-not-source" />
+
+### Know every key
+
+A typing mistake such as `keep_day=30` is not an error for Bash. It is just a key that nobody asks for, so the branch quietly keeps 7 days. That is why a careful script lists the keys it knows, and complains about every other one. The same goes for spaces: `keep_days = 14` has the key `keep_days ` with a space at the end.
+
+<Code name="spaces" title="One space too many" />
+
+<Ask id="spaces-bug" />
+
+<Note>
+
+**The idea in three lines**
+
+- The script is the same everywhere. What differs lives in settings files.
+- Read the defaults first and the machine's own file after it: the last value wins.
+- Read settings as data, never with source, and reject every key you do not know.
+
+</Note>
+
+=== inside | Layers, from wide to narrow
+
+A value can come from several places. Each one is a **layer**, and a narrower layer beats a wider one:
+
+| Layer | Example | Meant for |
+|---|---|---|
+| in the script | `keep=7` | a safe value when no file exists |
+| `defaults.conf` | `keep_days=7` | every branch |
+| `hill.conf` | `keep_days=14` | one branch |
+| the environment | `KEEP_DAYS=3 bash night.sh` | one single run |
+
+The environment is the narrowest: a variable given in front of a command lives only for that one run. `${KEEP_DAYS:-$keep}` takes it if it is there, else the value from the files.
+
+<Code name="layers" title="One run is different" />
+
+<LayersLabSh />
+
+<Ask id="env-wins" />
+
+### Sending the settings to the machine
+
+The settings live at Central, where one person can look after them. The night job runs at the branch. ssh passes its standard input to the remote command, so `cat > night.conf` on the other side writes what you send:
+
+<Code name="send" title="A file through ssh" />
+
+Here the swallowed input from the last lesson is exactly what you want.
+
+<Ask id="send-file" />
+
+<Deeper title="For the curious: ssh has a settings file too">
+
+ssh reads `~/.ssh/config`, which has a block for each machine, with the same idea of narrow and wide:
+
+```text
+Host hill
+    HostName hill.branches.example.org
+    User backup
+    Port 2222
+
+Host *
+    ConnectTimeout 10
+```
+
+Then `ssh hill` uses all of these values. For ssh, the **first** value that it finds wins, so the specific blocks come first and `Host *` comes last. Other programs use other formats, such as INI files with `[sections]`, YAML or JSON. Read them with a tool made for that format, for example `jq` for JSON.
+
+</Deeper>
+
+=== read | Settings for three branches
+
+<Read />
+
+Step through it, and watch `conf` change for each branch:
+
+<Trace name="inside" />
+
+=== predict | Which value wins?
+
+<Ask id="value-equals" />
+
+<Ask id="reset-bug" />
+
+<Ask id="order-load" />
+
+=== write | Your own layers
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Add `log_dir=var/log` to `hill.conf`. What changes?
+- Swap the two `load` lines. Which file wins now?
+- Add a line `# a comment` and an empty line to `hill.conf`. Does anything break?
+- Add `keep_days=${KEEP_DAYS:-${conf[keep_days]}}` before the echo, and print that instead.
+
+</Try>
+
+=== solve | Every branch its own
+
+<Exercise id="branch-settings" />
+
+<Exercise id="strict-settings" />
+
+<Exercise id="push-settings" />
+
+=== judge | Use it well
+
+Settings files are right for values that change between machines or over time: folders, limits, times, names. Keep them short, give each key a clear name, and write a comment when a value is unusual.
+
+Do not move logic into them. A settings file that holds a command to run, or a condition, has become a second script without tests. And do not keep passwords in the same file as the folders: they need other permissions, which comes in the module on security.
+
+<Trap title="source on a settings file">
+
+It runs whatever is in the file. Read it line by line.
+
+</Trap>
+
+<Trap title="Unknown keys accepted silently">
+
+A typing mistake keeps the default, and nobody notices for months. List the known keys and complain about the rest.
+
+</Trap>
+
+<Trap title="Values from the last machine">
+
+In a loop over machines, empty the array (`conf=()`) for each machine, or Park inherits Hill's values.
+
+</Trap>
+
+<Trap title="Spaces around =">
+
+`key = value` makes a key with a space in it. Decide on one form, and check it.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Linux itself** keeps its settings in `/etc`, often as a main file plus a folder `conf.d` with one small file for each addition.
+- **systemd** lets you change a service with a small "drop-in" file that overwrites single values.
+- **Ansible** has variables for all machines, for groups and for one machine, in exactly this order.
+
+### Interview questions
+
+<Interview q="Why not load a settings file with source?">
+source runs the file as code with the rights of the script. Anybody who can change the file can then run commands. Reading key=value lines treats it as data.
+</Interview>
+
+<Interview q="How do defaults and machine settings work together?">
+Read the defaults first, then the machine's file, so that a key in the narrower file overwrites the wider value. The environment can change one single run.
+</Interview>
+
+<Interview q="How do you catch a typing mistake in a settings file?">
+Check every key against a list of known keys, and check values such as numbers with a pattern. Report the line number.
+</Interview>
+
+### What this connects to
+
+`read` with `IFS`, associative arrays and `${name:-default}` come from Bash Intermediate. New is the order of the layers, and that the file travels to the machine through ssh.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Friday afternoon
+
+The settings work, and Ines wants a small change in the loading function before the weekend: comments at the end of a line, such as `keep_days=14  # Hill is bigger`.
+
+<Say who="Wren" role="auditor">How will you know on Monday that the old files still load the same way?</Say>
+
+Running the night job on five branches to find out is slow, and it is not a test.
+
+**Next time:** scripts that can be tested, piece by piece, without touching any branch.
+
+<Finish />

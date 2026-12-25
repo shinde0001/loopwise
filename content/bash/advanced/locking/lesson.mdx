@@ -1,0 +1,214 @@
+=== open | Two backups, one archive
+
+Monday morning, after the repairs. The timer caught up at 07:10, as planned. At 07:15 Tariq saw an empty log and started the backup by hand.
+
+<Code name="monday" title="Monday's backup log" />
+
+Two starts, two ends, and for half an hour both wrote into the same archive. Nobody can say what is in it now.
+
+<Say who="Wren" role="auditor">Who else could start this job? You, Tariq, the timer, cron on the old computer. Can any of them start it while it runs?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | One key on a hook
+
+A **lock** is a sign that says: busy, wait or go away. It works like the single key to a meeting room on a hook. Whoever takes the key may use the room. Whoever finds the hook empty knows that the room is taken.
+
+In Bash Intermediate you met **`flock`**. It asks the operating system for the lock on a file. The file itself stays empty; only the lock matters. Here a second run asks while the first one holds the lock:
+
+<Code name="refused" title="The second run is refused" />
+
+`-n` means "no waiting": if the lock is taken, `flock` gives up at once with status 1. Written as `flock -n FILE COMMAND`, it runs the command only when it got the lock, and frees the lock when the command ends.
+
+<Ask id="held-status" />
+
+### The lock around a block of lines
+
+A command is often not enough: the whole job should be locked. The usual pattern comes from the manual of `flock`:
+
+<Code name="subshell" title="Lock, work, free" />
+
+The parentheses `( )` run the lines inside as a **subshell**, a copy of the script that ends at `)`. The part `9> job.lock` after it opens the file under the number 9 for the whole block. Inside, `flock -n 9` locks that number. At `)` the subshell ends, number 9 is closed, and the system frees the lock. You never have to remember to unlock.
+
+<Ask id="subshell-free" />
+
+<Ask id="block-order" />
+
+### Wait a little, or go away
+
+`-n` suits a job that runs again soon anyway: the hourly check can skip one hour. Other jobs should rather **wait**. The report needs the archive that the backup writes, so it should wait until the backup is done, but not forever. `-w SECONDS` waits at most that long:
+
+<Code name="wait" title="Waiting with a limit" />
+
+<Ask id="wait-choice" />
+
+<Ask id="n-or-w" />
+
+### A refused run must leave a trace
+
+When a run is refused, nothing is broken: another run is doing the work. So many teams let it end with status 0 and write one line into the log, so that the next morning shows what happened. If a refusal should count as a failure, `flock -E 75` makes `flock` end with 75 instead of 1, and the script can tell "busy" from "broken".
+
+<Ask id="refused-trace" />
+
+<OverlapLabSh />
+
+<Note>
+
+**The idea in three lines**
+
+- A lock lets only one run of a job work at a time; the others wait or go away.
+- `( flock -n 9 || exit 1; ... ) 9> job.lock` locks a block, and the lock ends with the block.
+- `-n` gives up at once, `-w SECONDS` waits for a while; either way, write down that a run was refused.
+
+</Note>
+
+=== inside | Who really holds the lock
+
+The lock does not belong to your script. It belongs to the **open file**, the thing that number 9 stands for. The system frees the lock when the last program that holds this open file closes it or ends, in whatever way it ends. That is why a crash cannot leave a `flock` lock behind.
+
+Two surprises follow from this.
+
+### Every child gets number 9 too
+
+A program that your script starts gets copies of all its open numbers. A helper that keeps running in the background keeps the lock alive:
+
+<Compare>
+
+<Code name="helper-keeps" title="The helper keeps the lock" />
+
+<Code name="helper-closed" title="The helper lets it go" />
+
+</Compare>
+
+`9>&-` after a command closes number 9 for that command only.
+
+<Ask id="helper-output" />
+
+<Ask id="fill-close" />
+
+### Never remove the lock file
+
+It looks tidy to remove `job.lock` at the end. But the lock sits on the file, and a removed file can still be held. The next run opens a **new** file with the same name and locks that one:
+
+<Code name="rm-lock" title="Two runs, two lock files" />
+
+So leave the lock file where it is. It is empty and costs nothing.
+
+<Ask id="rm-bug" />
+
+<Ask id="same-file" />
+
+<Deeper title="For the curious: other kinds of lock">
+
+`flock` is a Linux command (from the package util-linux) and asks for an **advisory** lock: it only stops programs that ask for the same lock. A program that just writes to the archive is not stopped at all. Some systems offer **mandatory** locks that every program must obey, but Linux has removed them. On folders shared over a network, check that the file system supports `flock` before you rely on it.
+
+</Deeper>
+
+=== read | A run that steps aside
+
+<Read />
+
+=== predict | Who gets the lock?
+
+<Ask id="kernel-free" />
+
+<Ask id="refused-log" />
+
+<Ask id="two-jobs" />
+
+=== write | Your locked backup
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Why is Tariq's run refused?
+- Add `exec 8>&-` before `backup tariq`. What changes?
+- Change `-n` into `-w 0.2`, and put `exec 8>&-` back out. How long does the script wait now?
+- Let the busy run write its line into `backup.log` instead of the screen, and print the log at the end.
+
+</Try>
+
+=== solve | Three locks
+
+<Exercise id="skip-if-busy" />
+
+<Exercise id="wait-a-little" />
+
+<Exercise id="helper-lets-go" />
+
+=== judge | Where a lock belongs
+
+Lock every job that changes shared things and that more than one person or timer can start: backups, reports that replace a file, cleaning jobs. A job that only reads and prints needs no lock. Use **one lock file per thing that must not be shared**: the backup and the report that reads its archive share one; two jobs that touch different files need two.
+
+<Trap title="Testing first, taking after">
+
+`[[ -e job.lock ]] || touch job.lock` has a gap between the test and the taking. Let `flock` do both in one step.
+
+</Trap>
+
+<Trap title="Removing the lock file">
+
+A removed lock file lets the next run lock a new file, while the old run still works. Leave the file.
+
+</Trap>
+
+<Trap title="A helper in the background">
+
+It gets the open number 9, and the lock lives as long as the helper. Close it with `9>&-`.
+
+</Trap>
+
+<Trap title="Refused in silence">
+
+A run that is refused and says nothing looks, the next morning, like a run that never started. Write one line into the log.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Package managers** such as apt take a lock, so that two installs cannot change the system at once.
+- **Databases** lock rows or tables while one change is written.
+- **Build servers** let only one deployment run on a machine at a time.
+- **Cron wrappers** at many companies start every job through `flock -n`.
+
+### Interview questions
+
+<Interview q="How do you stop a cron job from overlapping with itself?">
+Start it through flock -n on a lock file, or put the job in a block with ( flock -n 9 || exit ... ) 9> lockfile. A second run then gives up at once.
+</Interview>
+
+<Interview q="What happens to a flock lock when the script is killed?">
+The system frees it when the last program that holds the open file ends. A background child that inherited the file keeps it alive.
+</Interview>
+
+<Interview q="Why not remove the lock file at the end?">
+A run that still holds the old file and a new run that creates a new file would both have a lock.
+</Interview>
+
+### What this connects to
+
+Open numbers such as `9>` and `>&-` come from the lesson about streams, subshells from the one about processes. The log line for a refused run leads into the next lesson.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What happened at 03:12?
+
+The backup can no longer run twice. On Thursday it failed anyway. Its log says:
+
+```text
+backup started
+error
+```
+
+<Say who="Ines" role="system administrator">Which backup? Which night, which branch, which error? This log tells me that something happened, somewhere.</Say>
+
+**Next time:** logs that answer when, where, what and how it ended, and that a script can read.
+
+<Finish />

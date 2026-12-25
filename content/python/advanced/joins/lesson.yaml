@@ -1,0 +1,406 @@
+id: joins
+title: "Joining tables"
+tagline: Keep each fact in one place, and bring the tables together when you ask.
+minutes: 35
+concepts: [primary-key, foreign-key, join, left-join]
+requires: [first-sql, sqlite-from-python]
+goals:
+  - Split repeated facts into their own table with a primary key
+  - Join two tables with JOIN ... ON and name columns with their table
+  - Keep the rows without a partner with LEFT JOIN, and find them with IS NULL
+  - Explain why a join with a key is fast, and what a join without ON does
+example:
+  output: |
+    ('Harbour', 4, 12)
+    ('Harbour', 9, 31)
+    ('Museum', None, None)
+    ('Park', 7, 25)
+  lines:
+    "1": "Loads the module that talks to SQLite."
+    "3": "A new, empty database in memory."
+    "4": "The stations get their own table. `id` is the primary key: different for each station."
+    "5": "A trip holds the number of its station in `station_id`, not its name."
+    "6": "Names only the column `name`, so SQLite chooses the ids: 1, 2 and 3."
+    "7": "Three trips. Two belong to station 1, one to station 2. Station 3, Museum, gets none."
+    "8": "The question starts here, as a text with three quotes."
+    "9": "The columns, each with its table in front."
+    "10": "Every station, glued to each trip whose `station_id` equals its `id`. LEFT keeps stations without trips."
+    "11": "Sorted by station name, and inside a station by minutes."
+    "12": "The end of the question."
+    "13": "Runs the question and walks through the rows."
+    "14": "Museum has no partner, so its trip columns are NULL, which Python shows as None."
+demos:
+  repeated: { output: "('Harbour', 12)\n('Harbour', 19)\n" }
+  primary-key: { fails: constraint-failed }
+  join: { output: "(4, 'Market', 8)\n(4, 'Harbour', 12)\n(7, 'Harbour', 19)\n(7, 'Park', 25)\n(9, 'Harbour', 31)\n(12, 'Park', 40)\n" }
+  left: { output: "[('Harbour', 4), ('Harbour', 7), ('Harbour', 9), ('Market', 4), ('Park', 7), ('Park', 12)]\n[('Harbour', 4), ('Harbour', 7), ('Harbour', 9), ('Market', 4), ('Museum', None), ('Park', 7), ('Park', 12)]\n" }
+  without-trips: { output: "[('Museum',)]\n" }
+  lookup: { output: "SCAN trips\nSEARCH stations USING INTEGER PRIMARY KEY (rowid=?)\n" }
+  no-on: { output: "24 rows\n" }
+  lost-trip: { output: "3 trips\n2 trips with a station\n" }
+  write-it: { output: "(4, 'city', 'brake')\n(4, 'city', 'light')\n(9, 'electric', 'battery')\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: foreign-key
+    prompt: "How could the database make `Habour` impossible, and the renaming a change of one row?"
+    options:
+      - { text: "Check every new trip against a list of the station names in Python", why: "That helps with new trips. What about the eleven thousand old rows on Monday?", mistake: check-in-python }
+      - { text: "Store each station name once, and let the trips refer to it by a number", correct: true }
+      - { text: "Write the station names in capital letters", why: "Would HABOUR be found as HARBOUR?", mistake: capitals-help }
+      - { text: "Sort the trips by station, so that the mistakes stand together", why: "Sorting shows them, but are they fixed, and is the renaming easier?", mistake: sorting-fixes }
+    explain: "If the name exists only once, there is nothing to mistype in a trip, and a renaming changes one row."
+  - id: which-station
+    type: choice
+    concept: foreign-key
+    prompt: "The trip `(9, 1, 31)` is bike 9, `station_id` 1, 31 minutes. Where did it start?"
+    options:
+      - { text: "Harbour", correct: true }
+      - { text: "Park, because Park is the first station after Harbour", why: "Look for the row of `stations` whose id is 1.", mistake: id-is-position }
+      - { text: "It cannot be told, because the trip has no station name", why: "The number is enough, if you know where to look.", mistake: key-has-no-meaning }
+    explain: "`station_id` 1 refers to the station with `id` 1, which is Harbour."
+  - id: key-output
+    type: output
+    concept: primary-key
+    prompt: "One station gets its id by hand, the others do not. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT)")
+      db.execute("INSERT INTO stations (name) VALUES ('Harbour')")
+      db.execute("INSERT INTO stations VALUES (10, 'Market')")
+      db.execute("INSERT INTO stations (name) VALUES ('Museum')")
+      print(db.execute("SELECT * FROM stations ORDER BY id").fetchall())
+    answer: "[(1, 'Harbour'), (10, 'Market'), (11, 'Museum')]"
+    hint: "One more than the largest id so far."
+    explain: "Harbour gets 1. Market takes 10 by hand. For Museum, the largest id is 10, so it gets 11."
+  - id: join-output
+    type: output
+    concept: join
+    prompt: "The trips of bike 7, with names. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT stations.name, trips.minutes
+          FROM trips JOIN stations ON trips.station_id = stations.id
+          WHERE trips.bike = 7
+          ORDER BY trips.minutes
+      """
+      for row in db.execute(question):
+          print(row)
+    answer: "('Harbour', 19)\n('Park', 25)"
+    hint: "Bike 7 made two trips. Look up their station numbers."
+    explain: "Bike 7 went from station 2 (25 minutes) and from station 1 (19 minutes). The join turns the numbers into names."
+  - id: join-count
+    type: choice
+    concept: join
+    prompt: "`SELECT * FROM trips JOIN stations ON trips.station_id = stations.id`. How many rows come back for the six trips?"
+    options:
+      - { text: "4, one for each station", why: "Is a row of the answer a station, or a pair?", mistake: join-per-left }
+      - { text: "24, every trip with every station", why: "That is what happens without ON. What does ON keep?", mistake: join-is-cross }
+      - { text: "6, because each trip has exactly one station", correct: true }
+      - { text: "3, one for each station that has trips", why: "Harbour has three trips. Are they one row?", mistake: join-groups }
+    explain: "Each trip finds exactly one station with its id, so there is one pair for each trip."
+  - id: ambiguous-choice
+    type: choice
+    concept: join
+    prompt: "The tables `stations` and `customers` both have a column `name`. You join them and write `SELECT name`. What happens?"
+    options:
+      - { text: "SQLite takes the column of the table after FROM", why: "How would the reader know? SQLite does not guess either.", mistake: ambiguous-picks-first }
+      - { text: "SQLite stops with `ambiguous column name: name`", correct: true }
+      - { text: "SQLite gives both names in one column, with a space between them", why: "Every column of the answer comes from one place.", mistake: ambiguous-merges }
+    explain: "When two tables have the column, only `stations.name` or `customers.name` tells SQLite which one you mean."
+  - id: left-output
+    type: output
+    concept: left-join
+    prompt: "A LEFT JOIN of the small stations. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT stations.name, trips.minutes
+          FROM stations LEFT JOIN trips ON trips.station_id = stations.id
+          WHERE stations.docks < 10
+          ORDER BY stations.name, trips.minutes
+      """
+      for row in db.execute(question):
+          print(row)
+    answer: "('Museum', None)\n('Park', 25)\n('Park', 40)"
+    hint: "Which stations have fewer than 10 docks? Does each of them have trips?"
+    explain: "Park (8 docks) and Museum (6 docks) are small. Park has two trips. Museum has none, so LEFT JOIN gives it one row with None."
+  - id: predict-where
+    type: output
+    concept: join
+    prompt: "A condition on the second table. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT trips.bike FROM trips JOIN stations ON trips.station_id = stations.id
+          WHERE stations.name = 'Harbour'
+          ORDER BY trips.bike
+      """
+      for row in db.execute(question):
+          print(row)
+    answer: "(4,)\n(7,)\n(9,)"
+    hint: "Harbour has id 1. Which trips have `station_id` 1?"
+    explain: "After the join, every row has the columns of both tables, so WHERE can ask for the station name."
+  - id: predict-left-count
+    type: output
+    concept: left-join
+    prompt: "Counting the rows of a LEFT JOIN. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      rows = db.execute("SELECT * FROM stations LEFT JOIN trips ON trips.station_id = stations.id").fetchall()
+      print(len(rows))
+    answer: "7"
+    hint: "Six trips have a station. Is there a station without a trip?"
+    explain: "Six pairs, and one row for Museum, which has no trip."
+  - id: fill-on
+    type: blank
+    concept: join
+    prompt: "Fill the gap, so that each trip is printed with its station name, `(4, 'Market')` first."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT trips.bike, stations.name FROM trips JOIN stations
+          ____ trips.station_id = stations.id
+          ORDER BY trips.minutes
+      """
+      print(db.execute(question).fetchone())
+    accept: ["ON", "on"]
+    hint: "The word before the condition of a join."
+    explain: "`ON` names the condition that decides which rows belong together."
+  - id: bug-on
+    type: bug
+    concept: join
+    prompt: "This should print each trip with the name of its station. The names are wrong: bike 4 is shown at Museum. Choose the line to repair."
+    code: |
+      question = """
+          SELECT trips.bike, stations.name, trips.minutes
+          FROM trips JOIN stations
+          ON trips.bike = stations.id
+          ORDER BY trips.minutes
+      """
+      for row in db.execute(question):
+          print(row)
+    line: 4
+    hint: "Which column of a trip holds the number of a station?"
+    explain: "The condition glues the bike number to the station id. Write `ON trips.station_id = stations.id`."
+  - id: predict-two-bikes
+    type: output
+    concept: join
+    prompt: "Where has bike 4 been? What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT stations.name FROM trips JOIN stations ON trips.station_id = stations.id
+          WHERE trips.bike = 4
+          ORDER BY stations.name
+      """
+      for row in db.execute(question):
+          print(row)
+    answer: "('Harbour',)\n('Market',)"
+    hint: "Bike 4 has two trips: from station 1 and from station 3."
+    explain: "Station 1 is Harbour, station 3 is Market. Sorted by name, Harbour comes first."
+exercises:
+  - id: trip-names
+    title: Trips with names
+    level: warm-up
+    concept: join
+    story: "The trip list on the office screen shows station numbers. Sam would like names."
+    task: "Print each trip as `bike 4: Harbour, 12 minutes`, the shortest first. Every station number in the input exists."
+    hints:
+      - "The name is in the other table. What brings the two tables together?"
+      - "`FROM trips JOIN stations ON trips.station_id = stations.id`, then `ORDER BY trips.minutes`."
+      - "`for bike, name, minutes in db.execute(question):` with `print(f\"bike {bike}: {name}, {minutes} minutes\")`."
+    tests:
+      - { stdin: "4 1 12\n7 2 25\n4 3 8\nend", expect: "bike 4: Market, 8 minutes\nbike 4: Harbour, 12 minutes\nbike 7: Park, 25 minutes", about: "three trips from three stations" }
+      - { stdin: "9 4 5\nend", expect: "bike 9: Museum, 5 minutes", about: "one trip from Museum" }
+      - { stdin: "12 2 40\n3 2 7\nend", expect: "bike 3: Park, 7 minutes\nbike 12: Park, 40 minutes", hidden: true, about: "two trips from the same station" }
+    solutionNotes: "The trips table never stores a name. The join looks it up for each trip at the moment you ask, so a renamed station appears with its new name at once."
+  - id: station-trips
+    title: The trips of one station
+    level: core
+    concept: join
+    story: "The station manager of Park calls and asks for the long trips of the day. Next time it may be any station, and sometimes a name that does not exist."
+    task: "After `end`, the input has one station name. Print each trip from that station as `bike 12, 40 minutes`, the longest first; with equal minutes, the smaller bike first. If the station exists but has no trips, print `no trips from Museum`. If no station has that name, print `no station Mars`. Pass the name with `?`."
+    hints:
+      - "Two different answers mean \"nothing\". Which question tells you whether the station exists, and which one finds its trips?"
+      - "First `SELECT id FROM stations WHERE name = ?` with `fetchone()`. Then the join with `WHERE stations.name = ?`."
+      - "`ORDER BY trips.minutes DESC, trips.bike`. Check `if station is None:` first, then `elif not rows:`."
+    tests:
+      - { stdin: "4 1 12\n7 2 25\n12 2 40\nend\nPark", expect: "bike 12, 40 minutes\nbike 7, 25 minutes", about: "two trips from Park" }
+      - { stdin: "4 1 12\nend\nMuseum", expect: "no trips from Museum", about: "a station without trips" }
+      - { stdin: "4 1 12\nend\nMars", expect: "no station Mars", about: "a station that does not exist" }
+      - { stdin: "5 1 20\n3 1 20\n8 3 50\nend\nHarbour", expect: "bike 3, 20 minutes\nbike 5, 20 minutes", hidden: true, about: "two trips of the same length" }
+      - { stdin: "4 1 12\nend\nharbour", expect: "no station harbour", hidden: true, about: "a name with a small letter" }
+      - { stdin: "4 1 12\nend\nSt John's", expect: "no station St John's", hidden: true, about: "a name with a quote and a space" }
+    solutionNotes: "The question with the join can stay the same for every station, because the name travels through `?`. Telling \"no such station\" from \"no trips\" needs a second, small question."
+  - id: quiet-stations
+    title: Quiet stations
+    level: stretch
+    required: false
+    concept: left-join
+    story: "Stations that nobody uses cost money. Noor wants to know which ones had no trip at all."
+    task: "Print the name of each station without any trip, sorted by name, one on each line. If every station had a trip, print `every station had a trip`. A trip may carry a station number that does not exist; it does not count for any station."
+    hints:
+      - "A plain JOIN loses exactly the stations you are looking for. Which join keeps them?"
+      - "`FROM stations LEFT JOIN trips ON trips.station_id = stations.id` and then `WHERE trips.bike IS NULL`."
+      - "Fetch all rows into a list, print `every station had a trip` if it is empty, else each name."
+    tests:
+      - { stdin: "4 1 12\n7 2 25\nend", expect: "Market\nMuseum", about: "two quiet stations" }
+      - { stdin: "4 1 12\n7 2 25\n9 3 31\n2 4 5\nend", expect: "every station had a trip", about: "every station was used" }
+      - { stdin: "4 1 12\n7 2 25\n9 5 31\nend", expect: "Market\nMuseum", hidden: true, about: "a trip from a station number that does not exist" }
+      - { stdin: "end", expect: "Harbour\nMarket\nMuseum\nPark", hidden: true, about: "no trips at all" }
+    solutionNotes: "The pattern LEFT JOIN plus IS NULL is the usual way to ask \"which rows have no partner\". The trip from station 5 finds no station and simply does not take part."
+ownWords:
+  prompt: "Sam asks why the trips now hold a number instead of the station name. Explain it, and say how a report still shows names."
+  model: "Each station is stored once, in its own table, with an id as primary key. A trip holds only that id, a foreign key. Then a name cannot be mistyped in a trip, and renaming a station changes one row. When we ask, JOIN ... ON trips.station_id = stations.id glues each trip to its station, so the report shows the name. LEFT JOIN would also keep stations without trips, with NULL in the trip columns."
+check:
+  - id: c-key
+    type: choice
+    concept: primary-key
+    prompt: "What does `PRIMARY KEY` promise about the column `id` of `stations`?"
+    options:
+      - { text: "That the ids are in the order of the station names", why: "Look at Museum: id 4, but not the last name.", mistake: key-is-order }
+      - { text: "That no two stations have the same id", correct: true }
+      - { text: "That every trip has a station with this id", why: "That would be a rule on the trips. Which table does PRIMARY KEY belong to?", mistake: key-checks-others }
+    explain: "A primary key identifies one row. SQLite refuses a second row with the same key."
+  - id: c-join
+    type: output
+    concept: join
+    prompt: "Trips of more than 30 minutes, with names. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT stations.name, trips.bike FROM trips
+          JOIN stations ON trips.station_id = stations.id
+          WHERE trips.minutes > 30
+          ORDER BY trips.bike
+      """
+      for row in db.execute(question):
+          print(row)
+    answer: "('Harbour', 9)\n('Park', 12)"
+    hint: "Two trips take more than 30 minutes."
+    explain: "Bike 9 (31 minutes, station 1) and bike 12 (40 minutes, station 2)."
+  - id: c-left
+    type: blank
+    concept: left-join
+    prompt: "Fill the gap, so that Museum appears too: the program prints `5`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT, docks INTEGER)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER, minutes INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour', 12), (2, 'Park', 8), (3, 'Market', 10), (4, 'Museum', 6)")
+      db.execute("INSERT INTO trips VALUES (4, 1, 12), (7, 2, 25), (9, 1, 31), (4, 3, 8), (12, 2, 40), (7, 1, 19)")
+      question = """
+          SELECT stations.name FROM stations ____ JOIN trips
+          ON trips.station_id = stations.id
+          WHERE trips.minutes > 15 OR trips.minutes IS NULL
+      """
+      print(len(db.execute(question).fetchall()))
+    accept: ["LEFT", "left"]
+    hint: "Which join keeps the rows without a partner?"
+    explain: "Four trips are longer than 15 minutes, and Museum comes with NULL: five rows."
+  - id: c-cross
+    type: output
+    concept: join
+    prompt: "A join without ON, of 2 stations and 3 trips. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT)")
+      db.execute("CREATE TABLE trips (bike INTEGER, station_id INTEGER)")
+      db.execute("INSERT INTO stations VALUES (1, 'Harbour'), (2, 'Park')")
+      db.execute("INSERT INTO trips VALUES (4, 1), (7, 2), (9, 1)")
+      print(len(db.execute("SELECT * FROM stations JOIN trips").fetchall()))
+    answer: "6"
+    hint: "Without ON, which pairs are kept?"
+    explain: "Every station meets every trip: 2 times 3 is 6 rows."
+  - id: c-bug
+    type: bug
+    concept: left-join
+    prompt: "This should list every station with its long trips, and Museum with None. Museum is missing. Choose the line to repair."
+    code: |
+      question = """
+          SELECT stations.name, trips.minutes
+          FROM stations LEFT JOIN trips
+          ON trips.station_id = stations.id
+          WHERE trips.minutes > 20
+          ORDER BY stations.name
+      """
+    line: 5
+    hint: "What is the value of `trips.minutes` for Museum, and is it more than 20?"
+    explain: "NULL is not more than 20, so WHERE throws Museum away. Add `OR trips.minutes IS NULL`, or move the condition into ON: `ON trips.station_id = stations.id AND trips.minutes > 20`."
+  - id: c-foreign
+    type: choice
+    concept: foreign-key
+    prompt: "Which column is a foreign key?"
+    options:
+      - { text: "`stations.id`", why: "It identifies a station in its own table. What is that called?", mistake: primary-is-foreign }
+      - { text: "`trips.minutes`", why: "Does it refer to a row of another table?", mistake: any-number-is-key }
+      - { text: "`trips.station_id`", correct: true }
+    explain: "`trips.station_id` holds the primary key of a row in `stations`. That makes it a foreign key."
+  - id: c-order
+    type: order
+    concept: primary-key
+    prompt: "Build a program that prints `[(1, 'Harbour'), (2, 'Park')]`. One line does not belong."
+    lines:
+      - "import sqlite3"
+      - "db = sqlite3.connect(\":memory:\")"
+      - "db.execute(\"CREATE TABLE stations (id INTEGER PRIMARY KEY, name TEXT)\")"
+      - "db.execute(\"INSERT INTO stations (name) VALUES ('Harbour')\")"
+      - "db.execute(\"INSERT INTO stations (name) VALUES ('Park')\")"
+      - "print(db.execute(\"SELECT * FROM stations ORDER BY id\").fetchall())"
+    extra: ["db.execute(\"INSERT INTO stations VALUES (1, 'Park')\")"]
+    hint: "SQLite gives the ids in the order in which the rows arrive."
+    explain: "Harbour comes first and gets 1, Park gets 2. The extra line would take id 1 a second time, which the primary key refuses."
+references:
+  - { title: "SQLite: The SELECT statement (joins)", url: "https://www.sqlite.org/lang_select.html" }
+  - { title: "SQLite: Foreign key support", url: "https://www.sqlite.org/foreignkeys.html" }
+  - { title: "Wikipedia: Join (SQL)", url: "https://en.wikipedia.org/wiki/Join_(SQL)" }

@@ -1,0 +1,230 @@
+=== open | Can this travel as bytes?
+
+Next month, ten ticket gates will work at the same time, on several processor cores. Readings will travel from one core to another. Some types can travel as plain bytes: copy every byte, and you have a correct copy. Others cannot. Leila asks the compiler:
+
+<Code name="copy-check" title="Which types can be copied byte by byte?" edit />
+
+<Say who="Leila" role="speed and safety">`Reading` yes, `Named` no. The compiler knows. Can our templates ask it too, and act on the answer?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">They can. The questions are called type traits. With them, one template can treat each kind of type in its own way, and refuse the kinds it cannot handle.</Say>
+
+=== understand | Questions with answers known while compiling
+
+### A trait is a question about a type
+
+The header `<type_traits>` has many questions about types. Each one is answered by the compiler, before the program runs. The form with `_v` gives the answer as a `bool` constant:
+
+| Question | Trait | `int` | `bool` | `double` | `std::string` |
+|---|---|---|---|---|---|
+| Is it a whole-number type? | `std::is_integral_v<T>` | 1 | 1 | 0 | 0 |
+| Is it a floating-point type? | `std::is_floating_point_v<T>` | 0 | 0 | 1 | 0 |
+| Is it any number? | `std::is_arithmetic_v<T>` | 1 | 1 | 1 | 0 |
+| Is it exactly `bool`? | `std::is_same_v<T, bool>` | 0 | 1 | 0 | 0 |
+| Can it be copied byte by byte? | `std::is_trivially_copyable_v<T>` | 1 | 1 | 1 | 0 |
+
+Think of a form at the doctor's: "Allergies: yes or no?" The answer does not change the person; it decides what happens next. A trait does not change the type; it decides which code the template uses.
+
+<Ask id="trait-what" />
+
+### A different branch for each kind
+
+`if constexpr` is an `if` whose condition is a constant known while compiling. For each type, the compiler keeps only the branch that fits, and throws the other branches away:
+
+<Code name="example" title="One show for three kinds of values" edit />
+
+<Ask id="bool-integral" />
+
+### Why not a plain if?
+
+Here is the same template with a plain `if`:
+
+<Code name="plain-if" title="The same branches, with a plain if" edit />
+
+A plain `if` decides while the program runs. So every branch must be valid code for every `T`, also the branches that never run. For `int`, the text branch joins quotes and a number with `+`, and the compiler refuses. `if constexpr` decides while compiling, so a branch that does not fit is never compiled for that `T`.
+
+<Ask id="why-constexpr" />
+
+<Ask id="discarded" />
+
+### Try it
+
+<TraitLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+A type trait is a question about a type, such as `std::is_integral_v<T>`, answered while compiling.\
+`if constexpr` keeps only the branch that fits each type, so a branch may use what only that type can do.\
+Ask the most special question first: a `bool` is a whole-number type too.
+
+</Note>
+
+=== inside | Refusing, changing and inventing types
+
+### Refusing a type
+
+A trait in a `static_assert` refuses a type with your own message. Here a function turns a value into its bytes with `std::bit_cast` from `<bit>`, which copies the bytes of a value into another type. That is only correct for types that can be copied byte by byte:
+
+<Code name="send-raw" title="to_bytes, with a rule at the top" edit />
+
+<Ask id="assert-trait" />
+
+### Changing a type
+
+Traits that end in `_t` do not answer yes or no. They give a new type. Two are used often:
+
+| Trait | Gives |
+|---|---|
+| `std::remove_cvref_t<T>` | `T` without `const` and without `&`: `const int&` becomes `int` |
+| `std::conditional_t<condition, A, B>` | `A` if the condition is true, otherwise `B` |
+
+<Code name="change-type" title="Removing const and the reference" edit />
+
+<Ask id="remove-cvref" />
+
+A template that takes `const T&` or `T&&` often gets `T` with a reference or a `const`. Remove them before you ask: `std::is_same_v<std::remove_cvref_t<T>, int>`.
+
+### A trait of your own
+
+A trait is just a class template with a constant `value`. `std::true_type` and `std::false_type` are ready-made bases with `value` true and false. The general pattern says no, and a specialization says yes for one type:
+
+<Code name="own-trait" title="is_sensor, for the sensors we know" edit />
+
+The `_v` form is a **variable template**, a constant with a gap for a type: `inline constexpr bool is_sensor_v = is_sensor<T>::value;`.
+
+<Ask id="own-trait" />
+
+<Ask id="trait-concept" />
+
+<Deeper title="For the curious: how traits are built inside">
+
+Most traits are built exactly like `is_sensor`: a general pattern and specializations, sometimes many of them. `std::is_pointer` has a partial specialization for every `T*`. Some questions, such as `std::is_trivially_copyable`, cannot be written in normal C++ at all; the compiler answers them with built-in functions. Before C++17, people wrote `std::is_integral<T>::value` instead of `std::is_integral_v<T>`; you will see both in older code.
+
+</Deeper>
+
+=== read | One show for three kinds of values
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Call `show(2.5)`. Which branch does a `double` get, and what does the compiler say? Add a branch for floating-point types before the `else`.
+
+=== predict | Which answer, which branch?
+
+<Ask id="predict-ask" />
+
+<Ask id="predict-order" />
+
+<Ask id="predict-pick" />
+
+<Ask id="predict-bug" />
+
+=== write | A sum that does not overflow
+
+Two billion guests and two billion guests do not fit into an `int`. This sum picks a large enough type for each kind of number, and refuses everything that is not a number. Type it:
+
+<Code name="write-it" title="safe_sum with a type for each kind" edit />
+
+<Try>
+
+- Call `safe_sum` with a `std::vector<std::string>`. Read the message of the `static_assert`.
+- Change `long long` to `int`. What does the first line print now, and why is that worse than an error?
+- Add a third vector of `double` values and sum it. Which type does `Sum` become for it?
+- Call `safe_sum` with a `std::vector<bool>`. Does it compile? Is that what you want?
+- Replace the `static_assert` with a concept on the template: `template <typename T> requires std::is_arithmetic_v<T>`. What changes in the message?
+
+</Try>
+
+=== solve | Questions at work
+
+<Exercise id="kind-of" />
+
+<Exercise id="show-any" />
+
+<Exercise id="copy-ok" />
+
+=== judge | Use it well
+
+### Trait, concept or overload?
+
+| The situation | Use |
+|---|---|
+| A rule for the types a template accepts | a concept on the template |
+| A small difference inside one body | `if constexpr` with a trait |
+| A clear error inside a body, or in code before C++20 | `static_assert` with a trait |
+| Completely different code for two kinds | two overloads, or two concepts |
+| A type that depends on another type | `std::conditional_t`, `std::remove_cvref_t` |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A plain if instead of if constexpr">
+
+With a plain `if`, every branch must compile for every type. The error appears for a branch that would never run. Write `if constexpr` when the branches use different operations.
+
+</Trap>
+
+<Trap title="Forgetting that bool and char are integral">
+
+`std::is_integral_v<bool>` and `std::is_integral_v<char>` are true. Ask for `bool` first, or a door becomes the number 1.
+
+</Trap>
+
+<Trap title="Asking about const T& instead of T">
+
+`std::is_same_v<const int&, int>` is false. In templates with references, remove them first with `std::remove_cvref_t`.
+
+</Trap>
+
+<Trap title="Thinking a pointer copies its data">
+
+A pointer is trivially copyable, but its bytes are only an address. Copying it to another core shares the data; it does not copy it. That is the problem of the next module.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **`std::atomic<T>`**, in the next module, needs a trivially copyable `T`, and checks it with a trait.
+- **`std::vector`** moves its elements when it grows only if their move constructor is `noexcept`, which it asks with `std::is_nothrow_move_constructible`.
+- **Serialization libraries** write trivially copyable types as raw bytes and others field by field.
+
+### Interview questions
+
+<Interview q="What is the difference between if constexpr and a regular if in a template?">
+if constexpr evaluates its condition at compile time, and the branch that is not taken is discarded for that instantiation, so it does not need to compile for that type. A regular if requires every branch to be valid for every type, even if the condition is a constant.
+</Interview>
+
+<Interview q="What does trivially copyable mean?">
+A type whose copy and move operations and destructor are all trivial, such as built-in types and structs made only of them. Its objects can be copied correctly with memcpy or std::bit_cast. Types that manage resources, such as std::string or std::unique_ptr, are not.
+</Interview>
+
+<Interview q="How do you write your own type trait?">
+A primary class template that derives from std::false_type, and specializations for the types that should say yes, derived from std::true_type. Then, for convenience, a variable template named is_x_v that holds the value of the trait.
+</Interview>
+
+### What this connects to
+
+**Concepts** are built on traits, and are the better tool for rules on templates. **Templates in depth** gave you specializations, which are how traits are made. The next module puts the region on several processor cores at once, and the question "can this be copied safely?" becomes a question of safety.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Ten gates at once
+
+The sensor library is finished: one history, one report and one display for every kind of sensor, and a clear error for every wrong type. Then the plans for the new ticket system arrive.
+
+<Say who="Rafael" role="control room">Ten gates sell tickets at the same time. If they work one after the other, the queue at the valley station is forty minutes long.</Say>
+
+<Say who="Leila" role="speed and safety">And if they really work at the same time, what stops two gates from selling the same seat?</Say>
+
+**Next time:** threads.
+
+<Finish />

@@ -1,0 +1,218 @@
+=== open | Same work, six times slower
+
+Every station has 200 wind sensors. The control room keeps the readings of all stations in one grid: one row for each station, one column for each sensor, all in one `std::vector`.
+
+Kofi has two reports. One adds up the wind station by station, the other sensor by sensor. Leila measured both, with medians and the release build:
+
+```text
+by station:  1 time unit
+by sensor:   6 time units
+```
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The same additions. The same values. The same result. I counted.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">The processor does not wait for the additions. It waits for the data.</Say>
+
+=== understand | Near memory and far memory
+
+A processor can do a simple step, such as an addition, in a tiny fraction of a nanosecond. **Main memory** (the RAM) is far slower: one read from it can take as long as a hundred such steps. If the processor had to wait for main memory at every read, it would mostly wait.
+
+So the processor keeps a small, very fast memory close to itself: the **cache**. It holds copies of the memory that was used last. A read that finds its data in the cache is a **hit**, and it is fast. A read that does not is a **miss**: the processor fetches the data from main memory, and waits.
+
+Think of a desk and a library. Books on your desk are at hand. A book in the library means a walk. A clever reader takes a whole shelf of related books to the desk at once.
+
+<Ask id="why-cache" />
+
+### Whole lines, not single bytes
+
+The processor never fetches one byte alone. It fetches a whole **cache line**: a piece of memory of fixed size, on most computers today 64 bytes. An `int` has 4 bytes here, so one line holds 16 of them.
+
+That has a consequence. If you read one `int`, its 15 neighbours arrive for free. If you read them next, they are hits. If you jump far away instead, the rest of the line was fetched for nothing.
+
+<Ask id="what-line" />
+
+### The order of the walk
+
+A grid in one vector is stored **row after row**. The value of row `r` and column `c` is at place `r * width + c`. So the values of one row stand side by side, and the values of one column are a whole row apart.
+
+| Walk | Inner loop moves | Reads per fetched line |
+|---|---|---|
+| by rows | 1 place, 4 bytes | 16 |
+| by columns | 1 row, many bytes | 1 |
+
+A real cache is too small to keep all lines until the walk comes back. So a walk by columns can miss on almost every read.
+
+<Ask id="which-order" />
+
+We cannot see a real cache from a program. But we can count with a small **model** of one, which keeps the lines that were used last:
+
+<Code name="example" title="Counting misses" edit />
+
+### Try it
+
+<CacheWalkLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- Main memory is slow; the processor keeps recently used memory in a small fast cache.
+- It fetches whole cache lines of usually 64 bytes, so neighbours are cheap and far jumps are expensive.
+- Walk data in the order in which it is stored, and keep together what is read together.
+
+</Note>
+
+=== inside | What the clock says
+
+The model counts misses. The clock shows what they cost. This program walks a grid of 1500 by 1500 values both ways:
+
+<Code name="real-walk" title="Rows and columns on a clock" edit />
+
+In the sandbox the difference is smaller than in Leila's measurement, because the build here adds memory checks to every read, and that work is the same for both orders. In a release build, the waiting for memory is a larger part of the time.
+
+### Side by side, or spread out
+
+The same idea explains why containers differ. A `std::vector` keeps its elements side by side. A `std::list` or a `std::map` keeps each element in a node of its own, made at some moment, somewhere in memory:
+
+<Code name="scattered" title="Nodes near and far" edit />
+
+<Ask id="list-vector" />
+
+### Only the fields you need
+
+A booking may have an id, a name, a lift, seats and more: 64 bytes in all. A report that adds up the seats of all bookings fetches whole bookings, one line each, and uses 4 bytes of every 64. If the seats stand in a vector of their own, one line brings 16 of them:
+
+<Code name="fields" title="Fields together, or apart" edit />
+
+This layout is called a **structure of arrays**: one vector for each field, instead of one vector of structs.
+
+<Ask id="fields" />
+
+<Deeper title="For the curious: levels of caches, and the prefetcher">
+
+Real processors have several caches: a tiny, very fast one for each core (L1), a larger one (L2), and often a large one shared by all cores (L3). Each level is larger and slower than the one before, and main memory is slower than all of them.
+
+The processor also has a **prefetcher**: it notices when a program reads memory in a steady pattern, such as forward along a vector, and fetches the next lines before they are asked for. That is a second reason why a straight walk is fast: the waiting happens while the processor works.
+
+Threads can disturb each other through caches too. If two threads write to different variables that happen to be in the same line, the line jumps between their cores. This is called **false sharing**, and the cure is to keep such variables 64 bytes apart.
+
+</Deeper>
+
+=== read | Counting misses
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Make the cache of the column walk 64 lines large, with `CacheModel by_cols(64, 64);`. How many misses now? Why does that not help with a real grid of a million rows?
+
+=== predict | Near or far?
+
+<Ask id="predict-misses" />
+
+<Ask id="predict-stride" />
+
+<Ask id="predict-bug" />
+
+=== write | Wind by station
+
+Type the two reports of Kofi. Both give the same sum.
+
+<Code name="write-it" title="Two orders, one sum" edit />
+
+<Try>
+
+- Measure both loops with `std::chrono::steady_clock`, as in the last lesson. Which one is faster here?
+- Make the grid 2000 by 2000. Does the difference grow?
+- Swap the meaning: store the grid sensor after sensor, at `k * stations + s`. Which loop is fast now?
+
+</Try>
+
+=== solve | Data in the right order
+
+<Exercise id="walk-rows" />
+
+<Exercise id="lru-model" />
+
+<Exercise id="seats-apart" />
+
+=== judge | Use it well
+
+### When does the layout matter?
+
+| The situation | What to do |
+|---|---|
+| A loop over millions of values, run often | walk in storage order; consider fields apart |
+| A few hundred objects | write it clearly; the cache holds them anyway |
+| Many inserts in the middle, rare walks | a vector is still often fine; measure before you choose a list |
+| You do not know where the time goes | profile first, change the layout second |
+
+### Mistakes nearly everyone makes
+
+<Trap title="The inner loop goes the wrong way">
+
+With `grid[r * width + c]`, the inner loop must change `c`. It is a small change with a large effect on big data, and the result stays the same, so no test finds it.
+
+</Trap>
+
+<Trap title="A list because it sounds faster">
+
+A list adds in the middle without moving others. But it must first walk there, node by node, with a miss at each step. For most programs, a vector wins. Measure.
+
+</Trap>
+
+<Trap title="Changing the layout without a measurement">
+
+A structure of arrays is harder to read and to keep correct. Use it where a benchmark shows that memory is the problem, and keep the rest simple.
+
+</Trap>
+
+<Trap title="Trusting the model too much">
+
+The model of this lesson is simple: one level, one rule. Real caches have several levels and a prefetcher. The model shows the direction; only a measurement shows the size.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Games** keep the positions of all objects in one vector and the colours in another, so that the step that moves everything reads only positions.
+- **Databases for reports** store tables column by column, because a report often reads one column of millions of rows.
+- **Pictures** are stored row after row; filters that walk them by rows are faster.
+
+### Interview questions
+
+<Interview q="Why is iterating a std::vector faster than a std::list?">
+Vector elements are contiguous, so each cache line brings several elements and the prefetcher can predict the next ones. List nodes are separately allocated and can be anywhere, so each step may be a cache miss, and the pointer must be loaded before the next address is known.
+</Interview>
+
+<Interview q="What is a cache line, and why does access order matter?">
+The unit in which memory is moved into the cache, typically 64 bytes. Accessing memory sequentially uses every byte of a fetched line; strided or random access wastes most of each line and causes many more misses.
+</Interview>
+
+<Interview q="What are array of structs and struct of arrays?">
+Array of structs stores whole objects one after another; struct of arrays stores each field in its own array. SoA is better when hot loops touch few fields of many objects; AoS is clearer and better when most fields are used together.
+</Interview>
+
+### What this connects to
+
+The **benchmarks** of the last lesson show the cost, and the model explains it. The **containers** of the earlier courses now have a second side: not only how many steps, but how far apart. **Threads** meet caches again in false sharing.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | The bug nobody tested
+
+The reports are fast now. Leila is pleased. Then a customer books a trip for 0 people, then one for 2147483647, and then one with the name of 3000 letters. The server does strange things.
+
+<Say who="Kofi" role="maintainer at the Northern Peak">We had tests. All of them passed. We only tested what we thought of.</Say>
+
+**Next time:** tests that find what you did not think of.
+
+<Finish />

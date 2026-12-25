@@ -1,0 +1,204 @@
+=== open | Remove what, exactly?
+
+The new cleaning step removes old temporary files from the backup folder of every branch. The tests pass. Now it must run for the first time on the real folders, and there is no "undo" for `rm`.
+
+<Say who="Ines" role="system administrator">Before it removes one real file, I want to read the list of everything it would remove. Then I say yes.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Show first, then do
+
+A **dry run** is a run in which the script does everything **except** the changes: it prints each command that would change something, instead of running it. The name is said to come from fire brigades, who practise "dry", without water.
+
+### One function for every change
+
+Every command that changes something (`rm`, `mv`, `cp`, `mkdir`) is called through a small function `run`. In a dry run, `run` prints the command. In a real run, it runs it.
+
+```bash
+run() {
+  if [[ $dry == yes ]]; then
+    printf 'would run:'
+    printf ' %q' "$@"
+    echo
+  else
+    "$@"
+  fi
+}
+
+run rm -- "old/my notes.tmp"
+```
+
+`printf ' %q'` prints each argument in the form that you could type into a shell again, so `my notes.tmp` appears as `my\ notes.tmp`. You see exactly where one argument ends and the next begins.
+
+<Ask id="run-output" />
+
+<Ask id="fill-q" />
+
+<Ask id="echo-hides" />
+
+### An option to choose
+
+The script takes the option `-n` (short for "no changes", as in `make -n` and `rsync -n`). Many tools call it `--dry-run`. Without the option, the script does the real work:
+
+<Code name="both-modes" title="The same script, two ways" />
+
+<Ask id="real-mode" />
+
+### Reading is allowed
+
+Commands that only read, such as `ls`, `find`, `grep` and `wc`, run in a dry run too. They change nothing, and the script needs their answers to know what it would do. Only the changes go through `run`.
+
+<Ask id="which-through-run" />
+
+<Note>
+
+**The idea in three lines**
+
+- A dry run shows every change that the script would make, and makes none.
+- Every command that changes something goes through one function, `run`.
+- Commands that only read may run in both modes.
+
+</Note>
+
+=== inside | Where a dry run leaks
+
+### The arrow belongs to your shell
+
+Your shell handles `>` **before** it calls the command. So `run echo "cleaned" > night.log` sends the output of `run` into the file, in both modes:
+
+<Code name="redirect" title="Dry, but the file is written" />
+
+<DryRunLabSh />
+
+A step that writes into a file needs its own small function, which knows about the dry run:
+
+<Code name="redirect-fixed" title="The writing step asks first" />
+
+<Ask id="redirect-trap" />
+
+### The world can change between look and act
+
+Ines reads the list at nine. At ten they say yes, and the script looks at the folder again. In the meantime, somebody saved a new temporary file, and the real run removes it, although it was never on the list.
+
+The safe way is a **plan**: the dry run writes the exact list into a file. The real run reads that file and does exactly what is in it, nothing more.
+
+<Code name="plan-apply" title="Do what was planned" />
+
+`today.tmp` came after the plan, so it stays.
+
+<Ask id="plan-why" />
+
+<Deeper title="For the curious: dry runs in big tools">
+
+`rsync -n` (or `--dry-run`) lists the files it would copy or delete. `make -n` prints the commands without running them. `terraform plan` writes a plan of changes to computers in the cloud, and `terraform apply` carries out exactly that plan, the same idea as `plan.txt` here. Ansible has `--check`. A dry run is only as honest as its author: a tool can only show what it knows it would do.
+
+</Deeper>
+
+=== read | The cleaning step, dry
+
+<Read />
+
+The line `set -- -n` sets the arguments of the script, as if it had been started with `bash clean.sh -n`. Step through it:
+
+<Trace name="inside" />
+
+=== predict | Shown, or done?
+
+<Ask id="getopts-n" />
+
+<Ask id="forgot-run" />
+
+<Ask id="order-dry" />
+
+=== write | Move to the archive
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Why does `ls` show no folder `archive`?
+- Change `dry=yes` to `dry=no` and run it again.
+- Add `run echo "moved" > moved.txt` and run it with `dry=yes`. Is there a file `moved.txt`?
+- Remove `run` in front of `mkdir`. Is the run still dry?
+
+</Try>
+
+=== solve | Look before you leap
+
+<Exercise id="add-dry" />
+
+<Exercise id="plan-file" />
+
+<Exercise id="safe-log" />
+
+=== judge | Use it well
+
+Give a dry run to every script that removes, moves or sends things, that runs on many machines, or that is run by somebody other than its author. Make the dry run show the same decisions as the real run: same loops, same checks, only the changes replaced by a message.
+
+A dry run is not a test. It shows what the script would do today, on today's files; it does not check that this is right. And keep `run` short: a dry run that has its own code path can be right while the real one is wrong.
+
+<Trap title="A redirect behind run">
+
+`run cmd > file` writes the file in both modes. Give writing steps their own function.
+
+</Trap>
+
+<Trap title="A change that skips run">
+
+One forgotten `run` makes the dry run wet. Search the script for `rm`, `mv` and `>` and check each one.
+
+</Trap>
+
+<Trap title="Looking again before acting">
+
+The files can change between the dry run and the real one. Save a plan and do exactly that.
+
+</Trap>
+
+<Trap title="echo instead of printf %q">
+
+`echo rm old/my notes.tmp` hides that the name has a space. `%q` shows it.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **rsync** and **make** both have `-n`; `apt-get` has `-s` to simulate an installation.
+- **Terraform** shows a plan of cloud changes and applies exactly that plan.
+- **Database migrations** are often shown as SQL first and run only after a review.
+
+### Interview questions
+
+<Interview q="What is a dry run, and how do you build one in Bash?">
+A run that shows every change instead of making it. Route every changing command through a function that prints it with printf %q in dry mode and runs it otherwise.
+</Interview>
+
+<Interview q="Why does run echo x > file still write the file in a dry run?">
+The shell opens the file for the redirect before run is called. run only decides about the command, not about the arrow.
+</Interview>
+
+<Interview q="Why save a plan between the dry run and the real run?">
+The files may change in between. The real run should do exactly what was reviewed, not what it finds later.
+</Interview>
+
+### What this connects to
+
+Functions, `"$@"`, `getopts` and `printf` come from earlier courses. New is the habit: every change through one door, and a plan that you can read before anything happens.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Safe, but slow
+
+The cleaning is safe now, and the tests pass. But the morning report has grown with the branches.
+
+<Say who="Bo" role="library desk">The report used to be ready when I came in. Now it takes forty minutes, and I wait.</Say>
+
+Somewhere in a script of two hundred lines the time goes, and guessing where is usually wrong.
+
+**Next time:** finding the slow part, by counting instead of guessing.
+
+<Finish />

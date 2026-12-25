@@ -1,0 +1,302 @@
+id: dry-runs
+title: "Dry runs: show, then do"
+tagline: "See every change before it happens, and then do exactly what you saw."
+minutes: 30
+concepts: [run-wrapper, dry-option, redirect-leak, plan-apply]
+requires: [test-runner]
+goals:
+  - Route every changing command through one function that shows it in a dry run
+  - Print commands with printf %q, so that spaces in names are visible
+  - Explain why a redirect behind run still writes, and give writing steps their own check
+  - Save a plan in a dry run and carry out exactly that plan
+example:
+  output: "would run: rm -- old/my\\ notes.tmp\nwould run: rm -- old/notes.tmp\nold still has 4 files"
+  lines:
+    "2": "A comment for people: what the script does, and what -n does."
+    "3": "Sets the arguments of this script to -n, as if it was started with bash clean.sh -n. Only for this run on Loopwise."
+    "4": "Without the option, the real work is done."
+    "5": "getopts reads the options one by one. n is the only one it knows."
+    "6": "Which option was it?"
+    "7": "-n switches the dry run on."
+    "8": "Any other option is a mistake: status 2."
+    "9": "End of case."
+    "10": "End of the loop over the options."
+    "12": "run carries every command that changes something."
+    "13": "In a dry run..."
+    "14": "...the line starts with would run:..."
+    "15": "...then each argument, written so that it could be typed again: a space becomes \\ and a space."
+    "16": "...and the line ends."
+    "17": "Otherwise..."
+    "18": "...the command runs, with all its arguments as they were."
+    "19": "End of the if."
+    "20": "End of run."
+    "22": "The glob only reads the folder, so it is fine in both modes."
+    "23": "The change goes through run. -- says that no option follows, even for a name that starts with a dash."
+    "24": "End of the loop."
+    "25": "Proves that the dry run removed nothing."
+demos:
+  both-modes: { output: "--- bash clean.sh -n\nwould run: rm -- old/my\\ notes.tmp\nwould run: rm -- old/notes.tmp\nfiles in old: 4\n--- bash clean.sh\nfiles in old: 2\n" }
+  redirect: { output: "The screen showed nothing. But night.log now exists and holds:\nwould run: echo cleaned\\ 2\\ files\n" }
+  redirect-fixed: { output: "would write to night.log: cleaned 2 files\nls: cannot access 'night.log': No such file or directory\n" }
+  plan-apply: { output: "--- the plan\nold/my notes.tmp\nold/notes.tmp\n--- left in old\nreport-2023.txt\nreport-2024.txt\ntoday.tmp\n" }
+  inside: { output: "would run: rm -- old/my\\ notes.tmp\nwould run: rm -- old/notes.tmp\nold still has 4 files\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: run-wrapper
+    prompt: "What would give Ines the list before anything is removed?"
+    options:
+      - { text: "Run the script, and check the backups afterwards", why: "Afterwards is too late for rm.", mistake: check-after }
+      - { text: "Read the script carefully and guess which files match", why: "The script knows the real folders better than a reader's guess.", mistake: guess-by-reading }
+      - { text: "A mode in which the script prints each change instead of making it", correct: true }
+    explain: "The script does all its looking and deciding, but at each change it only says what it would do."
+  - id: run-output
+    type: output
+    concept: run-wrapper
+    prompt: "What does this print?"
+    code: |
+      dry=yes
+      run() { if [[ $dry == yes ]]; then printf 'would run:'; printf ' %q' "$@"; echo; else "$@"; fi; }
+      run cp todo.txt "my todo.txt"
+      ls "my todo.txt"
+    answer: "would run: cp todo.txt my\\ todo.txt\nls: cannot access 'my todo.txt': No such file or directory"
+    hint: "Is the copy made? How does %q write a space?"
+    explain: "The dry run only prints. %q shows the space with a backslash, and ls proves that no copy exists."
+  - id: fill-q
+    type: blank
+    concept: run-wrapper
+    prompt: "Fill the gap with the format that prints each argument so that it could be typed again."
+    code: |
+      set -- rm "old/my notes.tmp"
+      printf 'would run:'
+      printf ' ____' "$@"
+      echo
+    accept: ["%q"]
+    hint: "Not %s. The letter stands for quoted."
+    explain: "It prints would run: rm old/my\\ notes.tmp. With %s, nobody could see that the name has a space."
+  - id: real-mode
+    type: output
+    concept: dry-option
+    prompt: "The same function, with `dry=no`. What does this print?"
+    code: |
+      dry=no
+      run() { if [[ $dry == yes ]]; then printf 'would run:'; printf ' %q' "$@"; echo; else "$@"; fi; }
+      run mkdir archive
+      run echo "made it"
+      ls -d archive
+    answer: "made it\narchive"
+    hint: "In a real run, run simply runs the command."
+    explain: "mkdir makes the folder silently, echo prints its text, and ls finds the folder."
+  - id: which-through-run
+    type: choice
+    concept: run-wrapper
+    prompt: "Which command does NOT need to go through `run`?"
+    options:
+      - { text: "`mv old/report-2023.txt archive/`", why: "It changes two folders.", mistake: mv-is-reading }
+      - { text: "`find old -name '*.tmp'`", correct: true }
+      - { text: "`mkdir -p archive`", why: "A new folder is a change, even an empty one.", mistake: mkdir-harmless }
+    explain: "find only reads. The dry run needs its answer to know what it would remove."
+  - id: redirect-trap
+    type: output
+    concept: redirect-leak
+    prompt: "A dry run. What does this print?"
+    code: |
+      dry=yes
+      run() { if [[ $dry == yes ]]; then printf 'would run:'; printf ' %q' "$@"; echo; else "$@"; fi; }
+      run echo "done" > night.log
+      echo "night.log holds: $(cat night.log)"
+    answer: "night.log holds: would run: echo done"
+    hint: "Who opens night.log, and when?"
+    explain: "The shell opens night.log before run starts. The would run line goes into the file, so the dry run wrote a file."
+  - id: plan-why
+    type: choice
+    concept: plan-apply
+    prompt: "Why should the real run read `plan.txt` instead of looking at the folder again?"
+    options:
+      - { text: "Reading a file is faster than looking at a folder", why: "Speed is not the point here.", mistake: plan-for-speed }
+      - { text: "Files may have changed since the dry run, and only the reviewed list may be removed", correct: true }
+      - { text: "rm cannot remove files that a glob found", why: "It can. What could be different the second time?", mistake: rm-needs-list }
+    explain: "What was shown is what is done. A new file that came later is not on the list and stays."
+  - id: getopts-n
+    type: output
+    concept: dry-option
+    prompt: "The script was started as `bash clean.sh -n`. What does this print?"
+    code: |
+      set -- -n
+      dry=no
+      while getopts n opt; do
+        case $opt in
+          n) dry=yes ;;
+          *) exit 2 ;;
+        esac
+      done
+      echo "dry: $dry"
+    answer: "dry: yes"
+    hint: "set -- puts -n into $1."
+    explain: "getopts finds the option n and switches the dry run on."
+  - id: forgot-run
+    type: bug
+    concept: run-wrapper
+    prompt: "This is meant to be a dry run, but a file disappears. Which line is wrong?"
+    code: |
+      dry=yes
+      run() { if [[ $dry == yes ]]; then printf 'would run:'; printf ' %q' "$@"; echo; else "$@"; fi; }
+      run mkdir -p archive
+      run cp old/notes.tmp archive/
+      rm old/notes.tmp
+      ls old
+    line: 5
+    hint: "Which change does not go through the door?"
+    explain: "rm runs directly, so even the dry run removes the file. Write run rm old/notes.tmp."
+  - id: order-dry
+    type: order
+    concept: run-wrapper
+    prompt: "Build a dry run that would remove the temporary files and proves that it removed nothing. One line does not belong."
+    lines:
+      - "dry=yes"
+      - "run() { if [[ $dry == yes ]]; then printf 'would run:'; printf ' %q' \"$@\"; echo; else \"$@\"; fi; }"
+      - "for file in old/*.tmp; do"
+      - "  run rm -- \"$file\""
+      - "done"
+      - "ls old | wc -l"
+    extra: ["  rm -- \"$file\""]
+    hint: "The mode first, then the door, then the loop."
+    explain: "It prints two would run lines and then 4: nothing was removed."
+  - id: echo-hides
+    type: choice
+    concept: run-wrapper
+    prompt: "A dry run prints with `echo \"would run: $*\"` and shows `would run: rm old/my notes.tmp`. What is the problem?"
+    options:
+      - { text: "Nothing: the line is easier to read without backslashes", why: "Can you tell from it how many files rm would get?", mistake: echo-is-clearer }
+      - { text: "You cannot see whether rm gets one name with a space or two names", correct: true }
+      - { text: "echo removes the file while it prints the line", why: "echo only prints.", mistake: echo-runs }
+    explain: "$* glues all arguments together with spaces. printf %q shows where each one begins and ends."
+exercises:
+  - id: add-dry
+    title: The door with two ways
+    level: warm-up
+    concept: run-wrapper
+    story: "The function run exists, but it always runs. The dry run moved the file."
+    task: "Write `run`: when `dry` is `yes`, print `would run:` and then each argument with `printf ' %q'`, and a new line. Otherwise run the command. Leave the job lines as they are."
+    hints:
+      - "Which variable says whether this is a dry run?"
+      - "An if on $dry. In one branch three printing lines, in the other the command itself."
+      - "`printf 'would run:'`, `printf ' %q' \"$@\"`, `echo`, and in the else branch `\"$@\"`."
+    mustUse: [{ pattern: "\\$dry|\\$\\{dry", say: "Ask the variable dry inside run." }]
+    tests:
+      - { expect: "would run: mkdir -p archive\nwould run: mv old/my\\ notes.tmp archive/\nafter the dry run: 4 files in old\nafter the real run: 3 files in old", about: "a dry run, then a real one" }
+    solutionNotes: "The same lines of the job run in both modes. Only run decides, so the dry run makes the same decisions as the real one."
+  - id: plan-file
+    title: Only what was on the list
+    level: core
+    concept: plan-apply
+    story: "Ines approved a list at nine. At ten, the script removed a file that was never on it."
+    task: "Names of files in `old` arrive on standard input. Step 1: for each name, if `old/NAME` exists, print `plan: remove NAME` and add `old/NAME` to `plan.txt`; else print `skip: NAME is not there`. Step 2: remove exactly the files in `plan.txt`, printing `removed old/NAME` for each. The line that adds `late.tmp` must stay between the steps, and `ls old` stays last."
+    hints:
+      - "Which line in step 2 removes more than the plan?"
+      - "In step 2, read plan.txt line by line, the same way step 1 reads the input."
+      - "`while IFS= read -r file; do rm -- \"$file\"; echo \"removed $file\"; done < plan.txt`"
+    mustUse: [{ pattern: "<\\s*plan\\.txt", say: "Read the plan in step 2." }]
+    tests:
+      - { stdin: "notes.tmp\n", expect: "plan: remove notes.tmp\nremoved old/notes.tmp\nlate.tmp\nmy notes.tmp\nreport-2023.txt\nreport-2024.txt", about: "one file" }
+      - { stdin: "my notes.tmp\nreport-2023.txt\n", expect: "plan: remove my notes.tmp\nplan: remove report-2023.txt\nremoved old/my notes.tmp\nremoved old/report-2023.txt\nlate.tmp\nnotes.tmp\nreport-2024.txt", about: "a name with a space, and a report" }
+      - { stdin: "nothing.txt\nnotes.tmp\n", expect: "skip: nothing.txt is not there\nplan: remove notes.tmp\nremoved old/notes.tmp\nlate.tmp\nmy notes.tmp\nreport-2023.txt\nreport-2024.txt", about: "a name that does not exist" }
+      - { stdin: "", expect: "late.tmp\nmy notes.tmp\nnotes.tmp\nreport-2023.txt\nreport-2024.txt", hidden: true, about: "an empty list" }
+    solutionNotes: "The plan is the contract. late.tmp came after it, so it stays, and an empty plan removes nothing at all."
+  - id: safe-log
+    title: A log line that waits
+    level: stretch
+    required: false
+    concept: redirect-leak
+    story: "After every dry run there is a night.log that says would run: echo..."
+    task: "Change `clean.sh` (inside the heredoc): in a dry run, the log step prints `would write to night.log: cleaned N files` and writes no file. In a real run it writes `cleaned N files` into `night.log`. Leave the test lines below the heredoc as they are."
+    hints:
+      - "Who opens night.log in the last line of clean.sh?"
+      - "The redirect must only happen in the real branch. Ask $dry yourself."
+      - "`if [[ $dry == yes ]]; then echo \"would write to night.log: cleaned $n files\"; else echo \"cleaned $n files\" > night.log; fi`"
+    tests:
+      - { expect: "would run: rm -- old/my\\ notes.tmp\nwould run: rm -- old/notes.tmp\nwould write to night.log: cleaned 2 files\nno night.log yet\ncleaned 2 files", about: "a dry run, then a real one" }
+    solutionNotes: "A redirect is done by the shell before any command starts, so run cannot hold it back. A writing step must ask about the dry run itself."
+ownWords:
+  prompt: "Explain to Ines how the dry run works, and why it cannot remove a file by accident."
+  model: "Every command that changes something goes through the function run. With -n, run only prints the command with printf %q, so I see each argument exactly. Commands that only read still run, so the script makes the same decisions. A redirect is opened by the shell before run, so writing steps check the dry run themselves. The dry run writes a plan, and the real run does exactly that plan."
+check:
+  - id: c-dry
+    type: output
+    concept: run-wrapper
+    prompt: "What does this print?"
+    code: |
+      dry=yes
+      run() { if [[ $dry == yes ]]; then printf 'would run:'; printf ' %q' "$@"; echo; else "$@"; fi; }
+      run rm -- old/notes.tmp
+      ls old | wc -l
+    answer: "would run: rm -- old/notes.tmp\n4"
+    hint: "Does rm run?"
+    explain: "In a dry run, rm is only shown. ls still reads the folder: 4 files."
+  - id: c-redirect
+    type: choice
+    concept: redirect-leak
+    prompt: "Why does `run date > stamp.txt` create stamp.txt even in a dry run?"
+    options:
+      - { text: "date always writes a file", why: "date only prints. Who creates the file?", mistake: date-writes }
+      - { text: "The shell opens stamp.txt for the redirect before run starts", correct: true }
+      - { text: "printf %q creates a file for each argument", why: "printf only prints.", mistake: printf-writes }
+    explain: "The arrow belongs to the shell, so it happens in both modes. The file gets the would run line."
+  - id: c-read
+    type: choice
+    concept: run-wrapper
+    prompt: "A reviewer says: `grep -c ERROR logs/access.log` should go through run too. Do you agree?"
+    options:
+      - { text: "Yes, every command must go through run", why: "Then the dry run cannot see how many errors there are, and decides differently.", mistake: run-everything }
+      - { text: "No: it only reads, and the dry run needs its answer", correct: true }
+      - { text: "Yes, because grep is slow", why: "Speed has nothing to do with it.", mistake: run-for-speed }
+    explain: "Only changes go through run. Reading commands give the dry run the same facts as the real run."
+  - id: c-q
+    type: output
+    concept: run-wrapper
+    prompt: "How does %q show these two arguments?"
+    code: |
+      printf '[%q]\n' "my notes.tmp" "it's"
+    answer: "[my\\ notes.tmp]\n[it\\'s]"
+    hint: "A backslash before each sign that the shell would treat in a special way."
+    explain: "The space and the quote get a backslash, so the shell would read each one as one argument again."
+  - id: c-plan
+    type: bug
+    concept: plan-apply
+    prompt: "The real run should remove only what the dry run planned. Which line breaks that promise?"
+    code: |
+      find old -name '*.tmp' | sort > plan.txt
+      cat plan.txt
+      echo "Remove these? Then run again with --yes."
+      rm -f old/*.tmp
+    line: 4
+    hint: "Does the last line read the plan?"
+    explain: "The glob looks at the folder again and may find new files. Read plan.txt line by line and remove those names."
+  - id: c-option
+    type: blank
+    concept: dry-option
+    prompt: "Fill the gap so that `-n` as the first argument switches the dry run on."
+    code: |
+      set -- -n
+      dry=no
+      [[ ${1:-} == ____ ]] && dry=yes
+      echo "$dry"
+    accept: ["-n", "\"-n\"", "'-n'"]
+    hint: "The option itself."
+    explain: "${1:-} gives an empty text when there is no argument, so set -u stays happy too."
+  - id: c-order
+    type: order
+    concept: plan-apply
+    prompt: "Plan, then do exactly the plan. Put the lines in order."
+    lines:
+      - "find old -name '*.tmp' | sort > plan.txt"
+      - "touch old/new.tmp"
+      - "while IFS= read -r f; do rm -- \"$f\"; done < plan.txt"
+      - "ls old"
+    hint: "A file arrives between the plan and the work."
+    explain: "new.tmp came after the plan, so it is still listed at the end."
+references:
+  - { title: "Bash manual: printf and %q", url: "https://www.gnu.org/software/bash/manual/html_node/Bash-Builtins.html" }
+  - { title: "Bash manual: redirections", url: "https://www.gnu.org/software/bash/manual/html_node/Redirections.html" }
+  - { title: "Wikipedia: Dry run (testing)", url: "https://en.wikipedia.org/wiki/Dry_run_(testing)" }

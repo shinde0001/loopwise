@@ -1,0 +1,367 @@
+id: hashing-inside
+title: "How a hash table works inside"
+tagline: A rule turns the key into a place, so the search looks in one small bucket and not at every booking.
+minutes: 30
+concepts: [hash-function, collisions, load-factor, own-hash]
+requires: [measuring-cost]
+goals:
+  - Explain how a hash function and buckets let a search look at only a few elements
+  - Say what a collision is, and why a bad hash function makes a hash table O(n)
+  - Explain the load factor, why the table grows, and why its order is never fixed
+  - Write a hash function and `==` for a struct, so that it can be the key of `std::unordered_set` or `std::unordered_map`
+example:
+  output: |
+    Bucket 3 holds 2 bookings
+    Found: yes after 2 looks
+  lines:
+    "5": "A table with 8 buckets. Each bucket is a small vector of bookings, empty at the start."
+    "6": "Six booking numbers go into the table, one after the other."
+    "7": "The rule `booking % 8` gives a number from 0 to 7: the bucket. The booking goes into it."
+    "9": "The booking we look for."
+    "10": "The same rule chooses the one bucket where this booking can be. `const&` looks at it without a copy."
+    "11": "Counts the looks, as in the last lesson."
+    "12": "Remembers whether the booking was found."
+    "13": "Looks only at the bookings in this one bucket."
+    "14": "One more look."
+    "15": "Is this the booking we want?"
+    "16": "Yes: remember it."
+    "17": "And stop looking."
+    "20": "Bucket 3 holds 1003 and 5019: both leave the rest 3 when divided by 8."
+    "21": "Two looks, although the table holds six bookings."
+demos:
+  counted-key: { output: "Found: yes\nComparisons with ==: 1\n" }
+  text-hash: { output: "Summit: 3 / 9\nSpring: 3 / 7\nStation: 3 / 8\nSlope: 3 / 5\nSunny: 3 / 1\n" }
+  bad-hash: { output: "Good hash: 0 comparisons\nBad hash: 1999000 comparisons\n" }
+  grow: { output: "8 buckets: load 1.125, longest bucket 4, 1003 in bucket 3\n16 buckets: load 0.5625, longest bucket 2, 1003 in bucket 11\n" }
+  reserve: { output: "Most allowed load: 1\nLoad now not above 1: yes\nGrew without reserve: yes\nGrew after reserve: 0 times\n" }
+  seat-key: { output: "Seats sold: 2\nCabin 4, place 3 sold: yes\n" }
+  write-it: { output: "0: 120 340 560 780 900 1110\n1:\n2:\n3:\n4:\n5:\n6:\n7:\n8:\n9:\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: hash-function
+    prompt: "How can a hash table find one booking among a million with about one comparison?"
+    options:
+      - { text: "It keeps the bookings sorted and halves the list", why: "Halving a million takes about 20 steps. That is what `std::map` does. How could it be fewer?", mistake: hash-is-tree }
+      - { text: "It computes from the booking number where the booking must be, and looks only there", correct: true }
+      - { text: "It looks at all bookings at the same time", why: "One processor core compares one pair at a time. Where could the shortcut be?", mistake: hash-parallel }
+      - { text: "It remembers the result of the last search", why: "The demo searches only once. How does it know where to look?", mistake: hash-remembers }
+    explain: "A rule, the hash function, turns the key into a place. The search goes straight to that place and compares only what it finds there."
+  - id: bucket-of
+    type: choice
+    concept: hash-function
+    prompt: "A table has 8 buckets and the rule `number % 8`. In which bucket is booking 4012?"
+    options:
+      - { text: "Bucket 0", why: "4012 is not a multiple of 8. What is the rest?", mistake: modulo-wrong }
+      - { text: "Bucket 2", why: "Try 4008, the nearest multiple of 8 below 4012.", mistake: modulo-wrong }
+      - { text: "Bucket 12", why: "There are only buckets 0 to 7. Can the rest of a division by 8 be 12?", mistake: modulo-too-big }
+      - { text: "Bucket 4", correct: true }
+    explain: "4008 is 501 times 8, and 4012 is 4 more: the rest is 4."
+  - id: collision-what
+    type: choice
+    concept: collisions
+    prompt: "In the example, 1003 and 5019 are in the same bucket. What is this called, and is it an error?"
+    options:
+      - { text: "A collision, and it is normal: the bucket simply holds both", correct: true }
+      - { text: "A collision, and one of the two bookings is lost", why: "The example finds 5019 after two looks. Was anything lost?", mistake: collision-loses }
+      - { text: "A duplicate: the two numbers are equal", why: "1003 and 5019 are different. What do they share?", mistake: collision-duplicate }
+      - { text: "An error of the hash function, which must give each key its own bucket", why: "There are far more possible numbers than buckets. Can every key have its own?", mistake: perfect-hash }
+    explain: "There are more keys than buckets, so some keys always share a bucket. The search compares inside the bucket. Collisions only cost time when there are many."
+  - id: text-hash-why
+    type: choice
+    concept: hash-function
+    prompt: "In the demo with station names, why is the first letter a bad hash for this region?"
+    options:
+      - { text: "Because letters cannot be turned into numbers", why: "The demo turns them into numbers. What do the five numbers in the first column have in common?", mistake: letters-no-number }
+      - { text: "Because many names start with the same letter, so they all land in one bucket", correct: true }
+      - { text: "Because it is too slow to read one letter", why: "Reading one letter is the fastest possible. What is the cost later?", mistake: hash-speed-only }
+      - { text: "Because it gives different numbers for the same name", why: "The same name gives the same first letter every time. What about different names?", mistake: hash-random }
+    explain: "All five stations start with S and share bucket 3. A good hash uses every letter, so that names that differ anywhere land in different buckets."
+  - id: bad-hash-why
+    type: choice
+    concept: collisions
+    prompt: "In the demo with a bad hash, why are there 1999000 comparisons?"
+    options:
+      - { text: "The bad hash is slow to compute", why: "It only gives back 7. Where else can the time go?", mistake: hash-speed-only }
+      - { text: "The memory check counts double", why: "The memory check never changes your counter. What happens inside the one bucket?", mistake: check-undoes }
+      - { text: "Every booking lands in the same bucket, so each new one is compared with all the ones before", correct: true }
+      - { text: "The table has only one bucket in total", why: "It has many buckets. How many of them are used?", mistake: one-bucket }
+    explain: "1 + 2 + ... + 1999 comparisons: about n squared over 2. With all keys in one bucket, the hash table becomes a list, and every search is O(n)."
+  - id: load-what
+    type: choice
+    concept: load-factor
+    prompt: "A table has 8 buckets and 12 bookings. What is its load factor?"
+    options:
+      - { text: "1.5", correct: true }
+      - { text: "0.75", why: "Which number is divided by which?", mistake: load-upside-down }
+      - { text: "12", why: "That is the number of bookings. The load factor shares them out over the buckets.", mistake: load-is-size }
+      - { text: "4, the number of bookings that do not fit", why: "Every booking fits: buckets have no fixed size. What is the average per bucket?", mistake: bucket-fixed-size }
+    explain: "Load factor = elements / buckets = 12 / 8 = 1.5. On average a search compares one or two bookings."
+  - id: grow-order
+    type: choice
+    concept: load-factor
+    prompt: "In the demo that grows from 8 to 16 buckets, booking 1003 moves from bucket 3 to bucket 11. What does this explain?"
+    options:
+      - { text: "Why a hash table forgets bookings when it grows", why: "Every booking is still there. Which thing changes?", mistake: collision-loses }
+      - { text: "Why the order of an `unordered_map` is not fixed: when it grows, every element can move", correct: true }
+      - { text: "Why 16 buckets need more comparisons than 8", why: "Look at the longest bucket. Did it get longer?", mistake: more-buckets-slower }
+      - { text: "Why the hash function must change when the table grows", why: "The rule `% count` uses the new count, but the idea stays. What happens to the places?", mistake: hash-changes }
+    explain: "The bucket depends on the number of buckets. When the table grows, it sorts every element into its new bucket, and the order you see when you walk through it changes."
+  - id: own-needs
+    type: choice
+    concept: own-hash
+    prompt: "What does `std::unordered_set<Seat, SeatHash>` need from you, for a struct `Seat` of your own?"
+    options:
+      - { text: "Only a hash function", why: "Two seats in the same bucket: how does the set know whether they are the same seat?", mistake: hash-enough }
+      - { text: "Only `operator<`", why: "That is what `std::set` needs, for its tree. A hash table asks two other questions.", mistake: hash-is-tree }
+      - { text: "A hash function that gives a number, and `==` that says whether two seats are the same", correct: true }
+      - { text: "Nothing: the library hashes every struct", why: "The library brings hashes for `int`, `std::string` and some others. Does it know your members?", mistake: hash-every-struct }
+    explain: "The hash chooses the bucket. `==` compares inside the bucket. Equal seats must give the same hash, or the set looks in the wrong bucket."
+  - id: reserve-why
+    type: choice
+    concept: load-factor
+    prompt: "In the last demo, why did the second table not grow at all?"
+    options:
+      - { text: "`reserve(10000)` made enough buckets at the start, so the load never went above 1", correct: true }
+      - { text: "`reserve` turns off the hash function", why: "The set still hashes every number. What did `reserve` prepare?", mistake: reserve-no-hash }
+      - { text: "The second table holds fewer numbers", why: "Both tables get the numbers 0 to 9999.", mistake: work-changes }
+      - { text: "A table grows only once, and the first one already did", why: "Each table is a separate object. What did the second one get before the loop?", mistake: grow-once }
+    explain: "Each growing step sorts every element into new buckets. If you know how many elements will come, `reserve` makes the buckets once, and saves that work."
+  - id: predict-buckets
+    type: output
+    concept: hash-function
+    prompt: "Three passes and five buckets. What does this print?"
+    code: |
+      #include <iostream>
+
+      int main() {
+          for (int pass : {12, 25, 33}) {
+              std::cout << pass % 5 << " ";
+          }
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "2 0 3"
+    hint: "The rest of the division by 5."
+    explain: "12 = 2 * 5 + 2, 25 = 5 * 5 + 0, 33 = 6 * 5 + 3."
+  - id: predict-crowd
+    type: output
+    concept: collisions
+    prompt: "Four bookings go into eight buckets. What does this print?"
+    code: |
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          std::vector<std::vector<int>> buckets(8);
+          for (int b : {8, 16, 3, 24}) {
+              buckets[b % 8].push_back(b);
+          }
+          std::cout << buckets[0].size() << " " << buckets[3].size() << "\n";
+          return 0;
+      }
+    answer: "3 1"
+    hint: "Which of the four numbers are multiples of 8?"
+    explain: "8, 16 and 24 all leave the rest 0. Only 3 goes into bucket 3. Numbers with a pattern can crowd into one bucket."
+  - id: predict-set
+    type: output
+    concept: own-hash
+    prompt: "Three passes go into a set, one of them twice. What does this print?"
+    code: |
+      #include <iostream>
+      #include <unordered_set>
+
+      int main() {
+          std::unordered_set<int> passes;
+          passes.insert(5);
+          passes.insert(7);
+          passes.insert(5);
+          std::cout << passes.size() << " " << passes.count(5) << "\n";
+          return 0;
+      }
+    answer: "2 1"
+    hint: "The second 5 lands in the same bucket as the first one. What does `==` say then?"
+    explain: "The set finds an equal 5 in the bucket and does not add it again. `count` can only be 0 or 1 in a set."
+  - id: predict-bug
+    type: bug
+    concept: hash-function
+    prompt: "This table never finds booking 3001, although it is in the table. Choose the line with the mistake."
+    code: |
+      std::vector<std::vector<int>> buckets(8);
+      for (int b : {1003, 3001, 4012}) {
+          buckets[b % 8].push_back(b);
+      }
+      int wanted = 3001;
+      const std::vector<int>& bucket = buckets[wanted % 10];
+      bool found = std::find(bucket.begin(), bucket.end(), wanted) != bucket.end();
+    line: 6
+    hint: "Adding and searching must use exactly the same rule."
+    explain: "The booking was put into bucket `3001 % 8`, but the search looks into bucket `3001 % 10`. One rule must decide both."
+exercises:
+  - id: longest-bucket
+    title: The longest bucket
+    level: warm-up
+    concept: collisions
+    story: "Leila wants to see how evenly a rule spreads the passes over the buckets, before anybody uses it."
+    task: "The first number is the count of buckets (at least 1). Then come pass numbers until the input ends. Put each pass into bucket `number % count`. Print `longest: bucket 3 with 2` for the bucket that holds the most passes. If two buckets hold the same number, name the one with the smaller number."
+    hints:
+      - "The starter has the buckets already. What must happen to each number that is read?"
+      - "`buckets[b % count].push_back(b);` Then walk through the buckets and remember the place of the largest one."
+      - "Start with `best = 0`, and change it only when a bucket is **larger**, not when it is equal. Then the smaller number wins."
+    tests:
+      - { stdin: "8\n1003 2017 3001 4012 5019 6008", expect: "longest: bucket 1 with 2", about: "the bookings of the example" }
+      - { stdin: "10\n120 340 560 15", expect: "longest: bucket 0 with 3", about: "numbers that end in 0" }
+      - { stdin: "4\n1 2 3 4", expect: "longest: bucket 0 with 1", hidden: true, about: "all buckets equal" }
+      - { stdin: "5", expect: "longest: bucket 0 with 0", hidden: true, about: "no passes at all" }
+    solutionNotes: "In the first test, buckets 1 and 3 both hold two bookings, and bucket 1 is named because it comes first. Comparing with `>` and not `>=` keeps the first one."
+  - id: growing-table
+    title: A table that grows
+    level: core
+    concept: load-factor
+    story: "Kofi's own table has 4 buckets forever. With a thousand passes, each bucket holds 250. Leila wants it to grow, like `std::unordered_set` does."
+    task: "Start with 4 buckets. Before you add a pass, check: if the table would then hold more passes than it has buckets, first double the number of buckets and put every pass already there into its new bucket, `number % new count`. Then add the pass. At the end print `buckets: ` and the count of buckets, and `longest: ` and the size of the longest bucket."
+    hints:
+      - "When must the table grow? Compare the number of passes after the add with the number of buckets."
+      - "Write a function `void grow(std::vector<std::vector<int>>& buckets)`. It makes a new vector with twice the buckets, puts every old pass into it, and then assigns it to `buckets`."
+      - "The check is `if (items + 1 > buckets.size())`, before `push_back`. The new place of each pass is `x % bigger.size()`."
+    mustUse: [{ pattern: "\\*\\s*2|2\\s*\\*", say: "The output is right. Now let the table really double its buckets when it gets too full." }]
+    tests:
+      - { stdin: "1 2 3 4 5 6 7 8 9", expect: "buckets: 16\nlongest: 1", about: "nine passes in a row" }
+      - { stdin: "10 20 30 40 50", expect: "buckets: 8\nlongest: 2", about: "one growing step" }
+      - { stdin: "1 2 3 4", expect: "buckets: 4\nlongest: 1", hidden: true, about: "exactly full, no growing yet" }
+      - { stdin: "", expect: "buckets: 4\nlongest: 0", hidden: true, about: "no passes" }
+    solutionNotes: "Each growing step moves every pass, so it is O(n). But it happens only when the table doubles, so on average each add stays cheap. Watch the second test: after growing, 10 and 50 still share bucket 2. Growing makes collisions rarer, not impossible."
+  - id: seats-sold
+    title: Seats sold twice
+    level: stretch
+    required: false
+    concept: own-hash
+    story: "The new online booking sells seats: a cabin and a place in it. Leila suspects that some seats were sold twice."
+    task: "Read pairs of cabin and place until the input ends. Print `different seats: ` and how many different seats were sold, then `sold twice: ` and how many sales were for a seat that was already sold. Keep the seats in a `std::unordered_set<Seat, SeatHash>`: write `==` for `Seat` and a hash struct `SeatHash`."
+    hints:
+      - "What two things does an unordered set need for a struct of your own?"
+      - "`bool operator==(const Seat& other) const = default;` inside `Seat`, and a struct `SeatHash` with `std::size_t operator()(const Seat& s) const` that mixes both members, for example `cabin * 31 + place`."
+      - "`seats.insert(...)` gives back a pair; its `.second` is `false` when the seat was there already. Or ask `seats.contains(...)` before you insert."
+    mustUse:
+      - { pattern: "unordered_set|unordered_map", say: "The output is right. Now keep the seats in a `std::unordered_set`, with a hash of your own." }
+      - { pattern: "operator\\s*\\(\\s*\\)", say: "The output is right. Now write the hash as a struct with `operator()`." }
+    tests:
+      - { stdin: "4 2\n4 3\n4 2", expect: "different seats: 2\nsold twice: 1", about: "one seat sold twice" }
+      - { stdin: "4 2\n2 4\n1 1", expect: "different seats: 3\nsold twice: 0", about: "the same numbers in another order" }
+      - { stdin: "7 1\n7 1\n7 1", expect: "different seats: 1\nsold twice: 2", hidden: true, about: "one seat sold three times" }
+      - { stdin: "", expect: "different seats: 0\nsold twice: 0", hidden: true, about: "no sales" }
+    solutionNotes: "Cabin 4, place 2 and cabin 2, place 4 are different seats. A hash `cabin + place` would put them into the same bucket: still correct, because `==` tells them apart, but slower. `cabin * 31 + place` spreads them."
+ownWords:
+  prompt: "Explain to Kofi how an unordered_map finds a key with about one comparison, and when it is slow."
+  model: "A hash function turns the key into a number, and that number chooses one of many buckets. To find a key, the table computes the number again and compares only the few keys in that bucket. Two keys in one bucket are a collision; that is normal. The load factor is the number of elements divided by the number of buckets. When it gets too high, the table makes more buckets and sorts every element into its new one, which is why the order is never fixed. It is slow when many keys land in one bucket, for example with a bad hash: then a search compares with all of them, O(n). For a struct key I must write a hash that uses all members and an == that compares them."
+check:
+  - id: c-output
+    type: output
+    concept: collisions
+    prompt: "What does this program print?"
+    code: |
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          std::vector<std::vector<int>> buckets(3);
+          for (int b : {4, 7, 9, 10, 12}) {
+              buckets[b % 3].push_back(b);
+          }
+          for (const auto& bucket : buckets) {
+              std::cout << bucket.size();
+          }
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "230"
+    hint: "Find the rest of each number divided by 3: 4 gives 1."
+    explain: "9 and 12 go to bucket 0; 4, 7 and 10 to bucket 1; nothing to bucket 2. So the sizes are 2, 3 and 0."
+  - id: c-rule
+    type: choice
+    concept: own-hash
+    prompt: "Which rule must every hash function keep?"
+    options:
+      - { text: "Different keys must always give different numbers", why: "There are more keys than numbers of buckets. Which direction must hold?", mistake: perfect-hash }
+      - { text: "Equal keys must always give the same number", correct: true }
+      - { text: "The number must be smaller than 100", why: "The table takes the rest of a division by its bucket count itself.", mistake: modulo-too-big }
+      - { text: "It must use `std::rand`", why: "Then the same key would land in another bucket each time. Could the table find it again?", mistake: hash-random }
+    explain: "If two equal keys gave different numbers, the search would look in the wrong bucket and miss a key that is there. Different keys may share a number: that is a collision."
+  - id: c-blank
+    type: blank
+    concept: own-hash
+    prompt: "Fill the gap so that the set uses the hash of your own, and the program prints `1`."
+    code: |
+      #include <cstddef>
+      #include <iostream>
+      #include <unordered_set>
+
+      struct Gate {
+          int number = 0;
+          bool operator==(const Gate& other) const = default;
+      };
+
+      struct GateHash {
+          std::size_t operator()(const Gate& g) const {
+              return std::hash<int>{}(g.number);
+          }
+      };
+
+      int main() {
+          std::unordered_set<Gate, ____> open;
+          open.insert(Gate{3});
+          open.insert(Gate{3});
+          std::cout << open.size() << "\n";
+          return 0;
+      }
+    accept: ["GateHash"]
+    hint: "The second type in the angle brackets is the struct that computes the hash."
+    explain: "`std::unordered_set<Gate, GateHash>` hashes with `GateHash` and compares with `==`. The second Gate 3 is the same, so the size stays 1."
+  - id: c-order
+    type: order
+    concept: hash-function
+    prompt: "Build the lines that put three passes into 4 buckets and print the size of bucket 1."
+    lines: ["std::vector<std::vector<int>> buckets(4);", "for (int b : {5, 9, 6}) {", "    buckets[b % 4].push_back(b);", "}", "std::cout << buckets[1].size() << \"\\n\";"]
+    extra: ["    buckets[b].push_back(b);"]
+    hint: "The buckets must exist before anything goes into them. The rule gives a place from 0 to 3."
+    explain: "5 and 9 both leave the rest 1, so the program prints 2. Without `% 4`, the place 5 would be outside the vector."
+  - id: c-worst
+    type: choice
+    concept: collisions
+    prompt: "What is the cost of one search in a hash table in the worst case?"
+    options:
+      - { text: "O(1), always", why: "What if every key lands in the same bucket?", mistake: hash-always-fast }
+      - { text: "O(log n)", why: "That is the cost of a balanced tree. What does a crowded bucket cost?", mistake: hash-is-tree }
+      - { text: "O(n)", correct: true }
+      - { text: "O(n squared)", why: "One search compares with each key in one bucket at most once.", mistake: always-square }
+    explain: "On average a search is O(1). In the worst case all keys share one bucket, and the search compares with each of them: O(n)."
+  - id: c-bug
+    type: bug
+    concept: own-hash
+    prompt: "This set says that cabin 4, place 2 and cabin 4, place 3 are the same seat. Choose the line with the mistake."
+    code: |
+      struct Seat {
+          int cabin = 0;
+          int place = 0;
+          bool operator==(const Seat& other) const {
+              return cabin == other.cabin;
+          }
+      };
+    line: 5
+    hint: "When are two seats really the same?"
+    explain: "The comparison ignores `place`. Two seats are equal only when both members are equal: `return cabin == other.cabin && place == other.place;`, or `= default`."
+  - id: c-when
+    type: choice
+    concept: load-factor
+    prompt: "When is `std::map` a better choice than `std::unordered_map`?"
+    options:
+      - { text: "Never: a hash table is always faster", why: "Is speed the only question? What can a map give you that a hash table cannot?", mistake: hash-always-fast }
+      - { text: "When the keys are numbers", why: "Numbers hash very well. What else would decide it?", mistake: hash-numbers-only }
+      - { text: "When you need the keys in order, or a search that is never slower than O(log n)", correct: true }
+      - { text: "When the map is small", why: "A small hash table is fine too. What does the tree guarantee?", mistake: o-always-wins }
+    explain: "A tree keeps its keys sorted, and its search stays O(log n) whatever the keys are. A hash table is faster on average, but has no order and a bad worst case."
+references:
+  - { title: "cppreference: std::unordered_map", url: "https://en.cppreference.com/w/cpp/container/unordered_map" }
+  - { title: "cppreference: std::hash", url: "https://en.cppreference.com/w/cpp/utility/hash" }
+  - { title: "cppreference: std::unordered_set::reserve", url: "https://en.cppreference.com/w/cpp/container/unordered_set/reserve" }
+  - { title: "Wikipedia: Hash table", url: "https://en.wikipedia.org/wiki/Hash_table" }

@@ -1,0 +1,262 @@
+=== open | Closed twice
+
+Every cabin talks to the control room on a radio channel. The radio hub has only three channels, and its library is old: `hub::open()` gives you the number of a free channel, and `hub::close(n)` gives it back. The hub prints what it does.
+
+Kofi wrapped this in a class, as the course on RAII taught: the constructor opens, the destructor closes. Then they made a spare radio for the backup screen, as a copy:
+
+<Code name="open" title="A spare radio" edit />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The destructor closes the channel once. I wrote it once. Why is channel 0 closed twice?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Leila" role="speed and safety">And if the hub had given channel 0 to another cabin in between, the second close would have cut off that cabin.</Say>
+
+<Say who="Edda" role="chief engineer">The destructor is only one of five functions. Kofi wrote one, and the compiler wrote the copy for them. It copied the number, not the channel.</Say>
+
+=== understand | Five functions that belong together
+
+`Channel` owns something that the compiler does not understand: a number that stands for a channel in the hub. To the compiler, `number_` is just an `int`. The compiler-written copy copies it, as it copies every member. Now two objects hold the number 0, and both think they own channel 0. Each destructor closes it.
+
+Think of a cloakroom ticket. If you photocopy it, there is still only one coat. The first person collects it. The second person gets nothing, or worse, somebody else's coat.
+
+You know the five special functions from the last course: the destructor, the copy constructor, the copy assignment, the move constructor and the move assignment. When a class owns something by hand, they depend on each other. This is the **rule of five**: if you write one of them, you must decide about all five.
+
+<Ask id="why-five" />
+
+### The copy: a channel of its own
+
+What should a copy of a `Channel` be? Not a second owner of the same channel. A copy must be a second radio with a channel of its own, set up like the first. So the copy constructor opens a new channel:
+
+```cpp
+Channel(const Channel& other) : cabin_(other.cabin_), number_(hub::open()) {}
+```
+
+<Code name="own-copy" title="A spare with its own channel" edit />
+
+Two channels open, two channels closed, each one once. This is called a **deep copy**: the copy gets its own resource, not only the number of the old one.
+
+<Ask id="deep-copy" />
+
+### The move: take it, and leave nothing behind
+
+A copy costs a channel, and the hub has only three. Often you do not need a copy: you want to hand the radio over. The move constructor takes the number and leaves `-1` behind, which means "no channel":
+
+```cpp
+Channel(Channel&& other) noexcept : cabin_(std::move(other.cabin_)), number_(other.number_) {
+    other.number_ = -1;
+}
+```
+
+The destructor must know this mark. It closes only `if (number_ != -1)`. The word `noexcept` promises that the function throws no exception. A move only hands over a number, so it cannot fail. The next lesson shows why containers care about this promise.
+
+<Code name="move-ctor" title="Handed over, closed once" edit />
+
+<Ask id="move-mark" />
+
+<Ask id="noexcept-what" />
+
+### Assignment: the object already has a channel
+
+A constructor makes a new object. An assignment, `b = a;`, changes an object that already exists, and already owns a channel. That is the trap. The compiler-written assignment overwrites `b`'s number with `a`'s:
+
+<Code name="assign-wrong" title="The compiler-written assignment" edit />
+
+Channel 1 is never closed: nobody owns it any more. And channel 0 is closed twice. Here g++ even warns: it sees that you wrote a copy constructor but left the assignment to it.
+
+The two assignments of your own:
+
+- **Copy assignment**: `b` keeps its own channel and takes only the settings of `a`. Copying `cabin_` is enough.
+- **Move assignment**: `b` first closes its own channel, then takes the number of `a`, and leaves `-1` in `a`.
+
+```cpp
+Channel& operator=(Channel&& other) noexcept {
+    if (this != &other) {                     // not the same object?
+        if (number_ != -1) {
+            hub::close(number_);              // give back the old one first
+        }
+        number_ = other.number_;              // take the new one
+        other.number_ = -1;
+        cabin_ = std::move(other.cabin_);
+    }
+    return *this;
+}
+```
+
+Inside a member function, `this` is the address of the object that the function works on, and `*this` is the object itself. `this != &other` checks that `b = std::move(b);` does not close `b`'s own channel and then take it. An assignment gives back `*this`, so that `a = b = c;` works as it does for `int`.
+
+<Code name="move-assign" title="Give back the old one, take the new one" edit />
+
+<Ask id="assign-old" />
+
+### Try it
+
+<FiveLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A class that owns something by hand must decide about all five: destructor, two copies, two moves.
+- A copy needs a resource of its own; a move takes the resource and leaves a mark that says "nothing".
+- An assignment must first give back what the object already owns.
+
+</Note>
+
+=== inside | What the compiler writes, and what it does not
+
+The compiler writes the five functions only when it is safe to guess. The rules look strange until you see the reason: once you write one of them, the class is special, and the compiler is careful.
+
+| You write | The compiler then |
+|---|---|
+| nothing | writes all five, member by member |
+| a destructor | still writes the two copies (an old rule), but no moves |
+| a copy constructor or copy assignment | writes no moves |
+| a move constructor or move assignment | writes no moves, and **deletes** the two copies |
+
+You saw the second row in the last course: a destructor of your own switches the moves off. Then `std::move` quietly falls back to a copy:
+
+<Code name="move-is-copy" title="No move constructor, so a copy" edit />
+
+It works, but it costs a channel. The last row protects you in the other direction. If you write a move but forget the copy, the compiler will not guess a copy for you:
+
+<Code name="copy-gone" title="A move of your own, and no copy" edit />
+
+<Ask id="copy-deleted" />
+
+<Deeper title="For the curious: copy and swap">
+
+Many books write both assignments as one function that takes its parameter by value: `Channel& operator=(Channel other) { std::swap(number_, other.number_); std::swap(cabin_, other.cabin_); return *this; }`. The parameter is made by the copy or the move constructor, whichever fits. The swap hands the old channel to `other`, whose destructor closes it at the end of the function. It is short and handles `b = b;` by itself. The price: copy assignment now opens a new channel and closes the old one, where our version simply kept the old one.
+
+</Deeper>
+
+=== read | A radio with all five
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add `b = b;` before the line that prints, and run it. Then remove the line `if (this != &other)` and its closing brace, and write `b = std::move(b);` instead. What happens to `b`'s channel?
+
+=== predict | Who closes which channel?
+
+<Ask id="predict-copy" />
+
+<Ask id="predict-move" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-fallback" />
+
+=== write | Left and right
+
+Type the program yourself:
+
+<Code name="write-it" title="Two radios, one handover" edit />
+
+<Try>
+
+- Before you run it: how many channels are open at the most, and which ones?
+- Remove `noexcept` from both moves. Does the output change? (It should not: the promise matters to containers, not here.)
+- Remove the move assignment. Read the output: which function runs now for `right = std::move(left)`?
+- Put it back and remove the line `hub::close(number_);` in it. Which channel is never closed?
+- Add `Channel copy = right;` before `return 0;`. How many lines does the end of the program print now?
+
+</Try>
+
+=== solve | All five, one at a time
+
+<Exercise id="own-copy" />
+
+<Exercise id="hand-over" />
+
+<Exercise id="give" />
+
+=== judge | Use it well
+
+### Five, or none?
+
+| Your class | Write |
+|---|---|
+| Holds only `std::string`, `std::vector`, smart pointers, numbers | none of the five: the rule of zero |
+| Wraps one resource from an old library, and must be copied | all five, as in this lesson |
+| Wraps one resource that cannot be shared | destructor and the moves; the copies `= delete` (next lesson) |
+| Needs a resource but you can use a smart pointer for it | a smart pointer with your own way to give back (two lessons from now) |
+
+Writing the five is hard to get right, as you saw. So real code does it **once**, in a small class that does nothing but own one resource. Every other class uses that small class as a member and writes none of the five.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Writing the destructor and nothing else">
+
+<Code name="open" title="Two owners of channel 0" edit />
+
+The compiler still writes the copies, and they copy the number. Decide about all five, or use a member that already owns correctly.
+
+</Trap>
+
+<Trap title="Forgetting the old resource in an assignment">
+
+<Code name="assign-wrong" title="Channel 1 is lost" edit />
+
+An assignment changes an object that already owns something. Give it back first, or keep it, but never just overwrite it.
+
+</Trap>
+
+<Trap title="A move that leaves the old object owning">
+
+If the move constructor copies the number but does not set `other.number_ = -1`, both objects close the same channel. A move must leave the old object in a state where its destructor does nothing harmful.
+
+</Trap>
+
+<Trap title="Moving an object into itself">
+
+`b = std::move(b);` looks silly, but it happens through references, for example when two names in a sort refer to the same element. Without `this != &other`, the move assignment closes the channel and then takes the closed number.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The standard library** writes the five for you, in `std::vector`, `std::string` and `std::unique_ptr`. Inside, they look much like this lesson.
+- **Wrappers for C libraries**: database connections, files, network connections and graphics handles are numbers or pointers from a C library. Each wrapper class has the five, or deletes the copies.
+- **Code reviews** check every class with a destructor: "where are the other four?". The C++ Core Guidelines call it C.21: "If you define or `=delete` any copy, move, or destructor function, define or `=delete` them all."
+
+### Interview questions
+
+<Interview q="What is the rule of five?">
+If a class needs a user-written destructor, copy constructor, copy assignment, move constructor or move assignment, it almost certainly needs to define or delete all five. They all manage the same resource, and the compiler-generated versions copy the handle member by member, which creates two owners.
+</Interview>
+
+<Interview q="What must a move assignment operator do that a move constructor does not?">
+Release the resource the object already owns before taking the new one, and handle self-assignment. A constructor starts from nothing; an assignment changes a living object.
+</Interview>
+
+<Interview q="Why should a move constructor be noexcept?">
+A move usually only hands over a pointer or a number, so it cannot fail. Marking it noexcept lets containers such as std::vector use it when they relocate elements; otherwise they copy, to keep their own guarantee if an exception occurs.
+</Interview>
+
+### What this connects to
+
+**Value categories** gave you `T&&`, the parameter of both moves. **RAII** gave you the constructor that takes and the destructor that gives back. The **rule of zero** from the last course is still the goal: you write the five once, in a small class, so that nobody else has to.
+
+=== prove | Show that all five agree
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A copy that makes no sense
+
+The radios work. Every channel is opened once and closed once. Leila counts the channels in the evening: none left open.
+
+Then Rafael asks about the gate keys. Each gate of the station has exactly one electronic key, and the key may be handed from one guard to the next.
+
+<Say who="Rafael" role="control room">What is a copy of the key? A second key for the same gate? Then two guards would think they are in charge.</Say>
+
+<Say who="Edda" role="chief engineer">Then there must be no copy at all. Only a handover.</Say>
+
+**Next time:** types that can only move.
+
+<Finish />

@@ -1,0 +1,395 @@
+id: error-design
+title: "Choosing how to report errors"
+tagline: A bug, a wrong input and a full database are three different problems. Give each one the way of reporting that fits.
+minutes: 35
+concepts: [error-kinds, bug-stops, optional-result, result-with-reason, exception-far, error-boundary]
+requires: [value-types]
+goals:
+  - Tell three kinds of errors apart, a bug, an expected failure and a rare failure far away, and ask who can fix each one
+  - Stop the program at a bug with `assert`, instead of going on with wrong data
+  - Report an expected failure in the return value, with `std::optional` or with a `std::variant` that carries the reason
+  - Throw exceptions for rare failures, and catch them at one boundary where the program can react
+example:
+  output: |
+    Ana: 3 seats
+    Refused: the line needs a name and a number
+    Refused: a cabin has 1 to 8 seats
+  lines:
+    "2": "Announces `std::istringstream`, to read words from a line."
+    "4": "Announces `std::variant`: one value that is one of several types."
+    "6": "A booking that was read correctly."
+    "7": "The name of the guest."
+    "8": "How many seats they want."
+    "9": "The end of the struct."
+    "11": "The result is either a `Booking` or a text that says what was wrong. The type of the function says that it can fail."
+    "12": "Reads the words of the line."
+    "13": "A booking to fill."
+    "14": "If the name or the number cannot be read, the line is not a booking."
+    "15": "Gives back the reason. The text becomes the `std::string` part of the variant."
+    "16": "The end of the `if`."
+    "17": "Checks the rule of a booking."
+    "18": "Another reason, for another mistake."
+    "19": "The end of the `if`."
+    "20": "Everything is right: gives back the booking."
+    "21": "The end of the function."
+    "24": "Three lines, as a customer could type them."
+    "25": "The result, a booking or a reason. `auto` is the variant type."
+    "26": "Asks which of the two it holds."
+    "27": "Takes the booking out of the variant."
+    "28": "Prints it."
+    "29": "Otherwise it holds a reason."
+    "30": "Prints the reason."
+    "31": "The end of the `if`."
+    "32": "The end of the loop."
+    "33": "Ends the program and reports that all went well."
+    "34": "The end of `main`."
+demos:
+  three-ways: { fails: uncaught-exception }
+  optional-find: { output: "Cabin 2: 4 seats\nCabin 12: no such cabin\n" }
+  far-away: { output: "Booked: Ana\nBooked: Ben\nBooking failed for Chen: the store is full\n" }
+  bug-stop: { fails: assertion-failed }
+  ignored: { output: "Booked, maybe\n", warns: true }
+  write-it: { output: "\"42\": 42\n\"4x\": not a number\n\"\": not a number\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: error-kinds
+    prompt: "Three functions, three ways to fail: -1, `false` and an exception. What is the real problem for the caller?"
+    options:
+      - { text: "Exceptions are always wrong", why: "One of the three ways ended the program. Were the other two better?", mistake: exceptions-bad }
+      - { text: "Every function needs its own `try`", why: "Only one of them throws. What about the -1 and the `false`?", mistake: try-everywhere }
+      - { text: "Nothing forces the caller to notice the failure, and each function reports it differently", correct: true }
+      - { text: "The numbers are too small", why: "The numbers are fine. Which line used the -1 as if it were seats?", mistake: wrong-question }
+    explain: "The -1 was used as a number of seats, the `false` was ignored, and the exception ended everything. A good error design makes failures hard to overlook, and the same everywhere."
+  - id: kinds
+    type: choice
+    concept: error-kinds
+    prompt: "A customer types `Ben` without a number of seats. Which kind of error is that?"
+    options:
+      - { text: "A bug in the program", why: "The program did nothing wrong. Who typed the line?", mistake: input-is-bug }
+      - { text: "An expected failure: wrong input happens every day, and the caller can deal with it at once", correct: true }
+      - { text: "A rare failure far away, like a broken disk", why: "It is not rare at all, and it is detected right where the line is read.", mistake: input-is-rare }
+      - { text: "Not an error at all", why: "The booking cannot be made. Somebody must hear about it.", mistake: ignore-input }
+    explain: "Ask two questions: how often does it happen, and who can fix it? Wrong input is common, and the code that reads it can tell the customer at once."
+  - id: bug-what
+    type: choice
+    concept: bug-stops
+    prompt: "`free_seats(8, 11)` is called, although the rule says that guests are never more than seats. What should happen?"
+    options:
+      - { text: "Return -3 and go on", why: "Then a wrong number travels on, and the cause is lost.", mistake: hide-bug }
+      - { text: "Throw an exception that the caller may catch", why: "Can the caller fix a mistake in the program while it runs?", mistake: bug-is-exception }
+      - { text: "Return 0, so that nothing bad happens", why: "Then the bug is hidden, and someone sells seats that do not exist.", mistake: hide-bug }
+      - { text: "Stop the program at once, loudly, with the place of the mistake", correct: true }
+    explain: "A broken rule means the program itself is wrong. Going on with wrong data is worse than stopping. `assert` stops, and says which rule and which line."
+  - id: optional-output
+    type: output
+    concept: optional-result
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <optional>
+
+      std::optional<int> half(int n) {
+          if (n % 2 != 0) {
+              return std::nullopt;
+          }
+          return n / 2;
+      }
+
+      int main() {
+          int sum = 0;
+          for (int n : {8, 3, 6}) {
+              std::optional<int> h = half(n);
+              if (h) {
+                  sum += *h;
+              }
+          }
+          std::cout << sum << "\n";
+          return 0;
+      }
+    answer: "7"
+    hint: "3 has no whole half. Only the results that exist are added."
+    explain: "4 and 3 are added: the halves of 8 and 6. For 3, `half` gives no value, and `if (h)` skips it."
+  - id: optional-or-reason
+    type: choice
+    concept: result-with-reason
+    prompt: "When is a `std::variant<Booking, std::string>` better than a `std::optional<Booking>`?"
+    options:
+      - { text: "When the caller needs to know why it failed, for example to tell the customer", correct: true }
+      - { text: "Always, `std::optional` is old", why: "It is from C++17 and fine. What does it not carry?", mistake: optional-old }
+      - { text: "When the function never fails", why: "Then it needs neither.", mistake: wrong-question }
+      - { text: "When the result is a number", why: "The type of the result does not decide this. What does the caller need?", mistake: wrong-question }
+    explain: "`std::optional` says only \"no value\". When there are several reasons, and the caller must tell them apart or show them, carry the reason in the result."
+  - id: variant-output
+    type: output
+    concept: result-with-reason
+    prompt: "One cabin gives a number, one a reason. What does this print?"
+    code: |
+      #include <iostream>
+      #include <string>
+      #include <variant>
+
+      std::variant<int, std::string> seats(int cabin) {
+          if (cabin > 5) {
+              return std::string("no cabin");
+          }
+          return cabin * 2;
+      }
+
+      int main() {
+          auto a = seats(3);
+          auto b = seats(7);
+          std::cout << std::get<int>(a) << " " << std::get<std::string>(b) << "\n";
+          return 0;
+      }
+    answer: "6 no cabin"
+    hint: "Cabin 3 gives a number, cabin 7 a reason."
+    explain: "`a` holds the `int` 6, `b` holds the text. Each `std::get` asks for the part that is really there."
+  - id: far-why
+    type: choice
+    concept: exception-far
+    prompt: "In the demo, the store is full three calls deep. Why is an exception a good choice there?"
+    options:
+      - { text: "Because exceptions are faster than return values", why: "A thrown exception is slow. Why else?", mistake: exceptions-fast }
+      - { text: "Because it is rare, and the functions in between could not fix it anyway: only `main` can decide what to do", correct: true }
+      - { text: "Because a full store is a bug in the program", why: "The program is right. The store simply has no room.", mistake: rare-is-bug }
+      - { text: "Because return values cannot carry a text", why: "The example carries a text in a variant.", mistake: return-cannot-carry }
+    explain: "`save_booking` and `write_to_store` cannot do anything about a full store. With an exception, they need no extra code, and the error jumps to the place that can react."
+  - id: boundary-where
+    type: choice
+    concept: error-boundary
+    prompt: "Where should the booking server catch the exceptions of its deep functions?"
+    options:
+      - { text: "In every function, right after each call", why: "Then every function needs a `try`, and most of them cannot do anything useful.", mistake: try-everywhere }
+      - { text: "Nowhere, the program should end", why: "One full store should not end the bookings of all other customers.", mistake: exceptions-end }
+      - { text: "Inside `write_to_store`, where it happens", why: "That function cannot tell the customer anything.", mistake: catch-at-source }
+      - { text: "At one boundary, such as the loop that handles each request, where the program can tell the customer and go on", correct: true }
+    explain: "Catch where you can react: report the error for this one request, and handle the next one. Everything below stays simple."
+  - id: predict-output
+    type: output
+    concept: error-boundary
+    prompt: "One request fails deep inside. What does this print?"
+    code: |
+      #include <iostream>
+      #include <stdexcept>
+
+      int load(int n) {
+          if (n == 2) {
+              throw std::runtime_error("lost");
+          }
+          return n * 10;
+      }
+
+      int handle(int n) {
+          return load(n) + 1;
+      }
+
+      int main() {
+          int done = 0;
+          for (int n : {1, 2, 3}) {
+              try {
+                  done += handle(n);
+              } catch (const std::runtime_error& e) {
+                  done += 100;
+              }
+          }
+          std::cout << done << "\n";
+          return 0;
+      }
+    answer: "142"
+    hint: "Requests 1 and 3 give 11 and 31. Request 2 is caught and adds 100."
+    explain: "11 + 100 + 31 = 142. The boundary is the loop: one failure is handled, and the next request goes on."
+  - id: predict-bug
+    type: bug
+    concept: optional-result
+    prompt: "This program sometimes stops with a bad access. Choose the line that uses the value without asking whether there is one."
+    code: |
+      std::optional<int> seats_of(int cabin);
+
+      int main() {
+          std::optional<int> s = seats_of(12);
+          int free_seats = *s - 3;
+          std::cout << free_seats << "\n";
+      }
+    line: 5
+    hint: "What does `*s` give when `seats_of` found no cabin?"
+    explain: "`*s` on an empty optional is undefined behaviour. Check first with `if (s)`, or use `s.value()`, which throws `std::bad_optional_access` instead."
+  - id: predict-nodiscard
+    type: choice
+    concept: optional-result
+    prompt: "`book` returns `false` when it fails, and a caller ignores it. What does `[[nodiscard]]` before `book` do?"
+    options:
+      - { text: "It makes ignoring the result a compile error", why: "The demo was built and ran. Was it an error?", mistake: nodiscard-error }
+      - { text: "The compiler warns at every call that ignores the result", correct: true }
+      - { text: "It throws an exception when the result is ignored", why: "It works at compile time, not at run time.", mistake: nodiscard-throws }
+      - { text: "It stores the result for later", why: "It changes no behaviour. It only speaks to the caller.", mistake: nodiscard-stores }
+    explain: "A result that reports an error must not be thrown away. `[[nodiscard]]` turns that into a warning. Many functions of the standard library have it, such as `std::async`."
+exercises:
+  - id: find-cabin
+    title: A cabin that may not exist
+    level: warm-up
+    concept: optional-result
+    story: "Cabin 3 is out of service and has 0 seats. Cabin 9 does not exist. With -1 for \"no cabin\", the screen showed `-1 seats`."
+    task: "Change `seats_of` so that it gives back a `std::optional<int>`: the seats, or `std::nullopt` if the cabin does not exist. In `main`, print `Cabin 2: 4 seats`, or `Cabin 9: no such cabin`."
+    hints:
+      - "Which type says \"maybe a number\" in its name?"
+      - "Return `std::nullopt` when the cabin is not found, and `found->second` otherwise."
+      - "In `main`: `std::optional<int> seats = seats_of(cabins, number);` then `if (seats) { ... *seats ... } else { ... }`."
+    mustUse:
+      - { pattern: "std\\s*::\\s*optional\\s*<\\s*int\\s*>\\s*seats_of", say: "The output is right. Now let `seats_of` give back a `std::optional<int>`." }
+    tests:
+      - { stdin: "2 3", expect: "Cabin 2: 4 seats\nCabin 3: 0 seats", about: "two cabins, one with 0 seats" }
+      - { stdin: "9", expect: "Cabin 9: no such cabin", about: "a cabin that does not exist" }
+      - { stdin: "1 -1 3", expect: "Cabin 1: 8 seats\nCabin -1: no such cabin\nCabin 3: 0 seats", hidden: true, about: "a negative number" }
+    solutionNotes: "0 seats and no cabin are now two different answers. With -1, a careless caller would compute with it; with an optional, it must ask first."
+  - id: parse-booking
+    title: Why was it refused?
+    level: core
+    concept: result-with-reason
+    story: "Customers send bookings as lines: a name, the seats and the trip. When a line is refused, the customer wants to know why."
+    task: "Write `parse_booking`. It gives back a `Booking`, or one of three reasons: `a name and two numbers are needed` if the three words cannot be read, `a cabin has 1 to 8 seats`, or `there is no trip 25` for a trip that is not from 1 to 20. Check in this order. `main` is ready."
+    hints:
+      - "Read with a `std::istringstream`. What does `in >> b.name >> b.seats >> b.trip` give when a word is missing?"
+      - "`if (!(in >> b.name >> b.seats >> b.trip)) { return \"a name and two numbers are needed\"; }` Then the two rules."
+      - "For the trip: `return \"there is no trip \" + std::to_string(b.trip);`. At the end, `return b;`."
+    mustUse:
+      - { pattern: "std\\s*::\\s*variant", say: "The output is right. Now give back a `std::variant` with the booking or the reason." }
+    tests:
+      - { stdin: "Ana 3 5\nBen 3", expect: "Ana: 3 seats on trip 5\nRefused: a name and two numbers are needed", about: "a good line and a short one" }
+      - { stdin: "Chen 9 1\nDana 2 25", expect: "Refused: a cabin has 1 to 8 seats\nRefused: there is no trip 25", about: "two broken rules" }
+      - { stdin: "Eli two 3\nFay 8 20\nGus 0 0", expect: "Refused: a name and two numbers are needed\nFay: 8 seats on trip 20\nRefused: a cabin has 1 to 8 seats", hidden: true, about: "a word instead of a number, the borders, and the order of the checks" }
+      - { stdin: "", expect: "", hidden: true, about: "no lines" }
+    solutionNotes: "The function never throws and never prints. It gives back what happened, and the caller decides what to show. Wrong input is normal, so it is part of the result type."
+  - id: boundary
+    title: One boundary
+    level: stretch
+    required: false
+    concept: error-boundary
+    story: "The store of bookings holds 3 names. Lines from customers can be wrong, which happens often, and the store can be full, which is rare."
+    task: "Use both ways in `main`. For each line, call `read_name`: if it gives no value, print `Not a name: \"Ana Ben\"` and go on. Otherwise call `write_to_store`, which throws a `std::runtime_error` when the store is full. Catch it in the loop, print `Error: the store is full`, and go on. Print `Stored: Ana` for every stored name, and at the end `In the store: 3`."
+    hints:
+      - "Which failure is common and close, and which one is rare and comes from deeper down?"
+      - "Check the optional first and `continue` if it is empty. Then put only `write_to_store` and the line with `Stored` into a `try`."
+      - "`catch (const std::runtime_error& e) { std::cout << \"Error: \" << e.what() << \"\\n\"; }`"
+    mustUse:
+      - { pattern: "\\bcatch\\b", say: "The output is right. Now catch the exception of the store in the loop." }
+    tests:
+      - { stdin: "Ana\nBen\nAna Ben\n\nChen\nDana\nEli", expect: "Stored: Ana\nStored: Ben\nNot a name: \"Ana Ben\"\nNot a name: \"\"\nStored: Chen\nError: the store is full\nError: the store is full\nIn the store: 3", about: "wrong names and a full store" }
+      - { stdin: "Ana", expect: "Stored: Ana\nIn the store: 1", about: "one name" }
+      - { stdin: "", expect: "In the store: 0", hidden: true, about: "no lines" }
+    solutionNotes: "Two kinds of failure, two tools. The common one is in the return type and handled right away. The rare one jumps from deep inside to the one place that can react, the loop, and the program goes on with the next line."
+ownWords:
+  prompt: "Explain to Kofi how they should choose between `assert`, `std::optional`, a `std::variant` with a reason and an exception."
+  model: "First ask how often it happens and who can fix it. A broken rule inside the program is a bug: stop at once with assert, because going on with wrong data is worse. An expected failure, such as wrong input or a cabin that does not exist, belongs in the return value: std::optional when no reason is needed, a std::variant with the reason when the caller must know why. A rare failure far down, such as a full store or a lost network, is an exception: the functions in between stay simple, and it is caught at one boundary, such as the loop over requests, where the program can tell the customer and go on."
+check:
+  - id: c-kind
+    type: choice
+    concept: error-kinds
+    prompt: "The database is full in the middle of a booking, five calls deep. Which way of reporting fits best?"
+    options:
+      - { text: "`assert`", why: "Is a full database a mistake in the program?", mistake: rare-is-bug }
+      - { text: "Return -1 from every function on the way", why: "Every function in between would need to check and pass it on.", mistake: codes-everywhere }
+      - { text: "An exception, caught where the request is handled", correct: true }
+      - { text: "Print a message and go on", why: "The booking was not stored. Who tells the caller?", mistake: hide-bug }
+    explain: "Rare, deep, and only the top can react: that is what exceptions are for."
+  - id: c-output
+    type: output
+    concept: optional-result
+    prompt: "What does this program print?"
+    code: |
+      #include <iostream>
+      #include <optional>
+
+      std::optional<int> find_trip(int hour) {
+          if (hour < 8 || hour > 18) {
+              return std::nullopt;
+          }
+          return hour - 7;
+      }
+
+      int main() {
+          int found = 0;
+          int missing = 0;
+          for (int h : {7, 8, 12, 20}) {
+              if (find_trip(h)) {
+                  found++;
+              } else {
+                  missing++;
+              }
+          }
+          std::cout << found << " " << missing << "\n";
+          return 0;
+      }
+    answer: "2 2"
+    hint: "Which hours are from 8 to 18?"
+    explain: "8 and 12 give a trip, 7 and 20 do not. Two found, two missing."
+  - id: c-bug
+    type: bug
+    concept: bug-stops
+    prompt: "A broken rule should stop the program, but here it is hidden. Choose the line that hides the bug."
+    code: |
+      int free_seats(int seats, int guests) {
+          if (guests > seats) {
+              return 0;
+          }
+          return seats - guests;
+      }
+    line: 3
+    hint: "More guests than seats can only come from a mistake in the program. What happens to it here?"
+    explain: "Returning 0 hides the mistake, and the wrong data travels on. Write `assert(guests <= seats);` instead, so that the bug is found where it is."
+  - id: c-blank
+    type: blank
+    concept: optional-result
+    prompt: "Fill the gap, so that the function says \"no value\" for a negative number."
+    code: |
+      #include <iostream>
+      #include <optional>
+
+      std::optional<int> checked(int n) {
+          if (n < 0) {
+              return ____;
+          }
+          return n;
+      }
+
+      int main() {
+          std::cout << (checked(-5) ? "value" : "none") << "\n";
+          return 0;
+      }
+    accept: ["std::nullopt", "{}", "std::optional<int>()", "std::optional<int>{}"]
+    hint: "The special value from `<optional>` that means: nothing inside."
+    explain: "`std::nullopt` makes an empty optional. The program prints `none`."
+  - id: c-reason
+    type: choice
+    concept: result-with-reason
+    prompt: "A function that reads a booking can fail for three reasons, and the customer must see which. What should it give back?"
+    options:
+      - { text: "`bool`", why: "How does a `bool` say which of the three reasons it was?", mistake: bool-enough }
+      - { text: "`std::optional<Booking>`", why: "An empty optional has no reason inside.", mistake: optional-enough }
+      - { text: "A `std::variant<Booking, std::string>`, or another type that holds the booking or the reason", correct: true }
+      - { text: "Nothing: it should print the reason itself", why: "Then the caller cannot decide how to show it, or log it.", mistake: print-inside }
+    explain: "The result type carries what the caller needs: the booking, or why there is none."
+  - id: c-order
+    type: order
+    concept: error-boundary
+    prompt: "Build a loop that handles each request and goes on after an error. One line does not belong."
+    lines: ["#include <iostream>", "#include <stdexcept>", "int handle(int n) {", "    if (n == 2) { throw std::runtime_error(\"lost\"); }", "    return n;", "}", "int main() {", "    for (int n : {1, 2, 3}) {", "        try {", "            std::cout << handle(n) << \"\\n\";", "        } catch (const std::runtime_error& e) {", "            std::cout << \"failed: \" << e.what() << \"\\n\";", "        }", "    }", "    return 0;", "}"]
+    extra: ["        throw;"]
+    hint: "The loop should go on with the next request. Which line would end it?"
+    explain: "The `try` stands inside the loop, so one failure is handled and the next request runs. A `throw;` would send the error on and end the loop."
+  - id: c-boundary
+    type: choice
+    concept: error-boundary
+    prompt: "Why catch exceptions at one boundary instead of in every function?"
+    options:
+      - { text: "Because catching is not allowed in deep functions", why: "It is allowed. Is it useful?", mistake: catch-forbidden }
+      - { text: "Because the functions in between cannot fix the problem, and stay simpler without `try`", correct: true }
+      - { text: "Because exceptions get lost otherwise", why: "They do not get lost. They travel up until something catches them.", mistake: exceptions-lost }
+      - { text: "Because a boundary makes the program faster", why: "Speed is not the reason.", mistake: exceptions-fast }
+    explain: "Catch where you can do something useful: tell the customer, log it, go on. Everywhere else, let it pass."
+references:
+  - { title: "cppreference: std::optional", url: "https://en.cppreference.com/w/cpp/utility/optional" }
+  - { title: "cppreference: std::variant", url: "https://en.cppreference.com/w/cpp/utility/variant" }
+  - { title: "cppreference: assert", url: "https://en.cppreference.com/w/cpp/error/assert" }
+  - { title: "C++ Core Guidelines: E.2 Throw an exception to signal that a function can't perform its assigned task", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-throw" }
+  - { title: "C++ Core Guidelines: E.3 Use exceptions for error handling only", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-errors" }

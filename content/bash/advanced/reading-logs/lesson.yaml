@@ -1,0 +1,282 @@
+id: reading-logs
+title: "Reading big logs"
+tagline: The one line that matters among a hundred thousand, without reading them all.
+minutes: 30
+concepts: [log-overview, time-window, error-context, top-messages]
+requires: [logging-well, exit-codes-and-alerts]
+goals:
+  - Get an overview of a big log with wc, head, tail and grep -c before printing anything
+  - Keep a time window of a log with awk and ISO times
+  - Show the lines around an error with grep -n, -B and -A
+  - Find the most common errors with sort, uniq -c and sort -rn, also in packed logs
+example:
+  output: "lines: 50000\nerrors: 6\n6:2026-06-04T02:00:05Z ERROR branch=b0\n9979:2026-06-04T04:46:18Z ERROR branch=b3\nerrors from 07:00 to 08:00:\n2026-06-04T07:32:31Z ERROR branch=b1\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: what the next line makes."
+    "3": "awk writes 50000 lines with a time that grows by one second, a level and a branch. Every 9973rd line is an error."
+    "4": "How many lines? wc -l reads the file from standard input, so it prints only the number."
+    "5": "How many errors? grep -c counts the matching lines instead of printing them."
+    "6": "The first two errors with their line numbers. head stops after two."
+    "7": "A heading."
+    "8": "awk keeps the lines whose time is from 07:00 and before 08:00; grep keeps the errors among them."
+demos:
+  overview: { output: "lines: 100000\n--- the first two:\n2026-06-04T02:00:00Z WARN  branch=centre event=slow\n2026-06-04T02:00:00Z INFO  branch=harbour event=read\n--- the last two:\n2026-06-04T15:53:19Z INFO  branch=river event=read\n2026-06-04T15:53:19Z INFO  branch=station event=read\n" }
+  count-first: { output: "errors: 21\nerrors at Station: 4\n2026-06-04T06:23:59Z ERROR branch=station event=copy error=timeout\n2026-06-04T10:20:29Z ERROR branch=station event=copy error=no-such-file\n2026-06-04T10:30:17Z ERROR branch=station event=copy error=disk-full\n" }
+  window: { output: "lines in the window: 1200\n2026-06-04T10:30:17Z ERROR branch=station event=copy error=disk-full\n" }
+  context: { output: "61233-2026-06-04T10:30:16Z INFO  branch=hill event=read\n61234-2026-06-04T10:30:16Z INFO  branch=river event=read\n61235:2026-06-04T10:30:17Z ERROR branch=station event=copy error=disk-full\n61236-2026-06-04T10:30:17Z INFO  branch=centre event=read\n" }
+  top: { output: "     13 error=timeout\n      7 error=no-such-file\n      1 error=disk-full\n" }
+  stop-early: { output: "2026-06-04T02:00:01Z ERROR branch=river event=copy error=timeout\n2026-06-04T02:00:01Z ERROR branch=river event=copy error=timeout\n" }
+  old-logs: { output: "errors in the packed log: 21\n2026-06-04T15:53:19Z INFO  branch=station event=read\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: log-overview
+    prompt: "You get a log that you have never seen. What do you do first?"
+    options:
+      - { text: "Count its lines and look at the first and the last few", correct: true }
+      - { text: "Print all of it and read from the top", why: "A hundred thousand lines take hours to read, and the screen shows only the end.", mistake: read-everything }
+      - { text: "Search at once for the word error", why: "Without knowing the format, you do not know how errors are written here.", mistake: search-blind }
+    explain: "The size tells you how careful to be, the first and last lines show the format and the time that the log covers."
+  - id: first-step
+    type: choice
+    concept: log-overview
+    prompt: "Why is `cat server.log` a bad first step with a big log?"
+    options:
+      - { text: "It prints everything, and you see only the last screen", correct: true }
+      - { text: "cat changes the file while it reads", why: "cat only reads.", mistake: cat-changes-file }
+      - { text: "cat cannot read files with more than 65536 lines", why: "cat has no such limit. The limit is your screen and your time.", mistake: cat-limit }
+    explain: "Count and narrow first. Print only what you will read."
+  - id: count-ask
+    type: output
+    concept: log-overview
+    prompt: "What does grep print?"
+    code: |
+      cat > app.log <<'END'
+      10:00 INFO  branch=hill event=read
+      10:01 ERROR branch=hill event=copy
+      10:02 INFO  branch=river event=read note=ERRORS
+      10:03 ERROR branch=river event=copy
+      END
+      grep -c ' ERROR ' app.log
+    answer: "2"
+    hint: "Which lines have ERROR with a space on both sides?"
+    explain: "The third line has ERRORS inside a value, without spaces around it. Only the two real error lines count."
+  - id: window-count
+    type: output
+    concept: time-window
+    prompt: "How many lines are in the window?"
+    code: |
+      printf '%s\n' '2026-06-04T10:24:59Z a' '2026-06-04T10:25:00Z b' '2026-06-04T10:34:59Z c' '2026-06-04T10:35:00Z d' > t.log
+      awk '$1 >= "2026-06-04T10:25" && $1 < "2026-06-04T10:35"' t.log | wc -l
+    answer: "2"
+    hint: "Compare each time with the two limits, as text."
+    explain: "b and c are inside. 10:24:59 is before the start, and 10:35:00 sorts after `10:35`, because it is longer with the same beginning."
+  - id: window-edge
+    type: choice
+    concept: time-window
+    prompt: "Why does `$1 < \"2026-06-04T10:35\"` work on times like `2026-06-04T10:34:59Z`?"
+    options:
+      - { text: "ISO times are written from the year down to the second, with fixed widths", correct: true }
+      - { text: "awk understands dates and turns them into numbers", why: "Here awk compares text. It knows nothing about time.", mistake: awk-knows-dates }
+      - { text: "Because the Z at the end tells awk to compare times", why: "Z is just a letter for awk.", mistake: awk-knows-dates }
+    explain: "So text order is time order. With `4 June 10:35` it would not work."
+  - id: context-mark
+    type: output
+    concept: error-context
+    prompt: "The job log has four lines. What does grep show?"
+    code: |
+      printf '%s\n' 'start' 'disk 97%' 'ERROR disk full' 'stop' > job.log
+      grep -n -B 1 ERROR job.log
+    answer: "2-disk 97%\n3:ERROR disk full"
+    hint: "-B 1 adds one line before. Which sign follows the number of a neighbour?"
+    explain: "The matching line has `:` after its number, the line before it has `-`."
+  - id: top-order
+    type: order
+    concept: top-messages
+    prompt: "Count each kind of error, the most common first. Put the lines in order."
+    lines: ["printf '%s\\n' 'ERROR timeout' 'ERROR full' 'ERROR timeout' > e.log", "awk '{ print $2 }' e.log |", "  sort |", "  uniq -c |", "  sort -rn"]
+    hint: "uniq -c counts only equal lines that stand next to each other."
+    explain: "Make the file, cut out the kind, sort so that equal kinds stand together, count them, then sort by the count."
+  - id: stop-why
+    type: choice
+    concept: log-overview
+    prompt: "Why is `grep ' ERROR ' server.log | head -n 1` fast on a huge log?"
+    options:
+      - { text: "When head has its line and ends, grep is stopped too", correct: true }
+      - { text: "head reads the file before grep and tells it where to look", why: "head only sees what grep sends into the pipe.", mistake: head-reads-file }
+      - { text: "grep always reads only the first part of a file", why: "Without -m or a pipe that closes, grep reads to the end.", mistake: grep-reads-part }
+    explain: "The next write into a pipe whose reader has gone stops grep with the signal PIPE. `grep -m 1` does the same in one program."
+  - id: zgrep-ask
+    type: choice
+    concept: log-overview
+    prompt: "Yesterday's log is `server.log.1.gz`. How do you count its errors?"
+    options:
+      - { text: "`zgrep -c ' ERROR ' server.log.1.gz`", correct: true }
+      - { text: "`grep -c ' ERROR ' server.log.1.gz`", why: "The content is compressed. Will the letters ERROR be in it as they are?", mistake: grep-reads-gzip }
+      - { text: "`tar -xzf server.log.1.gz` first", why: "It is a single compressed file, not a tar archive.", mistake: gz-is-tar }
+    explain: "zgrep unpacks as it reads, and leaves the file packed."
+  - id: uniq-trap
+    type: output
+    concept: top-messages
+    prompt: "What does this print?"
+    code: |
+      printf '%s\n' timeout full timeout | uniq -c | awk '{ print $1, $2 }'
+    answer: "1 timeout\n1 full\n1 timeout"
+    hint: "Which equal lines stand next to each other?"
+    explain: "No two equal lines are neighbours, so each counts as one. With `sort` first, timeout would count 2."
+  - id: uniq-bug
+    type: bug
+    concept: top-messages
+    prompt: "This count gives the same error several times, each with a small number. Which line needs a step before it?"
+    code: |
+      #!/bin/bash
+      grep ' ERROR ' server.log > errors.txt
+      awk '{ print $5 }' errors.txt > kinds.txt
+      uniq -c kinds.txt > counts.txt
+      sort -rn counts.txt
+    line: 4
+    hint: "What does uniq expect from its input?"
+    explain: "uniq -c needs sorted input. Sort kinds.txt before line 4."
+  - id: before-after
+    type: output
+    concept: error-context
+    prompt: "Which lines come out with -A 1?"
+    code: |
+      printf '%s\n' one two ERROR three four > a.log
+      grep -A 1 ERROR a.log
+    answer: "ERROR\nthree"
+    hint: "A for after."
+    explain: "The match and one line after it. Without -n, no numbers are printed."
+  - id: window-fill
+    type: blank
+    concept: time-window
+    prompt: "Fill the gap, so that only the lines from 10:25 and before 10:35 are kept."
+    code: |
+      printf '%s\n' '2026-06-04T10:20:00Z a' '2026-06-04T10:30:00Z b' '2026-06-04T10:40:00Z c' > t.log
+      awk '$1 >= "2026-06-04T10:25" ____ $1 < "2026-06-04T10:35"' t.log
+    accept: ["&&"]
+    hint: "Both conditions must be true."
+    explain: "`&&` means and. Only b is printed."
+exercises:
+  - id: first-look
+    title: The cover of the book
+    level: warm-up
+    concept: log-overview
+    story: "Before Ines opens any log, Tariq wants four facts about it on one screen."
+    task: "The starter makes `big.log` with as many lines as the input says. Print `lines: N`, `first: ` with the first line, `last: ` with the last line, and `errors: E`, the number of lines with ` ERROR `. Do not print the log itself."
+    hints:
+      - "Which tool counts lines, which shows the first, which the last, and which counts matches?"
+      - "`wc -l < big.log`, `head -n 1`, `tail -n 1` and `grep -c`, each inside `$( )`."
+      - "`echo \"errors: $(grep -c ' ERROR ' big.log)\"`"
+    mustUse: [{ pattern: "\\bwc\\b", say: "Count the lines with wc -l." }, { pattern: "\\bgrep\\s+-c|\\bgrep\\b[^\\n]*\\|\\s*wc", say: "Count the errors with grep -c." }]
+    tests:
+      - { stdin: "2000\n", expect: "lines: 2000\nfirst: 2026-06-04T02:00:00Z INFO  branch=b0\nlast: 2026-06-04T02:33:19Z INFO  branch=b4\nerrors: 2", about: "a short log with two errors" }
+      - { stdin: "10\n", expect: "lines: 10\nfirst: 2026-06-04T02:00:00Z INFO  branch=b0\nlast: 2026-06-04T02:00:09Z INFO  branch=b4\nerrors: 0", about: "a tiny log without errors" }
+      - { stdin: "50000\n", expect: "lines: 50000\nfirst: 2026-06-04T02:00:00Z INFO  branch=b0\nlast: 2026-06-04T15:53:19Z INFO  branch=b4\nerrors: 51", hidden: true, about: "a big log" }
+    solutionNotes: "Four cheap commands tell you how big the log is, what it looks like, which time it covers and how bad it is."
+  - id: time-window
+    title: Around the alert
+    level: core
+    concept: time-window
+    story: "Alerts give a time. Ines wants a quick way to see a window of the log around it."
+    task: "Each input line is `FROM TO` (two times as HH:MM on 2026-06-04). Keep the lines of `server.log` from FROM and before TO, print `FROM-TO lines=L errors=E`, and then the error lines of that window."
+    hints:
+      - "How can awk compare the first field with two times?"
+      - "Pass the limits with `-v a=\"2026-06-04T$from\"`, keep `$1 >= a && $1 < b`, and save the window in a file."
+      - "`awk -v a=\"2026-06-04T$from\" -v b=\"2026-06-04T$to\" '$1 >= a && $1 < b' server.log > window.log`, then `wc -l` and `grep -c` on window.log."
+    mustUse: [{ pattern: "\\bawk\\b", say: "Keep the window with awk." }]
+    tests:
+      - { stdin: "10:25 10:35\n", expect: "10:25-10:35 lines=1200 errors=1\n2026-06-04T10:30:17Z ERROR branch=station event=copy error=disk-full", about: "ten minutes around the alert" }
+      - { stdin: "02:00 02:01\n15:50 16:00\n", expect: "02:00-02:01 lines=120 errors=2\n2026-06-04T02:00:01Z ERROR branch=river event=copy error=timeout\n2026-06-04T02:00:03Z ERROR branch=hill event=copy error=no-such-file\n15:50-16:00 lines=400 errors=0", about: "the first minute and a window past the end of the log" }
+      - { stdin: "05:00 05:00\n06:20 06:30\n", expect: "05:00-05:00 lines=0 errors=0\n06:20-06:30 lines=1200 errors=1\n2026-06-04T06:23:59Z ERROR branch=station event=copy error=timeout", hidden: true, about: "an empty window and another error" }
+    solutionNotes: "The window file is read three times: to count, to count errors and to print them. That is cheaper than reading the big log three times."
+  - id: top-errors
+    title: What breaks most often?
+    level: stretch
+    required: false
+    concept: top-messages
+    story: "Wren wants to know which errors come back, at one branch or everywhere."
+    task: "The input is a branch name or `all`. Count the error lines of that branch (or of all) by the value of `error=`, and print `COUNT KIND`, one per line, the largest count first, and equal counts in the order of the kind's name. Print the kind without `error=`."
+    hints:
+      - "Which grep pattern keeps the errors of one branch? And which field holds the kind?"
+      - "` ERROR branch=$branch ` with spaces, then the fifth field. `substr($5, 7)` drops `error=`."
+      - "`sort | uniq -c | sort -k1,1nr -k2,2 | awk '{ print $1, $2 }'`"
+    mustUse: [{ pattern: "\\buniq\\s+-c", say: "Count with uniq -c." }]
+    tests:
+      - { stdin: "all\n", expect: "13 timeout\n7 no-such-file\n1 disk-full", about: "all branches" }
+      - { stdin: "station\n", expect: "2 timeout\n1 disk-full\n1 no-such-file", about: "one branch, with a tie" }
+      - { stdin: "centre\n", expect: "2 no-such-file\n2 timeout", hidden: true, about: "a branch where two kinds are equal" }
+    solutionNotes: "`-k1,1nr -k2,2` sorts by the count, largest first, and then by name. A fixed order makes the report the same every day."
+ownWords:
+  prompt: "Explain to Bo how you found the one line about the Station failure in a log of a hundred thousand lines."
+  model: "I first counted the lines and looked at the first and last ones to learn the format. Then I counted the errors, narrowed them to Station, and kept only the ten minutes around the alert with awk, which works because ISO times sort as text. grep -B showed me the lines just before the error. To see which errors come back, I cut out the error field and used sort, uniq -c and sort -rn."
+check:
+  - id: c-first
+    type: choice
+    concept: log-overview
+    prompt: "Which pair of commands shows you which time a log covers?"
+    options:
+      - { text: "head -n 1 and tail -n 1", correct: true }
+      - { text: "wc -l and grep -c", why: "Those count. Which lines carry the first and the last time?", mistake: count-is-time }
+      - { text: "sort and uniq", why: "They change the order and remove repeats.", mistake: sort-shows-time }
+    explain: "In a log that grows at the end, the first line has the earliest time and the last line the latest."
+  - id: c-count
+    type: output
+    concept: log-overview
+    prompt: "How many lines match?"
+    code: |
+      printf '%s\n' '1 WARN  disk' '2 ERROR copy' '3 ERROR copy' '4 INFO  done' > j.log
+      grep -c ' ERROR ' j.log
+    answer: "2"
+    hint: "Count, do not print."
+    explain: "grep -c prints only the number of matching lines."
+  - id: c-window
+    type: output
+    concept: time-window
+    prompt: "Which letters are printed?"
+    code: |
+      printf '%s\n' '2026-06-04T09:59:59Z a' '2026-06-04T10:00:00Z b' '2026-06-04T10:59:59Z c' '2026-06-04T11:00:00Z d' > t.log
+      awk '$1 >= "2026-06-04T10:00" && $1 < "2026-06-04T11:00" { print $2 }' t.log
+    answer: "b\nc"
+    hint: "From 10:00 on, and before 11:00."
+    explain: "a is too early, d sorts after `11:00` because it is longer with the same start."
+  - id: c-after
+    type: blank
+    concept: error-context
+    prompt: "Fill the gap (an option) so that grep also shows three lines after each match: `grep ____ 3 ERROR job.log`"
+    accept: ["-A"]
+    hint: "A for after."
+    explain: "-A for after, -B for before, -C for both."
+  - id: c-uniq
+    type: choice
+    concept: top-messages
+    prompt: "Why must `sort` come before `uniq -c`?"
+    options:
+      - { text: "uniq counts only equal lines that stand next to each other", correct: true }
+      - { text: "uniq cannot read a file that has not been sorted", why: "It reads it, and counts wrong.", mistake: uniq-refuses }
+      - { text: "sort removes the duplicate lines for uniq", why: "sort keeps every line. Only `sort -u` removes repeats.", mistake: sort-removes }
+    explain: "After sorting, all equal lines are neighbours, so each kind is counted once with its full number."
+  - id: c-gz
+    type: choice
+    concept: log-overview
+    prompt: "What does `zcat server.log.1.gz | tail -n 1` show?"
+    options:
+      - { text: "The last line of the packed log, without unpacking the file on disk", correct: true }
+      - { text: "The last line of the packed bytes, which is unreadable", why: "zcat unpacks before tail sees anything.", mistake: zcat-shows-bytes }
+      - { text: "Nothing, tail cannot read from a pipe", why: "tail reads standard input like most tools.", mistake: tail-no-pipe }
+    explain: "zcat prints the unpacked text into the pipe. The .gz file stays as it is."
+  - id: c-top
+    type: output
+    concept: top-messages
+    prompt: "What is the first line of the output?"
+    code: |
+      printf '%s\n' full timeout timeout full timeout | sort | uniq -c | sort -rn | head -n 1 | awk '{ print $1, $2 }'
+    answer: "3 timeout"
+    hint: "Count each word, then take the largest count."
+    explain: "timeout comes three times, full twice."
+references:
+  - { title: "GNU grep manual: Context Line Control", url: "https://www.gnu.org/software/grep/manual/grep.html#Context-Line-Control" }
+  - { title: "man7.org: uniq(1)", url: "https://man7.org/linux/man-pages/man1/uniq.1.html" }
+  - { title: "man7.org: zgrep(1)", url: "https://man7.org/linux/man-pages/man1/zgrep.1.html" }

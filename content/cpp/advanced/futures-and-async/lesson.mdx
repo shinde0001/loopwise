@@ -1,0 +1,228 @@
+=== open | Three questions, one price
+
+The price of a trip comes from three places: the timetable gives the base price, the weather service an extra, and the discount list something off. Each lookup takes a while, so Rafael has put each one into a thread of its own:
+
+<Code name="by-hand" title="Three threads, three places, three joins" edit />
+
+<Say who="Rafael" role="control room">It works. But three variables, three lambdas and three joins, only to ask three questions?</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">And when the weather service throws an exception in its thread, nobody can catch it. The whole program ends.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A ticket for a result
+
+### Start now, pick up later
+
+`std::async` from `<future>` starts a function and gives back a **future** at once. A future is a place where the result will appear later. When you need the result, you call `get` on the future:
+
+```cpp
+std::future<int> base = std::async(std::launch::async, base_price, trip);
+// ... main does other things ...
+int value = base.get();   // waits, if needed, and gives back the result
+```
+
+Think of a dry cleaner. You hand in your coat and get a ticket. You go shopping. When you come back, you show the ticket and get your coat. If it is not ready yet, you wait at the counter.
+
+`std::launch::async` says: start the function now, in a new thread. The values after the function go to its parameters, as with `std::thread`.
+
+<Code name="example" title="Three lookups, three futures" edit />
+
+No places for results, no lambdas, no `join`. The future is the place, and `get` is the wait.
+
+<Ask id="future-what" />
+
+<Ask id="async-output" />
+
+### get waits, and only once
+
+`get` waits until the result is there. So start all tasks first, do other work, and call `get` as late as you can:
+
+<Code name="get-waits" title="main waits at get" edit />
+
+<Ask id="get-waits" />
+
+`get` moves the result out of the future. After that, the future is empty. A second `get` throws an exception of the type `std::future_error`:
+
+<Code name="get-twice" title="Two times get" edit />
+
+<Ask id="get-once" />
+
+### Exceptions travel too
+
+If the function throws, the future keeps the exception instead of a value. `get` throws it again, in the thread that calls `get`. So you catch it where you use the answer, with a normal `try` and `catch`:
+
+<Code name="exception" title="A lift without a sensor" edit />
+
+<Ask id="exception-where" />
+
+### Try it
+
+Play `main` and the task. Choose the launch policy, let the task throw, and call `get` at different moments.
+
+<FutureLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- `std::async` starts a function and gives back a future, a place where its result will appear.
+- `get` waits for the result and gives it back, once. If the function threw, `get` throws the same exception.
+- Start all tasks first, and call `get` as late as you can.
+
+</Note>
+
+=== inside | Who runs the task?
+
+`std::async` has two ways to run a function, called **launch policies**:
+
+| Policy | When the function runs | In which thread |
+|---|---|---|
+| `std::launch::async` | at once | a new thread |
+| `std::launch::deferred` | only when `get` is called | the thread that calls `get` |
+
+A deferred task is lazy. Nothing runs at the same time, and if nobody calls `get`, the task never runs at all. Without any policy, the library may choose either one. So write `std::launch::async` when you want work at the same time.
+
+<Code name="deferred" title="Which thread ran it?" edit />
+
+<Ask id="deferred-what" />
+
+### The future waits for its task
+
+A future from `std::async` with `std::launch::async` waits for its task when it is destroyed. This makes it safe: no task can outlive the variables it uses. But it has a surprise. A future that you do not keep is destroyed at the end of the line, so the line waits until the task is done.
+
+### Work in parts
+
+Futures make it simple to cut work into parts. Give one part to `std::async`, and let `main` do the other part itself, so that it does not only wait:
+
+<Code name="parts" title="A million passengers in two halves" edit />
+
+`std::cref` (from `<functional>`) hands the vector over as a `const` reference. Without it, `std::async` would copy the whole vector into the new thread.
+
+<Ask id="parts-why" />
+
+<Deeper title="For the curious: std::promise">
+
+A future can also be filled by hand. A `std::promise<int>` is the sending end: one thread calls `p.set_value(42)` or `p.set_exception(...)`, and the thread that holds `p.get_future()` receives it with `get`. `std::async` builds such a pair for you. You need `std::promise` only when the result does not come from one function call, for example from a worker thread that runs all day.
+
+</Deeper>
+
+=== read | Three lookups at once
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change the line with `price` so that it calls `base.get()` twice. What happens? Then change `trip` to 1. Which price do you expect?
+
+=== predict | Value or exception?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-discard" />
+
+=== write | People on the mountain
+
+Count the people at the valley station and at the summit at the same time:
+
+<Code name="write-it" title="Two counts, two futures" edit />
+
+<Try>
+
+- Write `std::launch::deferred` for both. Is the result different? Is anything happening at the same time now?
+- Call `valley.get()` on a line of its own, before `std::cout`, and keep it in a variable.
+- Let `count_summit` throw a `std::runtime_error`, and catch it in `main`.
+- Write `auto` instead of `std::future<int>`.
+
+</Try>
+
+=== solve | Futures at work
+
+<Exercise id="two-lookups" />
+
+<Exercise id="sum-in-parts" />
+
+<Exercise id="failing-lookup" />
+
+=== judge | Use it well
+
+### async or thread?
+
+| The work | A good tool |
+|---|---|
+| A task that computes one result, or may fail | `std::async` and a future |
+| Several independent lookups | One `std::async` each, then the `get`s |
+| A worker that runs all day and takes many jobs | `std::thread` with a queue and a condition variable |
+| Tiny work, a few additions | No thread at all |
+
+### Mistakes nearly everyone makes
+
+<Trap title="get right after async">
+
+`std::async(...).get()` or `get` on the next line waits at once. Nothing happens at the same time. Start every task first, then collect.
+
+</Trap>
+
+<Trap title="Throwing the future away">
+
+<Code name="forgotten" title="A future that nobody keeps" edit />
+
+g++ warns, and with good reason: the future is destroyed at the end of the line and waits for the task. Keep it in a variable.
+
+</Trap>
+
+<Trap title="Calling get twice">
+
+The second `get` throws `std::future_error`. Keep the value in a variable. If several threads need the same result, there is `std::shared_future`.
+
+</Trap>
+
+<Trap title="Forgetting the policy">
+
+Without `std::launch::async`, the library may run the task deferred, in your thread, at `get`. Write the policy when you want work at the same time.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Apps** ask a server for data and show the screen at once; the answer comes later, as in a future. JavaScript calls it a promise.
+- **Search engines** ask many computers at the same time and combine the answers.
+- **Build tools** compile many files at once and collect the results, or the first error.
+
+### Interview questions
+
+<Interview q="What is the difference between std::thread and std::async?">
+std::thread starts a thread and throws away the return value; an exception that leaves it ends the program, and you must join it. std::async returns a std::future that carries the return value or the exception to whoever calls get, and its future waits for the task when destroyed.
+</Interview>
+
+<Interview q="What happens when the function given to std::async throws?">
+The exception is stored in the shared state of the future. Calling get rethrows it in the calling thread, where it can be caught.
+</Interview>
+
+<Interview q="What are the launch policies of std::async?">
+std::launch::async runs the function in a new thread immediately. std::launch::deferred runs it lazily, in the thread that calls get or wait. The default (both) lets the implementation choose, so specify async if you need concurrency.
+</Interview>
+
+### What this connects to
+
+**Exceptions** from the intermediate course now cross between threads. **Threads** run underneath every `std::async`, and **move-only types** return: a `std::future` can be moved, but not copied.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to finish the module.
+
+<Check />
+
+=== next | Ten gates, one system
+
+You can now start threads, let them take turns, let them sleep and wake up, count with atomics and collect results with futures. The station is ready to put it all together.
+
+<Say who="Leila" role="speed and safety">Ten gates, a printer, one counter of seats. Show me that no seat is sold twice, on any day.</Say>
+
+**Next:** the project of this module, the busy station.
+
+<Finish />

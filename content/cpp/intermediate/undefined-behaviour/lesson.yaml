@@ -1,0 +1,341 @@
+id: undefined-behaviour
+title: "Undefined behaviour, and the tools against it"
+tagline: Some mistakes come with no promise at all. Know them, let the tools look for them, and write code that never needs luck.
+minutes: 35
+concepts: [undefined-behaviour, sanitizers, safe-alternatives, three-kinds]
+requires: [debugging-method]
+goals:
+  - Explain what undefined behaviour means, and why a program that seems to work can still contain it
+  - Name the common cases in C++, such as `v[i]` outside the vector, `int` overflow and a reference to something that is gone
+  - Read what AddressSanitizer and UBSan report, and know what they cannot see
+  - Replace each case with code whose result is defined, such as a check of the position or of the size of a sum
+example:
+  output: |
+    no reading 3
+    sum too big
+  lines:
+    "2": "Announces `std::numeric_limits`, which knows the biggest and smallest `int`."
+    "3": "Announces `std::optional`, for a result that may be missing."
+    "6": "Adds two numbers, or gives back nothing if the sum does not fit into an `int`."
+    "7": "Would the sum be bigger than the biggest `int`? This check itself cannot overflow: `max() - b` always fits."
+    "8": "Then there is no sum."
+    "10": "The same check for the other end: a sum below the smallest `int`."
+    "11": "No sum either."
+    "13": "Now `a + b` is known to fit. Only here is it computed."
+    "17": "Three readings, at the positions 0, 1 and 2."
+    "18": "A position that is one too far."
+    "19": "The check comes first. For 3 and a size of 3, it is false."
+    "20": "`wind[i]` is used only when `i` is inside the vector."
+    "21": "Otherwise..."
+    "22": "...the program says so, instead of reading a place that does not exist."
+    "24": "4 billion does not fit into an `int`. `add` notices it before it adds."
+    "25": "An empty optional is false: `sum too big`."
+demos:
+  one-too-far: { fails: out-of-bounds }
+  with-at: { output: "no reading at position 3\n" }
+  overflow: { fails: overflow }
+  divide: { fails: divide-by-zero }
+  moved-away: { fails: use-after-free }
+  unseen: {}
+  unsigned: { output: "1\n" }
+  write-it: { fails: out-of-bounds }
+asks:
+  - id: open-guess
+    type: choice
+    concept: undefined-behaviour
+    prompt: "`readings[last]` reads the position 3 of a vector with 3 values. Which sentence is true?"
+    options:
+      - { text: "C++ makes no promise about this line: it is undefined", correct: true }
+      - { text: "It always gives back 0", why: "Who would make sure of that? `[ ]` does not check anything.", mistake: ub-gives-zero }
+      - { text: "It always stops the program with an exception", why: "That is what `at()` does. Does `[ ]` check the position?", mistake: ub-always-crashes }
+      - { text: "It gives back the last value, 18", why: "The last value is at position 2. Position 3 is outside.", mistake: wrong-question }
+    explain: "`[ ]` does not check the position. Reading outside the vector is **undefined behaviour**: the C++ standard says nothing about what happens. On Loopwise, the memory check stops the program. Without it, nobody can say what would happen."
+  - id: what-ub
+    type: choice
+    concept: undefined-behaviour
+    prompt: "What does undefined behaviour mean?"
+    options:
+      - { text: "The program stops with an error message", why: "Sometimes it does. Is that promised?", mistake: ub-always-crashes }
+      - { text: "The C++ standard puts no rule at all on what the program does from there on", correct: true }
+      - { text: "The compiler refuses the program", why: "The programs of this lesson compile. The problem appears while they run.", mistake: compiler-knows-intent }
+      - { text: "The result is random, but the rest of the program is fine", why: "No rule at all means no rule for the rest of the program either.", mistake: ub-is-random }
+    explain: "There is no rule, so every outcome is possible: a crash, a wrong number, a right number, or something strange later. The compiler may also assume that it never happens, and build the program on that belief."
+  - id: seems-to-work
+    type: choice
+    concept: undefined-behaviour
+    prompt: "Kofi's function read one place too far for a month, and the numbers looked fine. What does that tell you?"
+    options:
+      - { text: "That the code is correct on this computer", why: "Correct means: C++ promises the result. Does it?", mistake: works-means-right }
+      - { text: "That undefined behaviour is harmless if it looks fine", why: "Will it look fine after the next update of the compiler?", mistake: works-means-right }
+      - { text: "Nothing good: code with undefined behaviour can seem to work, and change after any small change", correct: true }
+      - { text: "That the vector had grown by itself", why: "A vector grows only with `push_back` and similar functions.", mistake: wrong-question }
+    explain: "Seeming to work is the most dangerous outcome, because nobody looks. Another compiler, another setting or one more line can change the result."
+  - id: at-defined
+    type: choice
+    concept: safe-alternatives
+    prompt: "`readings.at(3)` on a vector with 3 values. What does C++ promise?"
+    options:
+      - { text: "Nothing: it is undefined too", why: "`at()` checks the position. What does it do when the check fails?", mistake: at-is-ub }
+      - { text: "That it gives back 0", why: "No value is given back. Look at the demo.", mistake: ub-gives-zero }
+      - { text: "That it throws `std::out_of_range`, which you can catch", correct: true }
+      - { text: "That it reads the last value instead", why: "It does not guess. It refuses.", mistake: wrong-question }
+    explain: "`at()` is defined: it checks, and it throws. The program can catch the exception and go on. A mistake that is reported is a mistake you can handle."
+  - id: asan-what
+    type: choice
+    concept: sanitizers
+    prompt: "Which of these does AddressSanitizer report?"
+    options:
+      - { text: "An `int` sum that is too big", why: "That is not a question of memory. Which tool watches arithmetic?", mistake: wrong-tool }
+      - { text: "A read outside a vector, and the use of memory that was already given back", correct: true }
+      - { text: "A wrong rule, such as `<` instead of `<=`", why: "That is a mistake in your rule, not in C++. Who finds it?", mistake: tool-finds-logic }
+      - { text: "Every kind of undefined behaviour", why: "The demo with the variable without a value showed no report.", mistake: tool-sees-all }
+    explain: "AddressSanitizer, or ASan, watches memory: places outside of what was given to the program, and places that were given back. Here it is always on."
+  - id: ubsan-what
+    type: choice
+    concept: sanitizers
+    prompt: "Which tool reported the sum of 2000000000 and 500000000?"
+    options:
+      - { text: "UBSan, the undefined behaviour sanitizer", correct: true }
+      - { text: "AddressSanitizer", why: "No memory was used wrongly. Which tool checks arithmetic?", mistake: wrong-tool }
+      - { text: "The compiler, with a warning", why: "The program was compiled and started. The report came while it ran.", mistake: compiler-knows-intent }
+      - { text: "Nobody: the number on the screen shows it", why: "Is it obvious from a negative number that something went wrong? Who said it out loud?", mistake: works-means-right }
+    explain: "UBSan checks operations: an `int` that overflows, a division by zero, a shift that goes too far. It reports the line and the values. The number on the screen means nothing."
+  - id: moved-why
+    type: choice
+    concept: undefined-behaviour
+    prompt: "`first` refers to `readings[0]`. Then `push_back(62)` is called. Why is `first` not safe any more?"
+    options:
+      - { text: "Because 62 is bigger than 35", why: "The values do not matter. What does a vector do when it needs more room?", mistake: wrong-question }
+      - { text: "Because a reference can only be used once", why: "A reference can be read many times, as long as its object exists.", mistake: wrong-question }
+      - { text: "Because `push_back` may move all values to a new place, and give back the old one", correct: true }
+      - { text: "It is safe: a reference always follows its value", why: "A reference refers to one place. Does it know that the vector moved?", mistake: reference-follows }
+    explain: "When a vector needs more room, it takes a bigger place, moves its values there, and gives the old place back. `first` still refers to the old place. ASan reported it as `heap-use-after-free`."
+  - id: unseen-why
+    type: choice
+    concept: sanitizers
+    prompt: "`int total;` gets no value, and `total += i` reads it. Why does no tool report anything?"
+    options:
+      - { text: "Because it is not a mistake", why: "Reading a variable before it has a value is undefined. What would the start value be?", mistake: works-means-right }
+      - { text: "Because neither ASan nor UBSan watches values that were never set", correct: true }
+      - { text: "Because the loop runs only three times", why: "Would 1000 times change what the tools watch?", mistake: wrong-question }
+      - { text: "Because the program prints a number", why: "The overflow demo printed a number too, and it was reported.", mistake: works-means-right }
+    explain: "Tools see a lot, not everything. This is why the course says: give every variable a value when it is made. Then this mistake cannot happen at all."
+  - id: three-kinds
+    type: choice
+    concept: three-kinds
+    prompt: "Which one is undefined behaviour, and not only unspecified or implementation-defined?"
+    options:
+      - { text: "How many bytes an `int` has", why: "Each compiler must choose and write it down. That is implementation-defined.", mistake: kinds-mixed }
+      - { text: "In which order the values of `f(a(), b())` are computed", why: "One of the orders happens, C++ only does not say which. That is unspecified.", mistake: kinds-mixed }
+      - { text: "Subtracting 1 from an `unsigned int` that is 0", why: "The demo printed 1: it wraps to a very big number. That is defined.", mistake: unsigned-is-ub }
+      - { text: "An `int` sum that is bigger than the biggest `int`", correct: true }
+    explain: "Implementation-defined: the compiler chooses and documents it. Unspecified: one of a few outcomes, not documented. Undefined: no rule at all. `unsigned` numbers are defined to wrap around; `int` numbers that overflow are undefined."
+  - id: predict-output
+    type: output
+    concept: safe-alternatives
+    prompt: "This program checks before it uses `[ ]`. What does it print?"
+    code: |
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          std::vector<int> wind = {35, 62, 18};
+          for (std::size_t i = 1; i <= 3; i++) {
+              if (i < wind.size()) {
+                  std::cout << wind[i] << " ";
+              } else {
+                  std::cout << "none";
+              }
+          }
+          std::cout << "\n";
+          return 0;
+      }
+    answer: "62 18 none"
+    hint: "Which values of `i` are inside a vector of size 3?"
+    explain: "1 and 2 are inside: 62 and 18. 3 is not, and the check catches it before `[ ]` is used. Every line of this program has a defined result."
+  - id: predict-tool
+    type: choice
+    concept: sanitizers
+    prompt: "`int count = 0; int average = total / count;` runs on Loopwise. What happens?"
+    options:
+      - { text: "UBSan reports a division by zero, with the line", correct: true }
+      - { text: "The average is 0, as always", why: "Is there a rule that dividing by 0 gives 0?", mistake: ub-gives-zero }
+      - { text: "The compiler refuses the line", why: "The compiler cannot know the value of `count` in every program.", mistake: compiler-knows-intent }
+      - { text: "ASan reports memory that is not the program's own", why: "No memory is used wrongly here. Which tool checks arithmetic?", mistake: wrong-tool }
+    explain: "Dividing an `int` by 0 is undefined. On Loopwise, UBSan watches for it. Without it, C++ makes no promise about this line."
+  - id: predict-bug
+    type: bug
+    concept: undefined-behaviour
+    prompt: "Choose the line with undefined behaviour."
+    code: |
+      int main() {
+          std::vector<int> wind = {35, 62, 18};
+          int total = 0;
+          for (std::size_t i = 0; i < wind.size(); i++) {
+              total += wind[i];
+          }
+          int last = wind[wind.size()];
+          std::cout << total << " " << last << "\n";
+          return 0;
+      }
+    line: 7
+    hint: "Which position is used, and which positions does a vector of 3 have?"
+    explain: "`wind[wind.size()]` is position 3, one after the end. Write `wind.back()` for the last value, after a check that the vector is not empty."
+exercises:
+  - id: reading-at
+    title: The reading at a position
+    level: warm-up
+    concept: safe-alternatives
+    story: "Rafael asks for the reading of one hour. The first line of input holds the readings, the second line the position. Kofi's check looks right, and it has a hole."
+    task: "Find and fix the mistake. For a position inside the readings, print `reading 1: 62`. For any other position, also a negative one, print `no reading 3`. The program must never use `[ ]` outside the vector."
+    hints:
+      - "Try the position 3 with three readings. Which positions does a vector of 3 have?"
+      - "Look at `pos > ...size()`. Is the position that equals the size inside or outside?"
+      - "Write `pos >= static_cast<int>(readings.size())`. The memory check may not stop the old version here, because a vector often has room for more values than it holds. That is exactly why the check must be right."
+    tests:
+      - { stdin: "35 62 18\n1", expect: "reading 1: 62", about: "a position inside" }
+      - { stdin: "35 62 18\n3", expect: "no reading 3", about: "one too far" }
+      - { stdin: "35 62 18 40\n-1", expect: "no reading -1", hidden: true, about: "a negative position" }
+      - { stdin: "7\n0", expect: "reading 0: 7", hidden: true, about: "one reading" }
+    solutionNotes: "The old program printed a number for position 3, and on Loopwise no tool stopped it: the vector had room for a fourth value, so the memory was the program's own. The read was still undefined. A check that is right in every case does not need luck or tools."
+  - id: rotations
+    title: A billion turns
+    level: core
+    concept: undefined-behaviour
+    story: "Each station counts the turns of its big wheel since the start of the year. Each count fits into an `int`. Edda wants the total of all stations."
+    task: "The program reads the counts until the input ends and prints `stations: 2, rotations: 3500000000`. Make the total right for big counts, without any undefined behaviour."
+    hints:
+      - "Run it with `2000000000 1500000000`. What does UBSan report, and in which line?"
+      - "Which type can hold 3500000000? An `int` goes up to 2147483647."
+      - "Make `total` a `long long`. `total += n` then adds the `int` to a `long long`, which has room for about 9 quintillion."
+    tests:
+      - { stdin: "2000000000 1500000000", expect: "stations: 2, rotations: 3500000000", about: "two big counts" }
+      - { stdin: "10 20 30", expect: "stations: 3, rotations: 60", about: "small counts" }
+      - { stdin: "2147483647 1", expect: "stations: 2, rotations: 2147483648", hidden: true, about: "one more than the biggest int" }
+      - { stdin: "", expect: "stations: 0, rotations: 0", hidden: true, about: "no stations" }
+    solutionNotes: "Each count fits into an `int`, but their sum does not. Choose the type for the biggest result, not for the parts. UBSan found it here; on a computer without it, the total could have been any number, and nothing would have said so."
+  - id: first-name
+    title: The first name, kept safely
+    level: stretch
+    required: false
+    concept: undefined-behaviour
+    story: "The program reads the names of the duty list, and prints the first one and the count. For one name, it works. For more, the first name on the screen is wrong."
+    task: "Find and fix the mistake. Print `first: Edda, count: 3`, or `nobody` without names."
+    hints:
+      - "Which line makes a reference into the vector? What happens to the vector after that line?"
+      - "When the vector grows, it may move its texts to a new place. The reference still points to the old place."
+      - "Keep a copy instead of a reference: `std::string first = names.front();`. A copy of one name costs nothing here, and it lives as long as the variable."
+    tests:
+      - { stdin: "Edda Kofi Rafael", expect: "first: Edda, count: 3", about: "three names" }
+      - { stdin: "Kofi", expect: "first: Kofi, count: 1", about: "one name" }
+      - { stdin: "", expect: "nobody", hidden: true, about: "no names" }
+      - { stdin: "Rafael Edda", expect: "first: Rafael, count: 2", hidden: true, about: "two names" }
+    solutionNotes: "A reference or pointer into a vector is safe only until the vector changes its size. Here, the tools did not always report the mistake, because the reading happened inside the library. The rule is the protection: do not keep references into a vector that grows."
+ownWords:
+  prompt: "Explain to Kofi what undefined behaviour is, why their month of good numbers proves nothing, and what protects them."
+  model: "Undefined behaviour means that the C++ standard puts no rule on what the program does: it may crash, print a wrong number, or print a right one. So a month of good numbers proves nothing, because the next compiler or one more line can change it. Common cases are v[i] outside the vector, an int that overflows, a division by zero, and a reference to something that is gone. AddressSanitizer reports memory mistakes, UBSan reports mistakes in arithmetic, but neither sees everything, for example a variable without a value, and they only see lines that run. What protects me is code with defined results: check the position or use at(), choose a type big enough or check before adding, and give every variable a value."
+check:
+  - id: c-output
+    type: output
+    concept: safe-alternatives
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <stdexcept>
+      #include <vector>
+
+      int main() {
+          std::vector<int> wind = {35, 62};
+          int found = 0;
+          for (std::size_t i = 0; i < 4; i++) {
+              try {
+                  found += wind.at(i);
+              } catch (const std::out_of_range&) {
+                  std::cout << "missing " << i << "\n";
+              }
+          }
+          std::cout << found << "\n";
+          return 0;
+      }
+    answer: "missing 2\nmissing 3\n97"
+    hint: "`at()` checks every position. Which ones are outside a vector of 2?"
+    explain: "Positions 0 and 1 are added: 97. For 2 and 3, `at()` throws, and the program goes on after the `catch`. Every step has a defined result."
+  - id: c-defined
+    type: choice
+    concept: undefined-behaviour
+    prompt: "Which line has a result that C++ defines?"
+    options:
+      - { text: "`int x = 2147483647; x = x + 1;`", why: "Can an `int` hold the result?", mistake: works-means-right }
+      - { text: "`std::vector<int> v = {1}; int y = v[1];`", why: "Which positions does a vector of 1 have?", mistake: works-means-right }
+      - { text: "`unsigned int u = 0; u = u - 1;`", correct: true }
+      - { text: "`int z; int w = z + 1;`", why: "What is the value of `z`?", mistake: works-means-right }
+    explain: "`unsigned` numbers wrap around by rule: 0 minus 1 is the biggest `unsigned int`. The other three have no rule."
+  - id: c-tool
+    type: choice
+    concept: sanitizers
+    prompt: "Which statement about the tools on Loopwise is true?"
+    options:
+      - { text: "If the tools report nothing, the program has no undefined behaviour", why: "The demo with `int total;` showed no report.", mistake: tool-sees-all }
+      - { text: "They find mistakes in your rules, such as a wrong price", why: "A wrong price is defined C++. Who finds it?", mistake: tool-finds-logic }
+      - { text: "They see only the lines that really run, and only some kinds of mistakes", correct: true }
+      - { text: "They make the program faster", why: "They make it slower and bigger, because they check so much.", mistake: virtual-faster }
+    explain: "The tools watch the program while it runs. A mistake in a line that your tests never reach stays hidden. So tests and tools work together."
+  - id: c-bug
+    type: bug
+    concept: undefined-behaviour
+    prompt: "Choose the line with undefined behaviour."
+    code: |
+      int main() {
+          std::vector<std::string> names = {"Edda"};
+          std::string copy = names[0];
+          const std::string& ref = names[0];
+          names.push_back("Kofi");
+          std::cout << copy << "\n";
+          std::cout << ref << "\n";
+          return 0;
+      }
+    line: 7
+    hint: "Which name may refer to a place that the vector gave back?"
+    explain: "`ref` refers into the old place of the vector. After `push_back`, it may be gone. `copy` is a value of its own, and stays safe."
+  - id: c-order
+    type: order
+    concept: safe-alternatives
+    prompt: "Build a safe read of the position `i`. One line does not belong."
+    lines: ["std::vector<int> wind = {35, 62, 18};", "std::size_t i = wind.size();", "if (i < wind.size()) {", "    std::cout << wind[i] << \"\\n\";", "} else {", "    std::cout << \"none\\n\";", "}"]
+    extra: ["if (i <= wind.size()) {"]
+    hint: "Which positions are inside a vector of size 3?"
+    explain: "`i < wind.size()` is true exactly for the positions inside. With `<=`, the position 3 would pass, one too far."
+  - id: c-blank
+    type: blank
+    concept: safe-alternatives
+    prompt: "Fill the gap with the type of `total`, so that the program prints `3000000000` with no undefined behaviour."
+    code: |
+      #include <iostream>
+
+      int main() {
+          int a = 2000000000;
+          int b = 1000000000;
+          ____ total = a;
+          total += b;
+          std::cout << total << "\n";
+          return 0;
+      }
+    accept: ["long long", "long long int"]
+    hint: "A type for whole numbers that is bigger than `int`."
+    explain: "`long long` has at least 64 bits, so 3000000000 fits. The sum is computed in `long long`, because `total` is one."
+  - id: c-kinds
+    type: choice
+    concept: three-kinds
+    prompt: "What is the difference between unspecified and undefined?"
+    options:
+      - { text: "None, both mean: anything can happen", why: "Unspecified still has a list of possible outcomes.", mistake: kinds-mixed }
+      - { text: "Unspecified: one of a few allowed outcomes happens. Undefined: there is no rule at all", correct: true }
+      - { text: "Unspecified is a mistake of the compiler, undefined a mistake of yours", why: "Both are about what the C++ standard says, not about who made a mistake.", mistake: blame-the-tool }
+      - { text: "Undefined is checked by the compiler, unspecified is not", why: "The compiler checks neither in general.", mistake: compiler-knows-intent }
+    explain: "With unspecified behaviour, the program is still a valid program, it only should not depend on which outcome happens. With undefined behaviour, the whole program loses its meaning."
+references:
+  - { title: "cppreference: Undefined behavior", url: "https://en.cppreference.com/w/cpp/language/ub" }
+  - { title: "GCC manual: Program instrumentation options (sanitizers)", url: "https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html" }
+  - { title: "Clang: AddressSanitizer", url: "https://clang.llvm.org/docs/AddressSanitizer.html" }
+  - { title: "Clang: UndefinedBehaviorSanitizer", url: "https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html" }
+  - { title: "C++ Core Guidelines: ES.100-ES.107 (arithmetic) and SL.con.3 (bounds)", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-expr" }

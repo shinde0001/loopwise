@@ -1,0 +1,299 @@
+id: scheduled-jobs
+title: "Running at a fixed time: cron and timers"
+tagline: Jobs that start on time, and what happens to the night when the computer was off.
+minutes: 30
+concepts: [systemd-timer, missed-runs, schedule-check, catch-up-stamp]
+requires: []
+goals:
+  - Read the two unit files of a systemd timer and say what each one does
+  - Explain what cron and a persistent timer do with a night when the computer was off
+  - Check the fields of a crontab line with a script before it goes live
+  - Catch up a missed job with a stamp that holds the day of the last success
+example:
+  output: "ok: /srv/jobs/backup.sh at 2:30\nwarning: /srv/jobs/report.sh starts 60 times in hour 3\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: what the script is for."
+    "3": "Writes the lines up to END into the file night.cron. The quotes around END keep the stars as they are."
+    "4": "A good line: at minute 30 of hour 2, every day."
+    "5": "A suspicious line: every minute of hour 3."
+    "6": "The end of the text for night.cron."
+    "7": "Reads the table line by line. The first two words are the minute and the hour, three words go to _, and command gets the rest."
+    "8": "A star in the minute field together with a fixed hour is almost always a mistake."
+    "9": "The warning names the job and the hour."
+    "10": "Every other line is fine for this check."
+    "11": "Prints the job and its time."
+    "12": "The end of the if."
+    "13": "The end of the loop. The table comes from night.cron."
+demos:
+  lost-week: { output: "nights in the log: 6\nSat 02:30 backup done\n" }
+  stamp: { output: "2026-06-08: running the backup\n2026-06-08: already done today\n" }
+  split: { output: "minute: 30\nhour: 2\ndays: * * 1-5\ncommand: /srv/jobs/report.sh --short\n" }
+  inside: { output: "30: minute 30\n*: every minute\n*/15: every 15 minutes\n75: impossible\n" }
+  write-it: { output: "2:0 /srv/jobs/backup.sh centre\n2:0 /srv/jobs/backup.sh harbour\n3:* /srv/jobs/report.sh\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: missed-runs
+    prompt: "A cron job is set for 02:30. The computer is off from midnight until 07:00. What does cron do with that night's job?"
+    options:
+      - { text: "Nothing: the minute has passed, and that run is lost", correct: true }
+      - { text: "It starts the job at 07:00, when the computer is on again", why: "cron looks at the current minute only. Does it keep a list of what it missed?", mistake: cron-catches-up }
+      - { text: "It starts the job twice on the next night", why: "Each line starts once at its own minute. Nothing adds a second run.", mistake: cron-doubles }
+    explain: "cron checks once a minute which lines fit this minute. A minute that the computer did not see is gone."
+  - id: off-night
+    type: choice
+    concept: missed-runs
+    prompt: "Which crontab line is still run when the computer is off every night from 01:00 to 06:00?"
+    options:
+      - { text: "30 7 * * * /srv/jobs/backup.sh", correct: true }
+      - { text: "30 2 * * * /srv/jobs/backup.sh", why: "Where is the computer at 02:30?", mistake: cron-catches-up }
+      - { text: "0 5 * * * /srv/jobs/backup.sh", why: "Read the hour field and compare it with the hours when the computer is off.", mistake: misread-hour }
+    explain: "Only 07:30 falls into a time when the computer is on. The other two minutes pass while it is off."
+  - id: two-files
+    type: choice
+    concept: systemd-timer
+    prompt: "A systemd timer needs two units. What does the `.service` unit say?"
+    options:
+      - { text: "Which program to run, for example with ExecStart", correct: true }
+      - { text: "At which times the job starts, with OnCalendar", why: "That is the other file of the pair.", mistake: service-is-timer }
+      - { text: "Which user may switch the timer on and off", why: "Neither unit is a list of rights. Look at the lines in the service example.", mistake: service-is-rights }
+    explain: "The service says what, the timer says when. A timer starts the service with the same name."
+  - id: calendar-fill
+    type: blank
+    concept: systemd-timer
+    prompt: "Fill the gap in `OnCalendar=*-*-* ____` so that the job starts every day at half past two in the night."
+    accept: ["02:30:00", "02:30", "2:30", "2:30:00"]
+    hint: "Hours, then minutes, then seconds, with colons in between."
+    explain: "`OnCalendar=*-*-* 02:30:00`: every year, every month, every day, at 02:30:00."
+  - id: persistent-once
+    type: choice
+    concept: missed-runs
+    prompt: "A timer with `Persistent=true` runs every night. The computer is off for three nights in a row. What happens when it starts again?"
+    options:
+      - { text: "The job runs once, soon after the start", correct: true }
+      - { text: "The job runs three times, once for each lost night", why: "Try three off nights in a row in the lab above.", mistake: persistent-repeats }
+      - { text: "Nothing until the next 02:30", why: "That is what happens without Persistent.", mistake: cron-catches-up }
+    explain: "systemd sees that at least one start was due while the computer was off, and starts the job once."
+  - id: stamp-compare
+    type: output
+    concept: catch-up-stamp
+    prompt: "The stamp holds the day of the last successful backup. What is printed?"
+    code: |
+      stamp=2026-06-09
+      today=2026-06-10
+      if [[ $stamp < $today ]]; then
+        echo 'run the backup'
+      else
+        echo 'nothing to do'
+      fi
+    answer: "run the backup"
+    hint: "Compare the two texts from the left, character by character."
+    explain: "The texts are the same up to `2026-06-`. Then come `09` and `10`, and 0 sorts before 1. So the stamp is older, and the backup runs."
+  - id: stamp-bug
+    type: bug
+    concept: catch-up-stamp
+    prompt: "This catch-up job can say that a failed night was done. Which line is in the wrong place?"
+    code: |
+      #!/bin/bash
+      today=2026-06-08
+      if [[ $(cat last-run) < $today ]]; then
+        echo "$today" > last-run
+        /srv/jobs/backup.sh
+      fi
+    line: 4
+    hint: "What does the stamp promise, and when is that promise true?"
+    explain: "The stamp means: the backup worked on this day. It belongs after the backup, and only if the backup succeeded."
+  - id: read-rest
+    type: output
+    concept: schedule-check
+    prompt: "What does this print?"
+    code: |
+      line='0 4 * * 0 /srv/jobs/clean.sh --older 30'
+      read -r _ _ _ _ _ command <<< "$line"
+      echo "$command"
+    answer: "/srv/jobs/clean.sh --older 30"
+    hint: "Which name gets the rest of the line?"
+    explain: "Five words go to the names before it. The last name, command, gets everything that is left, spaces included."
+  - id: field-kind
+    type: output
+    concept: schedule-check
+    prompt: "What does the check say about this minute field?"
+    code: |
+      f='*/20'
+      if [[ $f == '*' ]]; then
+        echo 'every minute'
+      elif [[ $f == '*/'* ]]; then
+        echo "every ${f#*/} minutes"
+      else
+        echo "minute $f"
+      fi
+    answer: "every 20 minutes"
+    hint: "Which test fits first? And what does `#*/` cut off?"
+    explain: "The text is not a lone star, but it starts with `*/`. `${f#*/}` removes everything up to the slash and leaves 20."
+  - id: rest-output
+    type: output
+    concept: schedule-check
+    prompt: "Somebody reads a crontab line with too few names. What is printed?"
+    code: |
+      line='30 2 * * * /srv/jobs/backup.sh'
+      read -r _ hour command <<< "$line"
+      echo "$hour / $command"
+    answer: "2 / * * * /srv/jobs/backup.sh"
+    hint: "There are only three names. Which one takes the rest?"
+    explain: "30 goes to _, 2 to hour, and command gets the rest, which still holds the three day fields. A check that reads the command must use six names."
+  - id: check-order
+    type: order
+    concept: schedule-check
+    prompt: "Write a table into a file, then print each job with its time. Put the lines in order."
+    lines: ["cat > night.cron <<'END'", "30 2 * * * /srv/jobs/backup.sh", "END", "while read -r min hour _ _ _ command; do", "  echo \"$command at $hour:$min\"", "done < night.cron"]
+    hint: "The table must exist before the loop reads it. Where does the text of the file stand?"
+    explain: "The here-document comes first, with its line and END. Then the loop reads the file that it made."
+  - id: dst-night
+    type: choice
+    concept: missed-runs
+    prompt: "One night in spring, the clock jumps from 02:00 straight to 03:00. A job is set for 02:30. What is certain?"
+    options:
+      - { text: "02:30 never appears on the clock that night", correct: true }
+      - { text: "Every cron program then runs the job at 03:00", why: "Different cron programs treat this night differently.", mistake: dst-same-everywhere }
+      - { text: "The job runs at 02:30 world time anyway", why: "The crontab is read in the computer's local time.", mistake: cron-uses-utc }
+    explain: "What happens next depends on the program. The calm way out is a time outside 01:00 to 03:00, or a server clock in UTC."
+  - id: spread
+    type: choice
+    concept: systemd-timer
+    prompt: "All five branches send their backup to the Centre at `0 2 * * *`. What is the best change?"
+    options:
+      - { text: "Give each branch its own minute, or a random delay", correct: true }
+      - { text: "Start all five at `* 2 * * *` instead", why: "That starts each of them sixty times.", mistake: star-minute }
+      - { text: "Nothing: the five copies are done one after another anyway", why: "Each branch runs on its own computer. Who makes them wait for each other?", mistake: jobs-queue-themselves }
+    explain: "Spread the load: 02:00, 02:10, 02:20 and so on, or `RandomizedDelaySec=` in a timer."
+exercises:
+  - id: five-fields
+    title: Long enough?
+    level: warm-up
+    concept: schedule-check
+    story: "Before a new crontab goes live, Ines wants every line checked. One line once had only four time fields, and its command became a time."
+    task: "Each input line is a line of a crontab. Skip empty lines and lines that start with `#`. If a line has five time fields and a command, print `ok: COMMAND` (the command with all its words). Otherwise print `too short: LINE`."
+    hints:
+      - "How do you get the sixth word and everything after it into one name?"
+      - "`read` with six names, five of them `_`. If the last one is empty, the line was too short."
+      - "`read -r _ _ _ _ _ command <<< \"$line\"`, then `if [[ -z $command ]]`."
+    tests:
+      - { stdin: "30 2 * * * /srv/jobs/backup.sh\n0 3 * * /srv/jobs/report.sh\n", expect: "ok: /srv/jobs/backup.sh\ntoo short: 0 3 * * /srv/jobs/report.sh", about: "a good line and a short one" }
+      - { stdin: "# nightly jobs\n\n15 1 * * 0 /srv/jobs/clean.sh --old\n", expect: "ok: /srv/jobs/clean.sh --old", about: "a comment, an empty line and a command with an option" }
+      - { stdin: "*/10 * * * * /srv/jobs/check.sh\n# 0 4 * * * old.sh\n5 4\n", expect: "ok: /srv/jobs/check.sh\ntoo short: 5 4", hidden: true, about: "a step, a commented line and a very short line" }
+    solutionNotes: "The last name of `read` takes the rest of the line. That makes the command one value, however many words it has."
+  - id: due-now
+    title: Due at 02:30?
+    level: core
+    concept: schedule-check
+    story: "Tariq wants to know which jobs start at 02:30, without waiting for the night."
+    task: "Complete `matches FIELD VALUE`. A field is `*` (every value), a number without a leading zero, or `*/N` (every value that divides by N). The loop then prints `start: COMMAND` for every line that is due at the hour and minute in the starter. The day fields are always `*`."
+    hints:
+      - "There are three kinds of field. Which test tells each kind apart?"
+      - "`[[ $field == '*/'* ]]` finds a step. `${field#*/}` gives the number after the slash."
+      - "For a step: `(( value % ${field#*/} == 0 ))`. For a number: `(( field == value ))`."
+    mustUse: [{ pattern: "\\(\\(|-eq", say: "Compare the numbers with (( )) or -eq." }]
+    tests:
+      - { stdin: "30 2 * * * /srv/jobs/backup.sh\n0 2 * * * /srv/jobs/report.sh\n", expect: "start: /srv/jobs/backup.sh", about: "two fixed times" }
+      - { stdin: "*/15 * * * * /srv/jobs/check.sh\n*/20 * * * * /srv/jobs/mail.sh\n30 */2 * * * /srv/jobs/sync.sh\n", expect: "start: /srv/jobs/check.sh\nstart: /srv/jobs/sync.sh", about: "steps in the minute and the hour" }
+      - { stdin: "* * * * * /srv/jobs/ping.sh\n30 3 * * * /srv/jobs/late.sh\n30 */3 * * * /srv/jobs/odd.sh\n", expect: "start: /srv/jobs/ping.sh", hidden: true, about: "every minute, a wrong hour and a step that does not fit" }
+    solutionNotes: "A function that answers with its status fits straight into `if` and `&&`. The last command inside it gives that status."
+  - id: catch-up
+    title: Catch up after a pause
+    level: stretch
+    required: false
+    concept: catch-up-stamp
+    story: "The Station branch switches its computer off at night. Ines wants the backup to run at the first start of each day instead."
+    task: "Each input line is a day on which the computer was switched on. If `last-run` holds an earlier day, print `DAY: running the backup` and write that day into `last-run`. Otherwise print `DAY: nothing missed`. At the end print `last run: DAY` with the content of `last-run`. All days are written year-month-day, with two digits."
+    hints:
+      - "How do you know whether the stamp is older than the day of this start?"
+      - "Compare the two texts with `<` inside `[[ ]]`. Dates in this form sort like time."
+      - "`if [[ $(cat last-run) < $today ]]; then`, and write the stamp inside that branch."
+    tests:
+      - { stdin: "2026-06-06\n2026-06-06\n", expect: "2026-06-06: running the backup\n2026-06-06: nothing missed\nlast run: 2026-06-06", about: "two starts on one day" }
+      - { stdin: "2026-06-05\n2026-06-09\n", expect: "2026-06-05: nothing missed\n2026-06-09: running the backup\nlast run: 2026-06-09", about: "the day of the stamp, then a later one" }
+      - { stdin: "", expect: "last run: 2026-06-05", about: "no start at all" }
+      - { stdin: "2026-06-10\n2026-06-08\n2026-06-11\n", expect: "2026-06-10: running the backup\n2026-06-08: nothing missed\n2026-06-11: running the backup\nlast run: 2026-06-11", hidden: true, about: "a day that comes before the stamp" }
+    solutionNotes: "The stamp turns \"once a day\" into a rule that survives a computer that was off. Here the stamp is written at once; in a real job it comes after the backup has succeeded."
+ownWords:
+  prompt: "Explain to Wren why last week's log has only six lines, and what you changed so that it cannot happen again."
+  model: "cron starts a job only at its minute. On Sunday the computer was off at 02:30, so that run was lost and nothing remembered it. A systemd timer with Persistent=true runs a missed job once after the computer starts. Where we only have cron, the job runs every hour and checks a stamp with the day of the last success, and it writes the stamp only after the backup worked."
+check:
+  - id: c-off
+    type: choice
+    concept: missed-runs
+    prompt: "Why does cron not run a job that was due while the computer was off?"
+    options:
+      - { text: "It only checks which lines fit the current minute", correct: true }
+      - { text: "It keeps missed jobs for the next day of the week", why: "Nothing is kept. Each minute is looked at once.", mistake: cron-catches-up }
+      - { text: "It needs a person to confirm the missed run", why: "cron asks nobody anything.", mistake: cron-asks }
+    explain: "cron has no memory of past minutes. Catching up is the job of Persistent=true, anacron or a stamp."
+  - id: c-persistent
+    type: choice
+    concept: missed-runs
+    prompt: "A daily timer has `Persistent=true`. The computer was off for a whole week. How often does the job run right after the start?"
+    options:
+      - { text: "Once", correct: true }
+      - { text: "Seven times, one after the other", why: "systemd only asks whether a start was missed, not how many.", mistake: persistent-repeats }
+      - { text: "Never, a week is too long to catch up", why: "There is no such limit.", mistake: persistent-limit }
+    explain: "One run catches up. For a backup, that is exactly what you want: one fresh copy."
+  - id: c-service
+    type: blank
+    concept: systemd-timer
+    prompt: "A timer is called `report.timer` and names no other unit. Which unit does it start? Write the full name."
+    accept: ["report.service"]
+    hint: "Same name, other kind."
+    explain: "A timer starts the service with the same name, unless it says `Unit=` otherwise."
+  - id: c-compare
+    type: output
+    concept: catch-up-stamp
+    prompt: "Somebody wrote one day without its leading zero. What is printed?"
+    code: |
+      stamp=2026-06-10
+      today=2026-06-9
+      if [[ $stamp < $today ]]; then
+        echo 'stamp is older'
+      else
+        echo 'stamp is newer'
+      fi
+    answer: "stamp is older"
+    hint: "Compare the two texts at the first place where they differ."
+    explain: "After `2026-06-` the texts have 1 and 9, and 1 sorts first. As text the stamp is older, although the date is newer. That is why the two digits matter."
+  - id: c-read
+    type: output
+    concept: schedule-check
+    prompt: "What does this print?"
+    code: |
+      read -r first rest <<< 'Harbour Hill River'
+      echo "$rest ($first)"
+    answer: "Hill River (Harbour)"
+    hint: "The last name takes what is left."
+    explain: "first gets Harbour, rest gets the rest of the line."
+  - id: c-stamp
+    type: bug
+    concept: catch-up-stamp
+    prompt: "This job should write the stamp only after a successful backup. Which line breaks that promise?"
+    code: |
+      #!/bin/bash
+      today=2026-06-08
+      [[ $(cat last-run) < $today ]] || exit 0
+      echo "$today" > last-run
+      tar -czf backup.tar.gz books
+      echo 'backup done'
+    line: 4
+    hint: "If tar fails, what does the stamp say tomorrow?"
+    explain: "The stamp is written before tar runs. Put it after tar, for example `tar ... && echo \"$today\" > last-run`."
+  - id: c-twice
+    type: choice
+    concept: systemd-timer
+    prompt: "You moved the backup from cron to a systemd timer. Now it runs twice every night. What is the most likely reason?"
+    options:
+      - { text: "The old crontab line is still there", correct: true }
+      - { text: "Persistent=true always adds a second run", why: "It adds a run only after a time when the computer was off.", mistake: persistent-repeats }
+      - { text: "A timer always starts its service twice", why: "A timer starts its service once at each time it names.", mistake: timer-twice }
+    explain: "Two timetables, two runs. Remove the line, and look with `crontab -l`."
+references:
+  - { title: "man7.org: systemd.timer(5)", url: "https://man7.org/linux/man-pages/man5/systemd.timer.5.html" }
+  - { title: "man7.org: crontab(5)", url: "https://man7.org/linux/man-pages/man5/crontab.5.html" }
+  - { title: "Wikipedia: ISO 8601", url: "https://en.wikipedia.org/wiki/ISO_8601" }

@@ -36,6 +36,14 @@ export function Trace({ name }: { name: string }) {
   const p = program(view, name);
   const [trace, setTrace] = useState<TraceResult | null>(null);
   const [state, setState] = useState<"idle" | "busy" | string>("idle");
+  // There is no step view for Rust programs (yet). The lesson still shows the code.
+  if (view.ref.language === "rust") return (
+    <section className="box wide" aria-label="Step through the program">
+      <div className="head"><span>Step through it</span></div>
+      <p className="small muted pad">Step through is not available for Rust. Run the program, and predict each line before you do.</p>
+      <CodeView code={p.code} language="rust" />
+    </section>
+  );
   const start = async () => {
     setState("busy");
     try {

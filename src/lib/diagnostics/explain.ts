@@ -31,6 +31,16 @@ const compileRules: Rule[] = [
     why: "The compiler reads from top to bottom. When it reaches this line, nobody has told it about this type. A header must include everything that it needs itself.",
     fix: `Add #include <${m[1] === "ostream" ? "iostream" : m[1]}> to this file, above this line.`,
   })],
+  [new RegExp(`^${q}(\\w+)${q} is not captured`), (m) => ({
+    mistake: "not-captured", title: `The lambda cannot see ${m[1]}`,
+    why: `A lambda sees only its own parameters, and the names listed between its square brackets. ${m[1]} lives outside of it.`,
+    fix: `Write ${m[1]} between the brackets: [${m[1]}] gives the lambda a copy, [&${m[1]}] lets it use the original.`,
+  })],
+  [new RegExp(`^too many initializers for ${q}(std::array<[^>]+>)${q}`), (m) => ({
+    mistake: "too-many-values", title: "More values than places",
+    why: `A ${m[1]} has a fixed number of places, and the braces hold more values than that.`,
+    fix: "Remove values, or make the number in the angle brackets larger. If the number of values can change, use std::vector.",
+  })],
   [new RegExp(`^${q}(\\w+)${q} was not declared in this scope; did you mean ${q}((?!std::)\\w+(?:::\\w+)+)${q}`), (m) => ({
     mistake: "missing-qualifier", title: `"${m[1]}" is known only by its full name`,
     why: `There is a ${m[1]}, but it lives inside of ${m[2].slice(0, m[2].lastIndexOf("::"))}. From here, the compiler does not look in there by itself.`,
@@ -920,8 +930,146 @@ const cppFileRules: Rule[] = [
   })],
 ];
 
+/**
+ * rustc's messages, in the words of the Rust course. A Rust diagnostic carries its error code (E0382),
+ * the name of its warning (unused_variables) or "rustc" in `option`; gcc's options all begin with -W.
+ */
+const rustRules: Rule[] = [
+  [new RegExp(`^(?:borrow|use) of moved value: ${q}([^'’\`]+)`), (m) => ({
+    mistake: "use-after-move", title: `${m[1]} has moved away`,
+    why: `A String or a Vec has exactly one owner. When you wrote let other = ${m[1]}, or passed ${m[1]} to a function, the value moved there. The old name is empty now, so Rust does not let you use it.`,
+    fix: `Use the new owner instead. If you really need two, write ${m[1]}.clone(). If a function only needs to look, pass &${m[1]}.`,
+  })],
+  [new RegExp(`^cannot borrow ${q}([^'’\`]+)${q} as mutable more than once`), (m) => ({
+    mistake: "two-mutable-borrows", title: `${m[1]} is lent out for changing twice at the same time`,
+    why: "A &mut is a promise: while it is in use, nobody else may touch the value. Two of them at once would break that promise.",
+    fix: "Finish with the first &mut before you make the second one. Often it helps to put the first use in its own block { }.",
+  })],
+  [new RegExp(`^cannot borrow ${q}([^'’\`]+)${q} as (?:im)?mutable because it is also borrowed as (?:im)?mutable`), (m) => ({
+    mistake: "borrow-conflict", title: `${m[1]} is being read and changed at the same time`,
+    why: `Somewhere, a & of ${m[1]} is still in use, and here you want to change it. While someone reads, nobody may write: the reader could see a half-finished change.`,
+    fix: "Use the reading borrow for the last time before you change the value. Or copy out what you need first, for example a number.",
+  })],
+  [new RegExp(`^cannot borrow ${q}([^'’\`]+)${q} as mutable, as it is not declared as mutable`), (m) => ({
+    mistake: "not-mutable", title: `${m[1]} may not change`,
+    why: `In Rust, a variable cannot change unless you say so. push, clear and read_line change the value, so ${m[1]} must allow it.`,
+    fix: `Write let mut ${m[1]} where it is made.`,
+  })],
+  [new RegExp(`^cannot assign twice to immutable variable ${q}([^'’\`]+)`), (m) => ({
+    mistake: "immutable-assign", title: `${m[1]} cannot get a new value`,
+    why: "In Rust, a variable keeps its first value unless you say otherwise. That makes programs easier to read: a value without mut never changes.",
+    fix: `Write let mut ${m[1]} where it is made, if it really has to change.`,
+  })],
+  [new RegExp(`^used binding ${q}([^'’\`]+)${q} (?:is|isn't) (?:possibly-)?(?:un)?initialized`), (m) => ({
+    mistake: "no-value", title: `${m[1]} has no value yet`,
+    why: "Rust never lets a program read a variable that has no value. On at least one path through the code, nothing was stored in it.",
+    fix: "Give it a value where you make it, or in every branch of the if.",
+  })],
+  [/^mismatched types(?: \(expected ([^,]+), found (.+)\))?/, (m) => ({
+    mistake: "mismatched-types", title: m[1] ? `Rust expected ${m[1].replace(/`/g, "")} here, but found ${m[2].replace(/`/g, "")}` : "The types do not fit",
+    why: "Every value in Rust has a type, such as i32 for whole numbers, f64 for decimals, String or &str for text. Rust never changes one type into another by itself.",
+    fix: "Make both sides the same type. Text becomes a number with .parse(), a number becomes text with .to_string(), and 'as f64' turns a whole number into a decimal.",
+  })],
+  [/^(?:expected function, found macro `(\w+)`|cannot find function `(println|print|eprintln|format|vec|panic|assert|assert_eq|write|writeln)` in this scope)/, (m) => ({
+    mistake: "macro-needs-bang", title: `${m[1] ?? m[2]} needs a ! after its name`,
+    why: `${m[1] ?? m[2]} is a macro, not a function. Macros are written with ! so that you can tell them apart.`,
+    fix: `Write ${m[1] ?? m[2]}!( ... ).`,
+  })],
+  [new RegExp(`^cannot find (?:value|function|macro) ${q}([^'’\`]+)${q} in this scope`), (m) => ({
+    mistake: "unknown-name", title: `Rust does not know the name ${m[1]}`,
+    why: "A name exists only after a let, a fn or a use has made it, and only inside its own block { }. Capital and small letters are different, and text needs double quotes.",
+    fix: "Check the spelling, the quotes, and that the let comes before this line in the same block or one around it.",
+  })],
+  [new RegExp(`^cannot find type ${q}([^'’\`]+)${q} in this scope`), (m) => ({
+    mistake: "unknown-name", title: `Rust does not know the type ${m[1]}`,
+    why: "A type exists only when a struct or an enum defines it, or a use line brings it in. Capital letters count.",
+    fix: "Check the spelling. Types from the standard library may need a use line, such as use std::collections::HashMap;.",
+  })],
+  [new RegExp(`^(?:no (?:method|field) named ${q}([^'’\`]+)${q} (?:found|on type)|can't call method ${q}([^'’\`]+)${q})`), (m) => ({
+    mistake: "no-method", title: `This value has no ${m[1] ?? m[2]}`,
+    why: "Each type has its own methods and fields. The value here is of a type that does not have this one. Perhaps it is spelled differently, or the value is not the type you think.",
+    fix: "Check the spelling. Then check the type of the value: hover over it in your head, or write let x: i32 = ... to see what Rust says.",
+  })],
+  [new RegExp(`^${q}([^'’\`]+)${q} doesn't implement ${q}(?:std::fmt::)?Display${q}`), (m) => ({
+    mistake: "cannot-print", title: `${m[1]} cannot be printed with {}`,
+    why: "{} prints a value for people. Rust knows how for numbers and text, but not for your own types or for a whole Vec.",
+    fix: "Use {:?} to print it for programmers, and add #[derive(Debug)] above your own struct. Or print its fields one by one.",
+  })],
+  [new RegExp(`^cannot (?:add|subtract|multiply|divide) ${q}([^'’\`]+)${q} (?:to|from|by) ${q}([^'’\`]+)${q}`), (m) => ({
+    mistake: "mismatched-types", title: `Rust cannot calculate with ${m[2]} and ${m[1]} together`,
+    why: "Both sides of + - * / must have the same type. Rust does not mix whole numbers, decimals and text by itself.",
+    fix: "Turn one side into the type of the other: 'as f64' for a decimal, .parse() for text. To join texts, use format!(\"{}{}\", a, b).",
+  })],
+  [/^this function takes (\d+) arguments? but (\d+) arguments? (?:was|were) supplied/, (m) => ({
+    mistake: "wrong-arguments", title: `The function needs ${m[1]} value${m[1] === "1" ? "" : "s"}, but got ${m[2]}`,
+    why: "A function lists its parameters between the brackets after fn. Each call must give exactly that many values, in the same order.",
+    fix: "Look at the fn line of the function, and give one value for each parameter.",
+  })],
+  [/^(?:this arithmetic operation will overflow|attempt to compute .* which would overflow)/, () => ({
+    mistake: "overflow", title: "This calculation goes past the limit of its type",
+    why: "Each number type has a smallest and a largest value: a u8 holds 0 to 255, an i32 about plus or minus 2 billion. Rust saw before the run that this result cannot fit.",
+    fix: "Use a bigger type, such as i64 or u32, or check the numbers first.",
+  })],
+  [/^this operation will panic at runtime/, () => ({
+    mistake: "divide-by-zero", title: "This line would stop the program",
+    why: "Rust could see before the run that this always fails: a division by zero, or a position past the end of an array.",
+    fix: "Check the number you divide by, or the position, and the size of the array.",
+  })],
+  [/^(?:character literal may only contain one codepoint|unterminated character literal|prefix `\w+` is unknown)/, () => ({
+    mistake: "char-quotes", title: "Text needs double quotes",
+    why: "In Rust, single quotes hold exactly one character, such as 'A'. A text of several letters goes between double quotes: \"Open\".",
+    fix: "Write the text between double quotes \" \".",
+  })],
+  [/^`main` function not found/, () => ({
+    mistake: "no-main", title: "The program has no main",
+    why: "Every Rust program begins at the function called main. Without it, Rust does not know where to start. Capital letters count: Main is a different name.",
+    fix: "Write fn main() { ... } around the lines that should run first.",
+  })],
+  [/^format argument must be a string literal/, () => ({
+    mistake: "format-needs-text", title: "println! needs a text in quotes first",
+    why: "The first thing inside println!( ) is always a text in double quotes. A number or a calculation can only come after it, and the text says where it goes with {}.",
+    fix: "Write println!(\"{}\", 8 + 4); or put the words into quotes.",
+  })],
+  [/^(?:unterminated double quote string)/, () => ({
+    mistake: "unclosed-quote", title: "A quote is not closed",
+    why: "Text begins with \" and must end with \". Rust read on to the end of the file and did not find the end.",
+    fix: "Find where the text should end, and close the quote there.",
+  })],
+  [/^(?:expected `;`|expected one of .*`;`)/, () => ({
+    mistake: "missing-semicolon", title: "A semicolon is missing at the end of this line",
+    why: "In Rust, a statement such as let x = 5 or println!(...) ends with ;. Without it, Rust reads on into the next line, and the two lines make no sense together.",
+    fix: "Write ; at the end of this line.",
+  })],
+  [/^(?:this file contains an unclosed delimiter|unexpected closing delimiter|mismatched closing delimiter)/, () => ({
+    mistake: "unclosed-brace", title: "The brackets do not pair up",
+    why: "Every { needs a }, every ( a ) and every [ a ]. One of them is missing or there is one too many.",
+    fix: "Go through the code from the top and pair the brackets. Lines inside a block are indented, so a line in the wrong place stands out.",
+  })],
+  [/^(?:expected (?:expression|item|pattern|identifier|type|one of)|unexpected token|expected .*, found)/, () => ({
+    mistake: "unexpected-token", title: "Rust could not read this line",
+    why: "Something stands where Rust does not expect it: often a missing comma or bracket, or a word that is misspelled.",
+    fix: "Compare this line with a line that works. Check the line above it too.",
+  })],
+  [new RegExp(`^unused variable: ${q}([^'’\`]+)`), (m) => ({
+    mistake: "unused-variable", title: `${m[1]} is never used`,
+    why: "The program makes this variable, and then never reads it. Often that is a typing mistake, or a line that is not finished.",
+    fix: `Use it, or remove it. If you keep it on purpose, call it _${m[1]}.`,
+  })],
+  [/^variable does not need to be mutable/, () => ({
+    mistake: "unneeded-mut", title: "This variable never changes",
+    why: "It was made with let mut, but nothing gives it a new value. Without mut, the reader knows at once that it stays the same.",
+    fix: "Remove the word mut.",
+  })],
+];
+
 export function explainDiagnostic(d: Diagnostic): Explanation | null {
   if (d.severity === "note") return null;
+  if (d.option && !d.option.startsWith("-")) {
+    for (const [pattern, make] of rustRules) {
+      const m = d.message.match(pattern);
+      if (m) return { ...make(m), line: d.line, severity: d.severity, original: d.message };
+    }
+  }
   for (const [pattern, make] of /pp$/.test(d.file ?? "") ? cppFileRules : []) {
     const m = d.message.match(pattern);
     if (m) return { ...make(m), line: d.line, severity: d.severity, original: d.message };
@@ -999,6 +1147,12 @@ const pythonRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">]
   [/^JSONDecodeError/, { mistake: "bad-json", title: "This text is not correct JSON", why: "JSON is strict: double quotes around texts and keys, no comma after the last item, and true, false and null in small letters.", fix: "The message names a line and a column of the JSON text. Look there, and just before it." }],
   [/^FileExistsError/, { mistake: "already-there", title: "This name is already taken", why: "The program wanted to make a new file or folder, but there is one with this name.", fix: "Choose another name. For a folder, mkdir(exist_ok=True) accepts that it is already there." }],
   [/^FileNotFoundError/, { mistake: "no-file", title: "There is no file with this name", why: "The program tried to open a file that does not exist in this folder.", fix: "Check the name, or create the file first." }],
+  [/^OperationalError: no such table/, { mistake: "no-such-table", title: "The database has no table with this name", why: "The SQL names a table that was never made with CREATE TABLE, or the name is spelled differently. A database in memory starts empty every time.", fix: "Check the spelling, and make sure that CREATE TABLE runs before this line." }],
+  [/^OperationalError: no such column/, { mistake: "no-such-column", title: "The table has no column with this name", why: "The SQL names a column that the table does not have. A text in double quotes or without quotes is read as a column name; a text value needs single quotes.", fix: "Check the column names in CREATE TABLE, and write text values as 'Harbour'." }],
+  [/^OperationalError: .*syntax error/, { mistake: "sql-syntax", title: "SQLite could not read this SQL", why: "A word, a comma or a quote is missing or out of place in the SQL text. The message names the place where SQLite gave up.", fix: "Read the SQL near the word in the message. If a value was pasted into the text, pass it with ? instead." }],
+  [/^OperationalError/, { mistake: "sql-error", title: "The database refused this SQL", why: "SQLite could read the SQL, but could not carry it out.", fix: "Read the message after OperationalError: it names what is wrong." }],
+  [/^IntegrityError/, { mistake: "constraint-failed", title: "A rule of the table was broken", why: "The table has a rule, such as CHECK, UNIQUE, NOT NULL or PRIMARY KEY, and the new or changed row breaks it. SQLite refused the change.", fix: "Check the value before you write it, or catch sqlite3.IntegrityError and undo the whole change with rollback." }],
+  [/^ProgrammingError: Incorrect number of bindings/, { mistake: "wrong-bindings", title: "The number of values does not match the question marks", why: "Each ? in the SQL takes one value from the tuple. A single value in parentheses, (name), is not a tuple: Python then hands over each letter of the text.", fix: "Give exactly one value for each ?. A tuple of one value needs a comma: (name,)." }],
   [/^AssertionError/, { mistake: "assertion-failed", title: "An assert found a false condition", why: "assert checks a fact that must be true at this point. It was false, so the program stopped on purpose.", fix: "Find out which earlier line broke this fact, and fix that line." }],
   [/^RuntimeError: (dictionary|Set) changed size/, { mistake: "changed-while-looping", title: "The dictionary or set changed during the loop", why: "A loop goes through it, and at the same time something was added or removed. Python then no longer knows what comes next.", fix: "Loop over a list of the keys: for key in list(d). Then you may add and remove." }],
   [/^[A-Z]\w*(Error|Exception|Interrupt)\b/, { mistake: "exception", title: "The program stopped with an error", why: "Python met a situation that the program does not handle.", fix: "Read the last line of the message: it names the kind of problem and gives details." }],
@@ -1035,6 +1189,16 @@ const bashRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">][]
   [/missing (file |destination file )?operand/, { mistake: "missing-argument", title: "The command needs one more word", why: "For example, cp needs to know what to copy and where to. An empty variable has the same effect.", fix: "Check the words after the command, and the values of the variables in them." }],
   [/invalid option|unrecognized option/, { mistake: "bad-option", title: "The command does not know this option", why: "Words that begin with - are options, and each command has its own.", fix: "Check the option in the manual (man), or look for a missing space." }],
   [/numeric argument required/, { mistake: "not-a-number", title: "A whole number belongs here", why: "exit and return hand over a number from 0 to 255. Text is printed with echo.", fix: "Print the result with echo, and catch it with $( )." }],
+];
+
+/** Matched against the message of a Rust panic. */
+const rustPanics: [RegExp, Omit<Explanation, "line" | "severity" | "original">][] = [
+  [/^index out of bounds/, { mistake: "out-of-bounds", title: "This position does not exist", why: "A Vec with 3 items has the positions 0, 1 and 2. Rust checks every position, and stops the program rather than read memory that is not part of the Vec.", fix: "Compare the position with .len() first, or use .get(i), which gives None instead of stopping." }],
+  [/^(?:byte index|end byte index|start byte index) .* (?:out of range|is not a char boundary)/, { mistake: "out-of-bounds", title: "This part of the text does not exist", why: "The text is shorter than the part you asked for, or the position falls inside a letter such as é, which takes two bytes.", fix: "Check .len() of the text first, or use .chars() to go letter by letter." }],
+  [/^attempt to (?:add|subtract|multiply|negate|shift left|shift right) with overflow/, { mistake: "overflow", title: "A number went past the limit of its type", why: "Each number type has a smallest and a largest value. A u8 holds 0 to 255, a u32 cannot go below 0. The result here did not fit, so Rust stopped the program instead of giving a wrong number.", fix: "Use a bigger type, or a signed one (i32) if it can go below 0. Or check before the calculation." }],
+  [/^attempt to (?:divide by zero|calculate the remainder with a divisor of zero)/, { mistake: "divide-by-zero", title: "The program divided by zero", why: "Dividing a whole number by zero has no answer, so Rust stops the program.", fix: "Check that the number is not 0 before dividing." }],
+  [/^called `Option::unwrap\(\)` on a `None` value/, { mistake: "unwrap-none", title: "unwrap() found nothing inside", why: "An Option holds Some(value) or None. unwrap() takes the value out, and stops the program when there is None.", fix: "Use match or if let Some(x) = ... to handle None. Or give a standard value with .unwrap_or(...)." }],
+  [/^called `Result::unwrap\(\)` on an `Err` value/, { mistake: "unwrap-err", title: "unwrap() found an error inside", why: "A Result holds Ok(value) or Err(problem). unwrap() takes the value out, and stops the program when there is an error, for example text that is not a number.", fix: "Use match to handle the Err. Look at the text after Err value: it names the problem." }],
 ];
 
 /** Everything worth telling the student about one run, most important first. */
@@ -1074,7 +1238,12 @@ export function explainRun(r: Pick<RunResult, "status" | "diagnostics" | "stderr
     const named = /main\.py", line \d+/.test(r.stderr) ? r.stderr.trim().split("\n").reverse().map((l) => l.replace(/^(?:\w+\.)+(?=[A-Z])/, "")).find((l) => /^[A-Z][\w.]*(Error|Exception|Interrupt|Iteration)\b/.test(l)) : undefined;
     const python = named && pythonRules.find(([p]) => p.test(named));
     const original = named ?? r.stderr.trim().split("\n").at(-1);
+    const panic = r.stderr.match(/^The program panicked: (.*)$/m)?.[1];
+    const rust = panic && rustPanics.find(([p]) => p.test(panic));
     if (python) add({ ...python[1], line, original });
+    else if (rust) add({ ...rust[1], line, original: panic });
+    else if (panic !== undefined) add({ mistake: "panic", title: "The program stopped itself with a panic", why: "A panic is Rust's emergency stop. Something happened that the program does not handle, so it stopped at once, before it could do harm.", fix: "Read the message after 'panicked'. It says what went wrong, and the line says where.", line, original: panic });
+    else if (/thread '[^']*'(?: \(\d+\))? has overflowed its stack/.test(r.stderr)) add({ mistake: "endless-recursion", title: "The program ran out of room for function calls", why: "Every call needs some memory until it has finished. Most often, a function calls itself again and again and never stops.", fix: "Find the case in which the function must not call itself. Does every call come closer to it?", original });
     // C++: an exception that nobody caught.
     else if (/std::out_of_range/.test(r.stderr) && /what\(\):\s+sto/.test(r.stderr)) add({ mistake: "overflow", title: "The number in this text is too big for its type", why: "std::stoi makes an int, and an int has a limit. The text holds a number outside of this limit, so the program was stopped.", fix: "Check the text. If the number can really be so big, use a bigger type and std::stoll.", line, original });
     else if (/std::out_of_range/.test(r.stderr) && /map::at/.test(r.stderr)) add({ mistake: "missing-key", title: "The map has no such key", why: "at() works only for keys that exist. For any other key, it stops the program.", fix: "Check with contains() first, or use find().", line, original });

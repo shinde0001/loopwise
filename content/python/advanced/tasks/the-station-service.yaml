@@ -1,0 +1,709 @@
+id: the-station-service
+kind: project
+title: The station service
+tagline: 'A small web service for partner companies: read stations, hire and return bikes with a key, and add stations, all with honest status codes.'
+minutes: 120
+after: calling-apis
+context:
+- Partner companies, such as the hotel chain and a tour company, want to see stations and hire bikes for their guests. They must never get a login to our database. They get a web service, and a key.
+- 'Your program holds both sides. A server runs in a helper thread, on a free port of `127.0.0.1`. The main part reads one command from each line, sends the matching HTTP request to the server with `urlopen`, and prints the status code and the body that came back, such as `200 {"name": "Park", "bikes": 4}`. Error answers are printed the same way, from the `HTTPError`.'
+rules:
+- Every line of input is one command. The last command is always `close`, which prints `Goodbye`.
+- The words of a command are separated by one space. Station names are single words. Every line that is not a known command prints `Unknown command`.
+- 'Bodies are JSON, written with `json.dumps` (so `{"name": "Park", "bikes": 4}`, with a space after each colon and comma). The server starts with Harbour 7, Museum 0 and Park 4 bikes.'
+starter: |
+  while True:
+      line = input()
+      if line == "close":
+          break
+      print("Unknown command")
+  print("Goodbye")
+stages:
+- id: look
+  title: Stations to look at
+  level: warm-up
+  concept: resource
+  story: 'First the partners want to read: the list of all stations, and one station by name.'
+  task: 'Build the server and the client. `list` sends `GET /stations`, which answers 200 with a JSON list of all stations, sorted by name, such as `[{"name": "Harbour", "bikes": 7}, ...]`. `get Park` sends `GET /stations/Park`, which answers 200 with `{"name": "Park", "bikes": 4}`, or 404 with `{"error": "no such station"}`. Print the code, a space and the body.'
+  hints:
+  - 'Two parts: a handler class with `do_GET`, and a loop that reads commands and calls `urlopen`. Which part decides the answer?'
+  - Split `self.path.strip("/")` at `/`. `["stations"]` is the list, two parts with a known name is one station. A helper `answer(code, data)` sends `json.dumps(data).encode()` with the status and headers.
+  - 'In the client, wrap `urlopen` in `try` and print `error.code` and `error.read().decode()` in `except HTTPError as error:`. Start the server as in the lessons: `HTTPServer(("127.0.0.1", 0), ...)` and a daemon thread for `serve_forever`.'
+  mustUse:
+  - pattern: def\s+do_GET
+    say: The output is right. Now let a server answer, in `do_GET`.
+  - pattern: urlopen\(
+    say: The output is right. Now ask the server with `urlopen`.
+  tests:
+  - stdin: 'list
+
+      get Park
+
+      close'
+    expect: '200 [{"name": "Harbour", "bikes": 7}, {"name": "Museum", "bikes": 0}, {"name": "Park", "bikes": 4}]
+
+      200 {"name": "Park", "bikes": 4}
+
+      Goodbye'
+    about: the list and one station
+  - stdin: 'get Atlantis
+
+      get Museum
+
+      close'
+    expect: '404 {"error": "no such station"}
+
+      200 {"name": "Museum", "bikes": 0}
+
+      Goodbye'
+    about: an unknown station, and one with no bikes
+  - stdin: 'hello
+
+      get
+
+      get Park Harbour
+
+      close'
+    expect: 'Unknown command
+
+      Unknown command
+
+      Unknown command
+
+      Goodbye'
+    about: commands that do not exist or have the wrong number of words
+    hidden: true
+  - stdin: close
+    expect: Goodbye
+    about: a day that ends at once
+    hidden: true
+  solution: |
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    bikes = {"Park": 4, "Harbour": 7, "Museum": 0}
+
+
+    class StationService(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parts = self.path.strip("/").split("/")
+            if parts == ["stations"]:
+                stations = [{"name": n, "bikes": b} for n, b in sorted(bikes.items())]
+                self.answer(200, stations)
+            elif len(parts) == 2 and parts[0] == "stations" and parts[1] in bikes:
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]]})
+            else:
+                self.answer(404, {"error": "no such station"})
+
+        def answer(self, code, data):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+
+    def send(method, path, body=None):
+        request = Request(base + path, data=body, method=method)
+        try:
+            with urlopen(request, timeout=2) as response:
+                print(response.status, response.read().decode())
+        except HTTPError as error:
+            print(error.code, error.read().decode())
+
+
+    server = HTTPServer(("127.0.0.1", 0), StationService)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    while True:
+        line = input()
+        words = line.split(" ")
+        if line == "close":
+            break
+        if line == "list":
+            send("GET", "/stations")
+        elif words[0] == "get" and len(words) == 2:
+            send("GET", f"/stations/{words[1]}")
+        else:
+            print("Unknown command")
+    server.shutdown()
+    print("Goodbye")
+  wrong:
+  - find: sorted(bikes.items())
+    put: bikes.items()
+    why: the list is not sorted by name
+  - find: and parts[1] in bikes
+    put: and parts[1] in bikes or True
+    why: an unknown station does not get its 404
+  - find: '            self.answer(404, {"error": "no such station"})'
+    put: '            self.answer(200, {"error": "no such station"})'
+    why: the error is sent with the code 200
+  solutionNotes: Museum with 0 bikes exists, so it is a 200 with 0. The client prints the answer the same way for every code, so you see exactly what a partner would see. Every request makes a new handler object, so the data lives in `bikes`, outside of it.
+- id: hire
+  title: Hire and return
+  level: core
+  concept: http-method
+  story: 'Now the partners want to change something: hire a bike for a guest, and return it later. A hire must never take a bike that is not there, and a return must not overfill a station.'
+  task: 'Add two commands. `hire Park` sends `POST /stations/Park/hire`, and `return Park` sends `POST /stations/Park/return`, both with an empty body. They answer 200 with the station and its new number, such as `{"name": "Park", "bikes": 3}`. A hire at a station with no bikes answers 409 with `{"error": "no bike left"}`. Every station has 10 places: a return to a full station answers 409 with `{"error": "station is full"}`. An unknown station answers 404 with `{"error": "no such station"}`.'
+  hints:
+  - Which method changes data, and which part of the path says what to do?
+  - 'In `do_POST`, split the path: three parts, `stations`, a name, and `hire` or `return`. Check in this order: the path, the station, then the two conflicts.'
+  - 'Send the POST with `Request(base + path, data=b"", method="POST")`. Only after all checks: `bikes[name] += -1` or `+1`, then answer 200.'
+  mustUse:
+  - pattern: def\s+do_POST
+    say: The output is right. Now handle the changes in `do_POST`.
+  tests:
+  - stdin: 'hire Park
+
+      get Park
+
+      return Park
+
+      close'
+    expect: '200 {"name": "Park", "bikes": 3}
+
+      200 {"name": "Park", "bikes": 3}
+
+      200 {"name": "Park", "bikes": 4}
+
+      Goodbye'
+    about: hire, look, return
+  - stdin: 'hire Museum
+
+      hire Atlantis
+
+      close'
+    expect: '409 {"error": "no bike left"}
+
+      404 {"error": "no such station"}
+
+      Goodbye'
+    about: an empty station and an unknown one
+  - stdin: 'return Harbour
+
+      return Harbour
+
+      return Harbour
+
+      return Harbour
+
+      get Harbour
+
+      close'
+    expect: '200 {"name": "Harbour", "bikes": 8}
+
+      200 {"name": "Harbour", "bikes": 9}
+
+      200 {"name": "Harbour", "bikes": 10}
+
+      409 {"error": "station is full"}
+
+      200 {"name": "Harbour", "bikes": 10}
+
+      Goodbye'
+    about: returns until the station is full
+    hidden: true
+  - stdin: 'hire Park
+
+      hire Park
+
+      hire Park
+
+      hire Park
+
+      hire Park
+
+      list
+
+      hire
+
+      close'
+    expect: '200 {"name": "Park", "bikes": 3}
+
+      200 {"name": "Park", "bikes": 2}
+
+      200 {"name": "Park", "bikes": 1}
+
+      200 {"name": "Park", "bikes": 0}
+
+      409 {"error": "no bike left"}
+
+      200 [{"name": "Harbour", "bikes": 7}, {"name": "Museum", "bikes": 0}, {"name": "Park", "bikes": 0}]
+
+      Unknown command
+
+      Goodbye'
+    about: hiring the last bike, and one more
+    hidden: true
+  solution: |
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    bikes = {"Park": 4, "Harbour": 7, "Museum": 0}
+    PLACES = 10
+
+
+    class StationService(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parts = self.path.strip("/").split("/")
+            if parts == ["stations"]:
+                stations = [{"name": n, "bikes": b} for n, b in sorted(bikes.items())]
+                self.answer(200, stations)
+            elif len(parts) == 2 and parts[0] == "stations" and parts[1] in bikes:
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]]})
+            else:
+                self.answer(404, {"error": "no such station"})
+
+        def do_POST(self):
+            parts = self.path.strip("/").split("/")
+            if len(parts) != 3 or parts[0] != "stations" or parts[2] not in ["hire", "return"]:
+                self.answer(404, {"error": "no such path"})
+            elif parts[1] not in bikes:
+                self.answer(404, {"error": "no such station"})
+            elif parts[2] == "hire" and bikes[parts[1]] == 0:
+                self.answer(409, {"error": "no bike left"})
+            elif parts[2] == "return" and bikes[parts[1]] == PLACES:
+                self.answer(409, {"error": "station is full"})
+            else:
+                bikes[parts[1]] += -1 if parts[2] == "hire" else 1
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]]})
+
+        def answer(self, code, data):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+
+    def send(method, path, body=None):
+        request = Request(base + path, data=body, method=method)
+        try:
+            with urlopen(request, timeout=2) as response:
+                print(response.status, response.read().decode())
+        except HTTPError as error:
+            print(error.code, error.read().decode())
+
+
+    server = HTTPServer(("127.0.0.1", 0), StationService)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    while True:
+        line = input()
+        words = line.split(" ")
+        if line == "close":
+            break
+        if line == "list":
+            send("GET", "/stations")
+        elif words[0] == "get" and len(words) == 2:
+            send("GET", f"/stations/{words[1]}")
+        elif words[0] in ["hire", "return"] and len(words) == 2:
+            send("POST", f"/stations/{words[1]}/{words[0]}", b"")
+        else:
+            print("Unknown command")
+    server.shutdown()
+    print("Goodbye")
+  wrong:
+  - find: bikes[parts[1]] == 0
+    put: bikes[parts[1]] < 0
+    why: a bike is hired that is not there
+  - find: bikes[parts[1]] == PLACES
+    put: bikes[parts[1]] > PLACES
+    why: a full station takes one more bike
+  - find: '            self.answer(409, {"error": "no bike left"})'
+    put: '            self.answer(404, {"error": "no bike left"})'
+    why: an empty station is reported as missing
+  solutionNotes: '409 Conflict is the honest answer: the request is right, but the state of the station does not allow it now. A minute later, after a return, the same request works. The change happens only after every check, so a refused request changes nothing.'
+- id: keys
+  title: Only with a key
+  level: core
+  concept: request-header
+  story: Anybody may look at the stations, but only partners may hire and return. Each partner gets a key, which their app sends in a header of every request.
+  task: 'Every POST must carry the header `X-Key` with a known key: `hotel-7` belongs to `Hotel`, `tours-3` to `Tours`. Without a known key, a POST answers 401 with `{"error": "unknown key"}` and changes nothing, before any other check. A successful hire or return also says who did it: `{"name": "Park", "bikes": 3, "by": "Hotel"}`. The commands get the key as a third word: `hire Park hotel-7`. `hire Park` without a key is still a command, and it sends no `X-Key`. GET needs no key.'
+  hints:
+  - Where does the server find a header, and what does it get when the header is missing?
+  - '`KEYS.get(self.headers.get("X-Key"))` gives the partner''s name or `None`. Check it first in `do_POST`.'
+  - In the client, `request.add_header("X-Key", key)` when there is a key. Accept two or three words for `hire` and `return`.
+  mustUse:
+  - pattern: add_header\(
+    say: The output is right. Now let the client send the key in the header `X-Key`, with `add_header`.
+  tests:
+  - stdin: 'hire Park hotel-7
+
+      return Harbour tours-3
+
+      close'
+    expect: '200 {"name": "Park", "bikes": 3, "by": "Hotel"}
+
+      200 {"name": "Harbour", "bikes": 8, "by": "Tours"}
+
+      Goodbye'
+    about: two partners with their keys
+  - stdin: 'hire Park
+
+      hire Park thief-1
+
+      get Park
+
+      close'
+    expect: '401 {"error": "unknown key"}
+
+      401 {"error": "unknown key"}
+
+      200 {"name": "Park", "bikes": 4}
+
+      Goodbye'
+    about: no key and a wrong key change nothing
+  - stdin: 'hire Atlantis
+
+      hire Museum thief-1
+
+      hire Museum hotel-7
+
+      close'
+    expect: '401 {"error": "unknown key"}
+
+      401 {"error": "unknown key"}
+
+      409 {"error": "no bike left"}
+
+      Goodbye'
+    about: the key is checked before everything else
+    hidden: true
+  - stdin: 'list
+
+      hire Park hotel-7 extra
+
+      close'
+    expect: '200 [{"name": "Harbour", "bikes": 7}, {"name": "Museum", "bikes": 0}, {"name": "Park", "bikes": 4}]
+
+      Unknown command
+
+      Goodbye'
+    about: looking needs no key, and four words are not a command
+    hidden: true
+  solution: |
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    bikes = {"Park": 4, "Harbour": 7, "Museum": 0}
+    PLACES = 10
+    KEYS = {"hotel-7": "Hotel", "tours-3": "Tours"}
+
+
+    class StationService(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parts = self.path.strip("/").split("/")
+            if parts == ["stations"]:
+                stations = [{"name": n, "bikes": b} for n, b in sorted(bikes.items())]
+                self.answer(200, stations)
+            elif len(parts) == 2 and parts[0] == "stations" and parts[1] in bikes:
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]]})
+            else:
+                self.answer(404, {"error": "no such station"})
+
+        def do_POST(self):
+            partner = KEYS.get(self.headers.get("X-Key"))
+            parts = self.path.strip("/").split("/")
+            if partner is None:
+                self.answer(401, {"error": "unknown key"})
+            elif len(parts) != 3 or parts[0] != "stations" or parts[2] not in ["hire", "return"]:
+                self.answer(404, {"error": "no such path"})
+            elif parts[1] not in bikes:
+                self.answer(404, {"error": "no such station"})
+            elif parts[2] == "hire" and bikes[parts[1]] == 0:
+                self.answer(409, {"error": "no bike left"})
+            elif parts[2] == "return" and bikes[parts[1]] == PLACES:
+                self.answer(409, {"error": "station is full"})
+            else:
+                bikes[parts[1]] += -1 if parts[2] == "hire" else 1
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]], "by": partner})
+
+        def answer(self, code, data):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+
+    def send(method, path, body=None, key=None):
+        request = Request(base + path, data=body, method=method)
+        if key is not None:
+            request.add_header("X-Key", key)
+        try:
+            with urlopen(request, timeout=2) as response:
+                print(response.status, response.read().decode())
+        except HTTPError as error:
+            print(error.code, error.read().decode())
+
+
+    server = HTTPServer(("127.0.0.1", 0), StationService)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    while True:
+        line = input()
+        words = line.split(" ")
+        if line == "close":
+            break
+        if line == "list":
+            send("GET", "/stations")
+        elif words[0] == "get" and len(words) == 2:
+            send("GET", f"/stations/{words[1]}")
+        elif words[0] in ["hire", "return"] and len(words) in [2, 3]:
+            key = words[2] if len(words) == 3 else None
+            send("POST", f"/stations/{words[1]}/{words[0]}", b"", key)
+        else:
+            print("Unknown command")
+    server.shutdown()
+    print("Goodbye")
+  wrong:
+  - find: partner = KEYS.get(self.headers.get("X-Key"))
+    put: partner = self.headers.get("X-Key")
+    why: any key at all is accepted
+  - find: ', "by": partner'
+    put: ''
+    why: the answer does not say who hired
+  solutionNotes: '401 means: the server does not know who is asking. The key check comes first, so a stranger learns nothing, not even whether a station exists. A real service would also use HTTPS, so that nobody on the way can read the key: the module on security comes back to this.'
+- id: add
+  title: New stations, safely
+  level: stretch
+  required: false
+  concept: request-body
+  story: The city opens new stations, and the tour company may add them itself. Their programs make mistakes sometimes, and none of them may reach the data.
+  task: 'Add `add KEY BODY`, such as `add hotel-7 {"name": "Square", "bikes": 3}`. It sends `POST /stations` with the rest of the line as the body and the key in `X-Key`. A good station answers 201 with `{"name": "Square", "bikes": 3}`, and appears in the list. Text that is not JSON answers 400 with `{"error": "bad JSON"}`. JSON that is not an object with a `name` of letters only and whole `bikes` from 0 to 10 answers 400 with `{"error": "bad station"}`. A name that exists answers 409 with `{"error": "station exists"}`. The key comes first, as for every POST.'
+  hints:
+  - Which checks can fail, and in which order must they come so that a broken body never changes anything?
+  - Read `Content-Length` bytes from `self.rfile`, and `json.loads` them in `try`. Then check `isinstance(data, dict)`, the name with `isinstance(name, str) and name.isalpha()`, and the number.
+  - '`type(count) is int` refuses `true` and `2.5` (in Python, `True` counts as an int for `isinstance`). In the client, `line.split(" ", 2)[2]` is everything after the key.'
+  mustUse:
+  - pattern: rfile\.read
+    say: The output is right. Now read the body from `self.rfile`.
+  tests:
+  - stdin: 'add hotel-7 {"name": "Square", "bikes": 3}
+
+      list
+
+      close'
+    expect: '201 {"name": "Square", "bikes": 3}
+
+      200 [{"name": "Harbour", "bikes": 7}, {"name": "Museum", "bikes": 0}, {"name": "Park", "bikes": 4}, {"name": "Square", "bikes": 3}]
+
+      Goodbye'
+    about: a new station
+  - stdin: 'add hotel-7 {name: Square}
+
+      add hotel-7 {"name": "Park", "bikes": 1}
+
+      get Park
+
+      close'
+    expect: '400 {"error": "bad JSON"}
+
+      409 {"error": "station exists"}
+
+      200 {"name": "Park", "bikes": 4}
+
+      Goodbye'
+    about: broken JSON and a name that exists
+  - stdin: 'add hotel-7 {"name": "Lake", "bikes": 11}
+
+      add hotel-7 {"name": "Lake", "bikes": true}
+
+      add hotel-7 ["Lake"]
+
+      add hotel-7 {"name": "Old Mill", "bikes": 2}
+
+      add hotel-7 {"bikes": 2}
+
+      get Lake
+
+      close'
+    expect: '400 {"error": "bad station"}
+
+      400 {"error": "bad station"}
+
+      400 {"error": "bad station"}
+
+      400 {"error": "bad station"}
+
+      400 {"error": "bad station"}
+
+      404 {"error": "no such station"}
+
+      Goodbye'
+    about: too many bikes, true, a list, a space, no name
+    hidden: true
+  - stdin: 'add nobody {"name": "Lake", "bikes": 2}
+
+      add hotel-7 {"name": "Lake", "bikes": 0}
+
+      hire Lake tours-3
+
+      add hotel-7
+
+      close'
+    expect: '401 {"error": "unknown key"}
+
+      201 {"name": "Lake", "bikes": 0}
+
+      409 {"error": "no bike left"}
+
+      Unknown command
+
+      Goodbye'
+    about: a wrong key, an empty new station, and a command without a body
+    hidden: true
+  solution: |
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    bikes = {"Park": 4, "Harbour": 7, "Museum": 0}
+    PLACES = 10
+    KEYS = {"hotel-7": "Hotel", "tours-3": "Tours"}
+
+
+    class StationService(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parts = self.path.strip("/").split("/")
+            if parts == ["stations"]:
+                stations = [{"name": n, "bikes": b} for n, b in sorted(bikes.items())]
+                self.answer(200, stations)
+            elif len(parts) == 2 and parts[0] == "stations" and parts[1] in bikes:
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]]})
+            else:
+                self.answer(404, {"error": "no such station"})
+
+        def do_POST(self):
+            partner = KEYS.get(self.headers.get("X-Key"))
+            parts = self.path.strip("/").split("/")
+            if partner is None:
+                self.answer(401, {"error": "unknown key"})
+            elif parts == ["stations"]:
+                self.add_station()
+            elif len(parts) != 3 or parts[0] != "stations" or parts[2] not in ["hire", "return"]:
+                self.answer(404, {"error": "no such path"})
+            elif parts[1] not in bikes:
+                self.answer(404, {"error": "no such station"})
+            elif parts[2] == "hire" and bikes[parts[1]] == 0:
+                self.answer(409, {"error": "no bike left"})
+            elif parts[2] == "return" and bikes[parts[1]] == PLACES:
+                self.answer(409, {"error": "station is full"})
+            else:
+                bikes[parts[1]] += -1 if parts[2] == "hire" else 1
+                self.answer(200, {"name": parts[1], "bikes": bikes[parts[1]], "by": partner})
+
+        def add_station(self):
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                data = json.loads(self.rfile.read(length))
+            except json.JSONDecodeError:
+                self.answer(400, {"error": "bad JSON"})
+                return
+            if not isinstance(data, dict):
+                self.answer(400, {"error": "bad station"})
+                return
+            name, count = data.get("name"), data.get("bikes")
+            if not isinstance(name, str) or not name.isalpha() or type(count) is not int or not 0 <= count <= PLACES:
+                self.answer(400, {"error": "bad station"})
+            elif name in bikes:
+                self.answer(409, {"error": "station exists"})
+            else:
+                bikes[name] = count
+                self.answer(201, {"name": name, "bikes": count})
+
+        def answer(self, code, data):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+
+    def send(method, path, body=None, key=None):
+        request = Request(base + path, data=body, method=method)
+        if key is not None:
+            request.add_header("X-Key", key)
+        try:
+            with urlopen(request, timeout=2) as response:
+                print(response.status, response.read().decode())
+        except HTTPError as error:
+            print(error.code, error.read().decode())
+
+
+    server = HTTPServer(("127.0.0.1", 0), StationService)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    while True:
+        line = input()
+        words = line.split(" ")
+        if line == "close":
+            break
+        if line == "list":
+            send("GET", "/stations")
+        elif words[0] == "get" and len(words) == 2:
+            send("GET", f"/stations/{words[1]}")
+        elif words[0] in ["hire", "return"] and len(words) in [2, 3]:
+            key = words[2] if len(words) == 3 else None
+            send("POST", f"/stations/{words[1]}/{words[0]}", b"", key)
+        elif words[0] == "add" and len(words) >= 3:
+            send("POST", "/stations", line.split(" ", 2)[2].encode(), words[1])
+        else:
+            print("Unknown command")
+    server.shutdown()
+    print("Goodbye")
+  wrong:
+  - find: not 0 <= count <= PLACES
+    put: count < 0
+    why: a station gets more bikes than places
+  - find: type(count) is not int
+    put: not isinstance(count, int)
+    why: true is accepted as a number of bikes
+  - find: "        elif name in bikes:\n            self.answer(409, {\"error\": \"station exists\"})\n"
+    put: ''
+    why: an existing station is overwritten
+  solutionNotes: 'The order of the checks is the design: who is asking, can the body be read, is it a good station, does it clash with the data. Only then one line changes `bikes`. Every refusal has its own code, so a partner''s program knows whether to fix its request (400), its key (401) or simply choose another name (409).'
+debrief:
+  idea: 'Your service follows a few rules that real services follow. **Paths are things, methods are actions**: `GET /stations/Park`, `POST /stations/Park/hire`. **The status code tells the truth**: 200, 201, 400, 401, 404 and 409 each mean one thing, so a partner''s program can decide without reading the text. **Check everything before changing anything**: the key, the path, the body, the state, and only then one line changes the data. **The client handles every answer**, also the error answers.'
+  cost: '`HTTPServer` answers one request after the other, and the data lives in a dictionary that is gone when the program ends. A real service keeps the data in a database (the module on SQL), answers many requests at once (the next module), and runs behind HTTPS. Keys in a dictionary in the code are fine for a test; real keys are stored as hashes, as the module on security shows.'
+  other:
+  - title: A framework
+    text: 'With FastAPI or Flask, each path and method is a small function, and the framework reads the JSON, checks the fields against a description, and turns your answer into JSON. The rules stay the same as yours: the framework writes the boring parts.'
+  - title: PUT for the number of bikes
+    text: '`PUT /stations/Park` with `{"bikes": 3}` could set the number directly. It is idempotent, but two partners who hire at the same moment would both read 4 and both write 3. Hire and return as actions avoid that, because the server does the counting.'
+  - title: One status for all errors
+    text: Some services answer every problem with 400 and a message. It works, but partners must then read and compare text. Different codes are easier for programs.
+  mistakes:
+  - Answering an error with the code 200. The partner's program believes that it worked.
+  - Changing the number of bikes before all checks are done. A refused request then still changes the data.
+  - Checking the key after the station. A stranger can then find out which stations exist.
+  - Forgetting `except HTTPError` in the client. The first 404 stops the whole program.
+  spot: 'Any service that other programs use, from a booking system to a payment service: whenever a partner says "give us access to your data", the answer is a service like this one, with paths, methods, keys and honest codes, and never a login to the database.'

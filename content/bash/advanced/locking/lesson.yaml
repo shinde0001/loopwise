@@ -1,0 +1,323 @@
+id: locking
+title: "Never twice at once: locks"
+tagline: One run at a time, however many people and timers can start the job.
+minutes: 30
+concepts: [lock-block, lock-wait, refused-run, inherited-lock]
+requires: [scheduled-jobs]
+goals:
+  - Lock a whole block of a script with flock and a subshell
+  - Choose between giving up at once (-n) and waiting a limited time (-w)
+  - Let a refused run end cleanly and leave a line in the log
+  - Explain why a background helper or a removed lock file breaks a lock
+example:
+  output: "busy: another backup is running, skipped\nstatus: 0\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: the next two lines play the other run."
+    "3": "Opens backup.lock under the number 8."
+    "4": "Locks number 8 and keeps it. Without -n, flock would wait until it gets the lock."
+    "5": "A comment about the real job below."
+    "6": "Starts a subshell: the lines up to ) run as a copy of the script."
+    "7": "Tries to lock number 9. -n gives up at once if the lock is taken."
+    "8": "Says why nothing happens."
+    "9": "Ends the subshell with status 0: being refused is not an error here."
+    "10": "The end of the if."
+    "11": "The real work. It is reached only with the lock."
+    "12": "Ends the block. 9> backup.lock opens the file under number 9 for the whole block; at ) it closes, and the lock is free."
+    "13": "Shows the status of the block."
+demos:
+  monday: { output: "starts: 2\nends: 2\n" }
+  refused: { output: "first run: lock taken\nsecond run: refused, status 1\n" }
+  subshell: { output: "run 1: lock taken, working\nrun 2: lock taken, working\nafter the parentheses, the lock is free again\n" }
+  wait: { output: "waited 0.2 seconds: still busy, giving up\nfree now: working\n" }
+  rm-lock: { output: "run 1: lock taken\nrun 2: lock taken too\n" }
+  helper-keeps: { output: "run 1: working\nrun 1: finished\nrun 2: refused\n" }
+  helper-closed: { output: "run 1: working\nrun 1: finished\nrun 2: lock free\n" }
+  write-it: { output: "timer: backup done\ntariq: busy, skipped\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: lock-block
+    prompt: "What would have stopped Tariq's run on Monday morning?"
+    options:
+      - { text: "A lock that the timer's run took first", correct: true }
+      - { text: "A second line in the crontab", why: "More timetables mean more starts, not fewer.", mistake: more-schedules }
+      - { text: "Starting the job with set -e", why: "set -e stops on errors. Was there an error when the second run started?", mistake: strict-stops-twice }
+    explain: "A lock is a sign that one run is busy. The second run sees it and steps aside."
+  - id: held-status
+    type: output
+    concept: lock-block
+    prompt: "Another run holds the lock. What is printed?"
+    code: |
+      exec 8> job.lock
+      flock 8
+      if flock -n job.lock true; then
+        echo 'got it'
+      else
+        echo "refused: $?"
+      fi
+    answer: "refused: 1"
+    hint: "What does -n do when the lock is taken, and which status does flock give then?"
+    explain: "flock -n gives up at once and ends with status 1, so true never runs."
+  - id: subshell-free
+    type: output
+    concept: lock-block
+    prompt: "What does this print?"
+    code: |
+      ( flock -n 9 && echo one ) 9> job.lock
+      ( flock -n 9 && echo two ) 9> job.lock
+    answer: "one\ntwo"
+    hint: "What happens to number 9 at the closing parenthesis?"
+    explain: "The first block ends, number 9 is closed, and the lock is free for the second block."
+  - id: block-order
+    type: order
+    concept: lock-block
+    prompt: "Lock a block, then work in it. Put the lines in order. One line does not belong."
+    lines: ["(", "  flock -n 9 || exit 1", "  echo 'working'", ") 9> job.lock"]
+    extra: ["  exec 9>&-"]
+    hint: "The lock comes before the work. Where is the file opened?"
+    explain: "The block opens job.lock as number 9 at its end, the first line inside locks it, then the work runs. No line is needed to free the lock."
+  - id: wait-choice
+    type: choice
+    concept: lock-wait
+    prompt: "What does `flock -w 10 job.lock ./report.sh` do when the lock is taken?"
+    options:
+      - { text: "Waits up to 10 seconds; if still taken, gives up with status 1", correct: true }
+      - { text: "Waits 10 seconds in any case, then runs the report", why: "Does it run the report without the lock?", mistake: wait-then-run-anyway }
+      - { text: "Tries again every 10 seconds until it gets the lock", why: "-w sets a limit, not a rhythm.", mistake: wait-is-retry }
+    explain: "If the lock comes free within 10 seconds, the report runs at that moment. If not, flock gives up."
+  - id: n-or-w
+    type: choice
+    concept: lock-wait
+    prompt: "The report needs the finished archive of the backup, and both share one lock. How should the report ask for the lock?"
+    options:
+      - { text: "With -w and a limit, so that it waits for the backup to end", correct: true }
+      - { text: "With -n, so that it skips the night when the backup runs", why: "Then the report is missing on exactly the nights when there is new data.", mistake: always-skip }
+      - { text: "Without any option, so that it waits as long as it takes", why: "If the backup hangs, the report hangs too, and the next night's report waits behind it.", mistake: wait-forever }
+    explain: "Wait for the normal case, but set a limit for the case when something hangs."
+  - id: refused-trace
+    type: choice
+    concept: refused-run
+    prompt: "Ines decides: a refused run is not a failure, but it must leave a trace. What does the refused run do?"
+    options:
+      - { text: "Writes one line into the log and ends with status 0", correct: true }
+      - { text: "Ends with status 0 and prints nothing at all", why: "How would anybody know the next morning that it was refused?", mistake: silent-skip }
+      - { text: "Waits until the other run is done and then runs too", why: "Then the job runs twice in a row. Was that the decision?", mistake: wait-forever }
+    explain: "The status says that nothing broke, the log line says what happened."
+  - id: helper-output
+    type: output
+    concept: inherited-lock
+    prompt: "Look at the first demo again. Which line does run 2 print?"
+    code: |
+      (
+        flock -n 9 || exit 1
+        sleep 0.3 &
+      ) 9> job.lock
+      if flock -n job.lock true; then
+        echo 'run 2: lock free'
+      else
+        echo 'run 2: refused'
+      fi
+      wait
+    answer: "run 2: refused"
+    hint: "Who still holds number 9 after the parenthesis?"
+    explain: "The background sleep got a copy of number 9. As long as it runs, the lock stays taken."
+  - id: fill-close
+    type: blank
+    concept: inherited-lock
+    prompt: "Fill the gap so that the helper does not keep the lock."
+    code: |
+      (
+        flock -n 9 || exit 1
+        sleep 0.3 ____ &
+      ) 9> job.lock
+      if flock -n job.lock true; then echo 'free'; else echo 'still locked'; fi
+      wait
+    accept: ["9>&-"]
+    hint: "Close number 9 for this one command."
+    explain: "`9>&-` closes number 9 for the helper, so only the block holds the lock."
+  - id: rm-bug
+    type: bug
+    concept: inherited-lock
+    prompt: "This job sometimes runs twice at once. Which line causes it?"
+    code: |
+      #!/bin/bash
+      exec 9> /srv/jobs/backup.lock
+      flock -n 9 || exit 0
+      trap 'rm -f /srv/jobs/backup.lock' EXIT
+      tar -czf /srv/backup/books.tar.gz /srv/books
+    line: 4
+    hint: "What does the next run open if the file is gone?"
+    explain: "Removing the lock file lets a run that starts just then create and lock a new file, while another run may still hold the old one."
+  - id: same-file
+    type: choice
+    concept: lock-block
+    prompt: "Does it matter what is written inside `job.lock`?"
+    options:
+      - { text: "No, the lock is on the open file, not in its text", correct: true }
+      - { text: "Yes, flock writes the word locked into it", why: "Look at the size of the file after a run: it stays empty.", mistake: lock-is-content }
+      - { text: "Yes, it must hold the name of the job", why: "flock reads nothing from the file.", mistake: lock-is-content }
+    explain: "The system keeps the lock. The file is only the name that everybody agrees on."
+  - id: kernel-free
+    type: choice
+    concept: lock-block
+    prompt: "A locked backup is killed with KILL in the middle. What happens to its flock lock?"
+    options:
+      - { text: "It is freed when the killed program ends", correct: true }
+      - { text: "It stays until somebody removes the lock file", why: "That is the weakness of a mkdir lock, not of flock.", mistake: flock-goes-stale }
+      - { text: "It stays until the computer starts again", why: "The system frees the lock when no program holds the open file any more.", mistake: flock-goes-stale }
+    explain: "Unless a child still holds the open file, the lock ends with the program."
+  - id: refused-log
+    type: output
+    concept: refused-run
+    prompt: "A refused run writes to the log. What does the script print at the end?"
+    code: |
+      exec 8> job.lock
+      flock 8
+      (
+        flock -n 9 || { echo 'refused, another run is busy' >> job.log; exit 0; }
+        echo 'done' >> job.log
+      ) 9> job.lock
+      echo "status $?"
+      cat job.log
+    answer: "status 0\nrefused, another run is busy"
+    hint: "Which branch runs, and what does it put where?"
+    explain: "The lock is taken, so the block writes its line into the log and ends with 0."
+  - id: two-jobs
+    type: choice
+    concept: lock-block
+    prompt: "The backup writes the archive, the report reads it, the cleaning job only touches the folder tmp. Which lock files are right?"
+    options:
+      - { text: "One shared by backup and report, another one for cleaning", correct: true }
+      - { text: "One lock file for all three jobs", why: "Then cleaning waits for a backup it has nothing to do with.", mistake: one-lock-for-all }
+      - { text: "Three lock files, one for each job", why: "Then the report can read while the backup writes.", mistake: lock-per-job }
+    explain: "A lock protects a thing. Jobs that share the thing share the lock."
+exercises:
+  - id: skip-if-busy
+    title: Step aside
+    level: warm-up
+    concept: lock-block
+    story: "Ines wants every start of the backup to check the lock first."
+    task: "Change `job`, so that it locks `backup.lock` with `flock -n` around its work. If the lock is taken, print `run N: busy, skipped` and do not do the work. The loop below plays another run for every input line that says `busy`."
+    hints:
+      - "Which pattern locks a block and frees the lock at its end?"
+      - "Put the work in ( ), open the file with 9> backup.lock after the ), and lock number 9 first."
+      - "`( if ! flock -n 9; then echo \"run $1: busy, skipped\"; exit 0; fi; echo \"run $1: backup done\" ) 9> backup.lock`"
+    mustUse: [{ pattern: "\\bflock\\s+-n", say: "Take the lock with flock -n." }]
+    tests:
+      - { stdin: "free\nbusy\n", expect: "run 1: backup done\nrun 2: busy, skipped", about: "one free start, one busy start" }
+      - { stdin: "free\nfree\n", expect: "run 1: backup done\nrun 2: backup done", about: "the lock is freed after each run" }
+      - { stdin: "busy\nfree\nbusy\n", expect: "run 1: busy, skipped\nrun 2: backup done\nrun 3: busy, skipped", hidden: true, about: "busy, free and busy again" }
+    solutionNotes: "The lock ends with the block, so the next start finds it free. Nothing has to be unlocked by hand."
+  - id: wait-a-little
+    title: Wait for the backup
+    level: core
+    concept: lock-wait
+    story: "The report reads the backup's archive. Tariq wants it to wait for a running backup, but not for ever."
+    task: "Change `report SECONDS`, so that it waits at most that many seconds for `backup.lock`. With the lock, print `report: done`. Without it, print `report: gave up after SECONDS seconds` and end the block with status 1. Each input line is one try; before each, the backup holds the lock for 0.2 seconds."
+    hints:
+      - "Which option of flock waits a limited time?"
+      - "The same block as before, with `flock -w \"$1\" 9`."
+      - "`if ! flock -w \"$1\" 9; then echo \"report: gave up after $1 seconds\"; exit 1; fi`"
+    mustUse: [{ pattern: "\\bflock\\s+-w|\\bflock\\s+--timeout", say: "Wait for the lock with flock -w." }]
+    tests:
+      - { stdin: "1\n", expect: "report: done", about: "enough time" }
+      - { stdin: "0.05\n", expect: "report: gave up after 0.05 seconds", about: "too little time" }
+      - { stdin: "0.05\n1\n", expect: "report: gave up after 0.05 seconds\nreport: done", hidden: true, about: "a short wait, then a long one" }
+    solutionNotes: "A limit turns a hanging backup into one clear message, instead of a report that hangs too."
+  - id: helper-lets-go
+    title: The helper lets go
+    level: stretch
+    required: false
+    concept: inherited-lock
+    story: "Run 2 is always refused, although run 1 has finished. Ines suspects the helper that sends the report."
+    task: "Change one line, so that the helper in the background does not keep the lock. Both runs must then print `run N: done`."
+    hints:
+      - "Which program still holds number 9 when run 2 starts?"
+      - "A program that is started gets copies of the open numbers. Close number 9 for the helper."
+      - "`sleep 0.3 9>&- &`"
+    mustUse: [{ pattern: "9>&-", say: "Close number 9 for the helper with 9>&-." }]
+    tests:
+      - { expect: "run 1: done\nrun 2: done", about: "two runs one after the other" }
+    solutionNotes: "The lock lives as long as any program holds the open file. Close it for every helper that may outlive the block."
+ownWords:
+  prompt: "Explain to Wren how you make sure that the backup never runs twice at once, whoever starts it."
+  model: "Every start of the backup runs its work inside a block that opens backup.lock as number 9 and first asks flock -n for the lock. A second start finds the lock taken, writes one line into the log and ends with status 0. The system frees the lock when the block ends, even after a crash. I never remove the lock file, and helpers in the background get 9>&-, so that they do not keep the lock."
+check:
+  - id: c-n
+    type: choice
+    concept: lock-wait
+    prompt: "What does `-n` mean for flock?"
+    options:
+      - { text: "Give up at once if the lock is taken", correct: true }
+      - { text: "Make a new lock file each time", why: "The file is the same; only the waiting changes.", mistake: n-is-new }
+      - { text: "Write no message into the log", why: "flock does not write logs.", mistake: n-is-quiet }
+    explain: "No waiting. Without -n, flock waits until it gets the lock."
+  - id: c-block
+    type: output
+    concept: lock-block
+    prompt: "What does this print?"
+    code: |
+      exec 8> job.lock
+      flock 8
+      ( flock -n 9 && echo 'A' ) 9> job.lock
+      exec 8>&-
+      ( flock -n 9 && echo 'B' ) 9> job.lock
+    answer: "B"
+    hint: "Who holds the lock during the first block, and during the second?"
+    explain: "During the first block, number 8 holds the lock. Then it is closed, and the second block gets it."
+  - id: c-wait
+    type: blank
+    concept: lock-wait
+    prompt: "Fill the gap (an option and its value) so that flock waits at most 30 seconds: `flock ____ job.lock ./report.sh`"
+    accept: ["-w 30", "-w30", "--timeout 30", "--timeout=30"]
+    hint: "w for wait."
+    explain: "`-w 30` waits up to 30 seconds, then gives up with status 1."
+  - id: c-rm
+    type: bug
+    concept: inherited-lock
+    prompt: "Which line can let a second run start while the first one still works?"
+    code: |
+      #!/bin/bash
+      (
+        flock -n 9 || exit 0
+        ./backup.sh
+        rm job.lock
+      ) 9> job.lock
+    line: 5
+    hint: "What does a run that starts just now open?"
+    explain: "After the rm, a new run creates and locks a new job.lock. Leave the lock file in place."
+  - id: c-child
+    type: choice
+    concept: inherited-lock
+    prompt: "The block has ended, but the lock is still taken. What is the most likely reason?"
+    options:
+      - { text: "A program started inside the block is still running", correct: true }
+      - { text: "flock locks stay for one minute after the end", why: "There is no such delay.", mistake: lock-delay }
+      - { text: "The file job.lock was not empty", why: "The text of the file plays no part.", mistake: lock-is-content }
+    explain: "It inherited the open file. Close number 9 for it with 9>&-."
+  - id: c-trace
+    type: choice
+    concept: refused-run
+    prompt: "Why should a refused run write a line into the log?"
+    options:
+      - { text: "So that the next morning shows why it did nothing", correct: true }
+      - { text: "So that flock knows that it may give the lock to it later", why: "flock does not read logs.", mistake: log-informs-flock }
+      - { text: "Because flock refuses to end without a message", why: "flock ends quietly with status 1.", mistake: flock-needs-message }
+    explain: "A silent refusal looks like a run that never started."
+  - id: c-exit-code
+    type: output
+    concept: refused-run
+    prompt: "What is printed?"
+    code: |
+      exec 8> job.lock
+      flock 8
+      flock -n -E 75 job.lock true
+      echo "status $?"
+    answer: "status 75"
+    hint: "What does -E change?"
+    explain: "-E sets the status that flock gives when the lock is taken, so that busy and broken can be told apart."
+references:
+  - { title: "man7.org: flock(1)", url: "https://man7.org/linux/man-pages/man1/flock.1.html" }
+  - { title: "man7.org: flock(2)", url: "https://man7.org/linux/man-pages/man2/flock.2.html" }
+  - { title: "Wikipedia: File locking", url: "https://en.wikipedia.org/wiki/File_locking" }

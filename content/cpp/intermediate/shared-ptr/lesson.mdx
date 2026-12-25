@@ -1,0 +1,222 @@
+=== open | Two screens, one forecast
+
+The Northern Peak has two screens in the control room: one at the top station, one at the bottom. Both show the same weather forecast. Kofi has given each `Screen` a `std::unique_ptr<Forecast>`, as the last lesson taught:
+
+<Code name="one-owner" title="One forecast for two screens" edit />
+
+<Say who="Rafael" role="control room">The first screen gets the forecast with `std::move`. And the second one? It was handed over already.</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">I could make two forecasts. But then one screen shows the old wind when the new report comes.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">One owner is not enough here. We need owners who keep count of each other.</Say>
+
+=== understand | Owners that count
+
+A `std::shared_ptr` is an owner that can be copied. Every copy is one more owner of the same object. The object keeps a **count of its owners**, the reference count:
+
+- A new copy of a `shared_ptr` adds 1.
+- When a `shared_ptr` is destroyed, gets another value, or calls `reset()`, it subtracts 1.
+- When the count reaches 0, this last owner destroys the object.
+
+Think of the key to the control room. Several engineers have one, and the last one to leave in the evening locks the door. Nobody needs to know who that will be. Each one only checks: am I the last?
+
+You make the object and its first owner with `std::make_shared`, just like `std::make_unique`:
+
+<Code name="example" title="One forecast, three owners" edit />
+
+`use_count()` tells you how many owners there are. Use it to learn and to test. A real program should not decide things by it.
+
+<Ask id="make-shared" />
+
+<Ask id="count-after" />
+
+### The last owner, whoever it is
+
+The object does not care who made it. It disappears when the last owner lets go, in the middle of `main` if that is the moment:
+
+<Code name="last-one" title="The block ends, the forecast stays" edit />
+
+<Ask id="when-gone" />
+
+### Try it
+
+<SharedLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A `std::shared_ptr` lets several owners share one object.
+- It counts its owners, and the last owner that ends destroys the object.
+- Use it only when there really are several owners. One owner, a `unique_ptr`, is simpler.
+
+</Note>
+
+=== inside | The count lives with the object
+
+`std::make_shared` asks for one place on the heap that holds two things: your `Forecast`, and a small **control block** with the count. Each `shared_ptr` holds the way to both.
+
+So a copy of a `shared_ptr` costs more than a copy of a `unique_ptr`, which cannot be copied at all. The copy adds 1 to the count, and the end of an owner subtracts 1. This counting is made safe for programs that do several things at the same time, and that safety costs a little time too.
+
+A function that receives a `shared_ptr` by value becomes an owner for as long as it runs:
+
+<Code name="by-value" title="By value, or only a look" edit />
+
+The second function is the better one. It only looks at the forecast, so it takes a `const Forecast&`. It does not care who owns the object, and the count does not change.
+
+<Ask id="predict-param" />
+
+### When nobody reaches 0
+
+If two objects own each other through `shared_ptr`, each one has an owner that is never destroyed: the other one.
+
+<Code name="cycle" title="A station and a cabin that own each other" edit />
+
+Neither destructor runs. The memory is never given back. Be honest about the tools: the memory check on Loopwise does **not** report memory that is never given back, so this program looks fine. Only the missing messages show the problem.
+
+<Ask id="cycle-why" />
+
+The cure is to let ownership go in one direction. The station owns its cabin. The cabin only needs to find its station, and a `std::weak_ptr` does that: it can reach the object but does not count as an owner.
+
+<Code name="weak" title="One owner, one way back" edit />
+
+<Deeper title="For the curious: using a weak_ptr">
+
+A `weak_ptr` cannot be used with `->` directly, because the object may be gone already. You ask it with `lock()`, which gives a `shared_ptr` for a moment: `if (auto s = station_.lock()) { ... }`. Inside the `if`, the object is safe, because `s` is an owner. If the object is gone, `lock()` gives an empty `shared_ptr`, and the `if` is skipped. When the owner is sure to live longer, as the station lives longer than its cabins, a plain `Station*` that owns nothing is also fine.
+
+</Deeper>
+
+=== read | The shared forecast
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a third screen in a block of its own, and print `f.use_count()` inside the block, before `f.reset()`. Which number do you expect? Then move `f.reset();` to the line just after `auto f`. What do the screens show now, and why?
+
+=== predict | Count the owners
+
+<Ask id="predict-output" />
+
+<Ask id="predict-order" />
+
+<Ask id="predict-bug" />
+
+<Ask id="cost" />
+
+=== write | Notices for both stations
+
+A notice about strong wind must stay on the lists of both stations until both have removed it. Type the program yourself:
+
+<Code name="write-it" title="One notice on two lists" edit />
+
+<Try>
+
+- Change the order: clear `peak` first, then `valley`. When does `Removed` appear now?
+- Remove the line `wind.reset();`. When is the notice removed now?
+- Print `wind.use_count()` after `peak.push_back(wind);` and after `valley.clear();`.
+- Write `auto copy = wind;` before `wind.reset();`. Which line of the screen moves?
+
+</Try>
+
+=== solve | Shared in practice
+
+<Exercise id="lamp-owners" />
+
+<Exercise id="two-screens" />
+
+<Exercise id="cycle" />
+
+=== judge | Use it well
+
+### Which owner?
+
+| The situation | A good choice |
+|---|---|
+| The object can simply be a member or a variable | No pointer at all: `Cabin c;` or `std::vector<Cabin>` |
+| One part owns it, and it may be handed over | `std::unique_ptr` |
+| Several parts need it, and nobody knows who finishes last | `std::shared_ptr` |
+| A function only looks at it | `const Forecast&` |
+| Something must find an owner without keeping it alive | `std::weak_ptr`, or a plain pointer that owns nothing |
+
+A `unique_ptr` can be turned into a `shared_ptr` later with `std::move`, if the need really comes. The other way is not possible. That is one more reason to start with one owner.
+
+### Mistakes nearly everyone makes
+
+<Trap title="shared_ptr everywhere, to be safe">
+
+It feels safe, because nothing is destroyed too early. But then nobody can say who keeps an object alive, and objects live longer than they should. Ask for each object: who is its owner? Most of the time, the answer is one.
+
+</Trap>
+
+<Trap title="Owners who own each other">
+
+A cabin that owns its station, and a station that owns the cabin, are never destroyed. The memory check does not report it. Give the way back a `std::weak_ptr`.
+
+</Trap>
+
+<Trap title="A second owner made from get()">
+
+<Code name="get-twice" title="Two counts for one object" edit />
+
+<Ask id="get-trap" />
+
+`get()` gives the address, and a new `shared_ptr` made from it starts a count of its own. At the end, both owners destroy the same object. Copy the `shared_ptr` itself, never the address inside it.
+
+</Trap>
+
+<Trap title="Passing shared_ptr where a reference is enough">
+
+`void show(std::shared_ptr<Forecast> f)` makes the function an owner and changes the count twice. If the function only looks, write `void show(const Forecast& f)` and call it with `show(*f)`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Pictures and sounds** in games are often shared: many objects show the same picture, and it is removed when the last of them is gone.
+- **Caches** keep results that several parts of a program use. A `weak_ptr` lets the cache notice when nobody needs an entry any more.
+- **Other languages** such as Python and Swift count owners for every object by themselves. C++ lets you choose, and pay, only where you need it.
+
+### Interview questions
+
+<Interview q="How does std::shared_ptr know when to destroy its object?">
+Each object has a control block with a reference count. Copying a shared_ptr increments it, destroying or resetting one decrements it. The shared_ptr that brings the count to zero destroys the object.
+</Interview>
+
+<Interview q="Why prefer make_shared over constructing a shared_ptr from new?">
+make_shared allocates the object and the control block together, in one allocation, and there is no moment where a raw owning pointer exists. Creating several shared_ptr from the same raw pointer gives several control blocks and a double delete.
+</Interview>
+
+<Interview q="What problem does weak_ptr solve?">
+Reference cycles. Two objects that hold shared_ptr to each other keep their counts above zero forever. A weak_ptr observes the object without owning it, so the cycle is broken; lock() gives a shared_ptr if the object still exists.
+</Interview>
+
+### What this connects to
+
+From **lifetime** you know when a variable dies. From **RAII** you know that the destructor cleans up. `unique_ptr` gave that to one owner, and `shared_ptr` gives it to a group. The next lesson looks at what really happens when a `shared_ptr` is copied, and when a `unique_ptr` is moved.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | The copy nobody wrote
+
+The forecast is shared, and the last screen cleans up. Then Kofi tries to copy a whole cabin, to make a spare one for the test track:
+
+```text
+error: use of deleted function 'Cabin::Cabin(const Cabin&)'
+```
+
+<Say who="Kofi" role="maintainer at the Northern Peak">A function called `Cabin(const Cabin&)`? I never wrote it. How can somebody have deleted it?</Say>
+
+<Say who="Edda" role="chief engineer">The compiler wrote it for you. Every class can be copied and moved, in a way that you have not seen yet.</Say>
+
+**Next time:** what copying and moving really do, and why the best class writes none of it.
+
+<Finish />

@@ -1,0 +1,756 @@
+id: the-booking-server
+kind: project
+title: The booking server
+tagline: One server for every counter of the region, with a protocol, a database and trips that are all or nothing. Everything from the module, in one program.
+minutes: 120
+after: transactions
+context:
+  - "The region opens online bookings and thirty counters. All of them talk to one booking server, which you write now. Rafael wants clear answers, Leila wants no seat sold twice, and Kofi wants the bookings to survive every restart."
+  - "In the starter, the line is already there: a counter sends each line of input as one order, through a pair of connected sockets, and prints the answer of the server. Your part is the class `Server`, which answers one order at a time."
+rules:
+  - "Every line of input is one order. The server answers every order with exactly one line."
+  - "The words of an order are separated by one space. Names are one word without spaces."
+  - "Numbers are whole numbers or a word. Everything else about an order can be wrong, and a wrong order gets `ERR bad order`."
+  - "The rides are `up` with 6 seats and `down` with 4 seats."
+  - "Keep the part marked \"you do not need to change this part\"."
+starter: |
+  #include <array>
+  #include <iostream>
+  #include <map>
+  #include <memory>
+  #include <sstream>
+  #include <stdexcept>
+  #include <string>
+  #include <thread>
+  #include <utility>
+  #include <sqlite3.h>
+  #include <sys/socket.h>
+  #include <unistd.h>
+
+  // ---------- The line: you do not need to change this part ----------
+  class Socket {
+  public:
+      explicit Socket(int fd) : fd_(fd) {}
+      ~Socket() { if (fd_ >= 0) ::close(fd_); }
+      Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+      Socket& operator=(Socket&& other) noexcept {
+          std::swap(fd_, other.fd_);
+          return *this;
+      }
+      int fd() const { return fd_; }
+
+  private:
+      int fd_ = -1;
+  };
+
+  class LineReader {
+  public:
+      // Reads until a whole line is there. Gives false when the other side has hung up.
+      bool read_line(const Socket& s, std::string& line) {
+          std::string piece(64, '\0');
+          while (true) {
+              std::size_t end = buffer_.find('\n');
+              if (end != std::string::npos) {
+                  line = buffer_.substr(0, end);
+                  buffer_.erase(0, end + 1);
+                  return true;
+              }
+              ssize_t n = ::read(s.fd(), piece.data(), piece.size());
+              if (n <= 0) {
+                  return false;
+              }
+              buffer_.append(piece, 0, n);
+          }
+      }
+
+  private:
+      std::string buffer_;
+  };
+
+  void write_line(const Socket& s, const std::string& text) {
+      std::string bytes = text + "\n";
+      ::write(s.fd(), bytes.data(), bytes.size());
+  }
+
+  // ---------- The booking server: your part ----------
+  class Server {
+  public:
+      std::string answer(const std::string& order) {
+          if (order == "HELLO") {
+              return "HELLO 1";
+          }
+          return "ERR bad order";
+      }
+  };
+
+  // ---------- The line: you do not need to change this part ----------
+  void serve(Socket line) {
+      Server server;
+      LineReader reader;
+      std::string order;
+      while (reader.read_line(line, order)) {
+          write_line(line, server.answer(order));
+      }
+  }
+
+  int main() {
+      std::array<int, 2> ends{};
+      ::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data());
+      Socket counter(ends[0]);
+      std::thread server(serve, Socket(ends[1]));
+      LineReader reader;
+      std::string order;
+      std::string reply;
+      while (std::getline(std::cin, order)) {
+          write_line(counter, order);
+          if (!reader.read_line(counter, reply)) {
+              break;
+          }
+          std::cout << reply << "\n";
+      }
+      counter = Socket(-1);
+      server.join();
+      return 0;
+  }
+stages:
+  - id: protocol
+    title: The protocol
+    level: warm-up
+    concept: parse-untrusted
+    story: "The first version keeps the free seats in memory. It must answer every order of the protocol, and refuse every wrong one."
+    task: "Make `answer` keep this protocol. `HELLO` answers `HELLO 1`. `QUIT` answers `BYE`. `FREE RIDE` answers `FREE 6`, or `ERR no such ride`. `BOOK RIDE SEATS` takes the seats, at least 1, and answers `OK`, or `ERR full` if fewer are free, or `ERR no such ride`. An order with a word too many or too few, a number below 1 or an unknown command answers `ERR bad order`."
+    hints:
+      - "How do you find out that an order has a word too many? Where do you keep the free seats of the two rides?"
+      - "Read the command with an `std::istringstream`. Keep a `std::map<std::string, int>` with the free seats. After the expected words, `!(words >> extra)` must be true."
+      - "For BOOK: `if (command == \"BOOK\" && words >> ride >> seats && seats >= 1 && !(words >> extra))`, then find the ride in the map, compare, subtract and answer."
+    mustUse: [{ pattern: "std\\s*::\\s*istringstream", say: "The output is right. Now read the words of the order with a `std::istringstream`, so that every word is checked." }]
+    tests:
+      - { stdin: "HELLO\nFREE up\nBOOK up 4\nFREE up\nQUIT", expect: "HELLO 1\nFREE 6\nOK\nFREE 2\nBYE", about: "a short conversation" }
+      - { stdin: "BOOK down 4\nBOOK down 1\nBOOK up 7\nFREE down\nFREE lift\nBOOK lift 1", expect: "OK\nERR full\nERR full\nFREE 0\nERR no such ride\nERR no such ride", about: "the last seats, a full ride and an unknown one" }
+      - { stdin: "BOOK up 0\nbook up 1\nBOOK up 1 2\nQUIT now\nFREE\n\nBOOK up two\nFREE up", expect: "ERR bad order\nERR bad order\nERR bad order\nERR bad order\nERR bad order\nERR bad order\nERR bad order\nFREE 6", hidden: true, about: "wrong orders of many kinds" }
+      - { stdin: "BOOK up 6\nBOOK up 1\nHELLO there\nHELLO", expect: "OK\nERR full\nERR bad order\nHELLO 1", hidden: true, about: "all seats at once, and a greeting with a word too many" }
+    solution: |
+      #include <array>
+      #include <iostream>
+      #include <map>
+      #include <memory>
+      #include <sstream>
+      #include <stdexcept>
+      #include <string>
+      #include <thread>
+      #include <utility>
+      #include <sqlite3.h>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      // ---------- The line: you do not need to change this part ----------
+      class Socket {
+      public:
+          explicit Socket(int fd) : fd_(fd) {}
+          ~Socket() { if (fd_ >= 0) ::close(fd_); }
+          Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+          Socket& operator=(Socket&& other) noexcept {
+              std::swap(fd_, other.fd_);
+              return *this;
+          }
+          int fd() const { return fd_; }
+
+      private:
+          int fd_ = -1;
+      };
+
+      class LineReader {
+      public:
+          // Reads until a whole line is there. Gives false when the other side has hung up.
+          bool read_line(const Socket& s, std::string& line) {
+              std::string piece(64, '\0');
+              while (true) {
+                  std::size_t end = buffer_.find('\n');
+                  if (end != std::string::npos) {
+                      line = buffer_.substr(0, end);
+                      buffer_.erase(0, end + 1);
+                      return true;
+                  }
+                  ssize_t n = ::read(s.fd(), piece.data(), piece.size());
+                  if (n <= 0) {
+                      return false;
+                  }
+                  buffer_.append(piece, 0, n);
+              }
+          }
+
+      private:
+          std::string buffer_;
+      };
+
+      void write_line(const Socket& s, const std::string& text) {
+          std::string bytes = text + "\n";
+          ::write(s.fd(), bytes.data(), bytes.size());
+      }
+
+      // ---------- The booking server: your part ----------
+      class Server {
+      public:
+          std::string answer(const std::string& order) {
+              std::istringstream words(order);
+              std::string command;
+              words >> command;
+              std::string extra;
+              if (command == "HELLO" && !(words >> extra)) {
+                  return "HELLO 1";
+              }
+              if (command == "QUIT" && !(words >> extra)) {
+                  return "BYE";
+              }
+              std::string ride;
+              if (command == "FREE" && words >> ride && !(words >> extra)) {
+                  auto found = free_.find(ride);
+                  if (found == free_.end()) {
+                      return "ERR no such ride";
+                  }
+                  return "FREE " + std::to_string(found->second);
+              }
+              int seats = 0;
+              if (command == "BOOK" && words >> ride >> seats && seats >= 1 && !(words >> extra)) {
+                  auto found = free_.find(ride);
+                  if (found == free_.end()) {
+                      return "ERR no such ride";
+                  }
+                  if (seats > found->second) {
+                      return "ERR full";
+                  }
+                  found->second -= seats;
+                  return "OK";
+              }
+              return "ERR bad order";
+          }
+
+      private:
+          std::map<std::string, int> free_ = {{"up", 6}, {"down", 4}};
+      };
+
+      // ---------- The line: you do not need to change this part ----------
+      void serve(Socket line) {
+          Server server;
+          LineReader reader;
+          std::string order;
+          while (reader.read_line(line, order)) {
+              write_line(line, server.answer(order));
+          }
+      }
+
+      int main() {
+          std::array<int, 2> ends{};
+          ::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data());
+          Socket counter(ends[0]);
+          std::thread server(serve, Socket(ends[1]));
+          LineReader reader;
+          std::string order;
+          std::string reply;
+          while (std::getline(std::cin, order)) {
+              write_line(counter, order);
+              if (!reader.read_line(counter, reply)) {
+                  break;
+              }
+              std::cout << reply << "\n";
+          }
+          counter = Socket(-1);
+          server.join();
+          return 0;
+      }
+    wrong:
+      - { find: "seats > found->second", put: "seats >= found->second", why: "the last seats can never be sold" }
+      - { find: " && seats >= 1 && !(words >> extra)) {\n            auto found", put: " && !(words >> extra)) {\n            auto found", why: "a booking of 0 seats is accepted" }
+      - { find: "if (command == \"QUIT\" && !(words >> extra)) {", put: "if (command == \"QUIT\") {", why: "QUIT with a word too many is accepted" }
+      - { find: "            found->second -= seats;\n", put: "", why: "a booking takes no seats" }
+    solutionNotes: "Every order is checked word by word at the border, and only then does the server change anything. The test for an extra word is written once for every command. A map from the name of the ride to its free seats needs no `if` for each ride, so a third ride is one more entry."
+  - id: database
+    title: Bookings that survive
+    level: core
+    concept: bind-parameter
+    story: "Kofi restarts the server every night. The bookings must be in a database, and each booking must have a number that the customer can keep."
+    task: "Keep the rides and the bookings in SQLite. `BOOK NAME RIDE SEATS` now has a name, stores a row in a table of bookings and answers `OK` and the number of the booking, starting at 1: `OK 1`. `BOOKINGS NAME` answers `BOOKINGS`, the number of bookings of this name and their seats: `BOOKINGS 2 7`. Let a `CHECK` in the table of rides refuse a booking that does not fit. `HELLO`, `QUIT` and `FREE` stay. Use `:memory:` and give every value with `?`."
+    hints:
+      - "Which two tables do you need, and which rule belongs into the table of rides? Where do the numbers of the bookings come from?"
+      - "Make the tables in the constructor of `Server`, and keep the database in a `std::unique_ptr` with a deleter. `INTEGER PRIMARY KEY AUTOINCREMENT` numbers the rows and never gives a number twice, and `sqlite3_last_insert_rowid` gives the last number."
+      - "First `UPDATE ride SET free = free - ? WHERE name = ?`: if `step` does not give `SQLITE_DONE`, the `CHECK` refused it, so answer `ERR full`. Then `INSERT` the booking. For `BOOKINGS`, use `SELECT COUNT(*), SUM(seats) FROM booking WHERE name = ?`."
+    mustUse: [{ pattern: "sqlite3_bind_text", say: "The output is right. Now give the names to SQL with `sqlite3_bind_text`, never inside the text." }]
+    tests:
+      - { stdin: "BOOK Weber up 4\nBOOK Lund down 2\nBOOKINGS Weber\nFREE up", expect: "OK 1\nOK 2\nBOOKINGS 1 4\nFREE 2", about: "two bookings with numbers" }
+      - { stdin: "BOOK Weber up 4\nBOOK Lund up 3\nBOOK Weber up 2\nBOOKINGS Weber\nBOOKINGS Silva\nBOOK Weber lift 1\nBOOK up 2", expect: "OK 1\nERR full\nOK 2\nBOOKINGS 2 6\nBOOKINGS 0 0\nERR no such ride\nERR bad order", about: "a full ride, a customer without bookings, an unknown ride and a missing name" }
+      - { stdin: "BOOK O'Neil down 2\nBOOK Weber down 1\nBOOKINGS O'Neil\nBOOKINGS x'OR'1'='1\nBOOK O'Neil down 2\nFREE down", expect: "OK 1\nOK 2\nBOOKINGS 1 2\nBOOKINGS 0 0\nERR full\nFREE 1", hidden: true, about: "a name with a quote, and a name that tries to change the SQL" }
+    solution: |
+      #include <array>
+      #include <iostream>
+      #include <map>
+      #include <memory>
+      #include <sstream>
+      #include <stdexcept>
+      #include <string>
+      #include <thread>
+      #include <utility>
+      #include <sqlite3.h>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      // ---------- The line: you do not need to change this part ----------
+      class Socket {
+      public:
+          explicit Socket(int fd) : fd_(fd) {}
+          ~Socket() { if (fd_ >= 0) ::close(fd_); }
+          Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+          Socket& operator=(Socket&& other) noexcept {
+              std::swap(fd_, other.fd_);
+              return *this;
+          }
+          int fd() const { return fd_; }
+
+      private:
+          int fd_ = -1;
+      };
+
+      class LineReader {
+      public:
+          // Reads until a whole line is there. Gives false when the other side has hung up.
+          bool read_line(const Socket& s, std::string& line) {
+              std::string piece(64, '\0');
+              while (true) {
+                  std::size_t end = buffer_.find('\n');
+                  if (end != std::string::npos) {
+                      line = buffer_.substr(0, end);
+                      buffer_.erase(0, end + 1);
+                      return true;
+                  }
+                  ssize_t n = ::read(s.fd(), piece.data(), piece.size());
+                  if (n <= 0) {
+                      return false;
+                  }
+                  buffer_.append(piece, 0, n);
+              }
+          }
+
+      private:
+          std::string buffer_;
+      };
+
+      void write_line(const Socket& s, const std::string& text) {
+          std::string bytes = text + "\n";
+          ::write(s.fd(), bytes.data(), bytes.size());
+      }
+
+      // ---------- The booking server: your part ----------
+      struct CloseDb {
+          void operator()(sqlite3* db) const { sqlite3_close(db); }
+      };
+      struct Finalize {
+          void operator()(sqlite3_stmt* s) const { sqlite3_finalize(s); }
+      };
+      using Db = std::unique_ptr<sqlite3, CloseDb>;
+      using Statement = std::unique_ptr<sqlite3_stmt, Finalize>;
+
+      Statement prepare(sqlite3* db, const std::string& sql) {
+          sqlite3_stmt* raw = nullptr;
+          if (sqlite3_prepare_v2(db, sql.c_str(), -1, &raw, nullptr) != SQLITE_OK) {
+              throw std::runtime_error(sqlite3_errmsg(db));
+          }
+          return Statement(raw);
+      }
+
+      void run(sqlite3* db, const std::string& sql) {
+          Statement s = prepare(db, sql);
+          if (sqlite3_step(s.get()) != SQLITE_DONE) {
+              throw std::runtime_error(sqlite3_errmsg(db));
+          }
+      }
+
+      class Server {
+      public:
+          Server() {
+              sqlite3* raw = nullptr;
+              sqlite3_open(":memory:", &raw);
+              db_.reset(raw);
+              run(db(), "CREATE TABLE ride (name TEXT PRIMARY KEY, free INTEGER NOT NULL CHECK (free >= 0))");
+              run(db(), "INSERT INTO ride VALUES ('up', 6), ('down', 4)");
+              run(db(), "CREATE TABLE booking (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, ride TEXT NOT NULL, seats INTEGER NOT NULL)");
+          }
+
+          std::string answer(const std::string& order) {
+              std::istringstream words(order);
+              std::string command;
+              words >> command;
+              std::string extra;
+              if (command == "HELLO" && !(words >> extra)) {
+                  return "HELLO 1";
+              }
+              if (command == "QUIT" && !(words >> extra)) {
+                  return "BYE";
+              }
+              std::string name;
+              std::string ride;
+              if (command == "FREE" && words >> ride && !(words >> extra)) {
+                  int free = free_seats(ride);
+                  return free < 0 ? "ERR no such ride" : "FREE " + std::to_string(free);
+              }
+              int seats = 0;
+              if (command == "BOOK" && words >> name >> ride >> seats && seats >= 1 && !(words >> extra)) {
+                  if (free_seats(ride) < 0) {
+                      return "ERR no such ride";
+                  }
+                  if (!take(ride, seats)) {
+                      return "ERR full";
+                  }
+                  return "OK " + std::to_string(add_booking(name, ride, seats));
+              }
+              if (command == "BOOKINGS" && words >> name && !(words >> extra)) {
+                  Statement s = prepare(db(), "SELECT COUNT(*), SUM(seats) FROM booking WHERE name = ?");
+                  sqlite3_bind_text(s.get(), 1, name.c_str(), -1, SQLITE_TRANSIENT);
+                  sqlite3_step(s.get());
+                  return "BOOKINGS " + std::to_string(sqlite3_column_int(s.get(), 0)) + " " + std::to_string(sqlite3_column_int(s.get(), 1));
+              }
+              return "ERR bad order";
+          }
+
+      private:
+          sqlite3* db() const { return db_.get(); }
+
+          // The free seats of a ride, or -1 if there is no such ride.
+          int free_seats(const std::string& ride) {
+              Statement s = prepare(db(), "SELECT free FROM ride WHERE name = ?");
+              sqlite3_bind_text(s.get(), 1, ride.c_str(), -1, SQLITE_TRANSIENT);
+              if (sqlite3_step(s.get()) != SQLITE_ROW) {
+                  return -1;
+              }
+              return sqlite3_column_int(s.get(), 0);
+          }
+
+          // Takes the seats. Gives false if the table refuses: not enough free.
+          bool take(const std::string& ride, int seats) {
+              Statement s = prepare(db(), "UPDATE ride SET free = free - ? WHERE name = ?");
+              sqlite3_bind_int(s.get(), 1, seats);
+              sqlite3_bind_text(s.get(), 2, ride.c_str(), -1, SQLITE_TRANSIENT);
+              return sqlite3_step(s.get()) == SQLITE_DONE;
+          }
+
+          int add_booking(const std::string& name, const std::string& ride, int seats) {
+              Statement s = prepare(db(), "INSERT INTO booking (name, ride, seats) VALUES (?, ?, ?)");
+              sqlite3_bind_text(s.get(), 1, name.c_str(), -1, SQLITE_TRANSIENT);
+              sqlite3_bind_text(s.get(), 2, ride.c_str(), -1, SQLITE_TRANSIENT);
+              sqlite3_bind_int(s.get(), 3, seats);
+              if (sqlite3_step(s.get()) != SQLITE_DONE) {
+                  throw std::runtime_error(sqlite3_errmsg(db()));
+              }
+              return static_cast<int>(sqlite3_last_insert_rowid(db()));
+          }
+
+          Db db_;
+      };
+
+      // ---------- The line: you do not need to change this part ----------
+      void serve(Socket line) {
+          Server server;
+          LineReader reader;
+          std::string order;
+          while (reader.read_line(line, order)) {
+              write_line(line, server.answer(order));
+          }
+      }
+
+      int main() {
+          std::array<int, 2> ends{};
+          ::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data());
+          Socket counter(ends[0]);
+          std::thread server(serve, Socket(ends[1]));
+          LineReader reader;
+          std::string order;
+          std::string reply;
+          while (std::getline(std::cin, order)) {
+              write_line(counter, order);
+              if (!reader.read_line(counter, reply)) {
+                  break;
+              }
+              std::cout << reply << "\n";
+          }
+          counter = Socket(-1);
+          server.join();
+          return 0;
+      }
+    wrong:
+      - { find: "\"SELECT COUNT(*), SUM(seats) FROM booking WHERE name = ?\"", put: "\"SELECT COUNT(*), SUM(seats) FROM booking\"", why: "BOOKINGS counts the bookings of every customer" }
+      - { find: "            if (!take(ride, seats)) {\n                return \"ERR full\";\n            }\n", put: "            take(ride, seats);\n", why: "a booking that does not fit is stored anyway" }
+      - { find: "            if (free_seats(ride) < 0) {\n                return \"ERR no such ride\";\n            }\n", put: "", why: "a booking for an unknown ride gets a number" }
+    solutionNotes: "The rule \"never fewer than 0 free seats\" lives in the table now, so no part of the program can break it. The seats are taken first, and the booking is stored only if that worked. Every name goes through `bind`, so `O'Neil` is a customer and not a syntax error."
+  - id: trips
+    title: Trips, all or nothing
+    level: stretch
+    concept: transaction
+    story: "Families book a ride up and a ride down together, and sometimes they cancel. Half a trip must never happen, and a cancelled booking gives its seats back."
+    task: "Add two orders. `TRIP NAME SEATS` books the seats on `up` and on `down` in one transaction, and answers `OK` and both numbers, such as `OK 3 4`; if one ride is full, it answers `ERR full` and changes nothing. `CANCEL ID` removes the booking with this number and gives its seats back to its ride, in one transaction, and answers `OK`, or `ERR no such booking`."
+    hints:
+      - "Which changes belong together in a trip, and which in a cancel? What should undo them if something fails?"
+      - "Write a guard class `Transaction`: `BEGIN` in the constructor, `ROLLBACK` in the destructor unless `commit` was called. In a trip, return `ERR full` before the commit, and the guard undoes the ride up."
+      - "For CANCEL: inside a transaction, `SELECT ride, seats FROM booking WHERE id = ?`. No row: `ERR no such booking`. Otherwise add the seats back to the ride, `DELETE FROM booking WHERE id = ?`, and commit."
+    mustUse: [{ pattern: "\\bcommit\\s*\\(", say: "The output is right. Now let a guard with a `commit` hold the changes of a trip together." }]
+    tests:
+      - { stdin: "TRIP Weber 2\nFREE up\nFREE down\nBOOKINGS Weber", expect: "OK 1 2\nFREE 4\nFREE 2\nBOOKINGS 2 4", about: "one trip" }
+      - { stdin: "TRIP Weber 2\nTRIP Lund 3\nFREE up\nCANCEL 1\nFREE up\nCANCEL 1\nCANCEL 9", expect: "OK 1 2\nERR full\nFREE 4\nOK\nFREE 6\nERR no such booking\nERR no such booking", about: "a trip that does not fit down, and a cancel" }
+      - { stdin: "BOOK Lund up 5\nTRIP Silva 2\nFREE down\nCANCEL 1\nTRIP Silva 2\nCANCEL two\nTRIP Silva 0", expect: "OK 1\nERR full\nFREE 4\nOK\nOK 2 3\nERR bad order\nERR bad order", hidden: true, about: "a trip that does not fit up, then fits after a cancel" }
+    solution: |
+      #include <array>
+      #include <iostream>
+      #include <map>
+      #include <memory>
+      #include <sstream>
+      #include <stdexcept>
+      #include <string>
+      #include <thread>
+      #include <utility>
+      #include <sqlite3.h>
+      #include <sys/socket.h>
+      #include <unistd.h>
+
+      // ---------- The line: you do not need to change this part ----------
+      class Socket {
+      public:
+          explicit Socket(int fd) : fd_(fd) {}
+          ~Socket() { if (fd_ >= 0) ::close(fd_); }
+          Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+          Socket& operator=(Socket&& other) noexcept {
+              std::swap(fd_, other.fd_);
+              return *this;
+          }
+          int fd() const { return fd_; }
+
+      private:
+          int fd_ = -1;
+      };
+
+      class LineReader {
+      public:
+          // Reads until a whole line is there. Gives false when the other side has hung up.
+          bool read_line(const Socket& s, std::string& line) {
+              std::string piece(64, '\0');
+              while (true) {
+                  std::size_t end = buffer_.find('\n');
+                  if (end != std::string::npos) {
+                      line = buffer_.substr(0, end);
+                      buffer_.erase(0, end + 1);
+                      return true;
+                  }
+                  ssize_t n = ::read(s.fd(), piece.data(), piece.size());
+                  if (n <= 0) {
+                      return false;
+                  }
+                  buffer_.append(piece, 0, n);
+              }
+          }
+
+      private:
+          std::string buffer_;
+      };
+
+      void write_line(const Socket& s, const std::string& text) {
+          std::string bytes = text + "\n";
+          ::write(s.fd(), bytes.data(), bytes.size());
+      }
+
+      // ---------- The booking server: your part ----------
+      struct CloseDb {
+          void operator()(sqlite3* db) const { sqlite3_close(db); }
+      };
+      struct Finalize {
+          void operator()(sqlite3_stmt* s) const { sqlite3_finalize(s); }
+      };
+      using Db = std::unique_ptr<sqlite3, CloseDb>;
+      using Statement = std::unique_ptr<sqlite3_stmt, Finalize>;
+
+      Statement prepare(sqlite3* db, const std::string& sql) {
+          sqlite3_stmt* raw = nullptr;
+          if (sqlite3_prepare_v2(db, sql.c_str(), -1, &raw, nullptr) != SQLITE_OK) {
+              throw std::runtime_error(sqlite3_errmsg(db));
+          }
+          return Statement(raw);
+      }
+
+      void run(sqlite3* db, const std::string& sql) {
+          Statement s = prepare(db, sql);
+          if (sqlite3_step(s.get()) != SQLITE_DONE) {
+              throw std::runtime_error(sqlite3_errmsg(db));
+          }
+      }
+
+      class Transaction {
+      public:
+          explicit Transaction(sqlite3* db) : db_(db) { run(db_, "BEGIN"); }
+          ~Transaction() {
+              if (!done_) {
+                  sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+              }
+          }
+          Transaction(const Transaction&) = delete;
+          Transaction& operator=(const Transaction&) = delete;
+          void commit() {
+              run(db_, "COMMIT");
+              done_ = true;
+          }
+
+      private:
+          sqlite3* db_ = nullptr;
+          bool done_ = false;
+      };
+
+      class Server {
+      public:
+          Server() {
+              sqlite3* raw = nullptr;
+              sqlite3_open(":memory:", &raw);
+              db_.reset(raw);
+              run(db(), "CREATE TABLE ride (name TEXT PRIMARY KEY, free INTEGER NOT NULL CHECK (free >= 0))");
+              run(db(), "INSERT INTO ride VALUES ('up', 6), ('down', 4)");
+              run(db(), "CREATE TABLE booking (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, ride TEXT NOT NULL, seats INTEGER NOT NULL)");
+          }
+
+          std::string answer(const std::string& order) {
+              std::istringstream words(order);
+              std::string command;
+              words >> command;
+              std::string extra;
+              if (command == "HELLO" && !(words >> extra)) {
+                  return "HELLO 1";
+              }
+              if (command == "QUIT" && !(words >> extra)) {
+                  return "BYE";
+              }
+              std::string name;
+              std::string ride;
+              if (command == "FREE" && words >> ride && !(words >> extra)) {
+                  int free = free_seats(ride);
+                  return free < 0 ? "ERR no such ride" : "FREE " + std::to_string(free);
+              }
+              int seats = 0;
+              if (command == "BOOK" && words >> name >> ride >> seats && seats >= 1 && !(words >> extra)) {
+                  if (free_seats(ride) < 0) {
+                      return "ERR no such ride";
+                  }
+                  if (!take(ride, seats)) {
+                      return "ERR full";
+                  }
+                  return "OK " + std::to_string(add_booking(name, ride, seats));
+              }
+              if (command == "BOOKINGS" && words >> name && !(words >> extra)) {
+                  Statement s = prepare(db(), "SELECT COUNT(*), SUM(seats) FROM booking WHERE name = ?");
+                  sqlite3_bind_text(s.get(), 1, name.c_str(), -1, SQLITE_TRANSIENT);
+                  sqlite3_step(s.get());
+                  return "BOOKINGS " + std::to_string(sqlite3_column_int(s.get(), 0)) + " " + std::to_string(sqlite3_column_int(s.get(), 1));
+              }
+              if (command == "TRIP" && words >> name >> seats && seats >= 1 && !(words >> extra)) {
+                  Transaction t(db());
+                  if (!take("up", seats) || !take("down", seats)) {
+                      return "ERR full";
+                  }
+                  int up = add_booking(name, "up", seats);
+                  int down = add_booking(name, "down", seats);
+                  t.commit();
+                  return "OK " + std::to_string(up) + " " + std::to_string(down);
+              }
+              int id = 0;
+              if (command == "CANCEL" && words >> id && !(words >> extra)) {
+                  Transaction t(db());
+                  Statement s = prepare(db(), "SELECT ride, seats FROM booking WHERE id = ?");
+                  sqlite3_bind_int(s.get(), 1, id);
+                  if (sqlite3_step(s.get()) != SQLITE_ROW) {
+                      return "ERR no such booking";
+                  }
+                  std::string ride_of = reinterpret_cast<const char*>(sqlite3_column_text(s.get(), 0));
+                  take(ride_of, -sqlite3_column_int(s.get(), 1));
+                  Statement gone = prepare(db(), "DELETE FROM booking WHERE id = ?");
+                  sqlite3_bind_int(gone.get(), 1, id);
+                  sqlite3_step(gone.get());
+                  t.commit();
+                  return "OK";
+              }
+              return "ERR bad order";
+          }
+
+      private:
+          sqlite3* db() const { return db_.get(); }
+
+          // The free seats of a ride, or -1 if there is no such ride.
+          int free_seats(const std::string& ride) {
+              Statement s = prepare(db(), "SELECT free FROM ride WHERE name = ?");
+              sqlite3_bind_text(s.get(), 1, ride.c_str(), -1, SQLITE_TRANSIENT);
+              if (sqlite3_step(s.get()) != SQLITE_ROW) {
+                  return -1;
+              }
+              return sqlite3_column_int(s.get(), 0);
+          }
+
+          // Takes the seats. Gives false if the table refuses: not enough free.
+          bool take(const std::string& ride, int seats) {
+              Statement s = prepare(db(), "UPDATE ride SET free = free - ? WHERE name = ?");
+              sqlite3_bind_int(s.get(), 1, seats);
+              sqlite3_bind_text(s.get(), 2, ride.c_str(), -1, SQLITE_TRANSIENT);
+              return sqlite3_step(s.get()) == SQLITE_DONE;
+          }
+
+          int add_booking(const std::string& name, const std::string& ride, int seats) {
+              Statement s = prepare(db(), "INSERT INTO booking (name, ride, seats) VALUES (?, ?, ?)");
+              sqlite3_bind_text(s.get(), 1, name.c_str(), -1, SQLITE_TRANSIENT);
+              sqlite3_bind_text(s.get(), 2, ride.c_str(), -1, SQLITE_TRANSIENT);
+              sqlite3_bind_int(s.get(), 3, seats);
+              if (sqlite3_step(s.get()) != SQLITE_DONE) {
+                  throw std::runtime_error(sqlite3_errmsg(db()));
+              }
+              return static_cast<int>(sqlite3_last_insert_rowid(db()));
+          }
+
+          Db db_;
+      };
+
+      // ---------- The line: you do not need to change this part ----------
+      void serve(Socket line) {
+          Server server;
+          LineReader reader;
+          std::string order;
+          while (reader.read_line(line, order)) {
+              write_line(line, server.answer(order));
+          }
+      }
+
+      int main() {
+          std::array<int, 2> ends{};
+          ::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data());
+          Socket counter(ends[0]);
+          std::thread server(serve, Socket(ends[1]));
+          LineReader reader;
+          std::string order;
+          std::string reply;
+          while (std::getline(std::cin, order)) {
+              write_line(counter, order);
+              if (!reader.read_line(counter, reply)) {
+                  break;
+              }
+              std::cout << reply << "\n";
+          }
+          counter = Socket(-1);
+          server.join();
+          return 0;
+      }
+    wrong:
+      - { find: "if (!take(\"up\", seats) || !take(\"down\", seats)) {", put: "if (!take(\"up\", seats) || (t.commit(), !take(\"down\", seats))) {", why: "the ride up is committed before the ride down is tried" }
+      - { find: "            t.commit();\n            return \"OK \" + std::to_string(up)", put: "            return \"OK \" + std::to_string(up)", why: "a trip is answered with OK, but never stored" }
+      - { find: "            take(ride_of, -sqlite3_column_int(s.get(), 1));\n", put: "", why: "a cancel does not give the seats back" }
+      - { find: "            sqlite3_step(gone.get());\n", put: "", why: "a cancelled booking can be cancelled again" }
+    solutionNotes: "A trip is four changes: two rides and two bookings. One guard holds all four, and an early `return` before `commit` is enough to undo them. A cancel is two changes, and gets its own transaction. The same `take` with a negative number gives seats back; the `CHECK` still protects the lower end. `AUTOINCREMENT` in the table of bookings matters here: without it, SQLite may give the number of a cancelled booking to the next one, and two customers would hold the same number."
+debrief:
+  idea: "Your server has **one truth and a strict door**. The protocol is the door: every order is checked word by word, and every order gets exactly one answer. Behind it, the database is the one truth: rules such as `CHECK` live in the tables, and transactions make every change that belongs together happen together. The line, the protocol and the storage are three separate parts, so each one can change without the others."
+  cost: "Every order is a few statements on the database. SQLite prepares each statement again in this program; a busy server would prepare them once and keep them. Only one connection can write at a time, so with thirty busy counters, the transactions must stay short. One thread serves one counter here; a real server needs a thread or an event loop for many lines at once, which is the next step after this course."
+  other:
+    - { title: "Seats in memory, a file for safety", text: "The server could keep the free seats in a `std::map` and only write a log of bookings to a file. That is fast and simple, until two servers run, or a crash happens between the map and the file. The database gives both safety and questions for free." }
+    - { title: "A length in front", text: "Orders could be framed with their length, as in the lesson on protocols. For short orders that people read in logs, lines are easier. If names could contain spaces or new lines one day, lengths would be the better choice." }
+    - { title: "Checking in C++ instead of CHECK", text: "`take` could read the free seats and compare in C++. Then two counters could sell the last seat between the read and the write. The `CHECK`, or an `UPDATE ... WHERE free >= ?`, lets the database decide in one step." }
+  mistakes:
+    - "Accepting an order with a word too many. `BOOK up 1 2` then books 1 seat, and the counter believes it booked something else."
+    - "Pasting the name into the SQL. The first customer with an apostrophe breaks the server, and a stranger can change the question."
+    - "A transaction for each ride of a trip, instead of one for the whole trip."
+    - "Forgetting `commit` after a successful trip: the answer says OK, and the guard quietly undoes everything."
+  spot: "Shops, ticket systems, games with many players, a chat: whenever many clients change shared data, you can build it like this server. A protocol that checks everything at the door, one place that holds the truth, and transactions around everything that belongs together."

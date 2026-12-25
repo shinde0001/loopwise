@@ -1,0 +1,280 @@
+id: fewer-processes
+title: "Fewer programs, more speed"
+tagline: "Let Bash cut the text itself, let one awk read the whole file, and prove that nothing else changed."
+minutes: 30
+concepts: [expansion-instead, read-fields, one-pass, same-result]
+requires: [finding-slow-parts]
+goals:
+  - Replace basename, cut, tr and expr in loops with parameter expansion and arithmetic
+  - Split the fields of a line with read and IFS, using _ for fields you do not need
+  - Replace a loop with a program for each line or group by one awk over the whole file
+  - Prove with a count and with cmp that the faster version gives the same result
+example:
+  output: "before.sh: 38 programs\nafter.sh: 2 programs\nBoth print the same report."
+  lines:
+    "2": "A comment for people: what the script compares."
+    "3": "Writes the old version of the late report into before.sh."
+    "4": "tail skips the header, and the loop reads each loan as one whole line."
+    "5": "For each loan: echo, cut and tr, two of them programs, only to get the name in capitals."
+    "6": "And one more cut for the number of days."
+    "7": "More than 14 days: print the name and the days."
+    "8": "End of the loop in before.sh."
+    "9": "End of before.sh."
+    "10": "Writes the new version into after.sh."
+    "11": "read splits each line at the semicolons itself. _ takes the fields that are not needed."
+    "12": "${name^^} makes the capitals inside Bash. No program."
+    "13": "The loans come from tail, without the header. tail is the only program, once."
+    "14": "End of after.sh."
+    "16": "The same steps for both versions."
+    "17": "Runs the version under strace and keeps its report in a file."
+    "18": "Prints the number of programs: bash, tail, and for before.sh three more for each of the 12 loans."
+    "19": "End of the loop."
+    "20": "cmp -s compares the two reports without a word. Only if they are equal does the message appear."
+demos:
+  expansions: { output: "basename:      room-1.jpg\n${path##*/}:   room-1.jpg\n${path%.*}:    photos/room-1\n${line%%;*}:   Amara\n${line##*;}:   12\n${name^^}:     AMARA\n$(( 12 * 5 )): 60\n" }
+  cat-or-read: { output: "with-cat.sh: 2 programs\nwith-read.sh: 1 programs\n" }
+  awk-once: { output: "per-kind.sh: 5 programs\none-pass.sh: 3 programs\nhistory 2\nnovel 6\nscience 4\n" }
+  inside: { output: "before.sh: 38 programs\nafter.sh: 2 programs\nBoth print the same report.\n" }
+  write-it: { output: "ROOM-1\nROOM-2\nROOM-3\nROOM-4\nprograms: 9\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: expansion-instead
+    prompt: "Each of the 120 000 programs is quick. What is the biggest saving?"
+    options:
+      - { text: "Faster versions of cut and tr", why: "Most of the cost is the start, not the work. A faster cut still has to be started.", mistake: faster-programs }
+      - { text: "Not starting most of them at all", correct: true }
+      - { text: "Running the report at night, when the machine is free", why: "Then it is still forty minutes, only nobody waits for them.", mistake: hide-the-cost }
+    explain: "Starting a program costs more than the little work that cut does. Fewer starts, less time."
+  - id: expand-output
+    type: output
+    concept: expansion-instead
+    prompt: "Three expansions of one path. What does this print?"
+    code: |
+      path="backup/hill/loans-2026.csv"
+      echo "${path##*/}"
+      file=${path##*/}
+      echo "${file%.*}"
+      echo "${path%%/*}"
+    answer: "loans-2026.csv\nloans-2026\nbackup"
+    hint: "## from the front, longest match. % from the back, shortest. %% from the back, longest."
+    explain: "##*/ removes up to the last /. %.* removes the last dot and what follows. %%/* removes from the first / to the end."
+  - id: fill-percent
+    type: blank
+    concept: expansion-instead
+    prompt: "Fill the gap so that `.txt` is removed from the end of the name, without any program."
+    code: |
+      file="report-2024.txt"
+      echo "${file____}"
+    accept: ["%.txt", "%.*", "%%.txt", "%.t*", "%%.t*"]
+    hint: "% removes from the end."
+    explain: "${file%.txt} prints report-2024. basename or sed would have started a program."
+  - id: read-fields
+    type: output
+    concept: read-fields
+    prompt: "One line, split by read. What does this print?"
+    code: |
+      IFS=';' read -r name _ kind rest <<< "Amara;Water;science;12"
+      echo "$name / $kind / $rest"
+    answer: "Amara / science / 12"
+    hint: "Each name takes one field. _ takes one too."
+    explain: "name gets Amara, _ gets Water, kind gets science, and the last name gets the rest: 12."
+  - id: count-after
+    type: output
+    concept: same-result
+    prompt: "How many programs does strace count?"
+    code: |
+      cat > kinds.sh <<'END'
+      while IFS=';' read -r _ _ kind _; do
+        echo "${kind^^}"
+      done < loans.csv
+      END
+      strace -f -qq -e trace=execve -o p.txt bash kinds.sh > /dev/null
+      grep -c 'execve(' p.txt
+    answer: "1"
+    hint: "Is anything in this loop a program?"
+    explain: "read, echo and ${kind^^} are all part of Bash. Only bash itself is started."
+  - id: loop-or-awk
+    type: choice
+    concept: one-pass
+    prompt: "A log of a million lines. Which version is fastest for counting the lines with ERROR?"
+    options:
+      - { text: "`while read -r line; do [[ $line == *ERROR* ]] && n=$((n + 1)); done < big.log`", why: "No program in the loop, but Bash reads a million lines one by one.", mistake: builtins-always-fastest }
+      - { text: "`grep -c ERROR big.log`", correct: true }
+      - { text: "`while read -r line; do echo \"$line\" | grep -q ERROR && n=$((n + 1)); done < big.log`", why: "A million greps.", mistake: grep-per-line }
+    explain: "One program in one pass over the whole file. Bash loops are for steering, not for big data."
+  - id: lt-count
+    type: output
+    concept: expansion-instead
+    prompt: "Two ways to read a file, under strace. What does this print?"
+    code: |
+      echo 'a=$(cat members.txt); b=$(< members.txt); [[ $a == "$b" ]] && echo same' > both.sh
+      strace -f -qq -e trace=execve -o p.txt bash both.sh
+      grep -c 'execve(' p.txt
+    answer: "same\n2"
+    hint: "Which of the two starts a program?"
+    explain: "Both give the same text. cat is a program, $(< file) is read by Bash itself: bash and cat, 2."
+  - id: longest-match
+    type: bug
+    concept: expansion-instead
+    prompt: "The script should print `room-1.jpg`. Which line prints `hill/room-1.jpg` instead?"
+    code: |
+      path="photos/hill/room-1.jpg"
+      dir=${path%/*}
+      file=${path#*/}
+      echo "$dir"
+      echo "$file"
+    line: 3
+    hint: "One # takes the shortest match from the front."
+    explain: "#*/ removes only photos/. ##*/ removes up to the last /, leaving room-1.jpg."
+  - id: order-fast
+    type: order
+    concept: one-pass
+    prompt: "Count the loans of each kind with one program pass, and print them sorted. One line does not belong."
+    lines:
+      - "tail -n +2 loans.csv |"
+      - "  awk -F';' '{ n[$3]++ } END { for (k in n) print k, n[k] }' |"
+      - "  sort"
+    extra: ["  while IFS=';' read -r _ _ kind _; do grep -c \"$kind\" loans.csv; done |"]
+    hint: "Skip the header, count in awk, then sort, because awk's order is not fixed."
+    explain: "Three programs, whatever the size of the file. The extra line would start a grep for every loan."
+  - id: same-check
+    type: choice
+    concept: same-result
+    prompt: "Why does the example end with `cmp -s before.sh.out after.sh.out`?"
+    options:
+      - { text: "cmp makes the second version faster", why: "cmp only compares.", mistake: cmp-speeds-up }
+      - { text: "A faster version is only good if it gives exactly the same report", correct: true }
+      - { text: "cmp counts the programs a second time", why: "It looks at the two output files.", mistake: cmp-counts }
+    explain: "A change for speed must not change the result. cmp proves it, byte by byte."
+  - id: upper-case
+    type: output
+    concept: expansion-instead
+    prompt: "Capital letters without tr. What does this print?"
+    code: |
+      name="ines"
+      echo "${name^^} ${name^}"
+    answer: "INES Ines"
+    hint: "Two ^ for every letter, one ^ for the first."
+    explain: "${name^^} makes all letters capitals, ${name^} only the first."
+exercises:
+  - id: no-cut
+    title: Titles without cut
+    level: warm-up
+    concept: read-fields
+    story: "The title list starts a cut for every loan."
+    task: "Change `titles.sh` (inside the heredoc) so that it prints the same titles but starts no program for each line. Leave the check lines as they are: they must print `programs: 2`."
+    hints:
+      - "Which command in the loop is a program?"
+      - "Let read split the line at the semicolons and keep only the second field."
+      - "`while IFS=';' read -r _ title _; do echo \"$title\"; done`"
+    tests:
+      - { expect: "Water\nBlue Hour\nThe Night Sky\nTen Bridges\nGlass Harbour\nWater\nThe Long River\nBlue Hour\nBread and Salt\nThe Last Lighthouse\nHow Bees Think\nA Winter in Oslo\nprograms: 2", about: "the titles of all loans, and the count" }
+    solutionNotes: "The two programs left are bash and tail, each started once. The last name of read takes the rest of the line, so `_` at the end swallows kind and days."
+  - id: one-awk
+    title: Totals in one pass
+    level: core
+    concept: one-pass
+    story: "The total of loan days for each member: one grep and one awk for every member."
+    task: "Change `totals.sh` (inside the heredoc) so that it prints the same totals, `NAME DAYS` sorted by name, with at most 3 programs. Leave the check lines as they are."
+    hints:
+      - "Which program could read the file once and keep a total for each name?"
+      - "An awk array with the name as the key, printed at the END, then sort."
+      - "`awk -F';' 'NR > 1 { s[$1] += $4 } END { for (m in s) print m, s[m] }' loans.csv | sort`"
+    tests:
+      - { expect: "Amara 77\nChen 8\nDana 45\nEmil 57\nFarah 14\nLuis 59\nfew programs", about: "the totals, with few programs" }
+    solutionNotes: "bash, awk and sort: three programs for any number of members and loans. The order of for (m in s) is not fixed, which is why sort follows."
+  - id: short-names
+    title: Short names, no programs
+    level: stretch
+    required: false
+    concept: expansion-instead
+    story: "A list of thousands of paths must become a list of short names."
+    task: "Change `names.sh` (inside the heredoc): for each path on standard input, print the file name without its folders and without its last extension. A name without a dot stays as it is. names.sh may start no program at all, so the check prints `programs: 1`."
+    hints:
+      - "Which line starts a program, and what does it do?"
+      - "Two expansions: one that removes the folders, one that removes the last extension."
+      - "`file=${path##*/}` and `echo \"${file%.*}\"`"
+    mustUse: [{ pattern: "##", say: "Remove the folders with ${path##*/}." }]
+    tests:
+      - { stdin: "photos/room-1.jpg\nphotos/entrance.png\n", expect: "room-1\nentrance\nprograms: 1", about: "two photos" }
+      - { stdin: "books/my notes.txt\nREADME\n", expect: "my notes\nREADME\nprograms: 1", about: "a space, and no extension" }
+      - { stdin: "backup/hill/2026/loans.tar.gz\n", expect: "loans.tar\nprograms: 1", hidden: true, about: "deep folders and two extensions" }
+    solutionNotes: "One % removes only the shortest match from the end, so loans.tar.gz loses only .gz. With %%, it would lose .tar.gz."
+ownWords:
+  prompt: "Explain to Bo why the new report is faster, and how you know it still says the same."
+  model: "The old report started cut and tr for every loan, so 120 000 programs. Starting a program costs far more than the work it does. Now read splits each line at the semicolons and ${name^^} makes the capitals, both inside Bash, so only tail is started. I counted the programs with strace before and after, and cmp showed that both reports are the same, byte by byte."
+check:
+  - id: c-type
+    type: choice
+    concept: expansion-instead
+    prompt: "Which line gives the folder of `$path` without starting a program?"
+    options:
+      - { text: "`dir=$(dirname \"$path\")`", why: "dirname is a program.", mistake: dirname-builtin }
+      - { text: "`dir=${path%/*}`", correct: true }
+      - { text: "`dir=$(echo \"$path\" | sed 's|/[^/]*$||')`", why: "Two things that cost: a subshell and sed.", mistake: sed-builtin }
+    explain: "%/* removes the last / and what follows, inside Bash."
+  - id: c-read
+    type: output
+    concept: read-fields
+    prompt: "What does this print?"
+    code: |
+      while IFS=';' read -r member _ _ days; do
+        echo "$member $days"
+      done < <(head -n 3 loans.csv | tail -n 2)
+    answer: "Amara 12\nLuis 31"
+    hint: "Lines 2 and 3 of loans.csv, cut at the semicolons."
+    explain: "read gives each field a name. The two _ take the title and the kind."
+  - id: c-awk
+    type: choice
+    concept: one-pass
+    prompt: "Why is `for k in $kinds; do grep -c \"$k\" loans.csv; done` worse than one awk for 500 kinds?"
+    options:
+      - { text: "grep cannot count", why: "grep -c counts.", mistake: grep-cannot-count }
+      - { text: "It starts 500 greps, and each reads the whole file again", correct: true }
+      - { text: "awk sorts the kinds by itself", why: "It does not, and that is not the point.", mistake: awk-sorts }
+    explain: "500 starts and 500 passes over the file, against one start and one pass."
+  - id: c-count
+    type: output
+    concept: same-result
+    prompt: "How many programs does strace count?"
+    code: |
+      echo 'f=photos/room-2.jpg; n=${f##*/}; echo "${n%.jpg}"' > one.sh
+      strace -f -qq -e trace=execve -o p.txt bash one.sh
+      grep -c 'execve(' p.txt
+    answer: "room-2\n1"
+    hint: "Expansions are part of Bash."
+    explain: "The name is printed, and only bash was started."
+  - id: c-cmp
+    type: choice
+    concept: same-result
+    prompt: "The new report is ten times faster. `cmp old.out new.out` says `differ: byte 210`. What now?"
+    options:
+      - { text: "Keep the new one: small differences do not matter", why: "Which line differs, and does Bo rely on it?", mistake: close-enough }
+      - { text: "Find out why it differs, and fix the new version before using it", correct: true }
+      - { text: "Run cmp again until it says nothing", why: "The files do not change between two runs of cmp.", mistake: retry-cmp }
+    explain: "A faster wrong report is a wrong report. Find the difference, fix it, compare again."
+  - id: c-fill
+    type: blank
+    concept: expansion-instead
+    prompt: "Fill the gap so that only the part before the first `;` is printed."
+    code: |
+      line="Chen;The Night Sky;science;5"
+      echo "${line____}"
+    accept: ["%%;*"]
+    hint: "From the end, the longest match of ; and anything after it."
+    explain: "%%;* removes from the first ; to the end, which leaves Chen."
+  - id: c-order
+    type: order
+    concept: same-result
+    prompt: "Make sure that a faster version gives the same output. Put the lines in order."
+    lines:
+      - "cut -d';' -f1 loans.csv > old.out"
+      - "while IFS=';' read -r m _; do echo \"$m\"; done < loans.csv > new.out"
+      - "cmp -s old.out new.out && echo same"
+    hint: "Both outputs must exist before they can be compared."
+    explain: "It prints same. Only then is the faster version allowed to replace the old one."
+references:
+  - { title: "Bash manual: shell parameter expansion", url: "https://www.gnu.org/software/bash/manual/html_node/Shell-Parameter-Expansion.html" }
+  - { title: "Bash manual: the read builtin", url: "https://www.gnu.org/software/bash/manual/html_node/Bash-Builtins.html" }
+  - { title: "GNU awk manual: getting started", url: "https://www.gnu.org/software/gawk/manual/html_node/Getting-Started.html" }

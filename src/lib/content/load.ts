@@ -38,7 +38,7 @@ export function readLesson(language: string, level: string, id: string): Lesson 
   if (!existsSync(path.join(dir, "lesson.yaml"))) return null;
   const read = (f: string) => readFileSync(path.join(dir, f), "utf8");
   const data = lessonSchema.parse(parse(read("lesson.yaml")));
-  const ext = { c: "c", cpp: "cpp", python: "py", bash: "sh" }[language as Lesson["language"]];
+  const ext = { c: "c", cpp: "cpp", python: "py", bash: "sh", rust: "rs" }[language as Lesson["language"]];
   const each = (names: string[], file: (n: string) => string) => Object.fromEntries(names.map((n) => [n, read(file(n))]));
   const ids = data.exercises.map((e) => e.id);
   return {

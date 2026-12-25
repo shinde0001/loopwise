@@ -1,0 +1,303 @@
+id: exit-codes-and-alerts
+title: "Exit codes and alerts"
+tagline: Statuses that mean something, and messages that reach a person, but only when it matters.
+minutes: 30
+concepts: [exit-code-meaning, alert-on-change, heartbeat-check, who-listens]
+requires: [scheduled-jobs, locking, logging-well]
+goals:
+  - Read common exit statuses, including 127 and 128 plus a signal
+  - Give a job statuses with a promised meaning, and react to each in a wrapper
+  - Send an alert only when the state changes, using a file that remembers the last night
+  - Notice a job that never ran, with a heartbeat that checks the age of the last success
+example:
+  output: "ALERT to Ines: the backup failed with status 1\nALERT to Ines: the backup works again\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: what the file last-status holds."
+    "3": "Before the first night, the state is good."
+    "4": "Starts the function that would send a message on a real server."
+    "5": "Here it only prints the message."
+    "6": "The end of the function."
+    "7": "Four nights with these statuses: good, bad, bad, good."
+    "8": "Reads the state of the night before."
+    "9": "Tonight is bad and last night was good: the state has changed."
+    "10": "Sends the first alert, with the status."
+    "11": "Tonight is good and last night was bad: the job has recovered."
+    "12": "Says that the job works again."
+    "13": "The end of the if. Two bad nights in a row send nothing."
+    "14": "Remembers tonight's status for the next night."
+    "15": "The end of the loop."
+demos:
+  nobody: { output: "the job ended with status 1, and nobody was told\n" }
+  codes: { output: "exit 0 gives 0\nexit 3 gives 3\na script without exit gives 0, the status of its last command\na missing command gives 127\n" }
+  contract: { output: "good: done\nbusy: busy, no alert\ndisk-full: failed with 1, ALERT\n" }
+  every-night: { output: "an alert for every bad night: 7 alerts\nan alert for every change: 2 alerts\n" }
+  heartbeat: { output: "2026-06-04 09:00: fine, last success 5 hours ago\n2026-06-05 09:00: ALERT, no success for 29 hours\n2026-06-06 09:00: ALERT, no success for 53 hours\n" }
+  inside: { output: "alerts: 2\n" }
+  write-it: { output: "status: 1\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: who-listens
+    prompt: "The job ended with status 1. What was missing, so that somebody would know on Saturday?"
+    options:
+      - { text: "Something that looks at the status and tells a person", correct: true }
+      - { text: "A clearer error message in the log", why: "The log was clear. Who read it?", mistake: log-is-alert }
+      - { text: "A status other than 1, such as 255", why: "Any status other than 0 already says failure. The question is who hears it.", mistake: bigger-status-louder }
+    explain: "A status is only a number until something reacts to it. An alert brings it to a person."
+  - id: last-status
+    type: output
+    concept: exit-code-meaning
+    prompt: "What does this print?"
+    code: |
+      bash -c 'false; echo done'
+      echo "status $?"
+    answer: "done\nstatus 0"
+    hint: "Which command was the last one in the small script?"
+    explain: "The inner script ends with the status of its last command, echo, which worked. The failed `false` is forgotten."
+  - id: code-127
+    type: output
+    concept: exit-code-meaning
+    prompt: "A job calls a tool that is not installed. What status is printed?"
+    code: |
+      nosuchtool 2> /dev/null
+      echo "$?"
+    answer: "127"
+    hint: "Look at the table."
+    explain: "127 means that the shell found no command with that name. Under cron, a short PATH often causes it."
+  - id: code-signal
+    type: choice
+    concept: exit-code-meaning
+    prompt: "A backup ended with status 137. What happened?"
+    options:
+      - { text: "It was killed with signal 9, KILL", correct: true }
+      - { text: "It copied 137 files", why: "A status is no counter; it ends at 255 anyway.", mistake: status-is-count }
+      - { text: "It failed in line 137 of the script", why: "The status does not know any line numbers.", mistake: status-is-line }
+    explain: "137 is 128 + 9. The system kills a program with KILL, for example, when memory runs out."
+  - id: contract-why
+    type: choice
+    concept: exit-code-meaning
+    prompt: "Why does the backup end with 75 when it is busy, and not with 1?"
+    options:
+      - { text: "So that the wrapper can stay calm for busy, and alert for failed", correct: true }
+      - { text: "Because 1 is not allowed for a script", why: "1 is the most common status of all.", mistake: one-forbidden }
+      - { text: "Because 75 makes cron start the job again later", why: "cron does not read the status.", mistake: cron-retries }
+    explain: "Different statuses for different situations let the caller react to each in its own way."
+  - id: cron-status
+    type: choice
+    concept: who-listens
+    prompt: "What does cron do with the exit status of a job?"
+    options:
+      - { text: "Nothing; it sends the printed output as mail, if mail is set up", correct: true }
+      - { text: "It writes it into the crontab line", why: "The crontab is only a timetable.", mistake: cron-records-status }
+      - { text: "It stops the job's later starts when the status is not 0", why: "cron starts the line again at its next minute, whatever happened.", mistake: cron-disables }
+    explain: "cron starts and forgets. A systemd service at least marks itself as failed."
+  - id: flood
+    type: choice
+    concept: alert-on-change
+    prompt: "The disk is full for seven nights, and the job sends an alert every night. What is the danger?"
+    options:
+      - { text: "People learn to ignore the messages, and miss the one that matters", correct: true }
+      - { text: "The mail server refuses more than one message a day", why: "There is no such rule. The danger is with the readers.", mistake: mail-limit }
+      - { text: "The alerts fill the disk even more", why: "Seven short messages are tiny. Think about the people who get them.", mistake: alerts-fill-disk }
+    explain: "That is alert fatigue. Alert on change, so that each message is news."
+  - id: change-output
+    type: output
+    concept: alert-on-change
+    prompt: "The night before was bad (status 1). Which changes does the loop report?"
+    code: |
+      last=1
+      for status in 75 1 0 0 2; do
+        if (( (status == 0) != (last == 0) )); then
+          echo "change at $status"
+        fi
+        last=$status
+      done
+    answer: "change at 0\nchange at 2"
+    hint: "Only good and bad count. Are 1 and 75 different states?"
+    explain: "75 and 1 are both bad, so nothing changes. The first 0 is a recovery, and the 2 after the second 0 is a new failure."
+  - id: heartbeat-why
+    type: choice
+    concept: heartbeat-check
+    prompt: "The timer of the backup was switched off by mistake. Which check notices?"
+    options:
+      - { text: "A separate check that finds the last success too old", correct: true }
+      - { text: "The alert that the backup sends when it fails", why: "A job that never starts sends nothing.", mistake: job-reports-absence }
+      - { text: "The exit status of the backup", why: "Which run would produce that status?", mistake: job-reports-absence }
+    explain: "Silence cannot alert. Only a check that expects a signal notices that the signal stopped."
+  - id: heartbeat-hours
+    type: output
+    concept: heartbeat-check
+    prompt: "How many whole hours does the check report?"
+    code: |
+      last=$(date -u -d '2026-06-04 03:00' +%s)
+      now=$(date -u -d '2026-06-05 08:30' +%s)
+      echo "$(( (now - last) / 3600 )) hours"
+    answer: "29 hours"
+    hint: "From 03:00 to 08:30 the next day. Bash divides whole numbers and drops the rest."
+    explain: "29 and a half hours, and integer division drops the half. More than 26 for a nightly job: one night is missing."
+  - id: exit-bug
+    type: bug
+    concept: exit-code-meaning
+    prompt: "This job should end with the status of tar when tar fails. It always ends with 0. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      if ! tar -czf backup.tar.gz books; then
+        echo 'tar failed' >&2
+        exit $?
+      fi
+    line: 4
+    hint: "Which command set `$?` just before this line?"
+    explain: "`$?` now holds the status of echo, 0. Save it at once: `tar ...; status=$?`, and `exit \"$status\"` later. After `!`, the status is changed too."
+  - id: wrapper-order
+    type: order
+    concept: who-listens
+    prompt: "A wrapper runs the job, alerts on failure and passes the status on. Put the lines in order."
+    lines: ["bash -c 'exit 3'", "status=$?", "if (( status != 0 )); then echo \"ALERT: status $status\"; fi", "exit \"$status\""]
+    hint: "`$?` changes after every command. When must it be saved?"
+    explain: "Save the status right after the job, react to it, and end with the same status, so that whoever started the wrapper sees it too."
+  - id: busy-alert
+    type: output
+    concept: exit-code-meaning
+    prompt: "What does the wrapper print for three nights?"
+    code: |
+      for status in 0 75 1; do
+        case $status in
+          0) ;;
+          75) echo 'busy: no alert' ;;
+          *) echo "ALERT: status $status" ;;
+        esac
+      done
+    answer: "busy: no alert\nALERT: status 1"
+    hint: "What does the branch for 0 do?"
+    explain: "Success prints nothing, busy only notes it, and every other status alerts."
+exercises:
+  - id: say-the-status
+    title: What does the number say?
+    level: warm-up
+    concept: exit-code-meaning
+    story: "Bo reads the end lines of the night jobs and asks what the numbers mean."
+    task: "Each input line is an exit status. Print `N: done` for 0, `N: failed` for 1, `N: used wrongly` for 2, `N: busy, try later` for 75, `N: command not found` for 127, `N: killed by signal S` for every status above 128 (S is the status minus 128), and `N: failed with N` for all others."
+    hints:
+      - "Which statement chooses by value, and where do the ranges go?"
+      - "`case` for the fixed numbers, and in `*)` an `if (( status > 128 ))`."
+      - "`echo \"$status: killed by signal $((status - 128))\"`"
+    tests:
+      - { stdin: "0\n1\n75\n", expect: "0: done\n1: failed\n75: busy, try later", about: "the most common three" }
+      - { stdin: "143\n127\n2\n", expect: "143: killed by signal 15\n127: command not found\n2: used wrongly", about: "a signal, a missing command and a wrong use" }
+      - { stdin: "137\n5\n128\n", expect: "137: killed by signal 9\n5: failed with 5\n128: failed with 128", hidden: true, about: "KILL, an unknown number and the edge at 128" }
+    solutionNotes: "The table of meanings lives in one place. A wrapper or a report can call it for every run."
+  - id: alert-on-change
+    title: Only when it changes
+    level: core
+    concept: alert-on-change
+    story: "Ines got seven equal messages last week, and wants two: one when it breaks, one when it works again."
+    task: "For each night, read the state of the night before from `last-status`. Good is 0, bad is any other status. Good to bad: alert `the backup failed with status N`. Bad to good: alert `the backup works again`. Otherwise no alert. Write tonight's status into `last-status`. At the end, print `state: good` or `state: bad`."
+    hints:
+      - "What must you know about yesterday before you decide about tonight?"
+      - "Read `last=$(cat last-status)`, compare in two branches, and write `$status` back at the end of the loop."
+      - "`if (( status != 0 && last == 0 )); then ... elif (( status == 0 && last != 0 )); then ... fi`"
+    tests:
+      - { stdin: "0\n1\n1\n0\n", expect: "ALERT night 2: the backup failed with status 1\nALERT night 4: the backup works again\nstate: good", about: "a failure of two nights" }
+      - { stdin: "1\n75\n1\n", expect: "ALERT night 1: the backup failed with status 1\nstate: bad", about: "bad nights with different statuses" }
+      - { stdin: "0\n0\n", expect: "state: good", about: "nothing to tell" }
+      - { stdin: "2\n0\n0\n1\n", expect: "ALERT night 1: the backup failed with status 2\nALERT night 2: the backup works again\nALERT night 4: the backup failed with status 1\nstate: bad", hidden: true, about: "two failures with good nights between" }
+    solutionNotes: "The file is the job's memory between runs. Without it, every night starts without knowing the last."
+  - id: heartbeat
+    title: Too quiet
+    level: stretch
+    required: false
+    concept: heartbeat-check
+    story: "Wren asks what happens if the backup simply never starts. Ines writes a check that runs every morning at another branch."
+    task: "Each input line is the time at which the check runs. Work out the whole hours since the time in `last-success` (round down). If they are more than 26, print `NOW: ALERT, no success for H hours`. Otherwise print `NOW: fine, last success H hours ago`."
+    hints:
+      - "How do you subtract two times?"
+      - "Turn both into seconds since 1970 with `date -u -d ... +%s`, then divide by 3600."
+      - "`hours=$(( ($(date -u -d \"$now\" +%s) - last) / 3600 ))`, then `if (( hours > 26 ))`."
+    mustUse: [{ pattern: "\\bdate\\b[^\\n]*\\+%s", say: "Turn the times into seconds with date +%s." }]
+    tests:
+      - { stdin: "2026-06-04 09:00\n2026-06-05 09:00\n", expect: "2026-06-04 09:00: fine, last success 5 hours ago\n2026-06-05 09:00: ALERT, no success for 29 hours", about: "the same morning and the next one" }
+      - { stdin: "2026-06-05 05:12\n", expect: "2026-06-05 05:12: fine, last success 26 hours ago", about: "exactly 26 hours" }
+      - { stdin: "2026-06-05 06:12\n2026-06-04 03:12\n", expect: "2026-06-05 06:12: ALERT, no success for 27 hours\n2026-06-04 03:12: fine, last success 0 hours ago", hidden: true, about: "just over the limit, and the moment of the success" }
+    solutionNotes: "26 hours leave room for a slow night. The check must run somewhere else, or a dark server room silences both."
+ownWords:
+  prompt: "Explain to Wren how the library now learns that a night job failed, or did not run at all."
+  model: "Each job ends with a status that we promised: 0 for done, 1 for failed, 75 for busy. A wrapper looks at it and sends an alert when the state changes, from good to bad and back, using a file that remembers last night's status, so that a long failure sends one message, not seven. Every success writes its time into a file, and a check on another computer alerts when that time is more than 26 hours old, which also catches a job that never started."
+check:
+  - id: c-zero
+    type: choice
+    concept: exit-code-meaning
+    prompt: "A job ends with status 0. What has it told you?"
+    options:
+      - { text: "It considers its work done", correct: true }
+      - { text: "It printed nothing", why: "Output and status are separate things.", mistake: zero-is-silent }
+      - { text: "It was started by cron", why: "The status says nothing about who started it.", mistake: zero-is-cron }
+    explain: "0 is the job's own verdict: success. Whether that verdict is honest depends on the script's checks."
+  - id: c-127
+    type: blank
+    concept: exit-code-meaning
+    prompt: "Fill the gap: when the shell cannot find a command, the status is ____."
+    accept: ["127"]
+    hint: "One less than 128."
+    explain: "127. Check the spelling and the PATH, especially under cron."
+  - id: c-143
+    type: choice
+    concept: exit-code-meaning
+    prompt: "A job ends with status 143 (128 + 15). Which signal stopped it?"
+    options:
+      - { text: "TERM, the polite request to stop", correct: true }
+      - { text: "KILL, which cannot be caught", why: "KILL is signal 9, so 137.", mistake: signal-mixup }
+      - { text: "INT, Ctrl+C at the keyboard", why: "INT is signal 2, so 130.", mistake: signal-mixup }
+    explain: "15 is TERM. systemd sends it, for example, when a service is stopped or takes too long."
+  - id: c-change
+    type: output
+    concept: alert-on-change
+    prompt: "How many alerts does an alert-on-change rule send?"
+    code: |
+      last=0
+      alerts=0
+      for status in 1 1 0 1 0 0; do
+        if (( (status == 0) != (last == 0) )); then
+          alerts=$((alerts + 1))
+        fi
+        last=$status
+      done
+      echo "$alerts"
+    answer: "4"
+    hint: "Count the places where good turns bad or bad turns good."
+    explain: "Bad at night 1, good at 3, bad at 4, good at 5. The repeats send nothing."
+  - id: c-heartbeat
+    type: choice
+    concept: heartbeat-check
+    prompt: "Why should the heartbeat check run on another computer than the job?"
+    options:
+      - { text: "If the job's computer is off, a check on it is off too", correct: true }
+      - { text: "Because two jobs on one computer cannot read the same file", why: "They can. Think of a dark server room.", mistake: shared-file-forbidden }
+      - { text: "Because the check needs more memory than the job", why: "It reads one small file.", mistake: check-is-heavy }
+    explain: "A watcher must not fail together with what it watches."
+  - id: c-exit
+    type: bug
+    concept: exit-code-meaning
+    prompt: "This wrapper should pass on the job's status. Which line loses it?"
+    code: |
+      #!/bin/bash
+      ./backup.sh
+      echo "backup ended at night" >> wrapper.log
+      exit $?
+    line: 3
+    hint: "Between the job and `exit $?`, another command ran."
+    explain: "After line 3, `$?` is the status of echo. Save it right after line 2: `status=$?`."
+  - id: c-who
+    type: choice
+    concept: who-listens
+    prompt: "A systemd service ends with status 1. What does systemd do without any extra setting?"
+    options:
+      - { text: "Marks the service as failed, so that `systemctl --failed` lists it", correct: true }
+      - { text: "Sends an email to the owner of the computer", why: "That needs a unit of its own, started with OnFailure=.", mistake: systemd-mails }
+      - { text: "Starts the service again at once, until it works", why: "Only with a Restart= setting.", mistake: systemd-retries }
+    explain: "systemd records it. A person learns of it only through something like OnFailure= and an alert."
+references:
+  - { title: "Bash manual: Exit Status", url: "https://www.gnu.org/software/bash/manual/html_node/Exit-Status.html" }
+  - { title: "man7.org: systemd.unit(5), OnFailure=", url: "https://man7.org/linux/man-pages/man5/systemd.unit.5.html" }
+  - { title: "Wikipedia: Dead man's switch", url: "https://en.wikipedia.org/wiki/Dead_man%27s_switch" }
+  - { title: "Wikipedia: Alarm fatigue", url: "https://en.wikipedia.org/wiki/Alarm_fatigue" }

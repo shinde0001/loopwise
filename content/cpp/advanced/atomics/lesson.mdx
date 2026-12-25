@@ -1,0 +1,248 @@
+=== open | A lock for one number
+
+The booking website counts its page views. Eight servers run as eight threads, and each visit adds 1 to one counter. Kofi forgot the mutex:
+
+<Code name="plain-int" title="Eight servers, one int" edit />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">I know, I know. A data race. I can add a mutex.</Say>
+
+<Say who="Leila" role="speed and safety">A mutex for one addition? Threads that sleep and wake up, a million times a day, for one number?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">For one number, the processor has its own way. It is smaller than a mutex, and it never lets anybody sleep.</Say>
+
+=== understand | One indivisible step
+
+### An atomic value
+
+**Atomic** means "cannot be cut". An atomic operation happens in one step: another thread sees the value before it or after it, never in the middle.
+
+`std::atomic<int>` from `<atomic>` is a whole number whose operations are atomic. You use it almost like an `int`:
+
+```cpp
+std::atomic<int> views{0};   // the first value, in braces
+
+views++;                     // add 1, in one step
+views += 10;                 // add 10, in one step
+int now = views.load();      // read it
+views.store(0);              // write it
+```
+
+Think of a turnstile at the entrance of the station. Every person who walks through moves the counter by one, and two people cannot push it at the same moment. Nobody has to wait with a key.
+
+<Code name="example" title="Eight servers, one atomic counter" edit />
+
+<Ask id="what-atomic" />
+
+<Ask id="atomic-output" />
+
+### A number that comes back
+
+`fetch_add` adds a value and gives back the value **from before**, both in one step. That is useful when every thread needs a number of its own, for example the number of a ticket:
+
+```cpp
+int mine = next_number.fetch_add(1);   // I get 5, the counter is now 6
+```
+
+Two gates can never get the same number, because nobody can come between the reading and the adding.
+
+<Code name="ticket-numbers" title="Two gates draw numbers" edit />
+
+<Ask id="fetch-add" />
+
+### Two safe steps are not one safe step
+
+Here is a trap. `seats` is atomic, and the gate checks first:
+
+```cpp
+if (seats > 0) {   // step 1: atomic
+    seats--;       // step 2: atomic
+}
+```
+
+Each step is safe. But between step 1 and step 2, another gate can do its step 1, and see the same last seat. This bug is called **check-then-act**: the decision is based on a value that may have changed before the action.
+
+<Code name="check-then-act" title="Two steps, one seat too many" edit />
+
+`std::this_thread::yield()` lets another thread work for a moment. It makes the bad moment more likely, so that you can see it. Without it, the bug is still there, only rarer.
+
+<Ask id="two-steps" />
+
+### Change it only if nobody else did
+
+The cure is an operation that checks and changes in **one** step. `compare_exchange_weak(seen, wanted)` means: "If the value is still `seen`, make it `wanted`, and say `true`. If somebody changed it, tell me the new value in `seen`, and say `false`."
+
+```cpp
+int seen = seats.load();
+while (seen > 0) {
+    if (seats.compare_exchange_weak(seen, seen - 1)) {
+        return true;    // the seat is mine
+    }
+    // somebody was faster: seen now holds the new value, try again
+}
+return false;           // no seat left
+```
+
+<Code name="compare-exchange" title="Exactly 1000 seats" edit />
+
+<Ask id="cas-what" />
+
+<Ask id="weak-why" />
+
+### Try it
+
+One seat is left. Two gates want it. Choose who does the next step, with each of the two ways.
+
+<LastSeatLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- `std::atomic<int>` changes one number in one indivisible step, without a mutex.
+- `fetch_add` gives back the old value, so every thread can get a number of its own.
+- A check and a change are two steps. Join them with `compare_exchange_weak`, or use a mutex.
+
+</Note>
+
+=== inside | What the processor does
+
+For `views++` on an atomic, g++ writes one special order for the processor. On the usual PC processors it is called `lock add`. While this order runs, the core keeps the memory of this value for itself. Other cores that want the same value wait a few nanoseconds, in the hardware. No thread is put to sleep, and the operating system is not asked.
+
+That is why atomics are fast for single values. But they are not free: when many cores change the same atomic all the time, the value has to travel between the cores again and again. Counting in a local variable and adding once at the end, as in the mutex lesson, is still faster.
+
+<Ask id="atomic-cost" />
+
+`compare_exchange_weak` is also a single order on PC processors. "Weak" means that it may say `false` even when the value was equal, on some processors. In a loop that does not matter. `compare_exchange_strong` never fails without a reason, and is a little slower on those processors.
+
+<Deeper title="For the curious: memory order">
+
+Every atomic operation also takes an argument called the memory order. The default, `std::memory_order_seq_cst`, is the safest: all threads agree on one order of all atomic operations. Weaker orders, such as `memory_order_relaxed`, can be faster on some processors, but they are hard to use correctly even for experts. The C++ Core Guidelines say: do not use them unless you really must, and you have measured. In this course, we always use the default.
+
+</Deeper>
+
+=== read | The counter of page views
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Make `views` a plain `int` again. Run it three times. Then make it atomic again, but change `views++` into `views = views + 1;`. Is that still one step? (Look at how many times `views` is named.)
+
+=== predict | One step or two?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-choose" />
+
+=== write | Two doors again
+
+The cabin with two doors from the mutex lesson, now with an atomic:
+
+<Code name="write-it" title="Two doors, no mutex" edit />
+
+<Try>
+
+- Change `guests++` to `guests.fetch_add(1)`. Any difference in the result?
+- Change `std::atomic<int>` to `int`. Run it a few times.
+- Write `guests = guests + 1;` with the atomic. Run it a few times. Why is it wrong again?
+- Add a third door with 500 guests. Which number do you expect?
+
+</Try>
+
+=== solve | Numbers without a lock
+
+<Exercise id="page-views" />
+
+<Exercise id="ticket-numbers" />
+
+<Exercise id="last-seat-cas" />
+
+=== judge | Use it well
+
+### Atomic or mutex?
+
+| The situation | A good tool |
+|---|---|
+| One counter or one flag, changed by many threads | `std::atomic` |
+| A unique number for each thread | `fetch_add` |
+| A check and a change of one number | `compare_exchange_weak` in a loop, or a mutex |
+| Several values that change together | A mutex |
+| A thread that waits until something happens | A condition variable |
+
+When you are not sure, take the mutex. It is easier to get right.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Check, then act">
+
+`if (seats > 0) seats--;` with an atomic is two steps. Another thread can slip in between. Join them with `compare_exchange_weak`, or protect both with a mutex.
+
+</Trap>
+
+<Trap title="x = x + 1 on an atomic">
+
+`views = views + 1;` reads the atomic, adds in a normal `int`, and writes back: two atomic steps, with a gap between them. Write `views++` or `views += 1`.
+
+</Trap>
+
+<Trap title="Copying an atomic">
+
+<Code name="copy-atomic" title="A copy of a counter" edit />
+
+An atomic cannot be copied. To get its value, write `int now = views.load();`.
+
+</Trap>
+
+<Trap title="Many atomics instead of one mutex">
+
+Three atomics for seats, money and names are each safe alone. But another thread can see the seats changed and the money not yet. Values that belong together need one mutex.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **`std::shared_ptr`** counts its owners with an atomic counter. That is why copying one costs a little more than copying a plain pointer.
+- **Statistics** of servers, such as requests per second, are often atomic counters.
+- **A stop flag**: `std::atomic<bool> stop{false};` that the main thread sets, and that worker threads check in their loops.
+
+### Interview questions
+
+<Interview q="When would you use std::atomic instead of a mutex?">
+For a single small value that many threads update independently, such as a counter or a flag. Atomic operations need no locking and no sleeping. When several values must change together, or a thread must wait for a condition, use a mutex (and a condition variable).
+</Interview>
+
+<Interview q="What is compare-and-swap (compare_exchange)?">
+An atomic operation that writes a new value only if the current value equals an expected one, and reports whether it succeeded. On failure it loads the current value into the expected argument, so the caller can recompute and retry. It is the building block of lock-free algorithms.
+</Interview>
+
+<Interview q="Is if (x > 0) x--; safe when x is std::atomic<int>?">
+No. Each operation is atomic, but the pair is not: another thread can change x between the check and the decrement. This is a check-then-act race. Use a compare_exchange loop, or a mutex around both.
+</Interview>
+
+### What this connects to
+
+**Data races** from the mutex lesson are what an atomic prevents, for one value. **Invariants** return: "seats are never below 0" needs the check and the change in one step. And **`std::shared_ptr`** from the intermediate course counts its owners with an atomic.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Waiting for one answer
+
+The counters are fast now. Then Rafael asks for something new: the price of a trip should come from three places at once, the timetable, the weather and the discounts. Each lookup takes a while, so each should run in its own thread.
+
+<Say who="Rafael" role="control room">So I start three threads, give each a place for its result, join them, and then read the three places. That is a lot of code for "ask three questions".</Say>
+
+And if the weather lookup throws an exception, it happens in another thread, where nobody can catch it.
+
+**Next time:** results from the future, with `std::async`.
+
+<Finish />

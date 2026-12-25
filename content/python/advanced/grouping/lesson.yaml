@@ -1,0 +1,390 @@
+id: grouping
+title: "Counting and grouping"
+tagline: Let the database count, add up and group, and send only the answer.
+minutes: 35
+concepts: [aggregate, group-by, having, aggregate-null]
+requires: [first-sql, sqlite-from-python, joins]
+goals:
+  - Count, add up and find the smallest, largest and average value with one question
+  - Make one line per group with GROUP BY, and name results with AS
+  - Choose rows with WHERE and groups with HAVING, and say why the order matters
+  - Handle NULL in aggregates, and count only real partners after a LEFT JOIN
+example:
+  output: |
+    Park: 2 trips, 65 minutes
+    Harbour: 3 trips, 62 minutes
+  lines:
+    "1": "Loads the module that talks to SQLite."
+    "3": "A new, empty database in memory."
+    "4": "One table of trips, with the station name in each row, as in the first lesson."
+    "5": "Puts the rows of the list into the table, one INSERT for each tuple."
+    "6": "Three trips of the six."
+    "7": "The other three."
+    "8": "The end of the list and of the call."
+    "9": "The question begins."
+    "10": "For each group: the station, the number of its trips, and their minutes added up. Both results get a name."
+    "11": "The rows come from `trips`."
+    "12": "One pile for each station."
+    "13": "Keeps only the piles with at least two trips. Market has one and drops out."
+    "14": "Sorts the lines by the result named `total`, the largest first."
+    "15": "The end of the question."
+    "16": "Each line of the answer is a tuple of three values, taken apart in the loop."
+    "17": "Prints one line for each station that is left."
+demos:
+  in-python: { output: "Harbour 3 62\nMarket 1 8\nPark 2 65\n" }
+  whole-table: { output: "(6, 135)\n(8, 40, 22.5)\n" }
+  group-by: { output: "('Harbour', 3, 62)\n('Market', 1, 8)\n('Park', 2, 65)\n" }
+  as-name: { output: "('Harbour', 3)\n('Park', 2)\n('Market', 1)\n" }
+  where-having: { output: "WHERE:  [('Harbour', 1), ('Park', 2)]\nHAVING: [('Harbour', 3), ('Park', 2)]\n" }
+  plan: { output: "SCAN trips\nUSE TEMP B-TREE FOR GROUP BY\n" }
+  nulls: { output: "(2, 1, 12, 12.0)\n(0, None)\n" }
+  loose-column: { output: "('Harbour', 9, 31)\n('Market', 4, 8)\n('Park', 12, 40)\n" }
+  write-it: { output: "battery: 1 times, 9000 cents\nbrake: 3 times, 4500 cents\nchain: 1 times, 900 cents\nlight: 1 times, 400 cents\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: aggregate
+    prompt: "What would make the report send three lines instead of every trip?"
+    options:
+      - { text: "Fetching the trips with fetchone instead of a loop", why: "fetchone takes one row at a time. Do fewer rows travel in the end?", mistake: fetchone-is-fewer }
+      - { text: "Letting the database count and add up, and send only the results", correct: true }
+      - { text: "Sorting the trips by station first", why: "Sorted rows are still all the rows. Who does the adding?", mistake: sorting-counts }
+      - { text: "A smaller table with only the stations", why: "The minutes are in the trips. Who adds them up?", mistake: smaller-table }
+    explain: "If the counting happens inside the database, only the finished lines go to Python."
+  - id: count-output
+    type: output
+    concept: aggregate
+    prompt: "A count and a largest value for one station. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      print(db.execute("SELECT COUNT(*), MAX(minutes) FROM trips WHERE station = 'Harbour'").fetchone())
+    answer: "(3, 31)"
+    hint: "WHERE first: which rows are left? Then count them and find the longest."
+    explain: "Three Harbour trips: 12, 31 and 19 minutes. The aggregate gives one row for all of them."
+  - id: avg-type
+    type: choice
+    concept: aggregate
+    prompt: "Bike 4 made trips of 12 and 8 minutes. What does `print(db.execute(\"SELECT AVG(minutes) FROM trips WHERE bike = 4\").fetchone()[0])` print?"
+    options:
+      - { text: "`10`", why: "Both values are whole numbers. Does AVG care?", mistake: avg-is-int }
+      - { text: "`10.0`", correct: true }
+      - { text: "`(10.0,)`", why: "What does `[0]` take out of the tuple?", mistake: forgot-index }
+    explain: "AVG always gives a float. `[0]` takes the one value out of the row."
+  - id: group-output
+    type: output
+    concept: group-by
+    prompt: "The shortest trip of each station. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      for row in db.execute("SELECT station, MIN(minutes) FROM trips GROUP BY station ORDER BY station"):
+          print(row)
+    answer: "('Harbour', 12)\n('Market', 8)\n('Park', 25)"
+    hint: "Three piles. Find the smallest value in each."
+    explain: "Harbour has 12, 31 and 19, so 12. Market has only 8. Park has 25 and 40, so 25."
+  - id: group-rows
+    type: choice
+    concept: group-by
+    prompt: "`SELECT bike, COUNT(*) FROM trips GROUP BY bike`. How many lines does the answer have?"
+    options:
+      - { text: "6, one for each trip", why: "A group gives one line. How many groups are there?", mistake: group-per-row }
+      - { text: "3, one for each station", why: "The piles are made by `bike`, not by station.", mistake: wrong-group-column }
+      - { text: "4, one for each different bike", correct: true }
+      - { text: "1, because COUNT gives one value", why: "Without GROUP BY, yes. With it?", mistake: aggregate-one-row }
+    explain: "The bikes are 4, 7, 9 and 12: four piles, four lines."
+  - id: as-order
+    type: output
+    concept: group-by
+    prompt: "Sorted by a named result. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      question = "SELECT station, SUM(minutes) AS total FROM trips GROUP BY station ORDER BY total"
+      for row in db.execute(question):
+          print(row)
+    answer: "('Market', 8)\n('Harbour', 62)\n('Park', 65)"
+    hint: "Add up each pile, then sort by the sums, the smallest first."
+    explain: "Market 8, Harbour 12 + 31 + 19 = 62, Park 25 + 40 = 65."
+  - id: where-or-having
+    type: choice
+    concept: having
+    prompt: "Noor wants only the stations with more than 60 minutes in all. Where does `SUM(minutes) > 60` go?"
+    options:
+      - { text: "Into `WHERE`, before `GROUP BY`", why: "When WHERE runs, has anything been added up?", mistake: aggregate-in-where }
+      - { text: "Into `HAVING`, after `GROUP BY`", correct: true }
+      - { text: "Into `ORDER BY`, which sorts the large ones away", why: "Does sorting throw lines away?", mistake: order-filters }
+    explain: "A sum exists only after the piles are made. HAVING chooses piles."
+  - id: predict-max
+    type: output
+    concept: group-by
+    prompt: "The longest trip of each bike. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      for row in db.execute("SELECT bike, MAX(minutes) FROM trips GROUP BY bike ORDER BY bike"):
+          print(row)
+    answer: "(4, 12)\n(7, 25)\n(9, 31)\n(12, 40)"
+    hint: "Bike 4 has 12 and 8, bike 7 has 25 and 19."
+    explain: "One line for each bike, with the largest of its minutes."
+  - id: predict-having
+    type: output
+    concept: having
+    prompt: "Bikes that made more than one trip. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      question = "SELECT bike, COUNT(*) FROM trips GROUP BY bike HAVING COUNT(*) > 1 ORDER BY bike"
+      for row in db.execute(question):
+          print(row)
+    answer: "(4, 2)\n(7, 2)"
+    hint: "Count the trips of each bike. Which piles have more than one?"
+    explain: "Bikes 4 and 7 have two trips each. Bikes 9 and 12 have one, and HAVING drops them."
+  - id: fill-group
+    type: blank
+    concept: group-by
+    prompt: "Fill the gap, so that the program prints `('Harbour', 3)`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      print(db.execute("SELECT station, COUNT(*) FROM trips ____ station ORDER BY station").fetchone())
+    accept: ["GROUP BY", "group by"]
+    hint: "Two words that make piles."
+    explain: "`GROUP BY station` makes one pile per station. The first line, sorted, is Harbour with 3 trips."
+  - id: bug-where-count
+    type: bug
+    concept: having
+    prompt: "This should print the stations with at least two trips. SQLite refuses it with `misuse of aggregate`. Choose the line to repair."
+    code: |
+      question = """
+          SELECT station, COUNT(*)
+          FROM trips
+          WHERE COUNT(*) >= 2
+          GROUP BY station
+          ORDER BY station
+      """
+      print(db.execute(question).fetchall())
+    line: 4
+    hint: "Which part chooses piles after they are counted?"
+    explain: "WHERE runs before any counting. Remove the line and write `HAVING COUNT(*) >= 2` after `GROUP BY station`."
+  - id: predict-bike-groups
+    type: output
+    concept: having
+    prompt: "WHERE first, then the piles. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      question = "SELECT station, COUNT(*) FROM trips WHERE bike <> 7 GROUP BY station ORDER BY station"
+      for row in db.execute(question):
+          print(row)
+    answer: "('Harbour', 2)\n('Market', 1)\n('Park', 1)"
+    hint: "Throw away the trips of bike 7 first. Then count the piles."
+    explain: "Bike 7 made one Harbour trip and one Park trip. Without them, Harbour has 2, Market 1 and Park 1."
+exercises:
+  - id: per-station
+    title: Trips per station
+    level: warm-up
+    concept: group-by
+    story: "The van driver decides each morning where to bring bikes. Noor wants a short list: each station and its number of trips."
+    task: "Print one line for each station, sorted by name: `Harbour: 3`."
+    hints:
+      - "The starter prints one line per trip. What makes one line per station?"
+      - "`SELECT station, COUNT(*) FROM trips GROUP BY station`, then sort by station."
+      - "`for station, count in db.execute(question):` and `print(f\"{station}: {count}\")`."
+    tests:
+      - { stdin: "4 Harbour 12\n7 Park 25\n9 Harbour 31\nend", expect: "Harbour: 2\nPark: 1", about: "two stations" }
+      - { stdin: "1 Museum 5\nend", expect: "Museum: 1", about: "one trip" }
+      - { stdin: "3 Park 1\n4 Park 2\n5 Market 3\n6 Park 4\n7 Harbour 9\nend", expect: "Harbour: 1\nMarket: 1\nPark: 3", hidden: true, about: "the rows come in a mixed order" }
+      - { stdin: "end", expect: "", hidden: true, about: "no trips at all" }
+    solutionNotes: "With no rows there are no groups, so the loop prints nothing. Without GROUP BY, COUNT(*) would give one line with 0."
+  - id: bike-totals
+    title: Bikes that work hard
+    level: core
+    concept: having
+    story: "Bikes that ride a lot need a check sooner. Noor wants the bikes with at least two trips, and how much they rode."
+    task: "For each bike with at least two trips, print `bike 7: 44 minutes, longest 25`: the total minutes and the longest trip. The largest total comes first; with equal totals, the smaller bike number. If no bike has two trips, print `no bike with two trips`."
+    hints:
+      - "The starter prints every bike. Which part throws away the piles with one trip, and how do you sort by the total?"
+      - "`HAVING COUNT(*) >= 2`, and `SUM(minutes) AS total` with `ORDER BY total DESC, bike`."
+      - "Keep the rows with `fetchall()`, and print the message when the list is empty."
+    tests:
+      - { stdin: "4 Harbour 12\n7 Park 25\n4 Harbour 31\n7 Market 19\n9 Park 3\nend", expect: "bike 7: 44 minutes, longest 25\nbike 4: 43 minutes, longest 31", about: "two busy bikes and one quiet one" }
+      - { stdin: "4 Harbour 12\n7 Park 25\nend", expect: "no bike with two trips", about: "every bike rode once" }
+      - { stdin: "8 Park 10\n2 Park 10\n8 Park 10\n2 Market 10\n5 Park 60\nend", expect: "bike 2: 20 minutes, longest 10\nbike 8: 20 minutes, longest 10", hidden: true, about: "two bikes with the same total" }
+      - { stdin: "3 Park 5\n3 Park 6\n3 Park 7\nend", expect: "bike 3: 18 minutes, longest 7", hidden: true, about: "one bike with three trips" }
+    solutionNotes: "HAVING can use COUNT(*) even though the count is not in the SELECT. The longest trip is MAX(minutes) in the same pile."
+  - id: station-report
+    title: Every station, also the quiet ones
+    level: stretch
+    required: false
+    concept: aggregate-null
+    story: "The city wants a report of every station, also those that nobody used. A station that is missing from a report looks like a mistake."
+    task: "The stations 1 Harbour, 2 Park, 3 Market and 4 Museum are in the table `stations`. The input has trips such as `4 1 12` (bike, station number, minutes), then `end`. Print each station as `Park: trips 1, minutes 25`, the most trips first, then by name. A station without trips shows `trips 0, minutes 0`. A trip with an unknown station number counts for no station."
+    hints:
+      - "The starter forgets the stations without trips. Which join keeps them, and what does COUNT(*) count for them?"
+      - "`FROM stations LEFT JOIN trips ON trips.station_id = stations.id`, and `COUNT(trips.bike)` instead of `COUNT(*)`."
+      - "`SUM` gives None for a station without trips: replace it with 0 in Python, or write `COALESCE(SUM(trips.minutes), 0)`."
+    tests:
+      - { stdin: "4 1 12\n7 2 25\n9 1 31\nend", expect: "Harbour: trips 2, minutes 43\nPark: trips 1, minutes 25\nMarket: trips 0, minutes 0\nMuseum: trips 0, minutes 0", about: "two stations without trips" }
+      - { stdin: "4 4 5\n7 3 6\n9 2 7\n1 1 8\nend", expect: "Harbour: trips 1, minutes 8\nMarket: trips 1, minutes 6\nMuseum: trips 1, minutes 5\nPark: trips 1, minutes 7", about: "one trip everywhere, sorted by name" }
+      - { stdin: "4 1 12\n9 5 3\nend", expect: "Harbour: trips 1, minutes 12\nMarket: trips 0, minutes 0\nMuseum: trips 0, minutes 0\nPark: trips 0, minutes 0", hidden: true, about: "a trip from a station that does not exist" }
+      - { stdin: "end", expect: "Harbour: trips 0, minutes 0\nMarket: trips 0, minutes 0\nMuseum: trips 0, minutes 0\nPark: trips 0, minutes 0", hidden: true, about: "no trips at all" }
+    solutionNotes: "Grouping by `stations.id` instead of the name keeps two stations apart even if they ever share a name. COUNT(trips.bike) skips the NULL of the LEFT JOIN, which is the whole trick."
+ownWords:
+  prompt: "Amara asks why the report is faster now. Explain what GROUP BY does, and the difference between WHERE and HAVING."
+  model: "GROUP BY makes one pile of rows for each value of a column, for example each station, and the aggregate functions COUNT, SUM, MIN, MAX and AVG then give one value per pile. The database does this work and sends only one line per station, not every trip. WHERE chooses rows before the piles are made, so it cannot use a count. HAVING chooses piles after they are counted, for example only stations with at least two trips."
+check:
+  - id: c-aggregate
+    type: choice
+    concept: aggregate
+    prompt: "What does an aggregate function such as `SUM` do?"
+    options:
+      - { text: "It turns the values of many rows into one value", correct: true }
+      - { text: "It adds a new column to every row", why: "How many values does `SELECT SUM(minutes) FROM trips` give?", mistake: aggregate-per-row }
+      - { text: "It sorts the rows by a column", why: "Which part of SQL sorts?", mistake: aggregate-sorts }
+    explain: "Many values in, one value out: for the whole table, or for each group."
+  - id: c-output
+    type: output
+    concept: aggregate
+    prompt: "Only the long trips, counted and added. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      print(db.execute("SELECT COUNT(*), SUM(minutes) FROM trips WHERE minutes > 20").fetchone())
+    answer: "(3, 96)"
+    hint: "Which trips are longer than 20 minutes?"
+    explain: "25, 31 and 40 minutes: three trips, 96 minutes."
+  - id: c-where-having
+    type: choice
+    concept: having
+    prompt: "Which sentence about WHERE and HAVING is right?"
+    options:
+      - { text: "They are the same; HAVING is only the older word", why: "Look at the demo with both: did they give the same numbers?", mistake: having-is-where }
+      - { text: "HAVING chooses rows, WHERE chooses groups", why: "Which of the two runs before the piles exist?", mistake: where-having-swapped }
+      - { text: "WHERE chooses rows before grouping, HAVING chooses groups after it", correct: true }
+    explain: "WHERE works on single rows, HAVING on finished piles."
+  - id: c-null
+    type: output
+    concept: aggregate-null
+    prompt: "Two trips without minutes. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?)", [(4, 12), (7, None), (9, None)])
+      print(db.execute("SELECT COUNT(*), COUNT(minutes), SUM(minutes) FROM trips").fetchone())
+    answer: "(3, 1, 12)"
+    hint: "Which of the three counts rows, and which skips NULL?"
+    explain: "COUNT(*) counts three rows. COUNT(minutes) and SUM(minutes) skip the two NULLs."
+  - id: c-having
+    type: blank
+    concept: having
+    prompt: "Fill the gap, so that the program prints `[('Harbour', 62), ('Park', 65)]`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE trips (bike INTEGER, station TEXT, minutes INTEGER)")
+      db.executemany("INSERT INTO trips VALUES (?, ?, ?)", [
+          (4, "Harbour", 12), (7, "Park", 25), (9, "Harbour", 31),
+          (4, "Market", 8), (12, "Park", 40), (7, "Harbour", 19),
+      ])
+
+      question = "SELECT station, SUM(minutes) FROM trips GROUP BY station ____ SUM(minutes) > 60 ORDER BY station"
+      print(db.execute(question).fetchall())
+    accept: ["HAVING", "having"]
+    hint: "The condition is about piles."
+    explain: "`HAVING SUM(minutes) > 60` keeps Harbour (62) and Park (65) and drops Market (8)."
+  - id: c-bug
+    type: bug
+    concept: aggregate-null
+    prompt: "This should show 0 trips for Museum, which has none. It shows 1. Choose the line to repair."
+    code: |
+      question = """
+          SELECT stations.name, COUNT(*)
+          FROM stations LEFT JOIN trips ON trips.station_id = stations.id
+          GROUP BY stations.id
+          ORDER BY stations.name
+      """
+      print(db.execute(question).fetchall())
+    line: 2
+    hint: "Museum still has one row after the LEFT JOIN. Which count skips its NULL?"
+    explain: "COUNT(*) counts the one row that LEFT JOIN keeps for Museum. `COUNT(trips.bike)` counts only real trips."
+  - id: c-order
+    type: order
+    concept: group-by
+    prompt: "Put the parts of the question in the order that SQL demands, so that the program runs and prints `[]`."
+    lines:
+      - "import sqlite3"
+      - "db = sqlite3.connect(\":memory:\")"
+      - "db.execute(\"CREATE TABLE trips (station TEXT, minutes INTEGER)\")"
+      - "rows = db.execute(\"\"\"SELECT station, COUNT(*) AS n"
+      - "    FROM trips"
+      - "    WHERE minutes > 5"
+      - "    GROUP BY station"
+      - "    HAVING COUNT(*) > 0"
+      - "    ORDER BY n DESC\"\"\")"
+      - "print(rows.fetchall())"
+    hint: "Rows, then piles, then which piles stay, then their order."
+    explain: "SELECT, FROM, WHERE, GROUP BY, HAVING, ORDER BY. The table is empty, so the answer is an empty list."
+references:
+  - { title: "SQLite: Built-in aggregate functions", url: "https://www.sqlite.org/lang_aggfunc.html" }
+  - { title: "SQLite: The SELECT statement (GROUP BY and HAVING)", url: "https://www.sqlite.org/lang_select.html" }
+  - { title: "Wikipedia: Aggregate function", url: "https://en.wikipedia.org/wiki/Aggregate_function" }

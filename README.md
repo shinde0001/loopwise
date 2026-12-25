@@ -1,49 +1,149 @@
 # Loopwise
 
-A place to learn C, C++, Python and Bash by understanding, not by clicking Next.
+**Learn programming by understanding it, not by clicking Next.**
 
-**Ready now:**
+Loopwise is a learning platform for C, C++, Python, Bash and Rust. It is made for people who have never written code: graduates, career changers and curious adults. Every lesson shows what the computer really does, lets you predict before you run, and checks your own code with real tests.
 
-| Course | Lessons | Projects | Logic challenges |
-|---|---|---|---|
-| C Beginner, Intermediate, Advanced | 41 · 35 · 31 | 12 | 5 |
-| Python Beginner, Intermediate | 42 · 38 | 8 | 10 |
-| Bash Beginner, Intermediate | 33 · 33 | 8 | 10 |
-| C++ Beginner | 41 | 4 | 5 |
+---
 
-C++ Intermediate and every other level have a plan, but no lessons yet.
+## Courses
 
-## Start
+| Language | Beginner | Intermediate | Advanced | Projects and challenges |
+|---|---|---|---|---|
+| **C** | 41 lessons | 36 lessons | 31 lessons | 17 |
+| **C++** | 41 lessons | 36 lessons | 36 lessons | 18 |
+| **Python** | 42 lessons | 38 lessons | 31 lessons | 22 |
+| **Bash** | 33 lessons | 33 lessons | 23 lessons | 21 |
+| **Rust** | 40 lessons | *in progress* | *planned* | 4 |
 
-```
+**Over 500 lessons** in total. Every example, answer and exercise is run and checked automatically.
+
+### Coming next
+
+- **AI & Real Work:** a 4th level for every language, covering machine learning from data to a working app, with training and testing explained in full. Python also gets a 5th level, **Deep Learning & Modern AI**. See [content/plans/ai.md](content/plans/ai.md).
+- **Data Structures and Algorithms:** a separate course in Python, C++ and Rust, from Big-O to interview-level problem solving. See [content/plans/dsa.md](content/plans/dsa.md).
+
+---
+
+## How a lesson works
+
+Every lesson follows the same ten steps, so learners always know where they are:
+
+| Step | What happens |
+|---|---|
+| 1. The problem | A real situation from work that needs the new idea |
+| 2. The idea | The idea in plain words, ending with "the idea in three lines" |
+| 3. Look inside | A visual lab that shows memory, values and steps as the program runs |
+| 4. Read it | Read real code and explain what it does |
+| 5. Predict it | Say what the program will print before running it |
+| 6. Write it | Write code yourself in the editor |
+| 7. Solve it | A small task with real tests |
+| 8. Use it well | Good habits, and the mistakes nearly everyone makes |
+| 9. Prove it | A short quiz that unlocks the next lesson |
+| 10. What comes next | How this idea connects to the next one |
+
+### Features
+
+- **Real code, run safely:** programs compile and run on the server inside a sandbox (bubblewrap).
+- **Step-through visualizer:** watch variables and memory change one line at a time.
+- **Errors explained:** compiler and runtime errors are translated into plain words.
+- **Projects:** multi-stage projects at the end of each module, checked by tests.
+- **Spaced review:** a review page brings back what you are about to forget.
+- **Playground:** a free editor for every language.
+- **Progress:** saved automatically; optional accounts for several users.
+- **Optional AI tutor:** hints, explanations and extra exercises with your own Gemini key.
+- **Accessible:** keyboard friendly, light and dark mode, adjustable text size, fits phones.
+
+---
+
+## Getting started
+
+### Requirements
+
+- Linux with a systemd user session
+- Node.js 20.9 or newer
+- `gcc`, `g++`, `gdb`, `python3`, `bash`
+- `bwrap` (bubblewrap), for the sandbox
+- `libsqlite3-dev`, the SQLite headers
+- `shellcheck` (Bash lessons) and `jq` (one Bash lesson)
+- Rust through rustup (`rustc`), for the Rust course
+
+### Install and run
+
+```bash
 npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:3000 and start learning. There is no sign-in: your progress is saved on this computer, in `data/`.
+Open http://127.0.0.1:3000. There is no sign-in by default, and progress is saved on this computer in `data/`.
 
-To let several people use it with their own accounts, start it with `LOOPWISE_ACCOUNTS=1 npm run dev`.
+To let several people use it with their own accounts:
 
-You need Linux with Node 20.9 or newer, `gcc`, `g++`, `gdb`, `python3`, `bash`, `shellcheck` (to check Bash lessons), `jq` (one Bash lesson), `bwrap` (bubblewrap), the SQLite headers (`libsqlite3-dev`) and a systemd user session.
+```bash
+LOOPWISE_ACCOUNTS=1 npm run dev
+```
 
-## The AI teacher
+### The AI tutor (optional)
 
-It is optional. Each student adds their own free Gemini key in Settings. The key stays in that browser: the server passes it on with each request, and never saves or logs it. With a key there are hints, explanations, feedback on your own words, and extra exercises that are shown only after they have passed their own tests. Without a key, everything else works.
+Each learner can add their own free Gemini key in **Settings**. The key stays in the browser: the server passes it on with each request, and never stores or logs it. Without a key, everything else works.
 
-## Check that all is well
+---
+
+## Quality checks
 
 | Command | What it proves |
 |---|---|
-| `npm test` | Code runs safely, the visualizer shows true values, mistakes are explained correctly |
-| `npm run check:content` | Every example compiles and prints what the lesson says, every answer is right, every exercise can be solved |
-| `npm run test:e2e` | A student can complete every lesson in a real browser. Every page fits a phone and passes the accessibility rules |
+| `npm test` | The runner is safe, the visualizer shows true values, and errors are explained correctly |
+| `npm run check:content` | Every example compiles and prints what the lesson says, every answer is right, and every exercise can be solved |
+| `npm run test:e2e` | A learner can complete every lesson in a real browser, and every page fits a phone and passes accessibility rules |
+| `npm run typecheck` | The TypeScript code has no type errors |
 
-The browser tests run three at a time. With little memory, use `E2E_JOBS=1 npm run test:e2e`. To check only some lessons: `npm run check:content -- for-loops arrays`.
+Tips:
+- To check only some lessons: `npm run check:content -- for-loops arrays`
+- On a machine with little memory: `E2E_JOBS=1 npm run test:e2e`
 
-## Write a lesson
+---
 
-Read `content/AUTHORING.md` (it has a section for each language), then copy `content/c/beginner/for-loops`. Text is in `lesson.mdx`, questions and exercises are in `lesson.yaml`, and programs are in their own files. The lesson must be listed in `content/maps`. Then run `npm run check:content`.
+## Project structure
 
-## Before this goes on the internet
+```
+content/
+  <language>/<level>/<lesson>/   lesson.mdx (text), lesson.yaml (questions, exercises), code files
+  <language>/<level>/tasks/      projects and logic challenges
+  maps/                          the order of modules and lessons for each course
+  plans/                         plans for upcoming courses
+  AUTHORING.md                   the rules for writing lessons
+src/
+  app/                           pages (Next.js App Router)
+  components/                    the editor, visualizer and interactive labs
+  lib/runner/                    the sandboxed code runner
+  lib/content/                   loading, grading and checking lessons
+  lib/diagnostics/               plain-word explanations of errors
+scripts/                         content checker and browser test runner
+tests/                           unit tests and browser tests
+```
 
-The code runner is made for one computer that you trust. A public site needs the runner on a separate, strongly isolated machine (implement `Runner` in `src/lib/runner/types.ts`), plus rate limits, email verification, backups and a supported Node version.
+### Tech stack
+
+Next.js · React · TypeScript · CodeMirror · MDX · SQLite (better-sqlite3, Drizzle) · Better Auth · Vitest · Playwright · bubblewrap
+
+---
+
+## Writing a lesson
+
+1. Read [content/AUTHORING.md](content/AUTHORING.md). It has a section for each language.
+2. Copy an existing lesson, for example `content/c/beginner/for-loops`.
+3. Write the text in `lesson.mdx`, and the questions and exercises in `lesson.yaml`. Put programs in their own files.
+4. Add the lesson to the course map in `content/maps/`.
+5. Run `npm run check:content -- <lesson-id>` until it reports 0 problems.
+
+---
+
+## Before running it on the internet
+
+The code runner is built for a single computer that you trust. A public deployment needs:
+
+- the runner on a separate, strongly isolated machine (implement `Runner` in `src/lib/runner/types.ts`)
+- rate limits and email verification
+- backups
+- a supported Node.js version

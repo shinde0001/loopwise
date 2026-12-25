@@ -18,7 +18,7 @@ Every lesson must be **correct, easy, deep and full of questions**. Readers are 
 `=== open | Title`, then `understand`, `inside`, `read`, `predict`, `write`, `solve`, `judge`, `prove`, `next`, each with its own title.
 
 1. **open**: a real problem at work that the student cannot solve yet. One `<Ask>` for a guess.
-2. **understand**: what it is, why it exists, an everyday comparison, a table or small code blocks, and questions in between.
+2. **understand**: what it is, why it exists, an everyday comparison, a table or small code blocks, and questions in between. It ends with `<Note>` and **The idea in three lines**: three short, plain sentences that a newcomer can remember. Extras that the lesson does not need (build tools, rare rules) go into a `<Deeper>`.
 3. **inside**: what the computer really does. A `<Trace name="..."/>` where watching helps. A `<Deeper title="For the curious: ...">`.
 4. **read**: `<Read />` (line explanations from yaml) and a task with the example.
 5. **predict**: 3 to 5 `<Ask>` (mostly `output`, also `choice` and `bug`).
@@ -113,6 +113,13 @@ Everything above is valid for Python too, with these differences. Where the C le
 - No network, no `pip install`, no third-party packages in a program that runs. Show `python3 -m venv` and `pip` as text in the environments lesson.
 - An own exception ends in `Error`. Never catch everything with a bare `except:`.
 
+### Python Advanced
+
+- The student has finished Python Beginner and Intermediate and nothing more. The bike hire service now runs a city-wide system with an app and partner companies. **Noor**, **Sam** and **Priyanka** stay. New: **Amara**, who runs the servers (asks "what happens when a thousand people use it at once, and who is allowed to?").
+- Simple language stays the rule: every new word explained, one idea per section, "The idea in three lines" at the end of understand. SQL is taught from zero.
+- Standard library only, Python 3.10: `sqlite3` (`":memory:"` or a file in the working folder), `threading`, `queue`, `multiprocessing` (small pools, guard with `if __name__ == "__main__":`), `asyncio`, `http.server` and `urllib.request` between two parts of one program on `127.0.0.1` (bind port 0, start the server in a thread), `hashlib`, `hmac`, `secrets`, `heapq`, `bisect`, `collections`, `timeit`, `cProfile`, `tracemalloc`, `unittest`. No outside network, no `pip install`: show packaging and third-party tools (pytest, FastAPI, requests) as text.
+- Nothing that changes between runs on the screen: no measured times (count steps, or print only comparisons that are always true), no ports, no random tokens (use a fixed `secrets`-free example or print only the length), threads and tasks print after they are joined, or in an order the program fixes.
+
 ## Bash lessons
 
 Everything above is valid for Bash too, with these differences. Where the C lessons say "compile", think again: Bash reads a script and carries it out line by line.
@@ -142,6 +149,13 @@ Everything above is valid for Bash too, with these differences. Where the C less
 - No process ids, dates of now or random names on the screen. `mktemp` works. `cron`, `ssh` and `systemd` are shown as text only.
 - Every script of an exercise passes shellcheck. A shellcheck number may be switched off only in a demo that explains why.
 
+### Bash Advanced
+
+- The student has finished Bash Beginner and Intermediate and nothing more. The library has five branches and a small server room. **Ines**, **Bo** and **Tariq** stay. New: **Wren**, the auditor (asks "how do you know it worked, and who else could run this?").
+- Simple language stays the rule: every new word explained, one idea per section, "The idea in three lines" at the end of understand.
+- The practice folder and the rules of Bash Intermediate stay. `cron`, `systemd` timers, `ssh`, `rsync` and remote machines do not exist in the sandbox: show their files and commands as text, and practise the parts that run here (a crontab line checked by a script, `flock`, logs written to files, `ssh` simulated by a function, copying with `cp -u`, `find -newer`, `cmp`, `sha256sum`). Check with a test run that a tool exists before you use it.
+- No times of now, no process ids, no sizes that change. Fake the clock with a variable or a fixed `date -d` value.
+
 ## C++ lessons
 
 Everything above is valid for C++ too, with these differences.
@@ -167,3 +181,33 @@ Everything above is valid for C++ too, with these differences.
 - The step view shows smart pointers with the object they own, and the members of base classes.
 - `new` and `delete` appear only in the lessons that explain why not to write them.
 - Do not print addresses, `sizeof` of library types or `typeid` names. The order of `std::unordered_map` is not fixed.
+
+### C++ Advanced
+
+- The student has finished C++ Beginner and Intermediate (content/maps/cpp-beginner.yaml, cpp-intermediate.yaml) and nothing more. The whole region now uses one system: many lifts, online bookings, sensors. **Edda**, **Rafael** and **Kofi** stay. New: **Leila**, who checks speed and safety (asks "how fast is it, and what if two do it at the same time?").
+- The bar is higher, but the language stays simple: every new word is explained, one idea per section, "The idea in three lines" at the end of understand. Show measurements and real messages, not claims.
+- The sandbox is the one of C Advanced (see "What the sandbox allows"): `std::thread`, mutexes and atomics work (programs are built with `-pthread`; at most about 20 extra threads at a time). Sockets work on `127.0.0.1` inside one program (threads or `fork`). `#include <sqlite3.h>` links SQLite; use `":memory:"` or a file under `/work`.
+- Threads finish in any order: print results after `join`, never from several threads at the same time, unless the order does not matter for the test. ThreadSanitizer is not used: say that a data race is undefined behaviour, show it with a counter that is clearly wrong, and never claim a fixed wrong number.
+- Times and speeds change from run to run: never print a measured time in a test. Print comparisons that are always true (for example "the sorted search asked fewer questions"), or count steps instead of measuring time.
+- g++ 11: `std::ranges`, concepts, `std::span`, `<chrono>` durations work. No `std::format`, no `std::expected`, no `std::print`, no modules, no `std::jthread` stop tokens beyond what g++ 11 has (check by running).
+
+## Rust lessons
+
+Everything above is valid for Rust too, with these differences.
+
+- Files end in `.rs`: `example.rs`, `demos/<name>.rs`, `exercises/<id>.starter.rs`, `exercises/<id>.solution.rs`. Programs are built with rustc 1.100 (stable), edition 2021, without optimisation and with debug assertions, so an integer overflow **panics** (it never wraps silently). Standard library only: no crates, no Cargo, no network. Programs must build without any warning: an unused variable or an unneeded `mut` is a warning.
+- **Story:** the student joins the office of the Lake Line, a ferry company on a long lake with five ports (North Pier, Ash Bay, Old Mill, Stonehaven, Reed Point). **Halla** is the harbour master and leads the office software (calm, exact, dry humour). **Pim** works at the ticket window (asks what the student would ask). They/them for everybody. Fares are plain numbers and "cents", without a currency name. Not a bank, not bike hire, not a library, not a cable car: those are the other courses.
+- The student has never coded. Do not compare with C, C++ or other languages, except in a short `Deeper`.
+- **Ownership and borrowing come in Beginner**, gently, in the module "Functions and ownership": a value has one owner, `&` lends it to look at, `&mut` lends it to change. Before that module, use only values that are copied (numbers, `bool`, `char`, `&str` literals) or that are used in one place, so no lesson meets a move error by accident. Say "owner", "move", "borrow" and "lend"; never "pointer" in Beginner.
+- `String` and `&str`: in Beginner say "a `String` owns its text and can grow, a `"..."` in quotes is a fixed text". Lifetimes (`'a`) wait for Intermediate.
+- `unwrap()` is allowed for input in Beginner, with the sentence "if the text is not a number, the program stops: you will learn to handle that". `expect("...")` is better where the message helps.
+- Input: `std::io::stdin().read_line(&mut line)` keeps the new line at the end; always `.trim()` before `parse()`. Exercises with input say exactly what the user types.
+- **Deterministic output only:** never print a `HashMap` or `HashSet` directly, and never loop over one for the output: the order changes from run to run. Sort the keys first, or use `BTreeMap`. No random numbers, no times of now, no addresses (`{:p}`), no `size_of` of library types. `{:?}` of your own structs is fine; `{:?}` of `f64` prints `2.0`, not `2`.
+- **What the sandbox allows:** one program of up to a few files, 3 seconds of CPU and 256 MB for a run. Threads work (`std::thread`, at most about 20 at a time); sockets only on `127.0.0.1` inside one program. Files: the program may write in its own folder; every run starts with an empty folder.
+- **Several files** (Intermediate and later): the first line is `// file: main.rs`, then its text, then `// file: fares.rs` and so on. `main.rs` names the others with `mod fares;`. Data files come with `# file: ports.txt` and are copied into the folder where the program runs. Lines and errors are counted in the whole text.
+- **Step view:** `<Trace>` is not available for Rust. It shows the code with the sentence "Step through is not available for Rust". Use `<Code>` with a prediction first, and interactive labs (`src/components/lesson/rs<module>.tsx`, such as `PartsLabRs` in `rsbegin.tsx`) where watching helps.
+- A panic is a runtime error: the student sees "The program panicked:" with its message and the line. Tests compare only the standard output.
+- `fails:` demos and the explanations use these mistake ids (`rustRules` and `rustPanics` in `src/lib/diagnostics/explain.ts`): `use-after-move`, `two-mutable-borrows`, `borrow-conflict`, `not-mutable`, `immutable-assign`, `no-value`, `mismatched-types`, `macro-needs-bang`, `unknown-name`, `no-method`, `cannot-print`, `wrong-arguments`, `overflow`, `divide-by-zero`, `char-quotes`, `no-main`, `format-needs-text`, `unclosed-quote`, `missing-semicolon`, `unclosed-brace`, `unexpected-token`; warnings `unused-variable`, `unneeded-mut`; panics `out-of-bounds`, `overflow`, `divide-by-zero`, `unwrap-none`, `unwrap-err`, `panic`, `endless-recursion`. A constant overflow or division by zero (`255u8 + 1`, `10 / 0`) is refused by the compiler before the run: to show the panic, take the number from input or from `"0".parse()`.
+- Order questions: lines with `fn main` run as they are; lines of a function body are put into a `fn main`; lines with their own `fn`, `struct` or `use` get an empty `main` after them. Unused names are allowed there, so the lines need not print anything.
+- Usual lines: `fn main() {`, `}`, empty lines, `use std::io;` and `use std::collections::...;`. In the first module, explain them anyway.
+- References: doc.rust-lang.org (The Book, Rust by Example, the standard library, the Reference), Wikipedia.

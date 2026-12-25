@@ -1,0 +1,236 @@
+=== open | Five branches and a quiet room
+
+The library has grown. There are five branches now: Centre, Harbour, Hill, River and Station. In the Centre branch, behind a locked door, stands a small **server room**: a few computers that run all day and all night, with no screen and nobody at the keyboard.
+
+At night, scripts run there alone. They copy the books list, pack the logs and write reports. This course is about such scripts: how they start on time, how they leave a record, how their backups really come back, how they reach the other branches, and how they stay fast and safe.
+
+A new person joins the team. **Wren** is the auditor: their job is to check that the library's systems do what everybody believes they do.
+
+<Say who="Wren" role="auditor">I read last week's backup log. How do you know that it worked every night?</Say>
+
+<Code name="lost-week" title="Last week's backup log" />
+
+Six lines for seven nights. On Sunday night the server room was switched off for repairs. The job is in the timetable for 02:30, and at 02:30 on Sunday there was no computer to start it.
+
+<Ask id="open-guess" />
+
+=== understand | A timetable with gaps
+
+You met **cron** in Bash Intermediate: the program that starts jobs at set times. Each line of its table, the **crontab**, has five time fields and then the command:
+
+```text
+30 2 * * * /srv/jobs/backup.sh
+```
+
+This line means: at minute 30 of hour 2, on every day. cron looks at its table once a minute. If the computer is off at that minute, the minute passes, and nothing remembers it. That is the gap.
+
+<Ask id="off-night" />
+
+### A timer is two small files
+
+Most Linux servers also have **systemd**, the program that starts and watches everything else on the computer. Its **timers** can do what cron does, and a little more. A timer needs two small text files, called **units**.
+
+The **service** unit says **what** to run:
+
+```ini
+# /etc/systemd/system/backup.service
+[Unit]
+Description=Nightly backup of the library
+
+[Service]
+Type=oneshot
+ExecStart=/srv/jobs/backup.sh
+```
+
+The **timer** unit says **when**:
+
+```ini
+# /etc/systemd/system/backup.timer
+[Unit]
+Description=Start the backup every night
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+`Type=oneshot` means: the job runs once and ends, it is not a program that stays. A timer starts the service with the same name, so `backup.timer` starts `backup.service`. `OnCalendar` is read as year-month-day hour:minute:second, and `*` means every value, as in cron.
+
+Then `systemctl enable --now backup.timer` switches the timer on, now and after every start of the computer. `systemctl list-timers` shows when each timer runs next. These commands do not work on Loopwise, so they are shown as text.
+
+<Ask id="two-files" />
+
+<Ask id="calendar-fill" />
+
+### Persistent: catching up
+
+`Persistent=true` makes systemd write down on disk when the timer last started its job. When the computer starts, systemd compares: if a start was due while the computer was off, the job runs **once**, soon after the start. Once, even when three nights were missed.
+
+<MissedLabSh />
+
+<Ask id="persistent-once" />
+
+### Catching up in your own script
+
+Where there is only cron, a script can do the same with a **stamp**: a small file that holds the day of the last successful run. The job then runs often, for example every hour, and does real work only when the stamp is older than today.
+
+<Code name="stamp" title="At most once a day" />
+
+Inside `[[ ]]`, the sign `<` compares two texts in the order of a dictionary. A day written as year-month-day, with two digits for month and day, sorts in the same order as time itself. This way of writing dates is the international standard **ISO 8601**.
+
+<Ask id="stamp-compare" />
+
+The stamp is written **after** the work has succeeded. A stamp written first would say "done" for a night that failed.
+
+<Ask id="stamp-bug" />
+
+<Note>
+
+**The idea in three lines**
+
+- cron starts a job at its minute; if the computer is off, that night is simply lost.
+- A systemd timer with `Persistent=true` runs a missed job once after the computer starts.
+- Your own script can catch up too, with a stamp that holds the day of the last success.
+
+</Note>
+
+=== inside | How a script reads a crontab line
+
+A crontab line is just text, and a script can check it before it goes live. `read` splits a line at spaces. Each name gets one word, and the **last name gets the rest of the line**:
+
+<Code name="split" title="Six names for a crontab line" />
+
+<Ask id="read-rest" />
+
+`_` is a name, too. Scripts use it for words that they do not need, so `read -r min hour _ _ _ command` keeps the minute, the hour and the command.
+
+A check script then looks at each field. Step through it:
+
+<Trace name="inside" />
+
+<Ask id="field-kind" />
+
+<Deeper title="For the curious: the night the clock jumps">
+
+In many countries the clock jumps from 02:00 to 03:00 one night in spring and goes back from 03:00 to 02:00 one night in autumn. In spring, 02:30 never happens; in autumn, it happens twice. What a cron program does then differs: the cron of Debian starts a skipped job soon after the jump, and does not run a fixed-time job twice in the repeated hour. Other cron programs behave differently.
+
+The calm choice: keep jobs out of the hours from 01:00 to 03:00, or run servers on **UTC**, the world time without summer time. systemd timers can also name a time zone at the end: `OnCalendar=*-*-* 02:30:00 UTC`.
+
+</Deeper>
+
+=== read | A crontab check
+
+<Read />
+
+<Note>
+
+Nothing here starts a job. The script only reads the table and warns. That is what you can do on Loopwise, and it is also a good habit before you change a real crontab.
+
+</Note>
+
+=== predict | What will the night do?
+
+<Ask id="rest-output" />
+
+<Ask id="check-order" />
+
+<Ask id="dst-night" />
+
+<Ask id="spread" />
+
+=== write | Check the branches' table
+
+<Code name="write-it" title="Your script" edit />
+
+Every run starts with fresh files, so you cannot break anything.
+
+<Try>
+
+- Add the `if` from the example, so that the line with `*` in the minute field gets a warning.
+- Count how many jobs start at the same minute: `cut -d' ' -f1,2 branches.cron | sort | uniq -c`.
+- Move the Harbour backup to `20 2`, and run the count again.
+- Add a line with only four fields. What does your script print for it?
+
+</Try>
+
+=== solve | Three night checks
+
+<Exercise id="five-fields" />
+
+<Exercise id="due-now" />
+
+<Exercise id="catch-up" />
+
+=== judge | cron or a timer?
+
+Use **cron** when it is there and a missed night does not matter, or when you add a stamp yourself. Use a **systemd timer** when you want catch-up after a pause, the job's output in the system's journal, and one command (`systemctl status`) that shows when it last ran and how it ended. Neither of them tells anybody that a job failed: that is the work of the next lessons.
+
+<Trap title="A star in the minute field">
+
+`* 3 * * *` starts sixty times, once in every minute of hour 3. For once at three o'clock, write `0 3 * * *`.
+
+</Trap>
+
+<Trap title="The stamp before the work">
+
+If the stamp is written first and the work then fails, tomorrow's catch-up thinks that today is done. Write the stamp last.
+
+</Trap>
+
+<Trap title="Every branch at the same minute">
+
+Five branches that all send their backup to the Centre at `0 2` make the network and the disk slow for all of them. Give each branch its own minute, or let systemd wait a random time with `RandomizedDelaySec=15min`.
+
+</Trap>
+
+<Trap title="Two places for one job">
+
+A job that is both in a crontab and in a timer runs twice. When you move a job to a timer, remove its crontab line, and check with `crontab -l`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Linux systems** clean their temporary files and rotate their logs with timers that come with the system.
+- **Database servers** make their nightly copy from a timetable.
+- **Cloud services** offer scheduled jobs and use the same five cron fields to set the time.
+- **Laptops** that sleep at night rely on catch-up, or their weekly jobs would never run.
+
+### Interview questions
+
+<Interview q="What happens to a cron job when the computer is off at its time?">
+That run is lost. cron does not remember it. A systemd timer with Persistent=true, or anacron, or a stamp checked by the script itself, can catch up.
+</Interview>
+
+<Interview q="What are the two files of a systemd timer?">
+A service unit that says what to run, and a timer unit with the same name that says when, for example with OnCalendar.
+</Interview>
+
+<Interview q="Why write dates as 2026-06-08?">
+That form (ISO 8601) sorts as text in the same order as time, so a script can compare two dates with a plain text comparison.
+</Interview>
+
+### What this connects to
+
+`read` with several names, `[[ ]]` tests, functions and `${f#*/}` come from earlier courses. The stamp is the "note after success" from the lesson about running twice.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Two at once
+
+The backup now catches up after a pause. On Monday morning, after the repairs, it caught up at 07:10. At 07:15 Tariq started it by hand, because the log was still empty.
+
+<Say who="Tariq" role="Hill branch">So two backups wrote into the same archive at the same time. Which one is in there now?</Say>
+
+**Next time:** locks that make sure a job never runs twice at once, whoever starts it.
+
+<Finish />

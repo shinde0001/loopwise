@@ -1,0 +1,264 @@
+=== open | Nobody at the door
+
+The hotel's programmers are ready. Their app will ask `http://127.0.0.1:8000/stations/Harbour`. Amara runs a first test:
+
+<Code name="nobody" title="Asking an empty port" />
+
+<Say who="Sam" role="hire desk">Connection refused. Did the hotel do something wrong?</Say>
+
+<Say who="Amara" role="servers">No. They knocked at door 8000, and nobody lives there. We have the words now, but no program that listens.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A program that waits and answers
+
+### What a server does
+
+A **web server** is a program that does four things, again and again:
+
+1. It waits at a port until a client connects.
+2. It reads the request.
+3. It decides what to answer.
+4. It sends the response.
+
+Steps 1, 2 and 4 are the same for every server. Only step 3 is yours. So Python brings a server that does 1, 2 and 4, and asks you only for step 3.
+
+Think of the hire desk again. The building has a door, a queue and a counter: that is the same for every shop. What the clerk says to each customer is the part that you teach.
+
+### Two classes from `http.server`
+
+- **`HTTPServer`** is the building: it waits at the port and accepts each connection.
+- **A handler** is the clerk. You write it as a class that inherits from **`BaseHTTPRequestHandler`**. For each request, the server makes a new object of your class and lets it answer.
+
+### The handler
+
+The server calls a method whose name is `do_` and the method of the request. For GET, it calls `do_GET`:
+
+```python
+class StationDesk(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = "Harbour: 7 bikes".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(body)
+```
+
+<Ask id="who-calls" />
+
+Inside `do_GET`, `self` already knows the request:
+
+- `self.path` is the path, with the query: `/stations/Harbour?day=3`.
+- `self.headers` holds the headers, like a dictionary: `self.headers["Host"]`.
+- `self.command` is the method, such as `"GET"`.
+
+<Ask id="path-attribute" />
+
+The answer is written with four calls, in the order of the response itself:
+
+| Call | Writes |
+|---|---|
+| `self.send_response(200)` | the status line `HTTP/1.0 200 OK` |
+| `self.send_header(name, value)` | one header line |
+| `self.end_headers()` | the empty line, then sends everything so far |
+| `self.wfile.write(body)` | the body |
+
+### Bytes, not text
+
+A network carries **bytes**: small numbers from 0 to 255. Text must become bytes before it travels. `"Park".encode()` makes bytes, written `b"Park"`. On the other side, `.decode()` turns them back into text.
+
+<Ask id="bytes-body" />
+
+Try the four calls in any order, and see what the client gets:
+
+<HandlerLabPy />
+
+<Ask id="order-of-calls" />
+
+### Starting the server
+
+```python
+server = HTTPServer(("127.0.0.1", 0), StationDesk)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+```
+
+- `("127.0.0.1", 0)` is the address: this computer, and **port 0**. Port 0 means "give me any free port". `server.server_port` tells you which one it got.
+- `serve_forever` waits for requests and never stops by itself.
+
+That is a problem for a program that also wants to ask its own server. So the server waits in a **helper thread**: a second line of work in the same program, that runs at the same time as the rest. `daemon=True` means that the helper ends when the program ends. The module "Work at the same time" explains threads properly. For now, these two lines are a recipe.
+
+<Ask id="port-zero" />
+
+<Ask id="daemon-why" />
+
+<Note>
+
+**The idea in three lines**
+
+- `HTTPServer` waits at a port and makes one handler object for each request.
+- Your handler's `do_GET` sends the status, the headers, the empty line and the body.
+- The body travels as bytes, so text is encoded first.
+
+</Note>
+
+<Deeper title="For the curious: the quiet log_message">
+
+By default, the server writes a line for every request to the error output, such as `127.0.0.1 - - [24/Dec/2026 10:15:02] "GET /stations/Harbour HTTP/1.1" 200 -`. That is useful on a real server. In these lessons it would put a date on the screen, so every handler has a `log_message` method that does nothing.
+
+</Deeper>
+
+=== inside | One clerk per customer
+
+What does the server do with your class? For every connection:
+
+1. `HTTPServer` accepts it.
+2. It makes a **new** `StationDesk` object.
+3. That object reads the first line and the headers, and sets `self.path`, `self.command` and `self.headers`.
+4. It calls `do_GET` (or `do_POST`, and so on).
+5. The connection is closed, and the object is thrown away.
+
+So a handler object lives for one request only. Watch it forget, while a dictionary outside of it remembers:
+
+<Code name="one-each" title="A new object every time" />
+
+<Ask id="one-object" />
+
+The order of the calls matters, because the first three only collect lines in a waiting area, a **buffer**. `end_headers` sends what is in it. `wfile.write` sends at once. Write the body too early, and it overtakes the status line:
+
+<Code name="too-early" title="The body overtakes the status" />
+
+<Ask id="predict-too-early" />
+
+<Deeper title="For the curious: one request at a time">
+
+`HTTPServer` handles one request after the other. While one handler works, the next client waits. Python also has `ThreadingHTTPServer`, which gives each request a thread of its own. The module "Work at the same time" shows why that helps, and what it costs.
+
+</Deeper>
+
+=== read | Read every line
+
+The whole program: a server, and a client that asks it, in one file.
+
+<Read />
+
+Change the station to Park with 4 bikes. Then add a second header, `Cache-Control: no-store`, and print it in the client part too.
+
+<Code name="example" title="A server and its first client" edit />
+
+=== predict | What comes back?
+
+<Ask id="predict-404" />
+
+<Ask id="bug-text-body" />
+
+<Ask id="query-in-path" />
+
+=== write | Two stations and a 404
+
+The handler looks up the station. A helper method `answer` sends any code and text, so the order of the calls is written only once. `removeprefix` removes a text from the start, if it is there.
+
+<Code name="write-it" title="A station desk" edit />
+
+<Try>
+
+- Add `"Museum": 0` to `BIKES`, and ask for `/stations/Museum`. Is 0 bikes a 404?
+- Ask for `/stations/Park?day=3`. Why is it now a 404? How would `urlsplit` help?
+- Remove the line with `Content-Length`. Does the client still get the body? (Yes: the old version 1.0 closes the connection, and that ends the body.)
+
+</Try>
+
+=== solve | Three servers
+
+<Exercise id="echo" />
+
+<Exercise id="bike-count" />
+
+<Exercise id="json-list" />
+
+=== judge | Use it well
+
+### What `http.server` is for, and what it is not
+
+The Python documentation says it plainly: `http.server` is **not recommended for production**. It has only basic security checks, and it handles one request at a time. It is perfect for learning, for tests and for a quick tool on your own computer.
+
+A real service uses a **web framework**: a library that takes the four steps over and adds what a service needs. Popular ones for Python are **Flask**, **Django** and **FastAPI**. In FastAPI, the station desk looks like this (it needs `pip install fastapi`, so it does not run here):
+
+```python
+@app.get("/stations/{name}")
+def station(name: str):
+    if name not in BIKES:
+        raise HTTPException(status_code=404, detail="no such station")
+    return {"name": name, "bikes": BIKES[name]}
+```
+
+The ideas are yours already: a path, a function per method, a status code, a JSON body. The framework turns the dictionary into JSON, reads the name out of the path, and runs many requests at once.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Text in wfile.write">
+
+`self.wfile.write("Park")` raises `TypeError: a bytes-like object is required`. Encode first: `"Park".encode()`, or write `b"Park"`.
+
+</Trap>
+
+<Trap title="Writing before end_headers">
+
+The status and the headers wait in a buffer until `end_headers()`. A body written before that arrives first, and the client cannot read the answer.
+
+</Trap>
+
+<Trap title="Keeping data in self">
+
+A handler object lives for one request. A count or a list that must last belongs outside of it: in a dictionary of the program, or later in a database.
+
+</Trap>
+
+<Trap title="Calling serve_forever in the main program">
+
+The call does not return. Every line after it waits for ever. In these lessons, start it in the helper thread.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **`python3 -m http.server`** in a terminal shares the current folder on port 8000. People use it to look at a web page on their own computer.
+- **Tests** often start a tiny server like yours, so that a client can be tested without the real service.
+- **Every framework** (Flask, Django, FastAPI) has a handler for each path and method, as you wrote it here.
+
+### Interview questions
+
+<Interview q="What does a web server do for each request?">
+It accepts the connection, reads the request line and the headers, chooses the code that handles this method and path, and sends back a status line, headers and a body.
+</Interview>
+
+<Interview q="Why is http.server not used for real services?">
+It handles one request at a time by default, does only basic security checks, and offers no routing, no validation and no JSON help. Frameworks such as FastAPI or Django add all that, and run behind production servers.
+</Interview>
+
+<Interview q="What does port 0 mean when a server binds?">
+The operating system picks a free port. The program reads the real number from the socket, here server.server_port. Tests use it to avoid clashes.
+</Interview>
+
+### What this connects to
+
+**Classes and inheritance** from Python Intermediate: your handler is a subclass, and the server calls its methods. **JSON** turns Python data into a body that every language reads.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | More than looking
+
+The hotel app can now ask for any station.
+
+<Say who="Noor" role="data work">Next, they want to hire bikes for their guests, give them back, and see their own bookings. If every partner invents their own paths for that, we will drown in special cases.</Say>
+
+There is a common way to lay out a web service, so that any programmer can guess the paths and methods.
+
+**Next time:** REST, resources and verbs.
+
+<Finish />

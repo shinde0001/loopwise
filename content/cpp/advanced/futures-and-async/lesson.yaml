@@ -1,0 +1,353 @@
+id: futures-and-async
+title: "Results from the future: std::async"
+tagline: Start a function in the background, and pick up its result, or its exception, when you need it.
+minutes: 35
+concepts: [async, future, future-get, async-exception, launch-policy]
+requires: [atomics]
+goals:
+  - Start a function with `std::async` and collect its result with `get`
+  - Explain that `get` waits, and that it can be called only once
+  - Catch an exception of a background task where `get` is called
+  - Choose between `std::launch::async` and `std::launch::deferred`, and cut work into parts with futures
+example:
+  output: |
+    Trip 4: 39
+  lines:
+    "1": "Announces `std::async` and `std::future`."
+    "4": "The first lookup: the base price of a trip. In real life it would ask the timetable, which takes a while."
+    "5": "The price is made up from the number of the trip."
+    "6": "The end of the function."
+    "8": "The second lookup: an extra for bad weather."
+    "9": "Even trips have an extra of 3, odd ones none."
+    "10": "The end of the function."
+    "12": "The third lookup: a discount."
+    "13": "Trips above 2 get 4 off."
+    "14": "The end of the function."
+    "17": "The trip that the customer wants."
+    "18": "Starts `base_price(trip)` in a new thread, and gives back a future: a promise of an `int` that comes later."
+    "19": "The second lookup starts at once too. Now two may work at the same time."
+    "20": "And the third. `main` has not waited for anything yet."
+    "21": "Each `get` waits until its result is there, and gives it back. 40 + 3 - 4."
+    "22": "Prints the price. Only `main` prints."
+    "23": "Ends the program and reports that all went well."
+    "24": "The end of `main`."
+demos:
+  by-hand: { output: "Trip 4: 39\n" }
+  get-waits: { output: "main goes on\nThe answer: 42\nmain waited at least 200 ms: yes\n" }
+  get-twice: { fails: uncaught-exception }
+  exception: { output: "Lift 2: 12\nLift 3 failed: no sensor on lift 3\n" }
+  deferred: { output: "deferred ran in main: yes\nasync ran in main: no\n" }
+  parts: { output: "Passengers: 3000000\n" }
+  forgotten: { output: "Started the check\n", warns: true }
+  write-it: { output: "People on the mountain: 195\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: async
+    prompt: "Rafael wants to ask three questions at the same time and use the three answers. What would make that simpler than threads with places for results?"
+    options:
+      - { text: "One thread for all three questions", why: "Then the questions are asked one after another again.", mistake: one-thread-enough }
+      - { text: "Global variables for the three answers", why: "That is what the program does already, with more names.", mistake: globals-simpler }
+      - { text: "A call that starts the work and hands back a ticket, with which you pick up the answer later", correct: true }
+      - { text: "An atomic for each answer", why: "That protects the values, but who waits until they are there?", mistake: atomic-instead-cv }
+    explain: "That ticket exists in C++. It is called a future, and `std::async` gives you one."
+  - id: future-what
+    type: choice
+    concept: future
+    prompt: "What is a `std::future<int>`?"
+    options:
+      - { text: "An `int` that will be computed by the compiler", why: "The work happens while the program runs, in another thread.", mistake: future-compile-time }
+      - { text: "A place where an `int` will appear later, with a way to wait for it", correct: true }
+      - { text: "A thread that you must join", why: "You never call `join` on a future. What do you call instead?", mistake: future-is-thread }
+      - { text: "A pointer to an `int` in another thread", why: "You never use `*` on it. You ask it for the value.", mistake: future-is-pointer }
+    explain: "A future is the receiving end. The task puts its result in, and `get` takes it out, waiting if needed."
+  - id: async-output
+    type: output
+    concept: future-get
+    prompt: "What does this print?"
+    code: |
+      #include <future>
+      #include <iostream>
+
+      int seats(int cabins) {
+          return cabins * 8;
+      }
+
+      int main() {
+          std::future<int> a = std::async(std::launch::async, seats, 3);
+          std::future<int> b = std::async(std::launch::async, seats, 2);
+          std::cout << a.get() - b.get() << "\n";
+          return 0;
+      }
+    answer: "8"
+    hint: "The values after the function go to its parameter, as with `std::thread`."
+    explain: "`a` holds 24, `b` holds 16. `get` gives each one back, and 24 - 16 = 8."
+  - id: get-waits
+    type: choice
+    concept: future-get
+    prompt: "The lookup takes 200 ms. `main` calls `get` right after `std::async`. What happens?"
+    options:
+      - { text: "`get` gives back 0, because the answer is not there yet", why: "Then every caller would have to check whether the 0 is real.", mistake: get-no-wait }
+      - { text: "`get` throws an exception, because the answer is late", why: "Late is normal. What does `get` do about it?", mistake: get-throws-late }
+      - { text: "`get` stops the lookup and gives back what it has", why: "A future does not cut the work short.", mistake: get-cancels }
+      - { text: "`main` waits at `get` until the answer is there", correct: true }
+    explain: "`get` waits as long as needed. So start the work early, do something else, and call `get` as late as you can."
+  - id: get-once
+    type: choice
+    concept: future-get
+    prompt: "Why does the second `answer.get()` end the program?"
+    options:
+      - { text: "Because the answer was taken out by the first `get`, and the future is empty now", correct: true }
+      - { text: "Because the task runs a second time and fails", why: "The task ran once. What did the first `get` do with its result?", mistake: get-reruns }
+      - { text: "Because two `get` calls are a data race", why: "Both are in `main`, one after the other.", mistake: get-race }
+      - { text: "Because the compiler forbids it", why: "It compiled. The message came while it ran.", mistake: join-compile }
+    explain: "`get` moves the result out. After that, the future has no state any more, and a second `get` throws `std::future_error`. Keep the value in a variable."
+  - id: exception-where
+    type: choice
+    concept: async-exception
+    prompt: "The weather lookup throws an exception in its own thread. Where can the program catch it?"
+    options:
+      - { text: "Nowhere, an exception in another thread always ends the program", why: "With `std::thread`, yes. What does the future keep for you?", mistake: thread-exception-lost }
+      - { text: "Around the call of `get`, in `main`", correct: true }
+      - { text: "Around the call of `std::async`", why: "When `std::async` returns, the lookup has only just started.", mistake: catch-at-start }
+      - { text: "Only inside the function `weather`", why: "That is one place. Is there another one?", mistake: catch-only-inside }
+    explain: "The future stores the exception instead of a value. `get` throws it again, in the thread that calls `get`. So you catch it where you use the answer."
+  - id: deferred-what
+    type: choice
+    concept: launch-policy
+    prompt: "What does `std::launch::deferred` do?"
+    options:
+      - { text: "It starts the task after a short pause", why: "It does not start it at all, at first. When then?", mistake: deferred-delay }
+      - { text: "It runs the task only when `get` is called, in the thread that calls `get`", correct: true }
+      - { text: "It runs the task in a new thread with a lower priority", why: "The demo showed which thread ran it.", mistake: deferred-thread }
+      - { text: "It is the same as `std::launch::async`", why: "Look at the demo again: same thread or not?", mistake: deferred-same }
+    explain: "A deferred task is lazy: nothing happens until somebody asks. If nobody calls `get`, it never runs. Nothing happens at the same time."
+  - id: parts-why
+    type: choice
+    concept: async
+    prompt: "In the demo with a million passengers, why does `main` sum the second half itself instead of starting a second `std::async`?"
+    options:
+      - { text: "Because only one `std::async` is allowed at a time", why: "The example starts three.", mistake: one-async }
+      - { text: "Because `main` would otherwise only wait, and starting a thread costs time", correct: true }
+      - { text: "Because the second half is smaller", why: "Both halves have 500 000 places.", mistake: halves-differ }
+      - { text: "Because `std::async` cannot read a vector", why: "The first half is read in the other thread, through `std::cref`.", mistake: async-no-vector }
+    explain: "Two threads work: the one that `std::async` started, and `main`. A third one would only let `main` sleep. `std::cref` hands the vector over as a reference, so it is not copied."
+  - id: predict-output
+    type: output
+    concept: async-exception
+    prompt: "One lookup throws. What does this print?"
+    code: |
+      #include <future>
+      #include <iostream>
+      #include <stdexcept>
+
+      int check(int lift) {
+          if (lift > 5) {
+              throw std::runtime_error("unknown");
+          }
+          return lift;
+      }
+
+      int main() {
+          std::future<int> a = std::async(std::launch::async, check, 4);
+          std::future<int> b = std::async(std::launch::async, check, 9);
+          int sum = a.get();
+          try {
+              sum += b.get();
+          } catch (const std::runtime_error& e) {
+              sum += 100;
+          }
+          std::cout << sum << "\n";
+          return 0;
+      }
+    answer: "104"
+    hint: "Lift 9 is above 5. What does its `get` do, and what does the `catch` add?"
+    explain: "`a.get()` gives 4. `b.get()` throws the stored exception, and the `catch` adds 100. 4 + 100 = 104."
+  - id: predict-bug
+    type: bug
+    concept: future-get
+    prompt: "This program should start two lookups at the same time. But they run one after the other. Choose the line that waits too early."
+    code: |
+      int main() {
+          std::future<int> a = std::async(std::launch::async, lookup_timetable);
+          int timetable = a.get();
+          std::future<int> b = std::async(std::launch::async, lookup_weather);
+          int weather = b.get();
+          std::cout << timetable + weather << "\n";
+      }
+    line: 3
+    hint: "When does the weather lookup start: before or after the timetable has answered?"
+    explain: "`a.get()` waits for the timetable before the weather lookup has even started. Start both first, then call both `get`s."
+  - id: predict-discard
+    type: choice
+    concept: async
+    prompt: "`std::async(std::launch::async, check_cables);` stands on its own line, and the future is not kept. g++ warns. What else is true?"
+    options:
+      - { text: "The check runs in the background, and the program goes on at once", why: "The future that nobody keeps is destroyed at the end of the line. What does its destructor do?", mistake: async-fire-forget }
+      - { text: "The check never runs", why: "With `std::launch::async`, it starts at once.", mistake: deferred-same }
+      - { text: "The line waits until the check has finished, because the lost future waits in its destructor", correct: true }
+      - { text: "The program ends with `terminate`, like a thread without `join`", why: "Futures from `std::async` are kinder than `std::thread`.", mistake: future-is-thread }
+    explain: "The future of `std::async` waits for its task when it is destroyed. A future that is thrown away at once makes the line wait, so nothing runs at the same time."
+exercises:
+  - id: two-lookups
+    title: Two lookups at once
+    level: warm-up
+    concept: async
+    story: "The travel time of a trip comes from the timetable, the waiting time from the queue at the station. Both lookups are slow, and they do not depend on each other."
+    task: "Run `timetable_minutes` and `waiting_minutes` with `std::async` and `std::launch::async`, both before the first `get`. Then print the sum as before, for example `Trip 3: 17 minutes`."
+    hints:
+      - "Which call starts a function and gives back a future?"
+      - "`std::future<int> travel = std::async(std::launch::async, timetable_minutes, trip);` and the same for the waiting time."
+      - "Then `travel.get() + waiting.get()` in the line with `std::cout`."
+    mustUse:
+      - { pattern: "std\\s*::\\s*async[^]*std\\s*::\\s*async", say: "The output is right. Now start both lookups with `std::async`." }
+      - { pattern: "\\.get\\s*\\(", say: "The output is right. Now collect the results with `get`." }
+    tests:
+      - { stdin: "3", expect: "Trip 3: 17 minutes", about: "trip 3" }
+      - { stdin: "0", expect: "Trip 0: 8 minutes", about: "trip 0" }
+      - { stdin: "10", expect: "Trip 10: 38 minutes", hidden: true, about: "a later trip" }
+    solutionNotes: "Both lookups are started before the first `get`. If you write `get` right after the first `std::async`, the program is correct, but nothing happens at the same time."
+  - id: sum-in-parts
+    title: Sum in parts
+    level: core
+    concept: future-get
+    story: "Leila wants to add the passengers of many lifts in parts, one future for each part, and see each part."
+    task: "The first number is the count of parts (from 1 to 8; `main` already prints `Wrong count` otherwise). The other numbers are the passengers. Cut them into parts that follow each other: each part gets `n / count` numbers, and the first `n % count` parts get one more. Start one `std::async` for each part, with `sum_part`. Then print `Part 1: 6` for each part, and `Total: 28`."
+    hints:
+      - "Keep the futures in a `std::vector<std::future<long>>`. Why can you not call `get` right after each start?"
+      - "Copy each part into its own vector: `std::vector<int> part(values.begin() + next, values.begin() + next + size);`, then `next += size;`."
+      - "`futures.push_back(std::async(std::launch::async, sum_part, part));` in the first loop. In a second loop: `long sum = futures[k].get();`, print it, and add it to the total."
+    mustUse:
+      - { pattern: "std\\s*::\\s*async", say: "The output is right. Now sum each part in a `std::async`." }
+    tests:
+      - { stdin: "3 1 2 3 4 5 6 7", expect: "Part 1: 6\nPart 2: 9\nPart 3: 13\nTotal: 28", about: "seven numbers, three parts" }
+      - { stdin: "1 10 20", expect: "Part 1: 30\nTotal: 30", about: "one part" }
+      - { stdin: "4 5 5", expect: "Part 1: 5\nPart 2: 5\nPart 3: 0\nPart 4: 0\nTotal: 10", hidden: true, about: "more parts than numbers" }
+      - { stdin: "9 1 2", expect: "Wrong count", hidden: true, about: "too many parts" }
+      - { stdin: "2", expect: "Part 1: 0\nPart 2: 0\nTotal: 0", hidden: true, about: "no numbers" }
+    solutionNotes: "The futures are collected in the order of the parts, so the parts are printed in order, whichever finished first. No mutex, no shared places: each task gets its own copy of its part, and gives back its own sum."
+  - id: failing-lookup
+    title: A sensor that fails
+    level: stretch
+    required: false
+    concept: async-exception
+    story: "The wind of up to ten lifts is looked up at the same time. Some lifts have no sensor, and then `wind_of` throws."
+    task: "Start one `std::async` with `wind_of` for each lift, all before the first `get`. Then go through the lifts in the order of the input. Print `Lift 2: 14 km/h`, or `Lift 12: no sensor` with the text of the exception. At the end, print `Answered: 2 of 3`."
+    hints:
+      - "Where does the exception of a task come out? Put the `try` there."
+      - "First a loop that fills a `std::vector<std::future<int>>`. Then a second loop with an index, where each `get` stands in a `try`."
+      - "`try { int wind = winds[i].get(); ... answered++; } catch (const std::runtime_error& e) { std::cout << \"Lift \" << lifts[i] << \": \" << e.what() << \"\\n\"; }`"
+    mustUse:
+      - { pattern: "std\\s*::\\s*async", say: "The output is right. Now run each lookup in a `std::async`." }
+      - { pattern: "\\bcatch\\b", say: "The output is right. Now catch the exception where you call `get`." }
+    tests:
+      - { stdin: "2 12 5", expect: "Lift 2: 14 km/h\nLift 12: no sensor\nLift 5: 5 km/h\nAnswered: 2 of 3", about: "one lift without a sensor" }
+      - { stdin: "1 9", expect: "Lift 1: 7 km/h\nLift 9: 3 km/h\nAnswered: 2 of 2", about: "all answer" }
+      - { stdin: "0 -4", expect: "Lift 0: no sensor\nLift -4: no sensor\nAnswered: 0 of 2", hidden: true, about: "no lift answers" }
+      - { stdin: "", expect: "Answered: 0 of 0", hidden: true, about: "no lifts" }
+    solutionNotes: "Each future carries either a value or an exception. One failing lookup does not disturb the others, and the error appears exactly where the answer is used."
+ownWords:
+  prompt: "Explain to Rafael what `std::async` gives back, what `get` does, and what happens when the task throws an exception."
+  model: "std::async starts a function, with std::launch::async in a new thread, and gives back a std::future. The future is a place where the result will appear. get waits until the result is there and gives it back, but only once, because it moves the result out. If the function throws, the future keeps the exception, and get throws it again in the thread that calls get, so I catch it there. Start all tasks first and call get late, otherwise nothing runs at the same time. With std::launch::deferred, the task runs only at get, in the same thread."
+check:
+  - id: c-output
+    type: output
+    concept: future-get
+    prompt: "What does this program print?"
+    code: |
+      #include <future>
+      #include <iostream>
+
+      int double_it(int x) {
+          return x * 2;
+      }
+
+      int main() {
+          std::future<int> f = std::async(std::launch::async, double_it, 21);
+          int value = f.get();
+          std::cout << value + value << "\n";
+          return 0;
+      }
+    answer: "84"
+    hint: "`get` is called once, and the value is kept in a variable."
+    explain: "The task gives 42. The program uses the variable twice, not `get` twice: 84."
+  - id: c-get
+    type: choice
+    concept: future-get
+    prompt: "What is true about `get` on a `std::future`?"
+    options:
+      - { text: "It can be called as often as you like", why: "What happened in the demo with two `get` calls?", mistake: get-reruns }
+      - { text: "It never waits", why: "What if the task is still working?", mistake: get-no-wait }
+      - { text: "It waits for the result, gives it back, and can be called only once", correct: true }
+      - { text: "It starts the task, in every case", why: "With `std::launch::async`, the task started long before.", mistake: deferred-same }
+    explain: "One future, one result, one `get`. Keep the value in a variable if you need it more often."
+  - id: c-catch
+    type: bug
+    concept: async-exception
+    prompt: "The lookup may throw. This program still ends with `terminate`. Choose the line that should stand inside the `try`."
+    code: |
+      int main() {
+          std::future<int> f = std::async(std::launch::async, lookup);
+          try {
+              std::cout << "Looking up\n";
+          } catch (const std::runtime_error& e) {
+              std::cout << "Failed\n";
+          }
+          std::cout << f.get() << "\n";
+      }
+    line: 8
+    hint: "Where does the exception of the task come out?"
+    explain: "The stored exception is thrown by `get`. The `try` must contain the call of `f.get()`."
+  - id: c-order
+    type: order
+    concept: async
+    prompt: "Build a program that starts two lookups at once and prints their sum. One line does not belong."
+    lines: ["#include <future>", "#include <iostream>", "int a() { return 2; }", "int b() { return 3; }", "int main() {", "    std::future<int> x = std::async(std::launch::async, a);", "    std::future<int> y = std::async(std::launch::async, b);", "    std::cout << x.get() + y.get() << \"\\n\";", "    return 0;", "}"]
+    extra: ["    x.join();"]
+    hint: "Which call waits for a future?"
+    explain: "A future has no `join`. `get` waits and gives back the result."
+  - id: c-blank
+    type: blank
+    concept: future
+    prompt: "Fill the gap with the type of the variable, so that the program prints `30`."
+    code: |
+      #include <future>
+      #include <iostream>
+
+      int count_cabins() {
+          return 30;
+      }
+
+      int main() {
+          ____ cabins = std::async(std::launch::async, count_cabins);
+          std::cout << cabins.get() << "\n";
+          return 0;
+      }
+    accept: ["std::future<int>", "auto"]
+    hint: "`std::async` gives back a future of the type that the function returns."
+    explain: "`count_cabins` returns an `int`, so `std::async` gives back a `std::future<int>`. `auto` finds the same type."
+  - id: c-policy
+    type: choice
+    concept: launch-policy
+    prompt: "You want the lookups to really run at the same time. Which launch policy do you write?"
+    options:
+      - { text: "`std::launch::deferred`", why: "When does a deferred task run, and in which thread?", mistake: deferred-thread }
+      - { text: "None, the default always starts a new thread", why: "Without a policy, the library may choose either one.", mistake: default-async }
+      - { text: "`std::launch::async`", correct: true }
+      - { text: "`std::launch::now`", why: "There is no such policy.", mistake: launch-now }
+    explain: "`std::launch::async` starts a new thread at once. Without a policy, the library may also choose deferred, so write it."
+  - id: c-when
+    type: choice
+    concept: async
+    prompt: "When is `std::async` a better choice than `std::thread`?"
+    options:
+      - { text: "When a task computes one result, or may throw, and you want them back", correct: true }
+      - { text: "When a thread runs all day and waits on a queue", why: "Such a worker gives back no single result. What fits a long worker better?", mistake: async-for-workers }
+      - { text: "Never, they are the same", why: "Which of the two gives back a value and an exception?", mistake: async-same-thread }
+      - { text: "When you need a mutex", why: "A mutex works with both.", mistake: async-needs-mutex }
+    explain: "A future brings back a value or an exception, with no shared places. Long-running workers that take many jobs are better as `std::thread` with a queue."
+references:
+  - { title: "cppreference: std::async", url: "https://en.cppreference.com/w/cpp/thread/async" }
+  - { title: "cppreference: std::future", url: "https://en.cppreference.com/w/cpp/thread/future" }
+  - { title: "cppreference: std::launch", url: "https://en.cppreference.com/w/cpp/thread/launch" }
+  - { title: "C++ Core Guidelines: CP.61 Use async() to spawn concurrent tasks", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconc-async" }

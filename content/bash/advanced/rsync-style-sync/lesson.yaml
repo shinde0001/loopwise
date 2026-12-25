@@ -1,0 +1,297 @@
+id: rsync-style-sync
+title: "Copying only what changed"
+tagline: A copy that stays up to date by sending only the differences, and the tool that does it on real servers.
+minutes: 30
+concepts: [copy-if-changed, compare-content, mirror-delete, rsync-command]
+requires: [backup-strategies]
+goals:
+  - Copy only newer files with cp -u, and say when that misses a change
+  - Compare two files with cmp -s and use its three statuses
+  - Find the files that a mirror would delete, and show them in a dry run first
+  - Read an rsync command with -a, --delete, -n and a slash at the end of the source
+example:
+  output: "changed: members.txt\nnew: titles.txt\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: what the next lines set up."
+    "3": "The original at Hill and the copy at Centre."
+    "4": "Hill's member list."
+    "5": "Hill's title list."
+    "6": "Last night's copy at Centre has only the member list."
+    "7": "Today Hill adds a member, so the two member lists differ."
+    "8": "Goes through every file at Hill."
+    "9": "The name without the folder, to find its copy at Centre."
+    "10": "No copy at Centre yet: the file is new."
+    "11": "Says so."
+    "12": "A copy exists, but cmp -s says the content differs."
+    "13": "Says so."
+    "14": "Otherwise the copy is the same."
+    "15": "Nothing to do: continue jumps to the next file and skips the cp."
+    "16": "The end of the if."
+    "17": "Copies the new or changed file."
+    "18": "The end of the loop."
+demos:
+  whole-again: { output: "copied 3 files to send one change\n" }
+  cp-u: { output: "'hill/b.txt' -> 'centre/b.txt'\n" }
+  cp-u-miss: { output: "centre has: v1\ndifferent, and cp -u did not notice\n" }
+  cmp: { output: "one and two: status 0\none and three: status 1\none and a missing file: status 2\n" }
+  extras: { output: "would delete: old-plan.txt\n" }
+  inside: { output: "new=1 changed=0 same=1\n" }
+  write-it: { output: "checking history.txt\nchecking novels.txt\nchecking science.txt\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: copy-if-changed
+    prompt: "What should the nightly copy to Centre do instead?"
+    options:
+      - { text: "Compare each file with its copy and send only the new or changed ones", correct: true }
+      - { text: "Pack everything into one archive and send that", why: "One archive of everything is still everything.", mistake: archive-is-smaller }
+      - { text: "Send the files in parallel, all at once", why: "Faster perhaps, but still all of them.", mistake: parallel-is-less }
+    explain: "Most files are already at Centre. Only the difference needs to travel."
+  - id: cpu-ask
+    type: output
+    concept: copy-if-changed
+    prompt: "Which files does `cp -uv` copy?"
+    code: |
+      mkdir -p src dest
+      echo 1 > src/a.txt
+      echo 1 > src/b.txt
+      cp src/a.txt src/b.txt dest/
+      touch -d '2026-06-07 02:00' src/a.txt src/b.txt dest/a.txt dest/b.txt
+      touch -d '2026-06-08 10:00' src/a.txt
+      echo 1 > src/c.txt
+      cp -uv src/a.txt src/b.txt src/c.txt dest/
+    answer: "'src/a.txt' -> 'dest/a.txt'\n'src/c.txt' -> 'dest/c.txt'"
+    hint: "Which source is newer than its copy, and which has no copy?"
+    explain: "a.txt is newer, c.txt has no copy. b.txt has the same time as its copy, so it is skipped."
+  - id: cpu-miss
+    type: choice
+    concept: copy-if-changed
+    prompt: "Why did `cp -u` miss the changed plan in the demo?"
+    options:
+      - { text: "The new content had an older time than the copy", correct: true }
+      - { text: "cp -u never copies a file that exists already", why: "It does, when the source is newer.", mistake: cpu-never-overwrites }
+      - { text: "The file was too small to compare", why: "cp -u does not compare content at all.", mistake: cpu-compares-content }
+    explain: "cp -u only asks which time is later. Content with an old time looks old."
+  - id: cmp-status
+    type: output
+    concept: compare-content
+    prompt: "What does this print?"
+    code: |
+      echo same > x.txt
+      echo same > y.txt
+      cmp -s x.txt y.txt; echo "first $?"
+      cmp -s x.txt z.txt 2> /dev/null; echo "second $?"
+    answer: "first 0\nsecond 2"
+    hint: "z.txt does not exist."
+    explain: "Equal files give 0. A missing file cannot be compared, which gives 2, not 1."
+  - id: mirror-danger
+    type: choice
+    concept: mirror-delete
+    prompt: "The disk with Hill's files was not mounted, so the source folder is empty. A mirror runs with --delete. What happens?"
+    options:
+      - { text: "It deletes every file in the copy at Centre", correct: true }
+      - { text: "Nothing, because an empty folder has nothing to copy", why: "Copying nothing is not the part to worry about.", mistake: delete-harmless }
+      - { text: "It refuses, because rsync sees that the disk is missing", why: "It only sees a folder with no files in it.", mistake: rsync-checks-mounts }
+    explain: "The copy is made equal to the source: empty. A dry run would have shown a long list of deletions."
+  - id: slash-ask
+    type: choice
+    concept: rsync-command
+    prompt: "`rsync -a hill backup/` runs. Where is `hill/members.txt` now?"
+    options:
+      - { text: "backup/hill/members.txt", correct: true }
+      - { text: "backup/members.txt", why: "That needs the slash after hill.", mistake: slash-ignored }
+      - { text: "hill/backup/members.txt", why: "The copy goes into the second folder.", mistake: rsync-direction }
+    explain: "Without a slash, rsync copies the folder itself. With `hill/`, it copies its content."
+  - id: count-out
+    type: output
+    concept: compare-content
+    prompt: "What does the count say?"
+    code: |
+      mkdir -p src dest
+      echo a > src/one.txt
+      echo b > src/two.txt
+      echo a > dest/one.txt
+      echo x > dest/two.txt
+      changed=0
+      for file in src/*; do
+        if ! cmp -s "$file" "dest/${file#src/}"; then changed=$((changed + 1)); fi
+      done
+      echo "changed=$changed"
+    answer: "changed=1"
+    hint: "Compare one with one, two with two."
+    explain: "one.txt is equal, two.txt differs (b and x)."
+  - id: cpu-newer
+    type: output
+    concept: copy-if-changed
+    prompt: "Somebody edited the copy at Centre after the sync. What does it hold after `cp -u`?"
+    code: |
+      mkdir -p src dest
+      echo 'original' > src/plan.txt
+      echo 'edited at Centre' > dest/plan.txt
+      touch -d '2026-06-08 09:00' src/plan.txt
+      touch -d '2026-06-08 10:00' dest/plan.txt
+      cp -u src/plan.txt dest/
+      cat dest/plan.txt
+    answer: "edited at Centre"
+    hint: "Which file is newer?"
+    explain: "The copy is newer, so cp -u leaves it. The copy now differs from the original, and nothing says so."
+  - id: sync-bug
+    type: bug
+    concept: compare-content
+    prompt: "This sync copies the files that did not change, and skips the changed ones. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      for file in src/*; do
+        name=${file#src/}
+        if cmp -s "$file" "dest/$name"; then
+          cp "$file" "dest/$name"
+        fi
+      done
+    line: 4
+    hint: "What does status 0 of cmp mean?"
+    explain: "cmp succeeds when the files are equal. The test needs a `!`: copy when they are not equal."
+  - id: dry-order
+    type: order
+    concept: mirror-delete
+    prompt: "Show the files that a mirror would delete. Put the lines in order."
+    lines: ["for file in dest/*; do", "  name=${file#dest/}", "  if [[ ! -e src/$name ]]; then echo \"would delete: $name\"; fi", "done"]
+    hint: "The name is needed before the test."
+    explain: "For each file of the copy: its bare name, then the question whether the source still has it."
+  - id: dry-run
+    type: choice
+    concept: rsync-command
+    prompt: "What does `rsync -a --delete -n src/ dest/` change in dest?"
+    options:
+      - { text: "Nothing; with -v it only lists what it would do", correct: true }
+      - { text: "It copies, but does not delete", why: "-n holds back every change, not only deleting.", mistake: dry-run-partial }
+      - { text: "It deletes, but does not copy", why: "-n holds back every change.", mistake: dry-run-partial }
+    explain: "-n is --dry-run: look first. Add -v to see the list of files."
+  - id: not-history
+    type: choice
+    concept: mirror-delete
+    prompt: "Why is a nightly mirror at Centre not enough as a backup?"
+    options:
+      - { text: "A mistake or deletion at Hill reaches the mirror at the next sync", correct: true }
+      - { text: "rsync copies files with errors in them", why: "It copies faithfully. That is exactly the problem.", mistake: rsync-corrupts }
+      - { text: "A mirror cannot hold more than one branch", why: "It can hold any folders. Think about yesterday's version.", mistake: mirror-one-branch }
+    explain: "A mirror has only today. Keep dated archives as well, so that older states exist."
+exercises:
+  - id: same-or-not
+    title: Same, different, or missing?
+    level: warm-up
+    concept: compare-content
+    story: "Before writing a sync, Ines wants a quick way to ask about two files."
+    task: "Each input line names two files. Print `A B: same`, `A B: different`, or `A B: cannot compare` (for example when one is missing), from the status of `cmp -s`."
+    hints:
+      - "Which command answers with its status, and which statuses can it give?"
+      - "`cmp -s` gives 0, 1 or 2. `case $? in` chooses."
+      - "`cmp -s \"$first\" \"$second\"`, then `case $? in 0) ... ;; 1) ... ;; *) ... ;; esac`"
+    mustUse: [{ pattern: "\\bcmp\\b", say: "Compare with cmp." }]
+    tests:
+      - { stdin: "a.txt b.txt\na.txt c.txt\n", expect: "a.txt b.txt: same\na.txt c.txt: different", about: "equal and different files" }
+      - { stdin: "a.txt nothing.txt\n", expect: "a.txt nothing.txt: cannot compare", about: "a missing file" }
+      - { stdin: "empty.txt a.txt\nc.txt c.txt\n", expect: "empty.txt a.txt: different\nc.txt c.txt: same", hidden: true, about: "an empty file, and a file with itself" }
+    solutionNotes: "`-s` keeps cmp silent, also about a missing file. Status 2 is not \"different\": a sync that treats it so would copy over a file it could not read."
+  - id: my-sync
+    title: A sync of your own
+    level: core
+    concept: copy-if-changed
+    story: "Before rsync is installed at Hill, Tariq wants a sync that they can read line by line."
+    task: "Replace `cp src/* dest/` with a loop over `src/*`. For a file that has no copy, print `new: NAME` and copy it. For one whose copy differs, print `changed: NAME` and copy it. For an equal one, print `same: NAME` and do not copy. The last line of the starter then shows what still differs."
+    hints:
+      - "Which two questions must the loop ask for each file, and in which order?"
+      - "First `[[ ! -e dest/$name ]]`, then `cmp -s`. The name is `${file#src/}`."
+      - "In the branch for equal files, `continue` skips the `cp` at the end of the loop."
+    mustUse: [{ pattern: "\\bcmp\\b", say: "Decide by content with cmp." }]
+    tests:
+      - { stdin: "", expect: "same: members.txt\nnew: rooms.txt\nsame: titles.txt\nOnly in dest: old.txt", about: "nothing changed today" }
+      - { stdin: "titles.txt\n", expect: "same: members.txt\nnew: rooms.txt\nchanged: titles.txt\nOnly in dest: old.txt", about: "one changed file" }
+      - { stdin: "extra.txt\nmembers.txt\n", expect: "new: extra.txt\nchanged: members.txt\nnew: rooms.txt\nsame: titles.txt\nOnly in dest: old.txt", hidden: true, about: "a new file and a changed one" }
+    solutionNotes: "The old file in dest stays: a copying sync never deletes. That is the next exercise."
+  - id: mirror
+    title: Look before you delete
+    level: stretch
+    required: false
+    concept: mirror-delete
+    story: "Ines wants the copy at Centre to lose the files that Hill deleted, but only after somebody has seen the list."
+    task: "The input is `dry` or `go`. For each file in `dest` that `src` does not have, print `would delete: NAME` with `dry`, or delete it and print `deleted: NAME` with `go`. Files that `src` has stay untouched. The starter then lists `dest`."
+    hints:
+      - "Which folder does the loop go through this time?"
+      - "Loop over `dest/*` and test `[[ -e src/$name ]]`."
+      - "`if [[ $mode == go ]]; then rm -- \"$file\"; echo \"deleted: $name\"; else echo \"would delete: $name\"; fi`"
+    tests:
+      - { stdin: "dry\n", expect: "would delete: draft.txt\nwould delete: old-plan.txt\ndraft.txt\nmembers.txt\nold-plan.txt\ntitles.txt", about: "a dry run changes nothing" }
+      - { stdin: "go\n", expect: "deleted: draft.txt\ndeleted: old-plan.txt\nmembers.txt\ntitles.txt", about: "the real run" }
+      - { stdin: "maybe\n", expect: "would delete: draft.txt\nwould delete: old-plan.txt\ndraft.txt\nmembers.txt\nold-plan.txt\ntitles.txt", hidden: true, about: "an unknown word" }
+    solutionNotes: "Anything other than the exact word go is a dry run. When a script can delete, the safe choice must be the one you get by mistake."
+ownWords:
+  prompt: "Explain to Tariq how the copy to Centre now works, and why it is still not the whole backup."
+  model: "For each file at Hill, the sync checks whether Centre has a copy and whether it is the same, with cmp, and sends only the new and changed files. cp -u would be faster but trusts the times, which can be wrong. Files that Hill deleted are listed in a dry run first and deleted at Centre only after someone looked. On the servers, rsync -a --delete does this, and -n shows what it would do. The mirror only knows today, so we keep dated archives too."
+check:
+  - id: c-cpu
+    type: choice
+    concept: copy-if-changed
+    prompt: "When does `cp -u a.txt dest/` copy?"
+    options:
+      - { text: "When dest has no a.txt, or its a.txt is older", correct: true }
+      - { text: "When the content of the two differs", why: "cp -u does not read the content.", mistake: cpu-compares-content }
+      - { text: "Only when dest has no a.txt", why: "A newer source is copied over an older copy too.", mistake: cpu-never-overwrites }
+    explain: "u for update: newer source or missing copy."
+  - id: c-cmp
+    type: blank
+    concept: compare-content
+    prompt: "Fill the gap (an option) so that cmp prints nothing and only answers with its status: `cmp ____ a.txt b.txt`"
+    accept: ["-s", "--silent", "--quiet"]
+    hint: "s for silent."
+    explain: "`cmp -s` is the form for scripts."
+  - id: c-cmp-out
+    type: output
+    concept: compare-content
+    prompt: "What does this print?"
+    code: |
+      printf 'a\nb\n' > one.txt
+      printf 'a\nc\n' > two.txt
+      if cmp -s one.txt two.txt; then echo equal; else echo "differ ($?)"; fi
+    answer: "differ (1)"
+    hint: "Status 1 means different."
+    explain: "In the else branch, `$?` is still the status of cmp: 1."
+  - id: c-delete
+    type: choice
+    concept: mirror-delete
+    prompt: "What does `--delete` add to an rsync?"
+    options:
+      - { text: "It removes files from the copy that the source no longer has", correct: true }
+      - { text: "It deletes the source after copying", why: "The source is never changed by --delete.", mistake: delete-source }
+      - { text: "It deletes old versions inside the files", why: "Files are copied whole or not at all.", mistake: delete-versions }
+    explain: "That turns a copy into a mirror. Run it with -n first."
+  - id: c-slash
+    type: choice
+    concept: rsync-command
+    prompt: "Which command fills `backup/` with the files of `hill`, without a folder `backup/hill`?"
+    options:
+      - { text: "`rsync -a hill/ backup/`", correct: true }
+      - { text: "`rsync -a hill backup/`", why: "Without the slash, the folder hill itself is copied.", mistake: slash-ignored }
+      - { text: "`rsync -a backup/ hill/`", why: "The source comes first.", mistake: rsync-direction }
+    explain: "The slash after the source means: its content."
+  - id: c-checksum
+    type: blank
+    concept: rsync-command
+    prompt: "Fill the gap (an option) so that rsync compares the content, not size and time: `rsync -a ____ src/ dest/`"
+    accept: ["-c", "--checksum"]
+    hint: "c for checksum."
+    explain: "`-c` reads every file on both sides, like cmp. Slower, but not fooled by times."
+  - id: c-history
+    type: choice
+    concept: mirror-delete
+    prompt: "Somebody deleted a file at Hill on Monday. On Wednesday they notice. Which copy still has it?"
+    options:
+      - { text: "A dated archive from before Monday night", correct: true }
+      - { text: "The mirror at Centre, made with --delete", why: "Monday night's sync removed it there too.", mistake: mirror-keeps-history }
+      - { text: "Any copy, because rsync never deletes", why: "With --delete it does.", mistake: rsync-never-deletes }
+    explain: "Only copies that keep the past can bring it back."
+references:
+  - { title: "man7.org: rsync(1)", url: "https://man7.org/linux/man-pages/man1/rsync.1.html" }
+  - { title: "man7.org: cmp(1)", url: "https://man7.org/linux/man-pages/man1/cmp.1.html" }
+  - { title: "GNU coreutils: cp invocation", url: "https://www.gnu.org/software/coreutils/manual/html_node/cp-invocation.html" }
+  - { title: "Wikipedia: rsync", url: "https://en.wikipedia.org/wiki/Rsync" }

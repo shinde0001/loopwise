@@ -1,0 +1,331 @@
+id: code-review
+title: "Reading code like a reviewer"
+tagline: Let tools check what they can, then read a change for correctness, security and clarity, and write comments that help.
+minutes: 35
+concepts: [code-review, review-checklist, review-comment, mutable-default]
+requires: [architecture]
+goals:
+  - Say what tools check before a person reads a change, and what is left for the person
+  - Review a change in order, correct, secure, clear, tested, fast enough, and find bugs that it hides
+  - Spot a mutable default value and repair it with `None`
+  - Write review comments that are specific, explain why, suggest a fix and say whether they block
+example:
+  output: |
+    1 bike(s) from Park, rental 1 today
+    -40 bike(s) from Park, rental 2 today
+    {'Park': 42}
+  lines:
+    "1": "`hashlib` for the sha256 inside HMAC."
+    "2": "`hmac` makes the tags of the tokens."
+    "4": "The key of the server. Fine for an example; in real code it comes from a setting."
+    "5": "The free bikes, a global dictionary: shared state, a place where bugs live."
+    "8": "Makes the tag for a piece of data."
+    "9": "HMAC with sha256, as hex digits."
+    "12": "The change: `log=[]` is made once and shared by every call. A finding."
+    "13": "Splits the token. `dot` is never checked. A finding."
+    "14": "`!=` on a tag can leak through its timing; `hmac.compare_digest` cannot. A finding."
+    "15": "A wrong tag is refused. This path was tested."
+    "16": "`int` of outside input, with no range and no `try`. A finding."
+    "17": "An unknown station raises a `KeyError`, and a negative count adds bikes. A finding."
+    "18": "Adds to the shared default list."
+    "19": "The answer. The rental count grows across all users and never starts again."
+    "22": "A real token for ana."
+    "23": "The case the author tried: it works."
+    "24": "The case a reviewer tries: minus 40 bikes is accepted."
+    "25": "Park now has 42 bikes. Prints the dictionary."
+demos:
+  looks-fine: { output: "1 bike(s) from Park, rental 1 today\n1 bike(s) from Park, rental 2 today\nrefused\n" }
+  tool-check: { output: "line 2: a list or dict as default value\nline 5: bare except catches everything\nline 7: eval runs any code\n" }
+  mutable-default: { output: "['Park']\n['Park', 'Harbour']\n['Museum']\n" }
+  reviewed: { output: "1 bike(s) from Park, rental 1 today\nnot possible\nunknown station\nrefused\n{'Park': 2}\n" }
+  write-it: { output: "Park 2 -> 1\nPark 3 -> 0\nPark 4 -> not possible\nPark 0 -> not possible\nMoon 1 -> unknown station\nPark two -> not a number\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: code-review
+    prompt: "The author ran the change, and it worked. What does that prove?"
+    options:
+      - { text: "That it is correct, because Python would have shown an error", why: "Python runs wrong code without complaint, as long as it can run it.", mistake: runs-means-right }
+      - { text: "Only that the cases the author tried give the answers they expected", correct: true }
+      - { text: "Nothing at all, running code says nothing", why: "It does say something. How much?", mistake: running-useless }
+      - { text: "That it is secure, because the wrong token was refused", why: "One wrong token was refused. Is that all a stranger can send?", mistake: one-case-secure }
+    explain: "A run checks the cases that were tried. A reviewer looks for the cases that were not."
+  - id: small-change
+    type: choice
+    concept: code-review
+    prompt: "Why do many teams keep each change small?"
+    options:
+      - { text: "Small changes are read with care, long ones only skimmed", correct: true }
+      - { text: "Review tools cannot show long changes", why: "They can show them. Can a person read them well?", mistake: tool-limit }
+      - { text: "Small changes have no bugs", why: "One line can hold a bug.", mistake: small-no-bugs }
+    explain: "Attention runs out. A change that fits into one careful reading gets a real review."
+  - id: tools-first
+    type: choice
+    concept: code-review
+    prompt: "Which finding should a tool make, so that the reviewer need not?"
+    options:
+      - { text: "A minus number of bikes is accepted", why: "That needs to know what the code is for.", mistake: tool-knows-meaning }
+      - { text: "An import that is never used", correct: true }
+      - { text: "The name of a function does not say what it does", why: "That is a question of meaning, for a person.", mistake: tool-knows-meaning }
+    explain: "A linter finds unused imports in a moment. People should spend their attention on meaning."
+  - id: checklist
+    type: choice
+    concept: review-checklist
+    prompt: "In the change, `int(text)` is used without a range check. Which question of the checklist finds it first?"
+    options:
+      - { text: "Clear: is the name `text` good?", why: "The name is fine. What can the text contain?", mistake: wrong-question }
+      - { text: "Correct and secure: what if the text is `-40` or `two`?", correct: true }
+      - { text: "Fast enough: is `int` slow?", why: "`int` is fast. Is speed the risk?", mistake: wrong-question }
+    explain: "Outside input at the edges: a correctness bug and a security hole at once."
+  - id: mutable-default
+    type: output
+    concept: mutable-default
+    prompt: "A default dictionary, used by two calls. What does this print?"
+    code: |
+      def count(station, seen={}):
+          seen[station] = seen.get(station, 0) + 1
+          return seen[station]
+
+
+      print(count("Park"), count("Park"), count("Park", {}))
+    answer: "1 2 1"
+    hint: "The first two calls leave out `seen`. Do they share one dictionary?"
+    explain: "The first two calls share the default dictionary, so Park is counted 1, then 2. The third call brings its own new dictionary and starts at 1."
+  - id: comment-good
+    type: choice
+    concept: review-comment
+    prompt: "Which review comment helps the author most?"
+    options:
+      - { text: "\"This is wrong.\"", why: "What is wrong, and how should they fix it?", mistake: vague-comment }
+      - { text: "\"Line 16: with text -40, Park gets 40 more bikes. Check 1 <= count <= free[station] before changing the stock.\"", correct: true }
+      - { text: "\"You always forget the checks.\"", why: "It is about the person, and names no line.", mistake: personal-comment }
+    explain: "It names the line and the input, says why it matters, and suggests a fix."
+  - id: blocking-or-nit
+    type: choice
+    concept: review-comment
+    prompt: "Which comment is a nit, not a blocker?"
+    options:
+      - { text: "The tag is compared with `!=` instead of `hmac.compare_digest`", why: "That is a security finding.", mistake: security-is-nit }
+      - { text: "`count` could be called `bikes`, which says a little more", correct: true }
+      - { text: "An unknown station crashes the program", why: "A crash on outside input is a real bug.", mistake: crash-is-nit }
+    explain: "A matter of taste is a nit: the author may take it or leave it. Bugs and security holes block."
+  - id: follow-data
+    type: choice
+    concept: review-checklist
+    prompt: "Following the data through `rent`, which value reaches the stock with no check at all?"
+    options:
+      - { text: "`token`, because it is never looked at", why: "Its tag is compared on line 14.", mistake: token-unchecked }
+      - { text: "`text`, which becomes `count` and changes `free[station]`", correct: true }
+      - { text: "`KEY`, because it comes from outside", why: "The key is part of the server.", mistake: key-is-input }
+    explain: "`text` comes from outside, becomes a number and changes the stock, with nothing in between."
+  - id: predict-output
+    type: output
+    concept: review-checklist
+    prompt: "The change, with a station that does not exist. Which error ends the program? What does this print?"
+    code: |
+      free = {"Park": 3}
+
+
+      def take(station, text):
+          count = int(text)
+          free[station] -= count
+
+
+      try:
+          take("Moon", "1")
+      except KeyError as error:
+          print("KeyError", error)
+    answer: "KeyError 'Moon'"
+    hint: "Is `Moon` a key of `free`?"
+    explain: "`free[\"Moon\"]` does not exist. Without a check, the request crashes the server's code."
+  - id: predict-default
+    type: output
+    concept: mutable-default
+    prompt: "The rental log of the change, for two customers. What does this print?"
+    code: |
+      def rent(user, log=[]):
+          log.append(user)
+          return len(log)
+
+
+      print(rent("ana"), rent("noor"), rent("ana"))
+    answer: "1 2 3"
+    hint: "How many lists are there?"
+    explain: "One list for every call. Noor's first rental is counted as the second of the day, and the count never starts again."
+  - id: bug-review
+    type: bug
+    concept: review-checklist
+    prompt: "A reviewer marks one line of this login as a security finding. Choose it."
+    code: |
+      import hashlib
+      import hmac
+      def check(password, salt, stored):
+          attempt = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+          return attempt == stored
+    line: 5
+    hint: "How are the two hashes compared?"
+    explain: "`==` can leak through its timing where the hashes differ. Use `hmac.compare_digest(attempt, stored)`."
+  - id: order-review
+    type: order
+    concept: mutable-default
+    prompt: "Build the repaired `add_trip`, so that each call gets its own list and the program prints `['Park'] ['Harbour']`. One line does not belong."
+    lines: ["def add_trip(station, log=None):", "    if log is None:", "        log = []", "    log.append(station)", "    return log", "print(add_trip(\"Park\"), add_trip(\"Harbour\"))"]
+    extra: ["def add_trip(station, log=[]):"]
+    hint: "The default is `None`, and the new list is made inside, at every call."
+    explain: "With `log=[]`, both calls would share one list and print `['Park', 'Harbour'] ['Park', 'Harbour']`."
+exercises:
+  - id: shared-list
+    title: Each day its own list
+    level: warm-up
+    concept: mutable-default
+    story: "The review found it: the report of Tuesday also shows the long rides of Monday."
+    task: "Each input line is a day and its ride minutes, then `end`. `day_report` must give the rides over 60 minutes of that day only. Repair the default value, so that every call that leaves out `long_rides` gets a new list."
+    hints:
+      - "How many lists does `long_rides=[]` make, and when?"
+      - "Use `None` as the default value."
+      - "`if long_rides is None: long_rides = []` at the start of the function."
+    tests:
+      - { stdin: "mon 70 10 90\ntue 61 60\nend", expect: "mon [70, 90]\ntue [61]", about: "two days" }
+      - { stdin: "wed\nthu 61\nend", expect: "wed []\nthu [61]", about: "a day without rides" }
+      - { stdin: "fri 100\nsat 100\nsun 5\nend", expect: "fri [100]\nsat [100]\nsun []", hidden: true, about: "the same ride on two days" }
+    solutionNotes: "The list was made once, when Python read the `def`. `None` is safe as a default because nobody changes `None`. Linters such as Ruff flag a mutable default automatically."
+  - id: review-fix
+    title: Three review comments
+    level: core
+    concept: review-checklist
+    story: "Priyanka reviewed the booking at the hire desk and left three comments at the top of the starter. Each is a real bug."
+    task: "Each input line is `STATION TEXT`, then `end`. Fix all three comments. Answer `unknown station` for a station not in `free`, `not a number` for a text that is not a whole number, `at least 1 bike` for a number below 1, and keep `not enough bikes` and the `booked` line as they are. Then delete the comments."
+    hints:
+      - "Each comment names one input. Which check is missing for it, and where must it come, before or after `int`?"
+      - "Check the station first, then turn the text into a number inside `try`, then check the number."
+      - "`if station not in free: return \"unknown station\"`, `except ValueError: return \"not a number\"`, `if count < 1: return \"at least 1 bike\"`."
+    tests:
+      - { stdin: "Park 2\nPark 2\nHarbour 1\nend", expect: "booked 2, 1 left\nnot enough bikes\nbooked 1, 0 left", about: "normal bookings" }
+      - { stdin: "Park -3\nMoon 1\nPark two\nend", expect: "at least 1 bike\nunknown station\nnot a number", about: "the three comments" }
+      - { stdin: "Park 0\nPark 3\nPark 1\nMoon two\nend", expect: "at least 1 bike\nbooked 3, 0 left\nnot enough bikes\nunknown station", hidden: true, about: "zero, the last bikes, and two problems at once" }
+    solutionNotes: "The order of the checks matters: with an unknown station and a bad number at once, the answer names the station. Every check runs before the stock changes, so a refused booking never leaves the stock half changed."
+  - id: lint
+    title: A small linter
+    level: stretch
+    required: false
+    concept: code-review
+    story: "Priyanka wants the three findings that came up in every review checked by a program, before a person reads the change."
+    task: "The input is Python code, line by line, until a line `END`. Read it with `ast.parse`, without running it. Report `line N: mutable default value` for a list, dict or set as a default value, `line N: bare except` for `except:` without a type, and `line N: eval runs any code` or `line N: exec runs any code` for those calls. Print the findings sorted by line, or `no findings`. If the code cannot be read, print `cannot read the code`."
+    hints:
+      - "`ast.walk(tree)` visits every part. Which classes of `ast` stand for a function, an `except` and a call?"
+      - "`ast.FunctionDef` has `args.defaults` and `args.kw_defaults`. `ast.ExceptHandler` has `type`, which is `None` for a bare except. `ast.Call` has `func`, an `ast.Name` with `id`."
+      - "Collect pairs `(lineno, message)` and print `sorted(findings)`. Put `ast.parse` inside `try`, with `except SyntaxError`."
+    tests:
+      - { stdin: "def add(trip, log=[]):\n    log.append(trip)\n    return log\nEND", expect: "line 1: mutable default value", about: "a list as default" }
+      - { stdin: "try:\n    x = eval(input())\nexcept:\n    exec(\"print(1)\")\nEND", expect: "line 2: eval runs any code\nline 3: bare except\nline 4: exec runs any code", about: "eval, exec and a bare except" }
+      - { stdin: "def fee(m):\n    return m\nEND", expect: "no findings", hidden: true, about: "clean code" }
+      - { stdin: "def fee(m)\n    return m\nEND", expect: "cannot read the code", hidden: true, about: "code with a syntax error" }
+      - { stdin: "def a(x={1, 2}, *, cache={}, extra=None):\n    try:\n        pass\n    except ValueError:\n        pass\nEND", expect: "line 1: mutable default value\nline 1: mutable default value", hidden: true, about: "a set, a keyword default and an except with a type" }
+    solutionNotes: "Real linters such as Ruff and flake8 are built the same way: read the tree, look for patterns, report the line. Every rule that a program checks is one thing less for a tired reviewer to miss."
+ownWords:
+  prompt: "The new colleague asks why their change was not simply accepted, since it ran fine. Explain what a review is for, how you read their change, and how you wrote your comments."
+  model: "Running the change only shows that the cases you tried work. A review is a second reader who looks for the cases nobody tried, and who spreads the knowledge of the code. First the tools run: tests and a linter. Then I read in order: is it correct at the edges, is outside input checked, are tags compared with compare_digest, is it clear, is there a test, is it fast enough where it matters. I followed each value from outside, and text went into the stock unchecked, so -40 added bikes. I also found the shared default list. My comments name the line and the input, say why, suggest a fix, and say which ones block and which are only nits."
+check:
+  - id: c-tools
+    type: choice
+    concept: code-review
+    prompt: "What should happen before a person reviews a change?"
+    options:
+      - { text: "The tests and the linter run, so the person can focus on meaning", correct: true }
+      - { text: "Nothing: a person reads everything, tools miss too much", why: "Tools are tireless at what they can check. What is left for the person?", mistake: no-tools }
+      - { text: "The change is merged, and reviewed later", why: "Then the bugs are already in the shared code.", mistake: review-later }
+    explain: "Tools first, people for what tools cannot judge."
+  - id: c-default
+    type: output
+    concept: mutable-default
+    prompt: "A default list in a function. What does this print?"
+    code: |
+      def note(text, notes=[]):
+          notes.append(text)
+          return len(notes)
+
+
+      note("a")
+      note("b")
+      print(note("c"), note("d", []))
+    answer: "3 1"
+    hint: "The calls without `notes` share one list."
+    explain: "Three calls share the default list. The call with its own list starts at 1."
+  - id: c-comment
+    type: choice
+    concept: review-comment
+    prompt: "What belongs in a good review comment?"
+    options:
+      - { text: "The line, the input that breaks it, why it matters and a suggested fix", correct: true }
+      - { text: "Only a question mark, so the author thinks for themselves", why: "Will they know what you saw?", mistake: vague-comment }
+      - { text: "A rewrite of the whole function in the reviewer's style", why: "That is a new change, and mostly taste.", mistake: rewrite-comment }
+    explain: "Specific, with a reason and a suggestion, so the author can act on it at once."
+  - id: c-blank
+    type: blank
+    concept: mutable-default
+    prompt: "Fill the gap with the safe default value."
+    code: |
+      def add_trip(station, log=____):
+          if log is None:
+              log = []
+          log.append(station)
+          return log
+
+
+      print(add_trip("Park"), add_trip("Harbour"))
+    accept: ["None"]
+    hint: "A value that nobody changes, and that the `if` checks for."
+    explain: "With `None`, each call makes its own list. This prints `['Park'] ['Harbour']`."
+  - id: c-nit
+    type: choice
+    concept: review-comment
+    prompt: "A reviewer prefers single quotes to double quotes. How should they say so?"
+    options:
+      - { text: "As a blocker, so the style stays the same", why: "Does the code work any worse?", mistake: taste-blocks }
+      - { text: "As a nit, or better, leave it to a formatter", correct: true }
+      - { text: "Not at all, and quietly change it after the merge", why: "Quiet changes behind somebody's back cost trust.", mistake: silent-change }
+    explain: "Taste is a nit. A formatter settles it for the whole team without any comment."
+  - id: c-bug
+    type: bug
+    concept: review-checklist
+    prompt: "A reviewer blocks this change. Choose the line that lets a stranger change the stock without any limit."
+    code: |
+      free = {"Park": 3}
+      def give_back(station, text):
+          if station not in free:
+              return "unknown station"
+          free[station] += int(text)
+          return "thank you"
+    line: 5
+    hint: "Which value from outside is used without a range?"
+    explain: "`int(text)` can be -40 or a million. Check the number, and its form, before the stock changes."
+  - id: c-order-checks
+    type: output
+    concept: review-checklist
+    prompt: "The reviewed function, with two problems in one request. What does this print?"
+    code: |
+      free = {"Park": 3}
+
+
+      def book(station, text):
+          if station not in free:
+              return "unknown station"
+          try:
+              count = int(text)
+          except ValueError:
+              return "not a number"
+          if not 1 <= count <= free[station]:
+              return "not possible"
+          free[station] -= count
+          return "booked"
+
+
+      print(book("Moon", "two"), book("Park", "4"), book("Park", "3"), free["Park"])
+    answer: "unknown station not possible booked 0"
+    hint: "Which check comes first? And does a refused booking change the stock?"
+    explain: "The station is checked first. A refused booking leaves the stock as it was, and the last booking takes all three."
+references:
+  - { title: "Google Engineering Practices: How to do a code review", url: "https://google.github.io/eng-practices/review/reviewer/" }
+  - { title: "Python documentation: Default argument values", url: "https://docs.python.org/3.10/tutorial/controlflow.html#default-argument-values" }
+  - { title: "Python documentation: ast", url: "https://docs.python.org/3.10/library/ast.html" }
+  - { title: "Ruff documentation", url: "https://docs.astral.sh/ruff/" }

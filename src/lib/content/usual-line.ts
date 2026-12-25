@@ -7,6 +7,16 @@ export function usualLine(code: string, language: Language = "c") {
   if (language === "bash") return line ? "" : "An empty line. Bash ignores it. It only makes the script easier to read.";
   if (language === "python" && /^# file: [\w-]+\.\w+$/.test(line)) return "Starts a new file with this name. On a real computer, it would be a file of its own.";
   if (language === "python") return line ? "" : "An empty line. Python ignores it. It only makes the program easier to read.";
+  if (language === "rust") {
+    if (!line) return "An empty line. Rust ignores it. It only makes the program easier to read.";
+    if (/^fn main\(\)\s*\{?$/.test(line)) return "The program begins here.";
+    if (line === "}") return "A closing brace ends the block that was opened above.";
+    if (/^\/\/ file: [\w-]+\.rs$/.test(line)) return "Starts a new file with this name. On a real computer, it would be a file of its own.";
+    if (/^# file: [\w-]+\.\w+$/.test(line)) return "Starts a data file with this name. The program finds it in the folder where it runs.";
+    if (/^use std::io;$/.test(line)) return "Brings in the tools for input and output from the standard library, so that the program can write `io::stdin()`.";
+    if (/^use std::collections::(HashMap|HashSet|BTreeMap|VecDeque);$/.test(line)) return `Brings in \`${line.match(/::(\w+);/)![1]}\` from the standard library.`;
+    return "";
+  }
   if (language === "cpp") {
     if (!line) return "An empty line. C++ ignores it. It only makes the program easier to read.";
     if (/^#include\s*<iostream>$/.test(line)) return "Announces the tools for input and output: `std::cout` and `std::cin`.";

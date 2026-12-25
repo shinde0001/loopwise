@@ -1,0 +1,346 @@
+id: exception-safety
+title: What stays right after an error
+tagline: After a catch, every object must still make sense. Do the risky work first, change last, and let owners clean up.
+minutes: 30
+concepts: [check-then-change, all-or-nothing, raii-unwind, no-throw-destructor]
+requires: [exceptions]
+goals:
+  - Find the object that is left half changed after an exception
+  - Write a member function that first does everything that can throw, and changes the object last
+  - Make a change of many values all or nothing, by working on a copy
+  - Let an RAII object give back what was taken, also when an exception passes
+example:
+  output: |
+    Skipped: storm
+    2 values, sum 75
+  lines:
+    "2": "Announces the standard exceptions, such as `std::exception`."
+    "6": "A class for the readings of one night."
+    "7": "What follows can be used from outside."
+    "8": "Adds one reading, given as text."
+    "9": "First the risky step: `std::stoi` may throw. Nothing in the object has changed yet."
+    "10": "Then the first change. If memory ran out here, `push_back` would throw and leave the vector as it was."
+    "11": "The last change cannot fail. The two members always agree."
+    "12": "The end of `add`."
+    "13": "How many values there are: the size of the vector, as an `int`."
+    "14": "The sum of all values."
+    "16": "What follows belongs only to the class."
+    "17": "The values of the night."
+    "18": "Their sum, kept up to date by `add`."
+    "19": "The end of the class. The semicolon is needed."
+    "22": "An empty night."
+    "23": "Three texts from the sensor. One of them is no number."
+    "24": "Watch the call."
+    "25": "Adds the reading. For `storm`, `add` throws before it changes anything."
+    "26": "Catches every standard exception."
+    "27": "Says which text was skipped."
+    "28": "The end of `catch`."
+    "29": "The end of the loop."
+    "30": "Two values with the sum 75. The count and the sum agree."
+    "32": "The end of `main`."
+demos:
+  half: { output: "Skipped: storm\nCount 3, values 2\n" }
+  batch: { output: "The batch was refused\n2 values\n" }
+  copy-first: { output: "The batch was refused\n3 values\n" }
+  flag: { output: "35\nstorm: stoi\n40: sensor busy\n" }
+  guard: { output: "35\nstorm: stoi\n40\n" }
+  destructor-throws: { fails: uncaught-exception, warns: true }
+  write-it: { output: "Refused: -5\n14 guests in 2 cabins\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: check-then-change
+    prompt: "Why does the night say `Count 3` but hold only 2 values?"
+    options:
+      - { text: "The `catch` adds 1 to the count", why: "Look at the `catch`. Does it touch the night at all?", mistake: catch-changes }
+      - { text: "`count_++` runs before `std::stoi` throws, and nobody takes it back", correct: true }
+      - { text: "`push_back` adds `storm` as 0", why: "Does the program ever reach `push_back` for `storm`?", mistake: throw-goes-on }
+      - { text: "The exception stops the loop, so 40 is counted twice", why: "The loop goes on after the `catch`. Count the calls of `add`.", mistake: loop-stops }
+    explain: "The exception ends `add` in the middle. Everything before the `throw` stays done. Here that is the count, so the two members no longer agree."
+  - id: which-first
+    type: choice
+    concept: check-then-change
+    prompt: "A member function has three steps: change `total_`, call `std::stoi`, change `count_`. Which order keeps the object right if `std::stoi` throws?"
+    options:
+      - { text: "`total_`, `std::stoi`, `count_`", why: "What has already changed when `std::stoi` throws?", mistake: change-first }
+      - { text: "`total_`, `count_`, `std::stoi`", why: "Both members are changed before the risky step.", mistake: change-first }
+      - { text: "`std::stoi`, then `total_` and `count_`", correct: true }
+      - { text: "Any order, because the `catch` repairs it", why: "The `catch` is outside of the object. Does it know what was half done?", mistake: catch-repairs }
+    explain: "First everything that can throw, then the changes. If something throws, nothing has changed yet."
+  - id: batch-ask
+    type: choice
+    concept: all-or-nothing
+    prompt: "In the program with the batch, the batch was refused. Why are there still 2 values in the night?"
+    options:
+      - { text: "`35` and `40` were added before `storm` threw, and they stay", correct: true }
+      - { text: "The `catch` adds the good values", why: "The `catch` only prints a line.", mistake: catch-changes }
+      - { text: "`std::stoi` skips `storm` and goes on with `38`", why: "Then there would be 3 values.", mistake: throw-goes-on }
+      - { text: "The vector is copied when the exception is thrown", why: "Nothing is copied by itself. What happened before the `throw`?", mistake: auto-rollback }
+    explain: "Each `push_back` is done at once. When `storm` throws, the first two are already in the vector. The batch is refused, but half of it went in."
+  - id: copy-ask
+    type: choice
+    concept: all-or-nothing
+    prompt: "In the version with `fresh`, why does a refused batch leave the night as it was?"
+    options:
+      - { text: "`std::move` takes the values back out when something throws", why: "Does the line with `std::move` run when `storm` throws?", mistake: move-undoes }
+      - { text: "The values go into the copy. The night itself changes only in the last line, which is never reached", correct: true }
+      - { text: "`fresh` is `const`, so nothing can be added", why: "Look at the loop: `fresh.push_back` works.", mistake: fresh-const }
+      - { text: "The compiler undoes every change after an exception", why: "C++ undoes nothing. The program must be built for it.", mistake: auto-rollback }
+    explain: "The risky work happens on a copy. If it fails, the copy is thrown away with the function. Only when everything worked is it moved into the member."
+  - id: flag-ask
+    type: choice
+    concept: raii-unwind
+    prompt: "Why does the sensor say `sensor busy` for `40`, although it is not busy?"
+    options:
+      - { text: "`40` is too large for the sensor", why: "`35` worked. Look at what happened before `40`.", mistake: wrong-value-blamed }
+      - { text: "Two readings ran at the same time", why: "The program does one thing after the other.", mistake: at-same-time }
+      - { text: "`busy_ = false;` was skipped when `storm` threw", correct: true }
+      - { text: "`busy_` starts as `true`", why: "Look at its first value. `35` worked.", mistake: wrong-start }
+    explain: "The line that should give the sensor back stands after the risky step. The exception jumps over it. From now on, every reading is refused."
+  - id: predict-output
+    type: output
+    concept: check-then-change
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <stdexcept>
+      #include <string>
+
+      int main() {
+          int count = 0;
+          int sum = 0;
+          for (std::string text : {"4", "x", "6"}) {
+              try {
+                  count++;
+                  sum += std::stoi(text);
+              } catch (const std::exception& e) {
+              }
+          }
+          std::cout << count << " " << sum << "\n";
+          return 0;
+      }
+    answer: "3 10"
+    hint: "When does `count++` run for `x`? Before or after the throw?"
+    explain: "`count++` runs for all three texts, also for `x`. `std::stoi` throws for `x`, so only 4 and 6 are added. 3 and 10 no longer agree."
+  - id: predict-copy
+    type: output
+    concept: all-or-nothing
+    prompt: "What does this print? Watch which vector gets the values."
+    code: |
+      #include <iostream>
+      #include <stdexcept>
+      #include <string>
+      #include <vector>
+
+      int main() {
+          std::vector<int> v = {1, 2};
+          try {
+              std::vector<int> fresh = v;
+              fresh.push_back(3);
+              fresh.push_back(std::stoi("x"));
+              v = fresh;
+          } catch (const std::exception& e) {
+          }
+          std::cout << v.size() << "\n";
+          return 0;
+      }
+    answer: "2"
+    hint: "Which vector gets the 3? Is the line `v = fresh;` reached?"
+    explain: "The 3 goes into the copy. Then `std::stoi` throws, and `v = fresh;` never runs. `v` still has its two values."
+  - id: predict-guard
+    type: choice
+    concept: raii-unwind
+    prompt: "In the version with `BusyGuard`, what sets `busy_` back to `false` when `storm` throws?"
+    options:
+      - { text: "The `catch` in `main`", why: "The `catch` cannot even see `busy_`, it is private.", mistake: catch-repairs }
+      - { text: "The destructor of `guard`, on the way to the `catch`", correct: true }
+      - { text: "Nothing; `busy_` stays `true`", why: "Then `40` would be refused, as before. Look at the screen.", mistake: unwind-skips }
+      - { text: "The constructor of `BusyGuard`", why: "The constructor sets it to `true`.", mistake: constructor-cleans }
+    explain: "`guard` is a local object of `read`. When the exception leaves `read`, `guard` is destroyed, and its destructor gives the sensor back."
+  - id: predict-bug
+    type: bug
+    concept: check-then-change
+    prompt: "After a refused text, the counter says one cabin more than it should. Choose the line that must move."
+    code: |
+      void add(const std::string& text) {
+          cabins_ += 1;
+          int guests = std::stoi(text);
+          if (guests < 0) {
+              throw std::runtime_error("negative guests");
+          }
+          total_ += guests;
+      }
+    line: 2
+    hint: "Which change happens before a step that can throw?"
+    explain: "`cabins_ += 1;` runs before both risky steps. Move it to the end, next to `total_ += guests;`."
+  - id: predict-destructor
+    type: choice
+    concept: no-throw-destructor
+    prompt: "In the program with `Report`, the `try` and the `catch` look right. Why does the program still end?"
+    options:
+      - { text: "A destructor may not let an exception out. C++ ends the program instead", correct: true }
+      - { text: "`Report r;` is not allowed inside `try`", why: "Objects inside `try` are normal. Look at the warning.", mistake: no-objects-in-try }
+      - { text: "The `catch` waits for the wrong type", why: "`std::exception` is the base of `std::runtime_error`. It would fit.", mistake: any-catch-fits }
+      - { text: "The exception is thrown after `main` has ended", why: "`r` is destroyed at the end of the `try` block, inside `main`.", mistake: unwind-late }
+    explain: "Destructors are `noexcept` without the word. If an exception tries to leave one, the program ends. g++ even warns about it. A destructor must never throw."
+exercises:
+  - id: check-first
+    title: The cabin counter
+    level: warm-up
+    concept: check-then-change
+    story: "Each cabin reports how many guests it carries, from 0 to 8. The counter of cabins is too high after every refused report."
+    task: "Read words until the input ends. `main` is finished. Change `Counter::add` so that a refused text changes nothing: first everything that can throw, then the changes."
+    hints:
+      - "Which lines can throw? Which lines change a member?"
+      - "`std::stoi` and the `if` with `throw` can fail. `cabins_ += 1;` and `total_ += guests;` change the object."
+      - "Move `cabins_ += 1;` to the end of `add`, after `total_ += guests;`."
+    tests:
+      - { stdin: "8 6", expect: "14 guests in 2 cabins", about: "two good reports" }
+      - { stdin: "8 -5 6", expect: "Refused: -5\n14 guests in 2 cabins", about: "a negative count" }
+      - { stdin: "abc 9 3", expect: "Refused: abc\nRefused: 9\n3 guests in 1 cabins", hidden: true, about: "a word and too many guests" }
+    solutionNotes: "The rule is short: first check, then change. If every change comes after the last step that can throw, an exception leaves the object as it was."
+  - id: all-or-nothing
+    title: The whole batch or nothing
+    level: core
+    concept: all-or-nothing
+    story: "The sensor sends its values in batches, one batch on each line. Edda wants no half batches in the night: either the whole line goes in, or none of it."
+    task: "`main` is finished: it reads each line, splits it into words, and calls `add_all`. Change `add_all` so that it is all or nothing. If one word is no number, the night must stay exactly as it was."
+    hints:
+      - "Where do the values go now, before it is clear that all of them are numbers?"
+      - "Make a copy of `winds_`, and add the values to the copy."
+      - "`std::vector<int> fresh = winds_;`, then `fresh.push_back(std::stoi(text));` in the loop, and after the loop `winds_ = std::move(fresh);`."
+    tests:
+      - { stdin: "35 40\n38", expect: "Added 2\nAdded 1\nValues: 3", about: "two good batches" }
+      - { stdin: "12 storm 15\n7", expect: "Refused\nAdded 1\nValues: 1", about: "a word in the middle of a batch" }
+      - { stdin: "1 2 3 x\n\n4 99999999999", expect: "Refused\nAdded 0\nRefused\nValues: 0", hidden: true, about: "a word at the end, an empty line, a number too big" }
+    solutionNotes: "The copy costs memory and time for every batch. In return, a failure costs nothing: the copy is thrown away, and the night is untouched. The last line, the move, cannot throw."
+  - id: busy-guard
+    title: Giving the sensor back
+    level: stretch
+    required: false
+    concept: raii-unwind
+    story: "After one bad text, the sensor refuses everything as busy, for the rest of the night."
+    task: "Read words until the input ends. `main` is finished. Write a class `BusyGuard`: its constructor takes a `bool&` and sets it to `true`, its destructor sets it back to `false`. Use it in `Sensor::read` instead of the two assignments, so that the sensor is given back also when `std::stoi` throws."
+    hints:
+      - "Which line is skipped when `std::stoi` throws? What runs anyway, on the way to the `catch`?"
+      - "The guard keeps a reference to the flag in a member `bool& busy_;`. Its constructor sets it to `true`, its destructor to `false`."
+      - "In `read`, after the test: `BusyGuard guard(busy_);` and then `return std::stoi(text);`. Forbid copies with `BusyGuard(const BusyGuard&) = delete;`."
+    mustUse: [{ pattern: "~\\s*BusyGuard\\s*\\(", say: "The output is right. Now let the destructor of a `BusyGuard` give the sensor back." }]
+    tests:
+      - { stdin: "35 40", expect: "35\n40", about: "two good readings" }
+      - { stdin: "35 storm 40", expect: "35\nstorm: stoi\n40", about: "a word, then a number" }
+      - { stdin: "x y 7 99999999999 3", expect: "x: stoi\ny: stoi\n7\n99999999999: stoi\n3", hidden: true, about: "many bad texts" }
+    solutionNotes: "The guard does what a `try` and `catch` in `read` would also do, but you cannot forget it: there is no path out of `read` that skips a destructor. This is RAII for a flag."
+ownWords:
+  prompt: "Explain to Kofi what can go wrong in an object when an exception is thrown in the middle of a member function, and the three ways of this lesson to prevent it."
+  model: "An exception ends the function in the middle. Every change before the throw stays, every change after it never happens, so the object can be half changed, for example a count that does not fit the values. First, do every step that can throw before the first change. Second, if many values must go in together, work on a copy and move it into the member at the end, so that it is all or nothing. Third, if something must be given back, such as a flag, let a destructor of a local object do it, because destructors run on the way to the catch. And a destructor must never throw itself."
+check:
+  - id: c-output
+    type: output
+    concept: check-then-change
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <stdexcept>
+      #include <string>
+
+      int main() {
+          int done = 0;
+          int sum = 0;
+          for (std::string text : {"3", "y", "5"}) {
+              try {
+                  sum += std::stoi(text);
+                  done++;
+              } catch (const std::exception& e) {
+              }
+          }
+          std::cout << done << " " << sum << "\n";
+          return 0;
+      }
+    answer: "2 8"
+    hint: "Here the count comes after the risky step. Does it run for `y`?"
+    explain: "For `y`, `std::stoi` throws and `done++` is skipped. 2 values with the sum 8. Now the two numbers agree."
+  - id: c-rule
+    type: choice
+    concept: check-then-change
+    prompt: "What is the simplest rule for a member function that may throw?"
+    options:
+      - { text: "Catch every exception inside the function", why: "Then the caller never learns about the problem.", mistake: catch-everywhere }
+      - { text: "Change the members first, so that the work is not lost", why: "That is what left the count at 3.", mistake: change-first }
+      - { text: "Do every step that can throw first, and change the members last", correct: true }
+      - { text: "Never throw in a member function", why: "A member function may meet a problem that it cannot solve, like any function.", mistake: never-throw }
+    explain: "If the changes come after the last risky step, an exception finds the object untouched."
+  - id: c-bug
+    type: bug
+    concept: all-or-nothing
+    prompt: "This should be all or nothing, but after a refused batch, some values are in the night. Choose the line with the mistake."
+    code: |
+      void add_all(const std::vector<std::string>& texts) {
+          std::vector<int> fresh = winds_;
+          for (const std::string& text : texts) {
+              winds_.push_back(std::stoi(text));
+          }
+          winds_ = std::move(fresh);
+      }
+    line: 4
+    hint: "Into which vector do the values go?"
+    explain: "The values go straight into `winds_`, not into the copy. It must be `fresh.push_back(...)`. As written, even a good batch is lost in the last line."
+  - id: c-guard
+    type: choice
+    concept: raii-unwind
+    prompt: "Why is a guard object better than setting a flag back at the end of the function?"
+    options:
+      - { text: "It is faster", why: "It does the same work. What is different when something is thrown?", mistake: guard-faster }
+      - { text: "Its destructor runs on every way out of the function, also when an exception passes", correct: true }
+      - { text: "The compiler then forbids exceptions in this function", why: "Exceptions are still allowed. The guard makes them harmless.", mistake: guard-forbids }
+      - { text: "It catches the exception", why: "The guard has no `catch`. The exception goes on to `main`.", mistake: guard-catches }
+    explain: "A line at the end is skipped by a `throw`. A destructor is not. That is RAII."
+  - id: c-order
+    type: order
+    concept: check-then-change
+    prompt: "Build the function, so that a bad text changes nothing. One line does not belong."
+    lines: ["void add(const std::string& text, std::vector<int>& winds) {", "    int wind = std::stoi(text);", "    if (wind < 0) {", "        throw std::runtime_error(\"negative wind\");", "    }", "    winds.push_back(wind);", "}"]
+    extra: ["    winds.clear();"]
+    hint: "The risky steps first: the number, then the check. The change comes last."
+    explain: "`std::stoi` and the check can throw, so they come first. Only then does the vector change. `winds.clear()` would destroy the values of the whole night."
+  - id: c-blank
+    type: blank
+    concept: all-or-nothing
+    prompt: "Fill the gap, so that the program prints `2`: the batch is refused, and `v` keeps its values."
+    code: |
+      #include <iostream>
+      #include <stdexcept>
+      #include <string>
+      #include <vector>
+
+      int main() {
+          std::vector<int> v = {1, 2};
+          try {
+              std::vector<int> fresh = v;
+              for (std::string t : {"3", "x"}) {
+                  ____.push_back(std::stoi(t));
+              }
+              v = fresh;
+          } catch (const std::exception& e) {
+          }
+          std::cout << v.size() << "\n";
+          return 0;
+      }
+    accept: ["fresh"]
+    hint: "Which vector may be changed before it is clear that all texts are numbers?"
+    explain: "The values go into the copy `fresh`. `x` throws, the copy is lost, and `v` still has 2 values."
+  - id: c-destructor
+    type: choice
+    concept: no-throw-destructor
+    prompt: "What does C++ do when an exception tries to leave a destructor?"
+    options:
+      - { text: "It goes to the next `catch`, like any exception", why: "Run the program with `Report` again.", mistake: destructor-may-throw }
+      - { text: "It ignores the exception", why: "Nothing is ignored. Did the `catch` print anything?", mistake: throw-ignored }
+      - { text: "It ends the program", correct: true }
+      - { text: "It runs the destructor again", why: "A destructor runs once for each object.", mistake: destructor-twice }
+    explain: "Destructors are `noexcept`. An exception that tries to leave one ends the program. Handle the problem inside the destructor, or do the risky work in a normal member function before."
+references:
+  - { title: "cppreference: Exceptions, exception safety", url: "https://en.cppreference.com/w/cpp/language/exceptions" }
+  - { title: "learncpp.com: Exceptions, classes, and inheritance", url: "https://www.learncpp.com/cpp-tutorial/exceptions-classes-and-inheritance/" }
+  - { title: "C++ Core Guidelines: E.6 Use RAII to prevent leaks", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-raii" }
+  - { title: "C++ Core Guidelines: C.36 A destructor must not fail", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-dtor-fail" }

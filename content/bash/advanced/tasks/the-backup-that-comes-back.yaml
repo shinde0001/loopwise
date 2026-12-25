@@ -1,0 +1,500 @@
+id: the-backup-that-comes-back
+kind: project
+title: The backup that comes back
+tagline: A week of backups that are small, carry their own proof, and really restore.
+minutes: 120
+after: restore-tests
+context:
+  - "Hill's book lists are backed up every night into the folder backups: a full backup on the first night, incrementals after it."
+  - "Each input line is one day: the starter changes or deletes the lists of that day, then calls your function backup. At the end you prove that the chain comes back."
+  - Every run starts with fresh files, so nothing can break.
+rules:
+  - Each line is `DAY NAME...`. DAY is written year-month-day, one day after the other. The names are book lists in `books`; a name may be new, and `-NAME` means that the list was deleted that day.
+  - "A line may have no names at all: nothing changed that day."
+starter: |
+  #!/bin/bash
+  # The book lists were last changed long ago. Leave these lines as they are.
+  touch -d '2026-06-01 12:00' books/*.txt
+  mkdir -p backups
+  # backup DAY NIGHT: the backup of one night. Write it here.
+  backup() {
+    echo "night $2: nothing yet"
+  }
+  # Each input line is a day and the lists changed that day; -NAME means that NAME was deleted.
+  # Leave this loop as it is.
+  n=0
+  while read -r day rest; do
+    n=$((n + 1))
+    read -ra names <<< "$rest"
+    for name in "${names[@]}"; do
+      if [[ $name == -* ]]; then
+        rm -f "books/${name#-}"
+      else
+        echo "changed on $day" >> "books/$name"
+        touch -d "$day 12:00" "books/$name"
+      fi
+    done
+    backup "$day" "$n"
+  done
+stages:
+  - id: chain
+    title: Full, then incremental
+    level: warm-up
+    concept: full-and-incremental
+    story: 'Ines: "The first night takes everything. After that, only what changed."'
+    task: "Write `backup DAY NIGHT`. On night 1, list every file in `books`; on later nights, only the files newer than `stamp`. Sort the list into `list.txt`, pack it with `tar -czf backups/KIND-DAY.tar.gz -T list.txt` (KIND is `full` or `incr`), then set the stamp to 23:00 of that day with `touch -d`, and print `KIND-DAY: files=N`."
+    hints:
+      - Which command lists files changed after the stamp, and how does tar take its names from a file?
+      - "`find books -type f -newer stamp | sort > list.txt`, and `tar -czf ... -T list.txt`."
+      - '`touch -d "$day 23:00" stamp` after tar, and `echo "$kind-$day: files=$(wc -l < list.txt)"`.'
+    mustUse:
+      - pattern: -newer
+        say: Find the changed files with find -newer.
+    tests:
+      - stdin: |
+          2026-06-07
+          2026-06-08 novels.txt
+          2026-06-09 science.txt poems.txt
+        about: a new and two changed lists
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          incr-2026-06-09: files=2
+      - stdin: |
+          2026-06-07
+          2026-06-08
+          2026-06-09 history.txt
+        about: a day without changes
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=0
+          incr-2026-06-09: files=1
+      - stdin: |
+          2026-06-07
+          2026-06-08 -novels.txt history.txt
+        about: a deleted list
+        hidden: true
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+    solution: |
+      #!/bin/bash
+      # The book lists were last changed long ago. Leave these lines as they are.
+      touch -d '2026-06-01 12:00' books/*.txt
+      mkdir -p backups
+      # backup DAY NIGHT: the backup of one night. Write it here.
+      backup() {
+        local day=$1 night=$2 kind
+        if (( night == 1 )); then
+          kind=full
+          find books -type f | sort > list.txt
+        else
+          kind=incr
+          find books -type f -newer stamp | sort > list.txt
+        fi
+        tar -czf "backups/$kind-$day.tar.gz" -T list.txt
+        touch -d "$day 23:00" stamp
+        echo "$kind-$day: files=$(wc -l < list.txt)"
+      }
+      # Each input line is a day and the lists changed that day; -NAME means that NAME was deleted.
+      # Leave this loop as it is.
+      n=0
+      while read -r day rest; do
+        n=$((n + 1))
+        read -ra names <<< "$rest"
+        for name in "${names[@]}"; do
+          if [[ $name == -* ]]; then
+            rm -f "books/${name#-}"
+          else
+            echo "changed on $day" >> "books/$name"
+            touch -d "$day 12:00" "books/$name"
+          fi
+        done
+        backup "$day" "$n"
+      done
+    wrong:
+      - find: |2
+            touch -d "$day 23:00" stamp
+        put: ""
+        why: without a stamp, every night looks at nothing
+      - find: find books -type f -newer stamp
+        put: find books -type f
+        why: every incremental is a full backup
+    solutionNotes: The stamp is set after tar has written the archive. A night that fails earlier leaves the old stamp, so its changes go into the next incremental.
+  - id: proof
+    title: Each archive carries its proof
+    level: core
+    concept: manifest-check
+    story: 'Wren: "How do I know that each archive holds what it says, a month from now?"'
+    task: "Before tar, write `MANIFEST.sha256` with the checksums of exactly the files in `list.txt`, and pack it into the archive too. After the loop, test every archive in `backups` on its own: unpack it into a fresh `mktemp -d` folder and check the manifest there. Print `ARCHIVE: ok (files=N)` with the lines of the manifest, `ARCHIVE: ok (files=0)` for an empty manifest, or `ARCHIVE: FAILED`."
+    hints:
+      - How do you run sha256sum on every name in a file, also when the file is empty?
+      - "`xargs -d '\\n' -r sha256sum < list.txt > MANIFEST.sha256`. `-r` runs nothing for an empty list."
+      - 'In the test: `[[ ! -s $dir/MANIFEST.sha256 ]]` for the empty case, else `(cd "$dir" && sha256sum -c --quiet MANIFEST.sha256 > /dev/null 2>&1)`.'
+    mustUse:
+      - pattern: \bmktemp\b
+        say: Test in a folder made with mktemp -d.
+      - pattern: sha256sum[^\n]*-c
+        say: Check with sha256sum -c.
+    tests:
+      - stdin: |
+          2026-06-07
+          2026-06-08 novels.txt
+          2026-06-09 science.txt poems.txt
+        about: a new and two changed lists
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          incr-2026-06-09: files=2
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=1)
+          incr-2026-06-09.tar.gz: ok (files=2)
+      - stdin: |
+          2026-06-07
+          2026-06-08
+          2026-06-09 history.txt
+        about: an incremental with nothing in it
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=0
+          incr-2026-06-09: files=1
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=0)
+          incr-2026-06-09.tar.gz: ok (files=1)
+      - stdin: |
+          2026-06-07
+          2026-06-08 -novels.txt history.txt
+        about: a deleted list
+        hidden: true
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=1)
+    solution: |
+      #!/bin/bash
+      # The book lists were last changed long ago. Leave these lines as they are.
+      touch -d '2026-06-01 12:00' books/*.txt
+      mkdir -p backups
+      # backup DAY NIGHT: the backup of one night. Write it here.
+      backup() {
+        local day=$1 night=$2 kind
+        if (( night == 1 )); then
+          kind=full
+          find books -type f | sort > list.txt
+        else
+          kind=incr
+          find books -type f -newer stamp | sort > list.txt
+        fi
+        xargs -d '\n' -r sha256sum < list.txt > MANIFEST.sha256
+        tar -czf "backups/$kind-$day.tar.gz" -T list.txt MANIFEST.sha256
+        touch -d "$day 23:00" stamp
+        echo "$kind-$day: files=$(wc -l < list.txt)"
+      }
+      # Each input line is a day and the lists changed that day; -NAME means that NAME was deleted.
+      # Leave this loop as it is.
+      n=0
+      while read -r day rest; do
+        n=$((n + 1))
+        read -ra names <<< "$rest"
+        for name in "${names[@]}"; do
+          if [[ $name == -* ]]; then
+            rm -f "books/${name#-}"
+          else
+            echo "changed on $day" >> "books/$name"
+            touch -d "$day 12:00" "books/$name"
+          fi
+        done
+        backup "$day" "$n"
+      done
+      # Test every archive on its own.
+      for archive in backups/*.tar.gz; do
+        dir=$(mktemp -d)
+        tar -xzf "$archive" -C "$dir"
+        if [[ ! -s $dir/MANIFEST.sha256 ]]; then
+          echo "${archive#backups/}: ok (files=0)"
+        elif (cd "$dir" && sha256sum -c --quiet MANIFEST.sha256 > /dev/null 2>&1); then
+          echo "${archive#backups/}: ok (files=$(wc -l < "$dir/MANIFEST.sha256"))"
+        else
+          echo "${archive#backups/}: FAILED"
+        fi
+        rm -r "$dir"
+      done
+    wrong:
+      - find: |2
+            xargs -d '\n' -r sha256sum < list.txt > MANIFEST.sha256
+        put: |2
+            sha256sum books/* > MANIFEST.sha256
+        why: an incremental's manifest names files that are not in it
+      - find: |2-
+            if [[ ! -s $dir/MANIFEST.sha256 ]]; then
+              echo "${archive#backups/}: ok (files=0)"
+            elif
+        put: "  if"
+        why: an empty incremental is reported as broken
+    solutionNotes: Each archive can now be checked alone, without the originals and without the other archives.
+  - id: restore
+    title: Bring the week back
+    level: core
+    concept: restore-chain
+    story: "Tariq: \"If the disk breaks tonight, do these archives give me today's lists?\""
+    task: "After the archive tests, unpack every archive, oldest first, into one fresh `mktemp -d` folder. For each list in the restored `books` that `books` no longer has, print `extra in the restore: NAME`. Then print `chain restored: files=N, equal to the originals` if `diff -r` finds no difference, else `chain restored: files=N, DIFFERENT`."
+    hints:
+      - In which order must the archives be unpacked, and does the glob `backups/*.tar.gz` give it?
+      - '`full-` sorts before `incr-`, and the days sort as text. One loop with `tar -xzf "$archive" -C "$dir"`.'
+      - Loop over `"$dir"/books/*`, test `[[ ! -e books/$name ]]`, and count with `find "$dir/books" -type f | wc -l`.
+    mustUse:
+      - pattern: \bdiff\b
+        say: Compare with diff -r.
+    tests:
+      - stdin: |
+          2026-06-07
+          2026-06-08 novels.txt
+          2026-06-09 science.txt poems.txt
+        about: a new and two changed lists
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          incr-2026-06-09: files=2
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=1)
+          incr-2026-06-09.tar.gz: ok (files=2)
+          chain restored: files=4, equal to the originals
+      - stdin: |
+          2026-06-07
+          2026-06-08 -novels.txt history.txt
+        about: a deleted list comes back
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=1)
+          extra in the restore: novels.txt
+          chain restored: files=3, DIFFERENT
+      - stdin: |
+          2026-06-07
+          2026-06-08
+          2026-06-09 history.txt
+        about: a day without changes
+        hidden: true
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=0
+          incr-2026-06-09: files=1
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=0)
+          incr-2026-06-09.tar.gz: ok (files=1)
+          chain restored: files=3, equal to the originals
+    solution: |
+      #!/bin/bash
+      # The book lists were last changed long ago. Leave these lines as they are.
+      touch -d '2026-06-01 12:00' books/*.txt
+      mkdir -p backups
+      # backup DAY NIGHT: the backup of one night. Write it here.
+      backup() {
+        local day=$1 night=$2 kind
+        if (( night == 1 )); then
+          kind=full
+          find books -type f | sort > list.txt
+        else
+          kind=incr
+          find books -type f -newer stamp | sort > list.txt
+        fi
+        xargs -d '\n' -r sha256sum < list.txt > MANIFEST.sha256
+        tar -czf "backups/$kind-$day.tar.gz" -T list.txt MANIFEST.sha256
+        touch -d "$day 23:00" stamp
+        echo "$kind-$day: files=$(wc -l < list.txt)"
+      }
+      # Each input line is a day and the lists changed that day; -NAME means that NAME was deleted.
+      # Leave this loop as it is.
+      n=0
+      while read -r day rest; do
+        n=$((n + 1))
+        read -ra names <<< "$rest"
+        for name in "${names[@]}"; do
+          if [[ $name == -* ]]; then
+            rm -f "books/${name#-}"
+          else
+            echo "changed on $day" >> "books/$name"
+            touch -d "$day 12:00" "books/$name"
+          fi
+        done
+        backup "$day" "$n"
+      done
+      # Test every archive on its own.
+      for archive in backups/*.tar.gz; do
+        dir=$(mktemp -d)
+        tar -xzf "$archive" -C "$dir"
+        if [[ ! -s $dir/MANIFEST.sha256 ]]; then
+          echo "${archive#backups/}: ok (files=0)"
+        elif (cd "$dir" && sha256sum -c --quiet MANIFEST.sha256 > /dev/null 2>&1); then
+          echo "${archive#backups/}: ok (files=$(wc -l < "$dir/MANIFEST.sha256"))"
+        else
+          echo "${archive#backups/}: FAILED"
+        fi
+        rm -r "$dir"
+      done
+      # Restore the whole chain, in order, and compare it with the originals.
+      dir=$(mktemp -d)
+      for archive in backups/*.tar.gz; do
+        tar -xzf "$archive" -C "$dir"
+      done
+      for file in "$dir"/books/*; do
+        name=${file#"$dir"/books/}
+        if [[ ! -e books/$name ]]; then
+          echo "extra in the restore: $name"
+        fi
+      done
+      files=$(find "$dir/books" -type f | wc -l)
+      if diff -r books "$dir/books" > /dev/null; then
+        echo "chain restored: files=$files, equal to the originals"
+      else
+        echo "chain restored: files=$files, DIFFERENT"
+      fi
+      rm -r "$dir"
+    wrong:
+      - find: |-
+          for archive in backups/*.tar.gz; do
+            tar -xzf
+        put: |-
+          for archive in backups/full-*.tar.gz; do
+            tar -xzf
+        why: only the full backup is restored
+      - find: |2
+            if [[ ! -e books/$name ]]; then
+        put: |2
+            if [[ -e books/$name ]]; then
+        why: the wrong lists are reported as extra
+    solutionNotes: "The deleted list comes back from the full backup: a simple incremental cannot record a deletion. The restore test shows it, instead of a bad day."
+  - id: refuse
+    title: Never an empty full
+    level: stretch
+    required: false
+    concept: trial-restore
+    story: Ines remembers the eleven empty nights at Hill.
+    task: "If a full backup would hold no files, print `full-DAY: REFUSED, no files` and end the script with status 1, before tar writes anything."
+    hints:
+      - Which file tells you how many files the full would hold?
+      - "`list.txt` is empty: `[[ ! -s list.txt ]]`."
+      - '`if [[ $kind == full && ! -s list.txt ]]; then echo "$kind-$day: REFUSED, no files"; exit 1; fi` before tar.'
+    tests:
+      - stdin: |
+          2026-06-07 -history.txt -novels.txt -science.txt
+          2026-06-08 poems.txt
+        about: every list was deleted before the first night
+        expect: |
+          full-2026-06-07: REFUSED, no files
+      - stdin: |
+          2026-06-07
+          2026-06-08 novels.txt
+          2026-06-09 science.txt poems.txt
+        about: a normal week
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          incr-2026-06-09: files=2
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=1)
+          incr-2026-06-09.tar.gz: ok (files=2)
+          chain restored: files=4, equal to the originals
+      - stdin: |
+          2026-06-07
+          2026-06-08 -novels.txt history.txt
+        about: a deleted list later
+        hidden: true
+        expect: |
+          full-2026-06-07: files=3
+          incr-2026-06-08: files=1
+          full-2026-06-07.tar.gz: ok (files=3)
+          incr-2026-06-08.tar.gz: ok (files=1)
+          extra in the restore: novels.txt
+          chain restored: files=3, DIFFERENT
+    solution: |
+      #!/bin/bash
+      # The book lists were last changed long ago. Leave these lines as they are.
+      touch -d '2026-06-01 12:00' books/*.txt
+      mkdir -p backups
+      # backup DAY NIGHT: the backup of one night. Write it here.
+      backup() {
+        local day=$1 night=$2 kind
+        if (( night == 1 )); then
+          kind=full
+          find books -type f | sort > list.txt
+        else
+          kind=incr
+          find books -type f -newer stamp | sort > list.txt
+        fi
+        xargs -d '\n' -r sha256sum < list.txt > MANIFEST.sha256
+        if [[ $kind == full && ! -s list.txt ]]; then
+          echo "$kind-$day: REFUSED, no files"
+          exit 1
+        fi
+        tar -czf "backups/$kind-$day.tar.gz" -T list.txt MANIFEST.sha256
+        touch -d "$day 23:00" stamp
+        echo "$kind-$day: files=$(wc -l < list.txt)"
+      }
+      # Each input line is a day and the lists changed that day; -NAME means that NAME was deleted.
+      # Leave this loop as it is.
+      n=0
+      while read -r day rest; do
+        n=$((n + 1))
+        read -ra names <<< "$rest"
+        for name in "${names[@]}"; do
+          if [[ $name == -* ]]; then
+            rm -f "books/${name#-}"
+          else
+            echo "changed on $day" >> "books/$name"
+            touch -d "$day 12:00" "books/$name"
+          fi
+        done
+        backup "$day" "$n"
+      done
+      # Test every archive on its own.
+      for archive in backups/*.tar.gz; do
+        dir=$(mktemp -d)
+        tar -xzf "$archive" -C "$dir"
+        if [[ ! -s $dir/MANIFEST.sha256 ]]; then
+          echo "${archive#backups/}: ok (files=0)"
+        elif (cd "$dir" && sha256sum -c --quiet MANIFEST.sha256 > /dev/null 2>&1); then
+          echo "${archive#backups/}: ok (files=$(wc -l < "$dir/MANIFEST.sha256"))"
+        else
+          echo "${archive#backups/}: FAILED"
+        fi
+        rm -r "$dir"
+      done
+      # Restore the whole chain, in order, and compare it with the originals.
+      dir=$(mktemp -d)
+      for archive in backups/*.tar.gz; do
+        tar -xzf "$archive" -C "$dir"
+      done
+      for file in "$dir"/books/*; do
+        name=${file#"$dir"/books/}
+        if [[ ! -e books/$name ]]; then
+          echo "extra in the restore: $name"
+        fi
+      done
+      files=$(find "$dir/books" -type f | wc -l)
+      if diff -r books "$dir/books" > /dev/null; then
+        echo "chain restored: files=$files, equal to the originals"
+      else
+        echo "chain restored: files=$files, DIFFERENT"
+      fi
+      rm -r "$dir"
+    wrong:
+      - find: "! -s list.txt"
+        put: "! -e list.txt"
+        why: an empty list still counts as a backup
+    solutionNotes: An empty full backup is almost never what anybody wants. Refusing it loudly is better than a clean status for nothing.
+debrief:
+  idea: "**A backup is a promise that must be checked.** Keep it small with incrementals, let every archive carry a manifest of what it holds, and restore the whole chain regularly to see what really comes back."
+  cost: Each archive gets a small manifest, and the test unpacks everything once more. That is cheap next to a restore that fails on the day you need it.
+  other:
+    - title: GNU tar --listed-incremental
+      text: It keeps a snapshot file and also records deleted files, so a restore of the chain removes them again.
+    - title: rsync and snapshots
+      text: Tools such as rsync with --link-dest, or file systems with snapshots, give a full-looking copy for every day while storing only the changes.
+  mistakes:
+    - Moving the stamp before the backup has succeeded.
+    - Making the manifest from the originals instead of the files in the archive.
+    - Trusting a status 0 from a backup of an empty folder.
+  spot: Database dumps, photo libraries, the configuration of servers, and any folder that somebody will one day need back.

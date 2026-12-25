@@ -1,0 +1,259 @@
+id: log-reports
+title: "From logs to a daily report"
+tagline: One page each morning that answers the same questions, lined up, and compared with yesterday.
+minutes: 30
+concepts: [counts-by-group, value-by-key, report-layout, compare-days]
+requires: [reading-logs, logging-well, scheduled-jobs]
+goals:
+  - Count log lines by branch, hour or level with awk arrays, in a fixed order
+  - Find the value of a key in a key=value line with a small awk function
+  - Lay out a report with a header, aligned columns and a total
+  - Compare today's counts with yesterday's with join, including groups that are missing
+example:
+  output: "hour     ok errors\n09:00     4      1\n10:00     1      2\n11:00     2      2\n12:00     1      0\n13:00     1      0\n15:00     0      1\ntotal     9      6\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: what the report shows."
+    "3": "The header. The widths are the same as in the rows below, so the columns line up."
+    "4": "For each line: the hour is the first two characters. n counts all lines of that hour, e only the errors."
+    "5": "At the end, one row per hour: the good lines are all lines minus the errors. sort puts the hours in order."
+    "6": "The total row: NR is the number of all lines that awk has read."
+demos:
+  again: { output: "lines: 15\nerrors: 6\n      1 disk\n      3 login\n      2 printer\n" }
+  groups: { output: "branch=centre 1\nbranch=hill 3\nbranch=river 1\n" }
+  val: { output: "hill loan -\nriver loan -\nhill scan no-card\n" }
+  layout: { output: "--- without widths:\ncentre 1204\nharbour 87\nhill 312\n--- with widths:\nbranch    loans\ncentre     1204\nharbour      87\nhill        312\ntotal      1603\n" }
+  compare: { output: "centre 1180 1204\nharbour 90 87\nhill 312 312\n" }
+  inside: { output: "centre 1204 (+24)\nharbour 87 (-3)\nhill 312 (same)\n" }
+  write-it: { output: "ERROR 6\nOK 9\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: report-layout
+    prompt: "Why should a script make the morning report, and not Ines by hand?"
+    options:
+      - { text: "It asks the same questions the same way every day, without typing mistakes", correct: true }
+      - { text: "A script can read logs that Ines is not allowed to read", why: "A script has the rights of the user who runs it, no more. That is not the reason.", mistake: script-has-more-rights }
+      - { text: "Only a script can count lines in a log", why: "Ines counts them too, with the same pipes. What changes is the repetition.", mistake: script-counts-better }
+    explain: "Same questions, same layout, every day: then the only thing that changes is the news."
+  - id: group-count
+    type: output
+    concept: counts-by-group
+    prompt: "What does this print?"
+    code: |
+      printf '%s\n' 'a hill' 'b river' 'c hill' 'd hill' | awk '{ n[$2]++ } END { for (k in n) print k, n[k] }' | sort
+    answer: "hill 3\nriver 1"
+    hint: "One counter for each different second field."
+    explain: "n[\"hill\"] reaches 3, n[\"river\"] 1. sort gives them a fixed order."
+  - id: val-output
+    type: output
+    concept: value-by-key
+    prompt: "Which value does `val(\"error\")` find?"
+    code: |
+      echo '09:07 ERROR error=no-card branch=hill' | awk 'function val(k,   i) {
+        for (i = 1; i <= NF; i++) if (index($i, k "=") == 1) return substr($i, length(k) + 2)
+        return ""
+      }
+      { print val("error") }'
+    answer: "no-card"
+    hint: "Which field starts with `error=`? The level ERROR does not have the `=`."
+    explain: "The field `error=no-card` starts with the key and `=`. substr starts after them."
+  - id: width-blank
+    type: blank
+    concept: report-layout
+    prompt: "Fill the gap (a number) so that 42 stands at the right end of six places, as `    42|`."
+    code: |
+      printf '%____d|\n' 42
+    accept: ["6"]
+    hint: "How many places in all?"
+    explain: "`%6d` fills up with spaces on the left. `%-6d` would fill on the right."
+  - id: join-sorted
+    type: choice
+    concept: compare-days
+    prompt: "What does join need from its two files?"
+    options:
+      - { text: "Both sorted by the field that it joins on", correct: true }
+      - { text: "The same number of lines", why: "join pairs lines by their key, not by their position.", mistake: join-by-line }
+      - { text: "Numbers in the first field", why: "Branch names are fine as keys.", mistake: join-needs-numbers }
+    explain: "join walks through both files at once, like zipping two sorted lists. Unsorted input makes it miss pairs."
+  - id: change-note
+    type: output
+    concept: compare-days
+    prompt: "Harbour had 10 loans yesterday and 7 today. What is printed?"
+    code: |
+      read -r branch yesterday today <<< 'harbour 10 7'
+      change=$((today - yesterday))
+      if (( change > 0 )); then note="+$change"; elif (( change < 0 )); then note=$change; else note='same'; fi
+      echo "$branch $today ($note)"
+    answer: "harbour 7 (-3)"
+    hint: "7 minus 10."
+    explain: "A negative number brings its own minus sign. Only the plus must be added by hand."
+  - id: close-why
+    type: choice
+    concept: report-layout
+    prompt: "In awk, rows go to `| \"sort\"`, then `close(\"sort\")`, then the total is printed. Why the close?"
+    options:
+      - { text: "So that sort prints all rows before the total appears", correct: true }
+      - { text: "To delete the rows that were already sorted", why: "close removes nothing. What does it wait for?", mistake: close-deletes }
+      - { text: "awk cannot print after a pipe without it", why: "It can, but the total could then land in the middle of the rows.", mistake: close-required }
+    explain: "sort can only print when it has all its lines. close ends its input and waits for its output."
+  - id: sort-before
+    type: choice
+    concept: counts-by-group
+    prompt: "A report prints `for (b in n)` without sort. Monday it shows hill first, Tuesday river. Why?"
+    options:
+      - { text: "awk does not promise any order for the keys of an array", correct: true }
+      - { text: "Because the branch with the most loans comes first", why: "awk does not sort by value either.", mistake: awk-sorts-by-value }
+      - { text: "Because the log was rotated in the night", why: "Even the same log can give another order with another awk.", mistake: rotation-order }
+    explain: "Pipe the rows through sort, so that the page looks the same every day."
+  - id: total-order
+    type: order
+    concept: report-layout
+    prompt: "Make the counts, sort them, and print them with a total. Put the lines in order."
+    lines: ["printf '%s\\n' 'hill 3' 'centre 2' > c.txt", "sort c.txt > sorted.txt", "awk '{ s += $2; print } END { print \"total\", s }' sorted.txt"]
+    hint: "Each line reads what the line before it wrote."
+    explain: "The counts, then the sorted copy, then the rows with the total at the end."
+  - id: join-output
+    type: output
+    concept: compare-days
+    prompt: "What does join print?"
+    code: |
+      printf '%s\n' 'centre 5' 'hill 3' > monday.txt
+      printf '%s\n' 'centre 6' 'hill 2' > tuesday.txt
+      join monday.txt tuesday.txt
+    answer: "centre 5 6\nhill 3 2"
+    hint: "One line per branch: the key, then the rest of the first file, then the rest of the second."
+    explain: "Monday's number comes first, because monday.txt is the first file."
+  - id: zero-hour
+    type: choice
+    concept: compare-days
+    prompt: "Station had no loans today. Its line is missing from the report. Why?"
+    options:
+      - { text: "No line of the log named Station, so no counter was made", correct: true }
+      - { text: "awk removes counters with the value 0", why: "awk keeps every counter it made. Which counter was never made?", mistake: awk-drops-zero }
+      - { text: "sort removes lines that start with an s", why: "sort keeps every line.", mistake: sort-drops }
+    explain: "Groups exist only when a line names them. Join with yesterday's list and `-a 1 -e 0`, or list the branches yourself."
+exercises:
+  - id: per-branch
+    title: Loans for each branch
+    level: warm-up
+    concept: counts-by-group
+    story: "Bo wants the first line of the report: how many lines each branch wrote."
+    task: "The input is the log of one day. The third field is always `branch=NAME`. Print `NAME COUNT` for each branch, sorted by name, without `branch=`."
+    hints:
+      - "Which awk array counts lines by a key?"
+      - "`n[substr($3, 8)]++` counts by the name after `branch=`. Print all in END."
+      - "`awk '{ n[substr($3, 8)]++ } END { for (b in n) print b, n[b] }' | sort`"
+    mustUse: [{ pattern: "\\bawk\\b", say: "Count with awk." }]
+    tests:
+      - { stdin: "09:02 INFO  branch=hill event=loan\n09:05 INFO  branch=river event=loan\n10:12 INFO  branch=hill event=loan\n", expect: "hill 2\nriver 1", about: "two branches" }
+      - { stdin: "08:00 INFO  branch=station event=loan\n08:01 ERROR branch=centre event=scan\n08:02 INFO  branch=centre event=loan\n08:03 INFO  branch=harbour event=loan\n", expect: "centre 2\nharbour 1\nstation 1", about: "three branches, not in order" }
+      - { stdin: "12:00 WARN  branch=river event=slow\n", expect: "river 1", hidden: true, about: "a single line" }
+    solutionNotes: "`substr($3, 8)` skips the seven characters of `branch=`. sort gives the fixed order."
+  - id: the-table
+    title: The table
+    level: core
+    concept: report-layout
+    story: "Wren wants the loans and the errors of each branch on one page, with a total."
+    task: "The input is a day's log; after the time and the level, the pairs may come in any order. Print a header `branch loans errors` with `%-8s %6s %6s`, then one row per branch, sorted, with `%-8s %6d %6d`: the lines with `event=loan`, and the lines with the level ERROR. Then a row `total` in the same format."
+    hints:
+      - "How do you find `branch=` and `event=` when they can stand anywhere?"
+      - "A function `val(k)` that loops over the fields, two arrays for loans and errors, and a third for every branch seen."
+      - "In END, print the rows with `| \"sort\"`, call `close(\"sort\")`, then print the total."
+    mustUse: [{ pattern: "\\bprintf\\b", say: "Line up the columns with printf." }]
+    tests:
+      - { stdin: "09:02 INFO  branch=hill event=loan\n09:07 ERROR branch=hill event=scan\n10:15 INFO  event=loan branch=centre\n", expect: "branch    loans errors\ncentre        1      0\nhill          1      1\ntotal         2      1", about: "pairs in another order" }
+      - { stdin: "08:00 INFO  branch=river event=loan\n08:01 INFO  branch=river event=loan\n08:02 WARN  branch=river event=slow\n08:03 ERROR event=scan branch=station error=no-card\n", expect: "branch    loans errors\nriver         2      0\nstation       0      1\ntotal         2      1", about: "a branch with errors only" }
+      - { stdin: "09:00 INFO  branch=hill event=loans\n09:01 INFO  branch=hill event=loan\n", expect: "branch    loans errors\nhill          1      0\ntotal         1      0", hidden: true, about: "an event with a similar name" }
+    solutionNotes: "Looking values up by key makes the report survive a change in the order of the pairs. Counting `seen` separately keeps branches with no loans on the page."
+  - id: than-yesterday
+    title: Up or down?
+    level: stretch
+    required: false
+    concept: compare-days
+    story: "Tariq wants each branch with today's number and the change from yesterday."
+    task: "The starter counts today's loans into `counts-today.txt`. For every branch in `counts-yesterday.txt`, print `NAME TODAY (CHANGE)`: `+N` for more, `-N` for fewer, `same` for equal. A branch with no loans today has 0."
+    hints:
+      - "Which command puts the lines of two sorted files with the same first field together, and keeps a branch that only one file has?"
+      - "`join -a 1 -e 0 -o 0,1.2,2.2` keeps every line of the first file and writes 0 where the second has none."
+      - "Read the joined lines with `while read -r branch before now`, and choose the note with `(( change > 0 ))`."
+    tests:
+      - { stdin: "09:00 INFO  branch=centre event=loan\n09:01 INFO  branch=centre event=loan\n09:02 INFO  branch=hill event=loan\n", expect: "centre 2 (-1)\nharbour 0 (-2)\nhill 1 (-3)\nriver 0 (-1)\nstation 0 (-2)", about: "a quiet day" }
+      - { stdin: "09:00 INFO  branch=centre event=loan\n09:01 INFO  branch=centre event=loan\n09:02 INFO  branch=centre event=loan\n09:03 INFO  branch=harbour event=loan\n09:04 INFO  branch=harbour event=loan\n09:05 INFO  branch=harbour event=loan\n09:06 INFO  branch=hill event=loan\n09:07 INFO  branch=hill event=loan\n09:08 INFO  branch=hill event=loan\n09:09 INFO  branch=hill event=loan\n09:10 INFO  branch=river event=loan\n09:11 INFO  branch=station event=loan\n09:12 INFO  branch=station event=loan\n", expect: "centre 3 (same)\nharbour 3 (+1)\nhill 4 (same)\nriver 1 (same)\nstation 2 (same)", about: "one branch grows" }
+      - { stdin: "", expect: "centre 0 (-3)\nharbour 0 (-2)\nhill 0 (-4)\nriver 0 (-1)\nstation 0 (-2)", hidden: true, about: "no loans at all" }
+    solutionNotes: "Yesterday's file lists every branch, so it decides which lines appear. `-e 0` turns a missing count into a real zero."
+ownWords:
+  prompt: "Explain to Bo how the morning report is made, and why it compares with yesterday."
+  model: "A script reads yesterday's log and counts the lines of each branch with awk arrays, looking the branch and the event up by their keys. It sorts the rows and lines them up with printf, with a header and a total. It keeps the counts in a file for each day, and join puts yesterday's and today's numbers side by side, so the page shows whether a branch went up or down. A branch with no lines today still appears with 0."
+check:
+  - id: c-why
+    type: choice
+    concept: report-layout
+    prompt: "What makes a daily report easy to read week after week?"
+    options:
+      - { text: "The same questions in the same layout, so only the numbers change", correct: true }
+      - { text: "A different order every day, so that nobody gets bored", why: "Then readers must search for their line every morning.", mistake: variety-helps }
+      - { text: "All log lines of the day, so that nothing is missing", why: "Then it is a log, not a report.", mistake: report-is-log }
+    explain: "A fixed layout lets the eye go straight to what changed."
+  - id: c-group
+    type: output
+    concept: counts-by-group
+    prompt: "How many errors does each hour have?"
+    code: |
+      printf '%s\n' '09:10 ERROR' '09:40 INFO' '10:05 ERROR' '09:50 ERROR' | awk '$2 == "ERROR" { n[substr($1, 1, 2)]++ } END { for (h in n) print h, n[h] }' | sort
+    answer: "09 2\n10 1"
+    hint: "Only ERROR lines are counted, by the first two characters of the time."
+    explain: "Two errors in hour 09, one in hour 10. The INFO line is skipped by the condition."
+  - id: c-sort
+    type: choice
+    concept: counts-by-group
+    prompt: "Why does the report pipe awk's rows through sort?"
+    options:
+      - { text: "The order of `for (k in n)` is not fixed", correct: true }
+      - { text: "awk cannot print more than one row without sort", why: "It prints as many as you like.", mistake: awk-one-row }
+      - { text: "sort adds up the equal rows", why: "sort only orders lines.", mistake: sort-adds }
+    explain: "A fixed order makes the page the same every day."
+  - id: c-printf
+    type: output
+    concept: report-layout
+    prompt: "What does printf print? (The bars show where the places end.)"
+    code: |
+      printf '%-5s|%4d|\n' ab 7
+    answer: "ab   |   7|"
+    hint: "`-` fills on the right, a number without `-` is filled on the left."
+    explain: "ab and three spaces make five places; three spaces and 7 make four."
+  - id: c-join
+    type: blank
+    concept: compare-days
+    prompt: "Fill the gap (an option) so that join keeps every line of the first file, also without a partner: `join ____ 1 -e 0 -o 0,1.2,2.2 a.txt b.txt`"
+    code: |
+      printf '%s\n' 'centre 3' 'hill 4' > a.txt
+      printf '%s\n' 'centre 5' > b.txt
+      join ____ 1 -e 0 -o 0,1.2,2.2 a.txt b.txt
+    accept: ["-a"]
+    hint: "a for all lines of one file."
+    explain: "`-a 1` keeps unpaired lines of file 1. `-e 0` fills the missing field, here hill gets 0."
+  - id: c-val
+    type: choice
+    concept: value-by-key
+    prompt: "Why look values up by key instead of using `$3`?"
+    options:
+      - { text: "The pairs of a key=value line may come in any order", correct: true }
+      - { text: "Because awk cannot count fields beyond two", why: "awk reads any number of fields.", mistake: awk-two-fields }
+      - { text: "Because $3 is always the time", why: "The time is the first field here.", mistake: fields-mixed }
+    explain: "A new pair added in the middle would shift every position. A key stays a key."
+  - id: c-compare
+    type: output
+    concept: compare-days
+    prompt: "Which branches lost loans?"
+    code: |
+      printf '%s\n' 'centre 5' 'hill 3' 'river 4' > a.txt
+      printf '%s\n' 'centre 6' 'hill 1' 'river 4' > b.txt
+      join a.txt b.txt | awk '$3 < $2 { print $1 }'
+    answer: "hill"
+    hint: "After join, the second field is yesterday and the third is today."
+    explain: "Only Hill has fewer today than yesterday."
+references:
+  - { title: "The AWK manual (gawk): Arrays", url: "https://www.gnu.org/software/gawk/manual/html_node/Arrays.html" }
+  - { title: "man7.org: join(1)", url: "https://man7.org/linux/man-pages/man1/join.1.html" }
+  - { title: "man7.org: mawk(1)", url: "https://man7.org/linux/man-pages/man1/mawk.1.html" }

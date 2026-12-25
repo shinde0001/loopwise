@@ -1,0 +1,218 @@
+=== open | Everything in one function
+
+This is how renting a bike looked after three years of quick changes:
+
+<Code name="tangled" title="Database, prices and web page in one" />
+
+It works. Now Priyanka must add a new price rule for students.
+
+<Say who="Priyanka" role="maintains the code">To test one line of the price, I need a database with a table, and I have to read the answer out of a piece of a web page. And if Amara moves us from SQLite to another database, the price code changes too.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Layers that stay apart
+
+The function does three different jobs: it keeps data, it decides prices, and it talks to the outside world. Each job changes for its own reasons. Prices change when the city decides. The database changes when Amara decides. The web page changes when the app team decides. Code that mixes them must change for all three.
+
+### Three layers
+
+Split the code by job into **layers**, from the inside out:
+
+| Layer | What it holds | Example | Knows about |
+|---|---|---|---|
+| the rules (inside) | prices, limits, what is allowed | `fees.py` | nothing outside itself |
+| the service | what the system does: rent a bike, give it back | `rentals.py` | the rules |
+| the edges (outside) | database, web, screen, input | `storage.py`, `main.py` | everything they need |
+
+The rules are plain functions: values in, values out, no files, no printing. Like the recipes in a kitchen: the recipe does not care whether the food comes from the market or the garden, or who eats it.
+
+<Ask id="which-layer" />
+
+### One rule: arrows point inward
+
+A layer may import from its own layer or from a layer further in, never from one further out. `rentals` may use `fees`. `fees` must not import `sqlite3` or the web code. Then the inside can be understood, tested and reused without the outside.
+
+<LayerLabPy />
+
+<Ask id="arrow-rule" />
+
+### Pass the storage in
+
+The service needs to read and change free bikes, but it must not import the database. The answer: it gets a **store** object as a parameter, and only calls its methods, `free_bikes` and `take_bike`. Which store it gets is decided at the outermost edge, in `main.py`. This is called **dependency injection**: the parts a function depends on are handed to it from outside.
+
+<Code name="inject" title="The same rent, two stores" edit />
+
+`rent` cannot tell the two stores apart, and it does not need to. Moving to another database means writing one new store class. The rules and the service stay as they are.
+
+<Ask id="inject-why" />
+
+<Ask id="duck-store" />
+
+### Tests without a database
+
+With the layers apart, a test of the price needs no database at all, and a test of renting uses the small `MemoryStore`. A simple stand-in like that is called a **fake**.
+
+<Code name="fake-test" title="Tests with a fake store" edit />
+
+The program has several files, and every run begins again with fresh files.
+
+<Note>
+
+**The idea in three lines**
+
+Split the code by job: rules inside, the service around them, database and web at the edges.
+
+Imports point inward only, so the rules never know about the outside.
+
+Hand the storage in from outside, so it can be swapped, and faked in tests.
+
+</Note>
+
+=== inside | Checking the rule with a program
+
+A rule that only lives in people's heads is broken by the first hurried change. A small program can check it. The module `ast` (abstract syntax tree) reads Python code and gives its parts as objects, without running it. An `ast.Import` is a line like `import sqlite3`, an `ast.ImportFrom` a line like `from fees import fee`:
+
+<Code name="check-imports" title="Who imports whom" edit />
+
+`ast.walk(tree)` visits every part of the file. The check finds that `fees.py` imports `sqlite3`, which the rule forbids. Teams run checks like this together with the tests, so a forbidden import never gets in.
+
+<Ask id="ast-what" />
+
+### Errors cross layers as exceptions
+
+The rule "no bike, no rental" belongs inside. But the answer "409" belongs to the web, which is outside. So the inside raises an exception of its own, and the outer layer turns it into a message for its world:
+
+<Code name="errors" title="An error from the inside, an answer at the edge" edit />
+
+The same `NoBikeError` can become a line on the station screen, an HTTP answer for the app, or a line in a log. The rule is written once.
+
+<Ask id="error-where" />
+
+<Deeper title="For the curious: names for these ideas">
+
+- This shape is known as **hexagonal architecture**, or **ports and adapters**, or **clean architecture**. The details differ; the arrow rule is the same.
+- In Python, a `typing.Protocol` can describe what a store must offer (`free_bikes`, `take_bike`), so that a type checker such as mypy checks every store class.
+- The tool **import-linter** checks rules about imports between the parts of a package, like the program above.
+- Do not overdo it. A script of fifty lines needs no layers. The more people and years a program has, the more the layers pay off.
+
+</Deeper>
+
+=== read | Three layers in four files
+
+The rules in `fees.py`, the service in `rentals.py`, the storage in `storage.py`, and `main.py` that puts them together.
+
+<Read />
+
+Change `{"Park": 2}` to `{"Park": 1}`. Before you run it, say what the three lines print.
+
+<Code name="example" title="Rules, service and storage" edit />
+
+=== predict | Which layer changes?
+
+<Ask id="predict-store" />
+
+<Ask id="predict-error" />
+
+<Ask id="bug-layer" />
+
+<Ask id="order-inject" />
+
+=== write | A new price rule
+
+Rides over two hours get 10% off. Only one file needs to change.
+
+<Code name="write-it" title="One rule, one file" edit />
+
+<Try>
+
+- Add the discount to `fee` in `fees.py`: over 120 minutes, `price * 9 // 10`. Which other files did you have to open?
+- Give `MemoryStore` the bikes `{"Park": 1}`. Which output changes, and which file did you change?
+- Add `import storage` at the top of `fees.py`. The program still runs. Why is it still wrong?
+
+</Try>
+
+=== solve | Keep the parts apart
+
+<Exercise id="pure-fee" />
+
+<Exercise id="store" />
+
+<Exercise id="layers" />
+
+=== judge | Use it well
+
+### How many layers?
+
+| Program | Shape |
+|---|---|
+| a script that runs once | one file is fine |
+| a tool used by the team for months | rules in their own module, the rest around them |
+| a system used by many people for years | layers, a store passed in, and a check of the imports |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Printing inside the rules">
+
+A `print` or an `input` in `fee` ties the rule to one screen. Return a value, and let the outer layer decide how to show it.
+
+</Trap>
+
+<Trap title="The database inside the service">
+
+`rentals.py` with `import sqlite3` cannot be tested without a database, and must change when the database changes. Hand it a store.
+
+</Trap>
+
+<Trap title="Layers for their own sake">
+
+Five layers, each passing one call on to the next, make simple code hard to follow. Every layer must hold a real job.
+
+</Trap>
+
+<Trap title="Web answers from the inside">
+
+`raise HTTPError(409)` in the rules makes them depend on the web. Raise `NoBikeError`, and let the web layer choose the answer.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Django** splits an application into models (the data), views (the answers to requests) and templates (the pages).
+- **FastAPI** has "dependencies": the framework hands a database session into each function, the same idea as passing the store.
+- **Large companies** draw their systems as boxes with arrows that only point one way, for the same reasons.
+
+### Interview questions
+
+<Interview q="Why separate business logic from storage and web code?">
+Each changes for different reasons and at different times. Separated, the rules can be read and tested without a database or server, and the storage or the web part can be replaced without touching them.
+</Interview>
+
+<Interview q="What is dependency injection?">
+Giving a function or object the things it depends on, such as a storage object, from the outside, instead of creating or importing them inside. Then they can be swapped, for example a fake in tests.
+</Interview>
+
+<Interview q="What is the dependency rule of layered designs?">
+Dependencies point inward: outer layers like web and database may import the inner ones, but the core rules never import the outer layers.
+</Interview>
+
+### What this connects to
+
+**Classes that work together** and **same call, different objects** from the Intermediate course are what makes two stores interchangeable. **Your own exceptions** carry errors across layers. **Packages** of the last lesson are the natural home for the inner layers.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Before it goes in
+
+The code is in layers now, and a new colleague has sent their first change: a new way to rent with a token. It looks fine at first sight.
+
+<Say who="Priyanka" role="maintains the code">Fine at first sight is how the minus forty bikes got in. Who reads a change before it goes into the system, and what do they look for?</Say>
+
+**Next time:** reading code like a reviewer.
+
+<Finish />

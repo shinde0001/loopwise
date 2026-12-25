@@ -1,0 +1,256 @@
+=== open | Four threads, one hour
+
+The night report calculates statistics for every trip of the day. Here it is, much shortened, for three days. Noor put it into a pool of threads:
+
+<Code name="threads-calc" title="Calculating in threads" />
+
+<Say who="Noor" role="data work">The right numbers. But with the real data, it takes exactly as long as before. Four threads, four cores in the computer, and three of the cores are bored.</Say>
+
+You know the reason from the lesson on threads: the GIL lets only one thread calculate Python code at a time.
+
+<Ask id="open-guess" />
+
+=== understand | Several Pythons at once
+
+### What a process is
+
+Every program that runs on a computer is a **process**: the program, with its own memory, its own names and values. When you press Run, one Python process starts.
+
+A program can start more processes: helper Pythons that run beside it. Each one has:
+
+- its **own memory**: it sees a copy of what it was given, nothing else;
+- its **own GIL**: so several processes can calculate at the same time, one per core.
+
+<Ask id="what-process" />
+
+Threads are colleagues at one desk, with one shared calculator that only one of them can use at a time. Processes are colleagues in separate offices, each with a calculator of their own. They work truly at the same time, but every paper they need must be copied and sent to them, and every result must be sent back.
+
+### A pool of processes
+
+`multiprocessing.Pool` starts a few helper processes and shares out the work:
+
+```python
+from multiprocessing import Pool
+
+
+def day_total(trips):
+    return sum(minutes * minutes % 97 for minutes in trips)
+
+
+if __name__ == "__main__":
+    with Pool(2) as pool:
+        totals = pool.map(day_total, days)
+```
+
+- `Pool(2)` starts 2 helpers. More helpers than cores do not help.
+- `pool.map(function, items)` sends each item to a free helper, and returns the results **in the order of the items**.
+- `with` stops the helpers at the end.
+
+<Ask id="map-order" />
+
+The work really happens elsewhere. `os.getpid()` gives the number of the process that runs it:
+
+<Code name="another-process" title="Where the work runs" />
+
+Try the same jobs with threads and with processes, and see what each one costs:
+
+<CoresLabPy />
+
+<Ask id="which-tool" />
+
+### What travels, and what does not
+
+A helper has its own memory. So:
+
+- the **arguments** are copied to it,
+- the **return value** is copied back,
+- anything else it changes stays in the helper.
+
+<Code name="own-memory" title="Two lists called seen" />
+
+<Ask id="own-memory-why" />
+
+To copy a value from one process to another, Python packs it into bytes and unpacks it on the other side. This is called **pickling**. Numbers, texts, lists, dictionaries and tuples can be pickled. A function is sent only by its name, so the helper must be able to find it by that name: it must be defined with `def` at the top level of the file.
+
+<Ask id="what-travels" />
+
+<Ask id="lambda-why" />
+
+### The main guard
+
+On Windows and macOS, a helper starts as a fresh Python that **imports your file** to find the function. Every line at the top level runs again in the helper. Without a guard, each helper would reach `Pool(2)` and try to start helpers of its own. Python stops that with an error:
+
+```
+RuntimeError:
+        An attempt has been made to start a new process before the
+        current process has finished its bootstrapping phase.
+```
+
+So everything that starts the work stands under the **main guard** from Python Intermediate: `if __name__ == "__main__":`. In a helper, `__name__` is not `"__main__"`, and the guarded part is skipped.
+
+<Ask id="guard-why" />
+
+<Note>
+
+**The idea in three lines**
+
+- A process is a separate Python with its own memory and its own GIL, so processes can calculate at the same time.
+- `Pool.map` copies each item to a helper and copies the result back, in the order of the input.
+- The function must be defined at the top level, and the start of the work must stand under the main guard.
+
+</Note>
+
+<Deeper title="For the curious: fork, spawn and forkserver">
+
+There are three ways to start a helper. **fork** copies the running program, with everything in it; it is fast, and it was the default on Linux up to Python 3.13. **spawn** starts a fresh Python that imports your file; it is the default on Windows and macOS. **forkserver** starts one clean helper that makes copies of itself; it became the default on Linux in Python 3.14. The lessons here run on Linux with Python 3.10, so they use fork, and a missing guard would go unnoticed. Write the guard anyway: your program will one day run on another computer.
+
+</Deeper>
+
+=== inside | What a pool really does
+
+When `with Pool(2)` starts, Python starts two helper processes. Then, for `pool.map(day_total, days)`:
+
+1. The main process pickles the name `day_total` and the first day's list, and sends the bytes to a helper through a pipe, a one-way line for bytes between two processes.
+2. The helper unpickles them, looks up `day_total` in its copy of your file, and calls it.
+3. It pickles the result, a single number, and sends it back.
+4. The next day goes to whichever helper is free.
+5. `map` waits for all results and puts them in the order of the input.
+
+The costs are in steps 1 and 3, and in starting the helpers. For three lists of 100000 numbers that is small, compared to the calculation. For ten numbers it would be more than the work itself.
+
+A pickled lambda fails at step 1:
+
+<Code name="lambda" title="A function without a name" />
+
+<Deeper title="For the curious: sharing memory anyway">
+
+`multiprocessing` also has `Value`, `Array` and `Manager`, which let processes share a few values, with locks. They are slower and more complicated than sending data and returning results. Good designs avoid them: give each process its part of the data, and combine the results in the main process.
+
+</Deeper>
+
+=== read | Read every line
+
+Three days of statistics in two helper processes.
+
+<Read />
+
+Change `Pool(2)` to `Pool(3)`, and then to `Pool(1)`. Does the result change? Then add a print inside `day_total`. Which process writes it?
+
+<Code name="example" title="The night report in a pool" edit />
+
+=== predict | Where does it happen?
+
+<Ask id="predict-guard" />
+
+<Ask id="bug-guard" />
+
+<Ask id="order-pool" />
+
+=== write | The longest trip, in pieces
+
+Cut a list of trips into pieces, let the helpers find the longest trip of each piece, and take the longest of the longest.
+
+<Code name="write-it" title="Pieces and a pool" edit />
+
+<Try>
+
+- Change the size of the pieces to 5. How many pieces travel now?
+- Replace `longest` with a lambda in `pool.map`. Read the error.
+- Use `from concurrent.futures import ProcessPoolExecutor` and `with ProcessPoolExecutor(max_workers=2) as pool:` instead. Does `pool.map` still work? (It returns an iterator, so wrap it in `list(...)`.)
+
+</Try>
+
+=== solve | Heavy work in a pool
+
+<Exercise id="prices" />
+
+<Exercise id="night-report" />
+
+<Exercise id="chunks" />
+
+=== judge | Use it well
+
+### The same interface for threads and processes
+
+`ProcessPoolExecutor` from `concurrent.futures` works exactly like the thread pool from the lesson on threads:
+
+<Code name="executor" title="A process pool with futures" />
+
+So you can switch between threads and processes with one word, and measure which one is faster for your job.
+
+### Threads, processes, or neither?
+
+| The work | Use |
+|---|---|
+| waits for networks or files | threads (or asyncio, next lesson) |
+| calculates for seconds or more | processes |
+| calculates for a moment | neither: one after another |
+| needs much shared, changing data | first think again about the design |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Forgetting the main guard">
+
+It works on your Linux computer and fails on a colleague's laptop. Put the start of the work under `if __name__ == "__main__":`.
+
+</Trap>
+
+<Trap title="Expecting changes to come back">
+
+A helper changes its own copy. Return what you need, and combine it in the main process.
+
+</Trap>
+
+<Trap title="Lambdas and inner functions">
+
+A pool can send only functions that it can find by name at the top level of the file. Use `def` at the top level.
+
+</Trap>
+
+<Trap title="Too many tiny jobs">
+
+Every item is pickled, sent and returned. Send a few big chunks, not a million small items.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Data work**: big reports, image and video processing, scientific calculations.
+- **Test runners** such as pytest with a plugin run tests in several processes at once.
+- **Web servers** such as Gunicorn start several processes of the same web service, one per core.
+
+### Interview questions
+
+<Interview q="When do you use multiprocessing instead of threading in Python?">
+For CPU-bound work. Threads share one GIL, so pure Python calculations do not run in parallel. Processes each have their own interpreter and GIL. For I/O-bound work, threads or asyncio are cheaper.
+</Interview>
+
+<Interview q="Why must the target of a process pool be a top-level function?">
+Functions are pickled by reference: the child receives the module and name and imports it. Lambdas, nested functions and bound methods of unpicklable objects cannot be found that way.
+</Interview>
+
+<Interview q="Why is if __name__ == '__main__' required with multiprocessing?">
+With the spawn and forkserver start methods, the child imports the main module. Without the guard, the code that creates the pool would run again in every child.
+</Interview>
+
+### What this connects to
+
+**The main guard** from Python Intermediate, which you now need for real. **Futures** from the lesson on threads. And the lesson on speed later in this course shows how to measure whether a pool really helps.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A thousand waits at once
+
+The night report runs in a quarter of the time now. Then Amara looks at the station service again.
+
+<Say who="Amara" role="servers">For waiting, threads are right. But a thread costs memory, and the city wants a thousand partners asking at once. A thousand threads, mostly asleep? There is a lighter way: one thread that switches between waits itself.</Say>
+
+**Next time:** async and await.
+
+<Finish />

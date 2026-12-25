@@ -1,0 +1,365 @@
+id: mutexes
+title: "Taking turns: mutexes"
+tagline: When several threads must change the same value, let them take turns, one at a time.
+minutes: 35
+concepts: [data-race, mutex, lock-guard, short-lock, deadlock]
+requires: [threads]
+goals:
+  - Explain why `sold = sold + 1` loses sales when two threads run it at the same time
+  - Protect a shared value with `std::mutex` and `std::lock_guard`
+  - Keep the locked part short, and put a check and its change under the same lock
+  - Lock two mutexes with `std::scoped_lock`, so that two threads cannot wait for each other forever
+example:
+  output: |
+    Sold today: 2000
+  lines:
+    "2": "Announces `std::mutex` and `std::lock_guard`."
+    "3": "Announces `std::thread`."
+    "6": "The counter that all gates share. It lives outside of all functions, so every thread sees the same one."
+    "7": "The mutex that guards `sold`. The name says what it protects."
+    "9": "The work of one gate: sell `tickets` tickets, one after another."
+    "10": "One round for each ticket."
+    "11": "Takes the mutex. If another gate holds it, this thread waits here. `guard` gives it back at the end of the round."
+    "12": "Only one thread at a time can be on this line. So no sale is lost."
+    "13": "The end of the round. `guard` is destroyed here, and its destructor unlocks the mutex."
+    "14": "The end of the function."
+    "17": "A place for the ten threads."
+    "18": "Ten gates."
+    "19": "Starts a gate that sells 200 tickets. The 200 is copied into the new thread."
+    "20": "The end of the loop. Ten threads may be selling now."
+    "21": "Goes through all gates."
+    "22": "Waits until this gate has finished."
+    "23": "After this loop, nobody changes `sold` any more."
+    "24": "Prints the result. With the mutex, it is 2000 on every run."
+    "25": "Ends the program and reports that all went well."
+    "26": "The end of `main`."
+demos:
+  lost-sales: {}
+  lock-unlock: { output: "Sold: 200000\n" }
+  locally: { output: "Sold today: 1000000\n" }
+  two-locks: { output: "Valley: 3000, summit: 7000\n" }
+  copy-mutex: { fails: deleted-function }
+  write-it: { output: "Guests on board: 5000\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: data-race
+    prompt: "Ten gates each sold 200 tickets, and `sold` says 1873. Where could the missing sales be?"
+    options:
+      - { text: "Some threads were never started", why: "Every gate printed that it had sold 200. They all ran.", mistake: thread-not-started }
+      - { text: "Some additions were lost, because two gates changed `sold` at the same moment", correct: true }
+      - { text: "An `int` cannot hold numbers above 1873", why: "An `int` holds numbers above two thousand million.", mistake: int-too-small }
+      - { text: "`std::cout` printed the number before the end", why: "The program printed after all joins.", mistake: printed-early }
+    explain: "One addition looks like one step, but it is three: read the value, add 1, write it back. Two gates can read the same old value, and then one sale disappears."
+  - id: three-steps
+    type: choice
+    concept: data-race
+    prompt: "`sold` is 5. Gate A and gate B both run `sold = sold + 1;`. Both read before either one writes. What is `sold` afterwards?"
+    options:
+      - { text: "7", why: "What did each gate read, and what did each write back?", mistake: steps-are-one }
+      - { text: "6", correct: true }
+      - { text: "5", why: "Each gate writes its result back. Does any of them write 5?", mistake: writes-lost-completely }
+      - { text: "The program stops with an error", why: "Nobody checks this. The program goes on with a wrong number.", mistake: race-stops }
+    explain: "Both read 5, both compute 6, both write 6. Two sales, but the counter grew only by one."
+  - id: what-race
+    type: choice
+    concept: data-race
+    prompt: "Which program has a data race?"
+    options:
+      - { text: "Two threads only read the same vector", why: "Does anybody change something?", mistake: reading-is-race }
+      - { text: "Two threads write into two different places of a vector", why: "Is it the same place?", mistake: different-places-race }
+      - { text: "Two threads add to the same `int`, and nothing makes them take turns", correct: true }
+      - { text: "Two threads add to the same `int`, each one under the same mutex", why: "What does the mutex do with the second thread?", mistake: mutex-not-enough }
+    explain: "A data race needs three things: the same place, at the same time, and at least one thread that writes. A mutex takes away \"at the same time\"."
+  - id: lock-what
+    type: choice
+    concept: mutex
+    prompt: "Gate A holds `sold_lock`. Gate B calls `sold_lock.lock()`. What happens to gate B?"
+    options:
+      - { text: "It waits until gate A unlocks, and then takes the mutex", correct: true }
+      - { text: "It skips the line and goes on", why: "Then the mutex would protect nothing.", mistake: lock-skips }
+      - { text: "It takes the mutex away from gate A", why: "Only the thread that holds the mutex can give it back.", mistake: lock-steals }
+      - { text: "The program stops with an error", why: "Waiting for a mutex is the normal case.", mistake: race-stops }
+    explain: "A mutex has one owner at a time. Every other thread that wants it waits at `lock` until it is free."
+  - id: guard-unlock
+    type: choice
+    concept: lock-guard
+    prompt: "In the example, when is `sold_lock` unlocked again?"
+    options:
+      - { text: "When the function `gate` returns", why: "Where was `guard` made, and where does that block end?", mistake: guard-lives-long }
+      - { text: "Never, the guard keeps it locked", why: "Then the second ticket of any gate would wait forever.", mistake: guard-never-unlocks }
+      - { text: "At the end of each round of the loop, when `guard` is destroyed", correct: true }
+      - { text: "When `main` calls `join`", why: "`join` waits for a thread. It does not touch any mutex.", mistake: join-unlocks }
+    explain: "`guard` is a local variable of the loop body. It dies at the end of every round, and its destructor unlocks. So the gates can take turns between two tickets."
+  - id: guard-when
+    type: output
+    concept: lock-guard
+    prompt: "How many times is the mutex locked, and unlocked again, in this program? (Type the number of lockings.)"
+    code: |
+      #include <iostream>
+      #include <mutex>
+
+      int sold = 0;
+      std::mutex sold_lock;
+
+      int main() {
+          int lockings = 0;
+          for (int i = 0; i < 4; i++) {
+              std::lock_guard<std::mutex> guard(sold_lock);
+              sold = sold + 1;
+              lockings++;
+          }
+          std::cout << lockings << "\n";
+          return 0;
+      }
+    answer: "4"
+    hint: "The guard lives for one round of the loop. How many rounds are there?"
+    explain: "In each round, a new `guard` locks the mutex, and at the end of the round its destructor unlocks it. Four rounds, four lockings."
+  - id: short-lock
+    type: choice
+    concept: short-lock
+    prompt: "In the demo, each gate counts in its own `mine` first, and locks only once at the end. Why is that better?"
+    options:
+      - { text: "It is not better, it only looks different", why: "How often does each gate take the mutex in the two versions?", mistake: same-cost }
+      - { text: "`mine` is faster to read than `sold`", why: "Both are an `int`. The difference is how often threads must wait.", mistake: local-faster }
+      - { text: "The gates take turns once each, instead of once for every ticket", correct: true }
+      - { text: "Without the lock in the loop, the compiler checks the threads", why: "The compiler does not check threads.", mistake: compiler-checks-threads }
+    explain: "Taking a mutex costs time, and while one gate holds it the others wait. Work on your own data needs no lock. Lock only for the short moment when you touch the shared value."
+  - id: deadlock-why
+    type: choice
+    concept: deadlock
+    prompt: "Thread 1 holds `valley_lock` and waits for `summit_lock`. Thread 2 holds `summit_lock` and waits for `valley_lock`. What happens?"
+    options:
+      - { text: "After a while, one of them gives up", why: "`lock` waits without a time limit.", mistake: lock-times-out }
+      - { text: "The faster thread wins", why: "Neither can go on. Speed does not help.", mistake: lock-times-out }
+      - { text: "Both wait forever, and the program hangs", correct: true }
+      - { text: "The compiler warns about this", why: "It depends on the order at run time. The compiler cannot see it.", mistake: compiler-checks-threads }
+    explain: "This is a deadlock: each one waits for the other. `std::scoped_lock` takes both mutexes in a way that avoids it."
+  - id: predict-output
+    type: output
+    concept: mutex
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <mutex>
+      #include <thread>
+
+      int cabins = 0;
+      std::mutex cabins_lock;
+
+      void add(int n) {
+          for (int i = 0; i < n; i++) {
+              std::lock_guard<std::mutex> guard(cabins_lock);
+              cabins = cabins + 1;
+          }
+      }
+
+      int main() {
+          std::thread a(add, 300);
+          std::thread b(add, 200);
+          a.join();
+          b.join();
+          std::cout << cabins << "\n";
+          return 0;
+      }
+    answer: "500"
+    hint: "With the mutex, no addition is lost."
+    explain: "The two threads take turns for every addition. 300 + 200 = 500, on every run."
+  - id: predict-check
+    type: bug
+    concept: short-lock
+    prompt: "Two gates sell the last seats. Sometimes `seats` goes below 0. Choose the line where the lock should start, so that the check and the change are protected together."
+    code: |
+      void sell() {
+          if (seats > 0) {
+              std::lock_guard<std::mutex> guard(seats_lock);
+              seats = seats - 1;
+          }
+      }
+    line: 2
+    hint: "Both gates can see `seats > 0` when one seat is left. Then both sell."
+    explain: "The check must be inside the lock. Put the `lock_guard` before the `if`, so that no other gate can sell between the check and the change."
+  - id: predict-copy
+    type: choice
+    concept: mutex
+    prompt: "A struct `Box` has a `std::mutex` member. Why does `Box b = a;` not compile?"
+    options:
+      - { text: "Structs with a mutex must be on the heap", why: "The demo makes `a` as a normal local variable, and that works.", mistake: mutex-heap }
+      - { text: "A mutex cannot be copied, so the struct cannot be copied either", correct: true }
+      - { text: "The mutex is locked", why: "The compiler does not know if a mutex is locked. The error comes before the program runs.", mistake: copy-locked }
+      - { text: "`Box` has no constructor", why: "The message talks about a deleted function. Which one?", mistake: no-constructor }
+    explain: "What would a copy of a lock mean, with the same owner or a new one? C++ does not guess: `std::mutex` cannot be copied or moved."
+exercises:
+  - id: ten-gates
+    title: Ten gates, one counter
+    level: warm-up
+    concept: lock-guard
+    story: "Up to ten gates sell tickets at the same time. Each gate adds its sales to the shared counter `sold`, one ticket at a time."
+    task: "The input has one number for each gate: how many tickets it sells. `main` starts one thread per gate, and prints `Sold: 600`. Write the body of `gate`: in a loop, add 1 to `sold` for each ticket, and protect each change with `sold_lock` and a `std::lock_guard`."
+    hints:
+      - "Which line changes the shared value? That line needs the lock."
+      - "Write a `for` loop over `tickets`. In its body, first make the guard, then change `sold`."
+      - "`std::lock_guard<std::mutex> guard(sold_lock);` and then `sold = sold + 1;`, both inside the loop."
+    mustUse:
+      - { pattern: "\\b(lock_guard|scoped_lock|unique_lock)\\b", say: "The output is right, but only by luck. Protect the change of `sold` with a `std::lock_guard`." }
+    tests:
+      - { stdin: "200 200 200", expect: "Sold: 600", about: "three gates" }
+      - { stdin: "5", expect: "Sold: 5", about: "one gate" }
+      - { stdin: "0 7 0 1000", expect: "Sold: 1007", hidden: true, about: "gates that sell nothing" }
+      - { stdin: "", expect: "Sold: 0", hidden: true, about: "no gate at all" }
+    solutionNotes: "The guard is made inside the loop, so the mutex is held for one addition only. The other gates can sell between two of your tickets."
+  - id: best-gate
+    title: The best gate
+    level: core
+    concept: short-lock
+    story: "Every evening, Rafael wants to know the total, and which gate sold the most. Each line of the input is one gate: the tickets of each sale."
+    task: "Write the end of `gate`. Each gate has already added its own line into `mine`, without any lock. Now take `report_lock` once, add `mine` to `total`, and check whether this gate is the new best: more than `best_sum`, or as much as `best_sum` with a smaller gate number. Then `best_sum` and `best_gate` take the values of this gate. An empty line is a gate that sold nothing."
+    hints:
+      - "The gates finish in any order. Why is the rule about the smaller gate number needed, so that the answer is always the same?"
+      - "One `std::lock_guard` before the three changes protects the addition, the comparison and the update together."
+      - "`if (mine > best_sum || (mine == best_sum && number < best_gate)) { best_sum = mine; best_gate = number; }` after `total += mine;`."
+    mustUse:
+      - { pattern: "\\b(lock_guard|scoped_lock|unique_lock)\\b", say: "The output is right, but only by luck. Protect the report with a `std::lock_guard`." }
+    tests:
+      - { stdin: "5 5\n10 20\n3", expect: "Total: 43\nBest gate: 2 with 30", about: "three gates" }
+      - { stdin: "7\n7", expect: "Total: 14\nBest gate: 1 with 7", about: "two gates with the same sales" }
+      - { stdin: "\n4 1\n\n5", expect: "Total: 10\nBest gate: 2 with 5", hidden: true, about: "empty lines and a tie" }
+      - { stdin: "0", expect: "Total: 0\nBest gate: 1 with 0", hidden: true, about: "one gate that sold nothing" }
+    solutionNotes: "The counting happens without a lock, on data that only this gate sees. The lock is taken once, for the short moment of the report. The comparison and the update belong to the same lock: between them, no other gate may change the best."
+  - id: last-seats
+    title: The last seats
+    level: stretch
+    required: false
+    concept: short-lock
+    story: "The evening cabin to the summit has a fixed number of seats. Several gates sell them at the same time, one ticket after another. A seat must never be sold twice."
+    task: "The first number is the count of seats. Each further number is one gate: how many tickets it wants to sell. Change `gate`: for each ticket, sell it only if a seat is left, and otherwise count it in `refused`. The check and the change must be protected together by `seats_lock`. `main` prints the three counts."
+    hints:
+      - "What can go wrong if two gates check `seats > 0` at the same time, when only one seat is left?"
+      - "Put a `std::lock_guard` at the start of each round of the loop, before the `if`."
+      - "Inside the lock: `if (seats > 0) { seats = seats - 1; sold = sold + 1; } else { refused = refused + 1; }`"
+    mustUse:
+      - { pattern: "\\b(lock_guard|scoped_lock|unique_lock)\\b", say: "The output is right, but only by luck. Protect the check and the change with a `std::lock_guard`." }
+    tests:
+      - { stdin: "10 4 3 2", expect: "Sold: 9\nRefused: 0\nSeats left: 1", about: "enough seats" }
+      - { stdin: "5 4 4", expect: "Sold: 5\nRefused: 3\nSeats left: 0", about: "more wishes than seats" }
+      - { stdin: "0 2 2", expect: "Sold: 0\nRefused: 4\nSeats left: 0", hidden: true, about: "no seats at all" }
+      - { stdin: "6 3 3", expect: "Sold: 6\nRefused: 0\nSeats left: 0", hidden: true, about: "exactly enough" }
+      - { stdin: "3", expect: "Sold: 0\nRefused: 0\nSeats left: 3", hidden: true, about: "no gates" }
+    solutionNotes: "Which gate got the last seat changes from run to run, but the three totals do not. That is what the test checks, and it is what the station needs: no seat sold twice, and no wish forgotten."
+ownWords:
+  prompt: "Explain to Rafael why ten gates lost sales, and how a mutex and `std::lock_guard` fix it."
+  model: "sold = sold + 1 is three steps: read, add, write. When two gates read the same old value, both write the same new value, and one sale is lost. That is a data race, and it is undefined behaviour. A mutex lets only one thread at a time hold it. Others wait at lock. std::lock_guard locks it when it is made and unlocks it when it is destroyed, also after an error. Keep the locked part short, but put a check and its change under the same lock. When two mutexes are needed, std::scoped_lock takes both without a deadlock."
+check:
+  - id: c-race
+    type: choice
+    concept: data-race
+    prompt: "What is true about a data race in C++?"
+    options:
+      - { text: "It always loses exactly one addition", why: "Can you tell in advance how many threads read the same old value?", mistake: fixed-race-result }
+      - { text: "It is undefined behaviour: the program may do anything", correct: true }
+      - { text: "It only happens with more than two threads", why: "Two threads are enough, as the lab showed.", mistake: race-needs-many }
+      - { text: "The compiler warns about it with `-Wall`", why: "The compiler cannot see which threads run at the same time.", mistake: compiler-checks-threads }
+    explain: "The C++ standard says that a data race is undefined behaviour. Lost sales are the most common effect, but nothing is promised."
+  - id: c-output
+    type: output
+    concept: lock-guard
+    prompt: "What does this program print?"
+    code: |
+      #include <iostream>
+      #include <mutex>
+      #include <thread>
+      #include <vector>
+
+      int doors = 0;
+      std::mutex doors_lock;
+
+      void close_doors() {
+          for (int i = 0; i < 50; i++) {
+              std::lock_guard<std::mutex> guard(doors_lock);
+              doors++;
+          }
+      }
+
+      int main() {
+          std::vector<std::thread> workers;
+          for (int i = 0; i < 4; i++) {
+              workers.push_back(std::thread(close_doors));
+          }
+          for (std::thread& t : workers) {
+              t.join();
+          }
+          std::cout << doors << "\n";
+          return 0;
+      }
+    answer: "200"
+    hint: "Four threads, 50 each, and every change under the lock."
+    explain: "4 times 50 is 200. The mutex makes sure that no change is lost."
+  - id: c-guard
+    type: choice
+    concept: lock-guard
+    prompt: "Why is `std::lock_guard` better than calling `lock()` and `unlock()` yourself?"
+    options:
+      - { text: "It is faster", why: "It calls the same `lock` and `unlock`.", mistake: guard-faster }
+      - { text: "It locks several threads at once", why: "It locks one mutex, for the thread that makes it.", mistake: guard-locks-threads }
+      - { text: "It unlocks in its destructor, so you cannot forget it, even after an exception", correct: true }
+      - { text: "It makes the mutex unnecessary", why: "What does the guard get as its argument?", mistake: guard-instead-mutex }
+    explain: "This is RAII again. A forgotten `unlock`, or an exception between `lock` and `unlock`, would leave the mutex locked forever."
+  - id: c-bug
+    type: bug
+    concept: short-lock
+    prompt: "This gate sells correctly, but the other gates wait much longer than needed. Choose the line that holds the lock during long work."
+    code: |
+      void gate() {
+          std::lock_guard<std::mutex> guard(sold_lock);
+          int mine = count_tickets_of_today();
+          sold = sold + mine;
+      }
+    line: 2
+    hint: "Which work needs the shared value, and which does not?"
+    explain: "The counting uses only the gate's own data. Count first, then make the guard just before `sold = sold + mine;`."
+  - id: c-blank
+    type: blank
+    concept: lock-guard
+    prompt: "Fill the gap, so that the change of `sold` is protected by `sold_lock`."
+    code: |
+      #include <iostream>
+      #include <mutex>
+
+      int sold = 0;
+      std::mutex sold_lock;
+
+      int main() {
+          {
+              ____ guard(sold_lock);
+              sold = sold + 1;
+          }
+          std::cout << sold << "\n";
+          return 0;
+      }
+    accept: ["std::lock_guard<std::mutex>", "std::lock_guard", "std::scoped_lock", "std::scoped_lock<std::mutex>", "std::unique_lock<std::mutex>", "std::unique_lock"]
+    hint: "The type of the guard that the lesson uses, with the type of the mutex in angle brackets."
+    explain: "`std::lock_guard<std::mutex> guard(sold_lock);` locks now and unlocks at the closing brace. Since C++17, the compiler can also work out the part in angle brackets."
+  - id: c-order
+    type: order
+    concept: mutex
+    prompt: "Build a function that adds a sale under the lock. One line does not belong."
+    lines: ["#include <mutex>", "int sold = 0;", "std::mutex sold_lock;", "void sell() {", "    std::lock_guard<std::mutex> guard(sold_lock);", "    sold = sold + 1;", "}"]
+    extra: ["    sold_lock.unlock();"]
+    hint: "Who unlocks the mutex when a guard is used?"
+    explain: "The guard unlocks at the end of the function. After an extra `unlock` by hand, the guard would unlock a mutex that is no longer locked. That is undefined behaviour."
+  - id: c-deadlock
+    type: choice
+    concept: deadlock
+    prompt: "A move between two ticket boxes needs both of their mutexes. How do you avoid a deadlock?"
+    options:
+      - { text: "Lock both at once with `std::scoped_lock both(a_lock, b_lock);`", correct: true }
+      - { text: "Lock them in any order, it does not matter", why: "What happens when one thread locks a then b, and another b then a?", mistake: order-does-not-matter }
+      - { text: "Use only one `std::lock_guard`, for the first box", why: "Then the second box is changed without protection.", mistake: mutex-not-enough }
+      - { text: "Add a short sleep between the two locks", why: "A sleep makes the deadlock less likely to show, not impossible.", mistake: sleep-fixes-race }
+    explain: "`std::scoped_lock` locks several mutexes without a deadlock, in whatever order you name them. The other way is a fixed order that every part of the program keeps."
+references:
+  - { title: "cppreference: std::mutex", url: "https://en.cppreference.com/w/cpp/thread/mutex" }
+  - { title: "cppreference: std::lock_guard", url: "https://en.cppreference.com/w/cpp/thread/lock_guard" }
+  - { title: "cppreference: std::scoped_lock", url: "https://en.cppreference.com/w/cpp/thread/scoped_lock" }
+  - { title: "cppreference: Memory model, threads and data races", url: "https://en.cppreference.com/w/cpp/language/memory_model" }
+  - { title: "C++ Core Guidelines: CP.20 Use RAII, never plain lock()/unlock()", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconc-raii" }

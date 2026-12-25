@@ -88,7 +88,7 @@ export function Workbench({ title, language, start, draftKey, stdin = "", editab
       {showInput && <label className="stdin">Input for the program, typed in before it runs<textarea rows={2} spellCheck={false} value={input} onChange={(e) => setInput(e.target.value)} /></label>}
       <div className="tools">
         <button type="button" className={`btn${actions ? "" : " main"}`} disabled={!!busy} onClick={() => go("run")}>{busy === "run" ? "Running…" : "Run"}</button>
-        <button type="button" className="btn" disabled={!!busy} onClick={() => go("trace")}>{busy === "trace" ? "Preparing…" : "Step through"}</button>
+        {language !== "rust" && <button type="button" className="btn" disabled={!!busy} onClick={() => go("trace")}>{busy === "trace" ? "Preparing…" : "Step through"}</button>}
         {actions?.(source, setProblems)}
       </div>
       <div aria-live="polite">

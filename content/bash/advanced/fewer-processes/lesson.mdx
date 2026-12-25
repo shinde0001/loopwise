@@ -1,0 +1,200 @@
+=== open | 120 000 programs
+
+The count from the last lesson is clear: the morning report starts three programs for every loan. Each of them is small and quick, but a hundred and twenty thousand of them take most of the forty minutes.
+
+<Say who="Bo" role="library desk">Can you make each program faster?</Say>
+
+<Say who="Ines" role="system administrator">Better: do not start them at all.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Let Bash do it, or let one program do all
+
+There are two ways to start fewer programs:
+
+1. **Use what Bash already has.** Many small jobs that people give to `cut`, `tr`, `basename` or `expr` can be done by Bash itself, without a new process.
+2. **Start one program for the whole file.** Instead of one `grep` or `awk` for every line, one `awk` reads all lines in one pass.
+
+### Cutting text with Bash
+
+You met **parameter expansion** in Bash Intermediate: `${name%.txt}` cuts text off a value. The same family replaces many small programs:
+
+| Instead of | Write | What it does |
+|---|---|---|
+| `basename "$path"` | `${path##*/}` | removes everything up to the last `/` |
+| `echo "$f" \| sed 's/\.[^.]*$//'` | `${f%.*}` | removes the last dot and what follows |
+| `echo "$line" \| cut -d';' -f1` | `${line%%;*}` | keeps what comes before the first `;` |
+| `echo "$n" \| tr a-z A-Z` | `${n^^}` | upper case |
+| `expr 12 \* 5` | `$(( 12 * 5 ))` | arithmetic |
+| `$(cat file)` | `$(< file)` | the whole file as text |
+
+One `#` or `%` takes the shortest match, two take the longest.
+
+<Code name="expansions" title="No program at all" />
+
+<Ask id="expand-output" />
+
+<Ask id="upper-case" />
+
+<Ask id="fill-percent" />
+
+### Splitting a line with read
+
+When a loop reads a table, `read` can split each line into fields itself. Set `IFS` to the separator and give one name for each field. Write `_` for a field you do not need; the last name gets the rest of the line.
+
+```bash
+while IFS=';' read -r name _ _ days; do
+  ...
+done < loans.csv
+```
+
+<Ask id="read-fields" />
+
+### One pass for the whole file
+
+When the work is about the whole file (counting, adding up, grouping), one `awk` that reads every line once is better than a loop that starts a program for each line or each group:
+
+<Code name="awk-once" title="Four greps, or one awk" />
+
+<ProgramCountLabSh />
+
+<Note>
+
+**The idea in three lines**
+
+- Every program inside a loop starts again for every line.
+- Parameter expansion and read with IFS do many small jobs inside Bash, with no new program.
+- For work on a whole file, one awk in one pass beats a loop with a program in it.
+
+</Note>
+
+=== inside | Before and after, counted
+
+The same report, before and after. The count of programs is measured with strace, and `cmp` checks that the output did not change:
+
+<Code name="inside" title="38 programs, or 2" />
+
+A change for speed must never change the result. That is why the last line compares the two outputs. If they differ, the fast version is wrong, and wrong is never fast enough.
+
+<Ask id="count-after" />
+
+<Ask id="same-check" />
+
+### The rest of the time
+
+With no programs left in the loop, Bash still reads each line itself, and Bash is slow at reading line by line. For a file of a million lines, one `awk`, `sort` or `grep` over the whole file is much faster than any `while read` loop. The rule of thumb: Bash for steering, the text tools for the data.
+
+<Ask id="loop-or-awk" />
+
+<Deeper title="For the curious: why is starting a program expensive?">
+
+To start a program, Bash first makes a copy of itself (the system call `fork`), and the copy then replaces itself with the program (`execve`). The system has to make the new process, load the program file, prepare its memory and libraries, and clean everything up when it ends. A builtin needs none of that. A subshell, such as `$( )`, costs a `fork` even when no program runs in it; Bash 5.3 adds `${ cmd; }`, which runs in the current shell, but Bash 5.1 of this course does not have it.
+
+</Deeper>
+
+=== read | The report, counted twice
+
+<Read />
+
+Step through it:
+
+<Trace name="inside" />
+
+=== predict | How many programs now?
+
+<Ask id="lt-count" />
+
+<Ask id="longest-match" />
+
+<Ask id="order-fast" />
+
+=== write | Photo names
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it and note the count.
+- Replace `basename "$path" .jpg` with an expansion. Count again.
+- Replace `tr` with `${name^^}`. How many programs are left, and which are they?
+- Make sure that the four names are still the same.
+
+</Try>
+
+=== solve | Start fewer
+
+<Exercise id="no-cut" />
+
+<Exercise id="one-awk" />
+
+<Exercise id="short-names" />
+
+=== judge | Use it well
+
+Remove programs from loops that run often: over the lines of a big file, over many files, over many machines. Check the result with `cmp` or `diff` before and after, and count again.
+
+Do not make a short script hard to read only to save three programs. `basename "$path"` says what it does; `${path##*/}` is shorter, but needs a moment. In a loop of a million, take the expansion; once at the start of a script, take whatever is clearer.
+
+<Trap title="awk inside the loop">
+
+It looks like the fast tool, but it is started again for every line. Put the loop into awk instead.
+
+</Trap>
+
+<Trap title="A faster version that prints something else">
+
+Always compare the old and the new output. Speed that changes the result is a bug.
+
+</Trap>
+
+<Trap title="One # where two are needed">
+
+`${path#*/}` removes only up to the first `/`. For the last one, write `##`.
+
+</Trap>
+
+<Trap title="Forgetting the header">
+
+`read` and `awk` see the header line too. Skip it with `tail -n +2` or `NR > 1`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Log tools** at big sites read huge logs in one pass with awk or similar tools, never with a loop that starts programs.
+- **Build scripts** that check thousands of files avoid a program for each file.
+- **Database people** know the same rule: one query for all rows beats one query for each row.
+
+### Interview questions
+
+<Interview q='Why is a while read loop with $(echo | cut) slow on a big file?'>
+Each pass starts a subshell and at least one program. Starting programs costs far more than the work they do. read with IFS splits the line without any program.
+</Interview>
+
+<Interview q="Give three ways to avoid a program in Bash.">
+Parameter expansion such as `${path##*/}` or `${name^^}`, arithmetic with `$(( ))`, and read with IFS to split fields. And `$(< file)` instead of `$(cat file)`.
+</Interview>
+
+<Interview q="When is a single awk better than Bash builtins?">
+When the work touches every line of a big file. awk reads it in one pass and is much faster at it than a Bash loop.
+</Interview>
+
+### What this connects to
+
+Parameter expansion, `read` with `IFS` and awk all come from earlier courses. New is to choose between them by counting, and to prove with `cmp` that nothing else changed.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | One at a time
+
+The report starts two programs now, not 120 000. It is ready in a few minutes. But it still asks the five branches one after the other, and each one takes a while to answer.
+
+<Say who="Tariq" role="Hill branch">My machine has eight processors, and the report uses one.</Say>
+
+**Next time:** work in parallel, safely: several jobs at once, with a limit, and with results that do not mix.
+
+<Finish />

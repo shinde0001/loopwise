@@ -1,0 +1,198 @@
+=== open | Ten scripts, one red line
+
+The student now has ten small test scripts for the night job. Before each change, they run all ten by hand and scroll through the output. On Tuesday one line said `expected 14, got 7`, high up on the screen, between a hundred lines that said `ok`. Nobody saw it, and Hill kept its backups for 7 days for a week.
+
+<Say who="Wren" role="auditor">I do not want to read a hundred lines. I want one: how many passed, how many failed. And a status that a machine can check.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Tests, checks, and one runner
+
+A **test runner** is a program that finds the tests, runs each one, and reports. You can write a good one in about fifteen lines.
+
+### A test is a function
+
+Each test is a small function whose name starts with `test_`. It calls the code under test with fixed values and **checks** the answer. A function that checks is usually called an **assert** (from "assert that...").
+
+```bash
+test_first_late_day() { assert_eq "$(late_fee 15)" 5; }
+```
+
+`assert_eq ACTUAL EXPECTED` says nothing when both are the same. When they differ, it prints both and makes the test fail.
+
+<Ask id="what-assert" />
+
+### Finding the tests
+
+`compgen -A function test_` lists all functions whose names start with `test_`, sorted by name. A new test is found as soon as it is written: nobody has to add it to a list.
+
+<Ask id="compgen-list" />
+
+### Each test alone
+
+A test may change a variable, move to another folder with `cd`, or end early. None of that may reach the next test. So the runner runs each test in a **subshell**: a copy of the shell that is thrown away when the test ends. `( "$t" )` and `$("$t")` both make one.
+
+<Code name="leak" title="One test spoils the next" />
+
+The function `fee` is right in both runs. In the same shell, the first test left `rate=10` behind, and the second test failed for no fault of its own.
+
+<Ask id="subshell-var" />
+
+<Ask id="fill-subshell" />
+
+### Count, and end with a status
+
+The runner counts passed and failed tests, prints one summary line, and ends with status 1 if anything failed. People read the summary; a build service or the night job reads the status.
+
+<Note>
+
+**The idea in three lines**
+
+- A test is a function named `test_...` that checks one answer.
+- The runner finds them by name and runs each one alone, in a subshell.
+- It ends with one line of numbers and a status that is not 0 when anything failed.
+
+</Note>
+
+=== inside | When a check fails
+
+### return ends a function, exit ends a shell
+
+A test with two checks shows the difference. With `return 1`, the failed check only ends the check function. The test goes on, and its status is the status of its **last** line:
+
+<Code name="two-asserts" title="The first check fails" />
+
+`test_return` passed, although its first check failed. With `exit 1`, the failed check ends the whole subshell of the test, so the test fails at once.
+
+<Ask id="exit-or-return" />
+
+That `exit` is safe only because each test has its own subshell. Without one, `exit` ends the runner itself:
+
+<Code name="exit-kills" title="No subshell, no summary" />
+
+<Ask id="exit-kills-q" />
+
+<TestRunLabSh />
+
+### set -e does not help here
+
+You might hope that `set -e` inside the test makes it stop at its first failure. But the runner calls the test inside the condition of an `if`, and there `set -e` is switched off for every line of it, also in a subshell:
+
+<Code name="if-set-e" title="set -e looks away" />
+
+So the checks must end the test themselves, with `exit 1`.
+
+<Ask id="if-set-e" />
+
+<Deeper title="For the curious: bigger tools">
+
+**bats-core** is a test runner for Bash used by many projects. Its tests look like `@test "first late day" { run late_fee 15; [ "$output" = 5 ]; }`, and it runs each test in its own process, like the runner here. **shunit2** is an older one with `assertEquals`. Both print a summary and end with a status, so a build service can run them.
+
+</Deeper>
+
+=== read | A runner in fifteen lines
+
+<Read />
+
+Step through it, and watch `passed` and `failed`:
+
+<Trace name="inside" />
+
+=== predict | Pass or fail?
+
+<Ask id="last-line" />
+
+<Ask id="order-runner" />
+
+<Ask id="status-end" />
+
+=== write | Tests for the shelf
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Then add `test_lower() { assert_eq "$(shelf zola)" right; }`. Does it pass?
+- Fix `shelf` so that the new test passes, and check that the old ones still do.
+- Add a counter and a summary line.
+- Replace `out=$("$t" 2>&1)` with a plain `"$t"` and let one test fail. What happens to the tests after it?
+
+</Try>
+
+=== solve | Your own runner
+
+<Exercise id="count-them" />
+
+<Exercise id="isolate" />
+
+<Exercise id="assert-status" />
+
+=== judge | Use it well
+
+A runner of your own is right for a handful of scripts, when nothing may be installed, or to understand what the big tools do. Run it before every change, and let the night job refuse to start when the tests fail.
+
+For a big project, use bats-core or shunit2: they give clear reports, setup and cleanup for each test, and output that build services can read. And keep the tests fast. A test that takes a minute is skipped by people in a hurry.
+
+<Trap title="A check that returns instead of exits">
+
+The test goes on after a failed check, and a later check that passes hides the failure.
+
+</Trap>
+
+<Trap title="All tests in the same shell">
+
+Variables, the folder and `exit` reach the next test. Run each one in a subshell.
+
+</Trap>
+
+<Trap title="Trusting set -e in the test">
+
+Under `if`, `set -e` is off. Let each check end the test itself.
+
+</Trap>
+
+<Trap title="A runner that always ends with 0">
+
+The summary says "1 failed", but the night job reads status 0 and goes ahead.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Build services** such as GitHub Actions run the tests on every change and refuse a change when the status is not 0.
+- **Every language** has runners that find tests by name, such as `test_` functions in many of them.
+- **Package builds** of Linux distributions run a test suite before a program is shipped.
+
+### Interview questions
+
+<Interview q="Why run each test in a subshell?">
+So that variables, the current folder and an exit inside one test cannot affect the next test or the runner.
+</Interview>
+
+<Interview q="Why should an assert use exit and not return?">
+return only ends the assert function. The test goes on, and its status is that of its last line, so a failed check can be hidden. exit ends the test's subshell at once.
+</Interview>
+
+<Interview q="What must a test runner do at the end?">
+Print the numbers of passed and failed tests and end with a status that is not 0 if any test failed.
+</Interview>
+
+### What this connects to
+
+Functions, subshells, `$( )`, `set -e` and the exit status are old friends. New is that they work together: the subshell makes `exit` safe, and the status makes the result readable for a machine.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | The test passes, the change is scary
+
+All tests pass. Now the new cleaning step must run for the first time on the real backup folder, where it will remove files.
+
+<Say who="Ines" role="system administrator">Before it removes anything real, I want to see the list of what it would remove.</Say>
+
+**Next time:** dry runs. The script shows every step first, and does it only when you say so.
+
+<Finish />

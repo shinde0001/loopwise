@@ -1,4 +1,4 @@
-export const LANGUAGES = ["c", "cpp", "python", "bash"] as const;
+export const LANGUAGES = ["c", "cpp", "python", "bash", "rust"] as const;
 export type Language = (typeof LANGUAGES)[number];
 
 export interface Diagnostic {
@@ -8,7 +8,7 @@ export interface Diagnostic {
   column?: number;
   /** For a program of many files (see files.ts): the file, while `line` counts in the whole text. */
   file?: string;
-  /** gcc warning flag such as -Wuninitialized */
+  /** gcc warning flag such as -Wuninitialized. From rustc: the error code (E0382), the name of the warning (unused_variables) or "rustc". */
   option?: string;
 }
 

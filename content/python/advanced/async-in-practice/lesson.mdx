@@ -1,0 +1,213 @@
+=== open | A hundred at once
+
+With `gather`, the morning check can ask every station at the same moment:
+
+<Code name="no-limit" title="A hundred questions in one go" />
+
+<Say who="Amara" role="servers">The weather office allows four questions at a time from one client. The fifth gets a 503. Ask a hundred at once, and ninety-six fail. Ask too often, and they block us for the day.</Say>
+
+<Say who="Noor" role="data work">And some stations never answer. The check must still be done by six in the morning.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Three rules for many requests
+
+### Rule one: a limit
+
+An **`asyncio.Semaphore`** is a lock with several places. `asyncio.Semaphore(4)` has four. A coroutine takes a place with `async with limit:`. If all places are taken, it waits there, without blocking the others, until a place is free.
+
+Think of a car park with four spaces and a barrier. The fifth car waits at the barrier until one leaves. Nobody is sent away; they only wait their turn.
+
+```python
+async def ask(station, limit):
+    async with limit:
+        ...  # at most 4 coroutines are here at the same time
+```
+
+<Ask id="semaphore-what" />
+
+<Ask id="semaphore-shared" />
+
+Try different limits against a service that serves four at once:
+
+<LimitLabPy />
+
+The best limit is the one the service allows. A smaller limit is safe but slow, a bigger one gets refused.
+
+### Rule two: a time limit
+
+`asyncio.wait_for(coroutine, timeout=0.2)` waits at most 0.2 seconds. Then it **cancels** the coroutine (stops it at its current `await`) and raises **`asyncio.TimeoutError`**.
+
+<Code name="timeout" title="Too slow is an answer too" />
+
+<Ask id="wait-for-what" />
+
+<Ask id="timeout-name" />
+
+### Rule three: one failure is not all failures
+
+If one coroutine in `gather` raises an error, `await gather(...)` raises it, and the other results are lost to you. With **`return_exceptions=True`**, the error takes its place in the list instead, and every other result is still there:
+
+<Code name="errors" title="One station fails, two answer" />
+
+<Ask id="gather-fail" />
+
+<Note>
+
+**The idea in three lines**
+
+- One shared `asyncio.Semaphore` limits how many requests run at the same time.
+- `asyncio.wait_for` gives each request a time limit and raises `asyncio.TimeoutError` when it is over.
+- `gather(..., return_exceptions=True)` keeps every result, and puts errors in their place.
+
+</Note>
+
+<Deeper title="For the curious: 429 and Retry-After">
+
+Many services answer **429 Too Many Requests** when a client asks too often. The header `Retry-After` may say how many seconds to wait. A polite client reads it, waits, and asks again more slowly.
+
+</Deeper>
+
+=== inside | Ordinary functions in an async program
+
+`urlopen` is an ordinary function. It has no `await` inside, so while it waits for the network, it holds the one thread, and the event loop cannot switch:
+
+<Code name="blocking-urlopen" title="urlopen blocks the loop" />
+
+<Ask id="blocking-urlopen-why" />
+
+`asyncio.to_thread(function, arguments)` runs an ordinary function in a helper **thread**, and gives back something to `await`. The coroutine pauses, the loop runs others, and the result arrives when the thread is done. With a semaphore around it, only a few threads are busy at once:
+
+<Code name="to-thread" title="urlopen in helper threads" />
+
+<Ask id="to-thread-what" />
+
+So inside, asyncio and threads work together: the event loop does the switching, the threads do the waiting that cannot be awaited.
+
+<Deeper title="For the curious: real async HTTP">
+
+Libraries such as **aiohttp** and **httpx** send web requests with `await`, without any threads: `async with httpx.AsyncClient() as client: response = await client.get(url, timeout=2)`. They need `pip install`, so they do not run here. Python's own `asyncio.open_connection` can also open a connection with `await`, but then you write the HTTP text yourself, as in the first lesson of this module.
+
+</Deeper>
+
+=== read | Read every line
+
+Ten stations, three places, and a count of how many ran at once.
+
+<Read />
+
+Change the semaphore to 1, then to 10. What does the last line show? Then remove `async with limit:` and indent its four lines less.
+
+<Code name="example" title="Ten questions, three at a time" edit />
+
+=== predict | How many, how long?
+
+<Ask id="predict-most" />
+
+<Ask id="predict-errors" />
+
+<Ask id="order-careful" />
+
+=== write | Careful questions
+
+All three rules in one coroutine: a place in the semaphore, a time limit inside it, and a clear answer either way.
+
+<Code name="write-it" title="Limit and timeout together" edit />
+
+<Try>
+
+- Change the timeout to 0.6. What does Lake answer now, and why?
+- Add a station `careful("Moon", 9, limit)`. How long does the program take now?
+- Change the semaphore to 1. In which order do the stations start?
+
+</Try>
+
+=== solve | A careful morning check
+
+<Exercise id="limit" />
+
+<Exercise id="timeouts" />
+
+<Exercise id="summary" />
+
+=== judge | Use it well
+
+### The checklist for many requests
+
+| Question | Tool |
+|---|---|
+| How many at once? | one shared `asyncio.Semaphore` |
+| How long at most? | `asyncio.wait_for(..., timeout=...)` |
+| What if some fail? | `gather(..., return_exceptions=True)` |
+| A function without `await`? | `asyncio.to_thread` |
+| Try again? | only after 429, 503 and timeouts, with a growing pause |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A semaphore in every call">
+
+`asyncio.Semaphore(3)` inside `ask` gives each call its own three places. Nothing is limited. Make it once and share it.
+
+</Trap>
+
+<Trap title="except TimeoutError in Python 3.10">
+
+`wait_for` raises `asyncio.TimeoutError`, which in 3.10 is not the built-in `TimeoutError`. Catch `asyncio.TimeoutError`. (From 3.11 on, both names mean the same class.)
+
+</Trap>
+
+<Trap title="urlopen inside async def">
+
+It works, and it is as slow as one after another. Every blocking call needs `asyncio.to_thread`, or an async library.
+
+</Trap>
+
+<Trap title="One error loses all results">
+
+Without `return_exceptions=True`, the first error is raised and the other answers are out of reach. On a morning with a hundred stations, one is always broken.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Crawlers and price checkers** ask thousands of pages with a limit per site.
+- **Async web frameworks** such as FastAPI call databases and other services this way for every request.
+- **Monitoring** asks every server every minute, each with a timeout.
+
+### Interview questions
+
+<Interview q="How do you limit the number of concurrent requests in asyncio?">
+Create one asyncio.Semaphore with the allowed number and share it. Each request runs inside async with semaphore, so the others wait for a free slot without blocking the loop.
+</Interview>
+
+<Interview q="How do you add a timeout to a coroutine?">
+asyncio.wait_for(coroutine, timeout) cancels it after the time and raises asyncio.TimeoutError. Python 3.11 also has the context manager asyncio.timeout.
+</Interview>
+
+<Interview q="How do you call blocking code from asyncio?">
+Run it in a thread with asyncio.to_thread or loop.run_in_executor, so the event loop stays free. CPU-heavy work belongs in a process pool instead.
+</Interview>
+
+### What this connects to
+
+**Locks** from this module: a semaphore is a lock with several places. **Timeouts and retries** from the lesson on calling web services, now for many requests at once. And **threads**, which still do the waiting that cannot be awaited.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Who is asking?
+
+The service now answers a hundred stations at once, politely and in time. Then Amara reads the server log.
+
+<Say who="Amara" role="servers">Look at this: a thousand requests last night, all with the key of the hotel. The hotel was closed. Somebody has their key. And the keys are in a plain dictionary in our code.</Say>
+
+Fast is not enough. The service must know who is asking, and keep secrets safe.
+
+**Next time:** the module on security, starting with passwords stored the right way.
+
+<Finish />

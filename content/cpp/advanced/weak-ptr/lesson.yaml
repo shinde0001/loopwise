@@ -1,0 +1,347 @@
+id: weak-ptr
+title: "Watching without owning: std::weak_ptr"
+tagline: Reach a shared object without keeping it alive, and find out safely whether it still exists.
+minutes: 35
+concepts: [weak-ptr, lock, break-cycle, control-block-counts]
+requires: [custom-deleters]
+goals:
+  - Make a `std::weak_ptr` from a `std::shared_ptr`, and explain why it does not keep the object alive
+  - Use `lock()` in an `if` to reach the object safely, and handle the case that it is gone
+  - Break a cycle of owners by turning the way back into a `weak_ptr`
+  - Explain the two counts in the control block, and what `expired()` and `use_count()` read
+example:
+  output: |
+    owners: 1
+    screen: wind 42
+    wind sensor switched off
+    expired: yes
+    screen: no sensor
+  lines:
+    "2": "Announces `std::shared_ptr`, `std::weak_ptr` and `std::make_shared`."
+    "4": "The wind sensor."
+    "5": "Its last value."
+    "6": "The constructor, `explicit` because it takes one value."
+    "7": "The destructor says when the sensor is really gone."
+    "8": "The end of the type."
+    "10": "The screen gets a watcher, not an owner. A reference, so that the watcher is not copied."
+    "11": "`lock()` asks for an owner. `w` lives only in this `if` and its `else`."
+    "12": "Here the sensor is safe: `w` is an owner for as long as this block runs."
+    "13": "Otherwise the sensor is gone, and `w` is empty."
+    "14": "The screen says so, instead of showing an old value."
+    "18": "The program begins here."
+    "19": "The control room owns the sensor. Count of owners: 1."
+    "20": "The screen watches it. The count stays 1."
+    "21": "`use_count()` counts only owners: 1."
+    "22": "The sensor exists, so `lock()` gives an owner, and the screen shows 42."
+    "23": "The last owner lets go. The sensor is destroyed at once."
+    "24": "`expired()` asks whether the owners have reached 0: yes."
+    "25": "Now `lock()` gives an empty `shared_ptr`, and the screen says so."
+demos:
+  open: { output: "control room: switched off\nscreen still shows 42\nend of main\nwind sensor switched off\n" }
+  raw: { fails: use-after-free }
+  no-check: { fails: null-pointer }
+  hold: { output: "control room: switched off\nscreen: wind 42\nwind sensor switched off\nafter the if\n" }
+  cycle: { output: "end of main\n" }
+  cycle-fixed: { output: "cabin 1 belongs to Valley\nend of main\nstation Valley gone\ncabin 1 gone\n" }
+  write-it: { output: "owners: 2\nowners: 1\nwind sensor switched off\nowners: 0\nexpired: yes\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: weak-ptr
+    prompt: "Why does the sensor keep running after `control.reset()`?"
+    options:
+      - { text: "`reset()` does nothing for a `shared_ptr`", why: "It does something: `control` is empty afterwards. What about the count?", mistake: reset-nothing }
+      - { text: "The screen is an owner too, so the count is still 1", correct: true }
+      - { text: "`make_shared` objects live until the end of `main`", why: "They live as long as they have owners.", mistake: shared-end }
+      - { text: "The destructor of `Wind` is missing", why: "It prints at the very end. So it exists.", mistake: dtor-missing }
+    explain: "Every `shared_ptr` is an owner. The screen's owner keeps the sensor alive until the screen ends, at the end of `main`."
+  - id: what-weak
+    type: choice
+    concept: weak-ptr
+    prompt: "`auto control = std::make_shared<Wind>(42);` and `std::weak_ptr<Wind> screen = control;`. How many owners does the sensor have?"
+    options:
+      - { text: "2, one for each pointer", why: "Is a `weak_ptr` an owner?", mistake: weak-owns }
+      - { text: "0, because the `weak_ptr` took it over", why: "A `weak_ptr` takes nothing over.", mistake: weak-takes }
+      - { text: "1: only `control` owns it", correct: true }
+      - { text: "It depends on when the screen looks", why: "Looking with `lock()` adds an owner for a moment. Before that?", mistake: weak-owns }
+    explain: "A `weak_ptr` does not add to the count of owners. The sensor ends when `control` lets go."
+  - id: lock-what
+    type: choice
+    concept: lock
+    prompt: "What does `screen.lock()` give back when the sensor is already gone?"
+    options:
+      - { text: "An empty `shared_ptr`, which counts as false", correct: true }
+      - { text: "A `shared_ptr` to the old value 42", why: "The sensor was destroyed. Where would 42 be kept?", mistake: lock-old-value }
+      - { text: "It throws an exception", why: "Then the example would need a `try`.", mistake: lock-throws }
+      - { text: "It makes a new sensor", why: "A watcher cannot make anything. It does not know the constructor values.", mistake: lock-makes }
+    explain: "That is why the `if` around `lock()` works: an empty `shared_ptr` is false, and the `else` runs."
+  - id: raw-why
+    type: choice
+    concept: weak-ptr
+    prompt: "Why does the memory check stop the program with the plain `Wind*`?"
+    options:
+      - { text: "`get()` may not be called on a `shared_ptr`", why: "It may. The trouble comes later.", mistake: get-forbidden }
+      - { text: "A plain pointer keeps the sensor alive, and it is destroyed twice", why: "A plain pointer owns nothing.", mistake: pointer-deletes }
+      - { text: "The pointer still holds the address of a sensor that was destroyed", correct: true }
+      - { text: "`reset()` set the plain pointer to `nullptr`", why: "`reset()` knows nothing about `screen`.", mistake: reset-clears-raw }
+    explain: "A plain pointer cannot know that its object is gone. A `weak_ptr` can, because it shares the control block."
+  - id: cycle-fix
+    type: choice
+    concept: break-cycle
+    prompt: "In \"One owner, one watcher\", why is everything given back now?"
+    options:
+      - { text: "The cabin's `weak_ptr` does not count, so the station reaches 0 and takes its cabins with it", correct: true }
+      - { text: "The `if` with `lock()` gives the station back", why: "`s` lives only inside the `if`. What happens to the count after it?", mistake: lock-releases }
+      - { text: "`weak_ptr` destroys the station at the end of `main`", why: "A watcher never destroys anything.", mistake: weak-owns }
+      - { text: "The station now owns no cabins", why: "It still has `cabins_` with a `shared_ptr`.", mistake: cycle-no-owner }
+    explain: "Ownership now goes one way: station to cabin. At the end of `main`, `valley` ends, the station's count reaches 0, and its vector lets go of the cabin."
+  - id: two-counts
+    type: choice
+    concept: control-block-counts
+    prompt: "The last owner ends, and one `weak_ptr` still watches. What exists now?"
+    options:
+      - { text: "The object and the control block", why: "When is the object destroyed?", mistake: weak-owns }
+      - { text: "Nothing: everything was given back with the object", why: "Then how could `lock()` still answer?", mistake: block-gone }
+      - { text: "Only the object, without its control block", why: "The object is the first to go.", mistake: block-gone }
+      - { text: "Only the control block, which says that no owner is left", correct: true }
+    explain: "The object ends when the owners reach 0. The block stays for the watchers, so that `lock()` and `expired()` can still answer."
+  - id: hold-why
+    type: choice
+    concept: lock
+    prompt: "In \"Holding it while you use it\", why does the sensor end only after the `if`?"
+    options:
+      - { text: "`reset()` waits until the end of the block", why: "`reset()` finishes at once. What does the count say?", mistake: reset-waits }
+      - { text: "`w` from `lock()` is an owner, and it ends at the closing brace of the `if`", correct: true }
+      - { text: "A `weak_ptr` delays every destructor", why: "Watchers never keep anything alive.", mistake: weak-owns }
+      - { text: "The screen made a copy of the sensor", why: "There is only one goodbye.", mistake: lock-copies }
+    explain: "While you hold the result of `lock()`, the count is at least 1. So nothing can disappear in the middle of your work."
+  - id: predict-count
+    type: output
+    concept: control-block-counts
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      int main() {
+          auto a = std::make_shared<int>(5);
+          std::weak_ptr<int> w = a;
+          auto b = a;
+          std::cout << w.use_count();
+          a.reset();
+          std::cout << w.use_count();
+          b.reset();
+          std::cout << w.use_count() << (w.expired() ? "E" : "L") << "\n";
+          return 0;
+      }
+    answer: "210E"
+    hint: "`use_count()` counts owners only. `w` is not one."
+    explain: "`a` and `b` own the number: 2. After `a.reset()`: 1. After `b.reset()`: 0, and the watcher is expired."
+  - id: predict-lock
+    type: output
+    concept: lock
+    prompt: "A screen looks twice. What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      void look(const std::weak_ptr<int>& w) {
+          if (auto p = w.lock()) {
+              std::cout << *p;
+          } else {
+              std::cout << "-";
+          }
+      }
+
+      int main() {
+          auto value = std::make_shared<int>(8);
+          std::weak_ptr<int> w = value;
+          look(w);
+          value = std::make_shared<int>(9);
+          look(w);
+          return 0;
+      }
+    answer: "8-"
+    hint: "Which number does `w` watch? What happens to it when `value` gets a new one?"
+    explain: "`w` watches the 8. When `value` takes a new number, the 8 loses its last owner and is destroyed. `w` does not follow to the 9."
+  - id: predict-bug
+    type: bug
+    concept: lock
+    prompt: "Sometimes the program is stopped by the memory check. Choose the line that does not check."
+    code: |
+      void show(const std::weak_ptr<Wind>& watch) {
+          if (watch.expired()) {
+              std::cout << "screen: no sensor\n";
+          }
+          std::cout << "screen: wind " << watch.lock()->value_ << "\n";
+      }
+    line: 5
+    hint: "Which line runs even when the sensor is gone?"
+    explain: "After the first `if`, line 5 runs in any case, also when `lock()` gives an empty `shared_ptr`. Write `if (auto w = watch.lock()) { ... } else { ... }`."
+  - id: predict-cycle
+    type: choice
+    concept: break-cycle
+    prompt: "A parent owns its children with `shared_ptr`. Each child should know its parent. Which member fits the child?"
+    options:
+      - { text: "`std::shared_ptr<Parent> parent_;`", why: "Then parent and child own each other.", mistake: cycle-shared }
+      - { text: "`std::unique_ptr<Parent> parent_;`", why: "Then each child would delete the parent.", mistake: child-owns-parent }
+      - { text: "`std::weak_ptr<Parent> parent_;`", correct: true }
+      - { text: "`Parent parent_;`", why: "That would be a copy of the parent inside every child.", mistake: copy-parent }
+    explain: "The way back is a watcher. A plain `Parent*` also works if the parent surely lives longer than every child."
+exercises:
+  - id: screen
+    title: The screen that watches
+    level: warm-up
+    concept: lock
+    story: "Rafael sends three orders: `on V` switches on a new sensor with value V, `off` switches it off, and `show` asks the gate screen what it shows."
+    task: "Today the screen is an owner, so `off` does not switch the sensor off. Make the screen a `std::weak_ptr<Wind>`, and let `show` print `screen: wind V` if the sensor exists, or `screen: no sensor`."
+    hints:
+      - "Run `on 30`, `off`, `show`. When is the sensor switched off, and why so late?"
+      - "Change the type of `screen`. Then `screen->` no longer compiles: what must you ask first?"
+      - "`if (std::shared_ptr<Wind> w = screen.lock()) { ... w->value_ ... } else { ... }`"
+    mustUse:
+      - { pattern: "weak_ptr\\s*<\\s*Wind\\s*>\\s*screen", say: "The output is right. Now make `screen` a `std::weak_ptr<Wind>`." }
+      - { pattern: "\\.lock\\s*\\(", say: "The output is right. Now ask the screen with `lock()`." }
+    tests:
+      - { stdin: "on 30\nshow\noff\nshow", expect: "screen: wind 30\nwind sensor switched off\nscreen: no sensor", about: "on, then off" }
+      - { stdin: "on 30\non 40\nshow\noff\non 50\nshow", expect: "wind sensor switched off\nscreen: wind 40\nwind sensor switched off\nscreen: wind 50\nwind sensor switched off", about: "a new sensor replaces the old one" }
+      - { stdin: "show\noff\nshow\non 7\noff\noff\nshow", expect: "screen: no sensor\nscreen: no sensor\nwind sensor switched off\nscreen: no sensor", hidden: true, about: "orders before the first sensor, and off twice" }
+    solutionNotes: "The screen has no say about the sensor's life any more. `on` gives it a new sensor to watch with `screen = control;`: a `weak_ptr` can be assigned from a `shared_ptr`."
+  - id: cycle
+    title: The station that never closes
+    level: core
+    concept: break-cycle
+    story: "The Valley station owns its cabins, and each cabin knows its station. `add N` adds cabin N, `where N` asks cabin N for its station, `close 0` closes the station. At the end of the day, nothing says goodbye."
+    task: "Break the cycle: the cabin's way back to its station must be a `std::weak_ptr`. Then `where N` prints `cabin N belongs to Valley`, or `cabin N has no station` after the station is closed. Every station and cabin says goodbye exactly once."
+    hints:
+      - "Who owns the station, and who owns each cabin? Draw the arrows."
+      - "Change `std::shared_ptr<Station> station_;` in `Cabin` to a `weak_ptr`. Then `report` must ask with `lock()`."
+      - "In `report`: `if (auto s = station_.lock()) { ... s->name_ ... } else { ... has no station ... }`."
+    mustUse:
+      - { pattern: "weak_ptr\\s*<\\s*Station\\s*>", say: "The output is right. Now make the cabin's way back a `std::weak_ptr<Station>`." }
+    tests:
+      - { stdin: "add 1\nadd 2\nwhere 1\nclose 0\nwhere 2", expect: "cabin 1 belongs to Valley\nstation Valley gone\ncabin 2 has no station\nend of the day\ncabin 1 gone\ncabin 2 gone", about: "a station that closes during the day" }
+      - { stdin: "add 5\nwhere 5\nwhere 6", expect: "cabin 5 belongs to Valley\nend of the day\nstation Valley gone\ncabin 5 gone", about: "a station that stays open" }
+      - { stdin: "add 4\nclose 0\nwhere 4\nwhere 4", expect: "station Valley gone\ncabin 4 has no station\ncabin 4 has no station\nend of the day\ncabin 4 gone", hidden: true, about: "asking twice after the close" }
+    solutionNotes: "When the station closes, the cabins still live, because `moving` owns them too. They only lose their way back, and `lock()` tells them so."
+  - id: cache
+    title: Load each forecast once
+    level: stretch
+    required: false
+    concept: weak-ptr
+    story: "Each screen that opens a forecast loads it again, although the same forecast may already be on another screen. Leila wants one load per place, but no forecast that stays in memory after its last screen closes."
+    task: "Orders: `open PLACE` opens a screen with the forecast for PLACE, `close` closes the last screen. Write `get_forecast` with the cache `std::map<std::string, std::weak_ptr<Forecast>>`: if the cached forecast still exists, print `reused PLACE` and give it back; otherwise make a new one and remember it. Do not change `main`."
+    hints:
+      - "Which part keeps a forecast alive: the screens or the cache? Which one must not?"
+      - "`cache[place].lock()` gives an owner if the forecast still exists, and an empty one if not, or if the place is new."
+      - "`if (auto f = cache[place].lock()) { print reused; return f; }` Otherwise `auto f = std::make_shared<Forecast>(place); cache[place] = f; return f;`"
+    mustUse:
+      - { pattern: "\\.lock\\s*\\(", say: "The output is right. Now ask the cache with `lock()`." }
+    tests:
+      - { stdin: "open Valley\nopen Peak\nopen Valley", expect: "loaded Valley\nloaded Peak\nreused Valley\n3 screens open\ndropped Peak\ndropped Valley", about: "two screens share one forecast" }
+      - { stdin: "open Valley\nclose\nopen Valley", expect: "loaded Valley\ndropped Valley\nloaded Valley\n1 screens open\ndropped Valley", about: "a forecast that was dropped is loaded again" }
+      - { stdin: "open Peak\nopen Peak\nclose\nclose\nclose\nopen Peak", expect: "loaded Peak\nreused Peak\ndropped Peak\nloaded Peak\n1 screens open\ndropped Peak", hidden: true, about: "closing more screens than are open" }
+    solutionNotes: "The cache only watches. A forecast lives as long as one screen holds it, and the next `open` finds out with `lock()` whether it can be reused. With `shared_ptr` in the cache, nothing would ever be dropped."
+ownWords:
+  prompt: "Explain to Rafael why the gate screen should hold a `weak_ptr`, and how it shows the wind safely."
+  model: "A shared_ptr is an owner, so the screen kept the sensor alive after the control room switched it off. A weak_ptr is made from a shared_ptr but does not count as an owner, so the sensor ends when its real owner lets go. To use it, the screen calls lock() inside an if. If the sensor still exists, lock gives a shared_ptr that keeps it alive for that block; if it is gone, lock gives an empty one and the screen says no sensor. A plain pointer could not tell that the sensor is gone. The same trick breaks cycles: the way back from cabin to station is a weak_ptr."
+check:
+  - id: c-output
+    type: output
+    concept: control-block-counts
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      int main() {
+          std::weak_ptr<int> w;
+          {
+              auto a = std::make_shared<int>(3);
+              w = a;
+              std::cout << (w.expired() ? "E" : "L") << w.use_count();
+          }
+          std::cout << (w.expired() ? "E" : "L") << w.use_count() << "\n";
+          return 0;
+      }
+    answer: "L1E0"
+    hint: "Where does the only owner end?"
+    explain: "Inside the block, `a` owns the number: L1. At the closing brace, `a` ends, and the number with it: E0."
+  - id: c-what
+    type: choice
+    concept: weak-ptr
+    prompt: "Which statement about `std::weak_ptr` is true?"
+    options:
+      - { text: "It keeps its object alive, but only for a short time", why: "Does it ever add to the count?", mistake: weak-owns }
+      - { text: "It can be used with `->` like any pointer", why: "The object might be gone. What must you call first?", mistake: weak-arrow }
+      - { text: "It can be made from a `unique_ptr`", why: "It needs a control block with a count.", mistake: weak-from-unique }
+      - { text: "It does not keep the object alive, and `lock()` tells whether it still exists", correct: true }
+    explain: "A watcher shares the control block, but not the ownership."
+  - id: c-lock
+    type: choice
+    concept: lock
+    prompt: "Which way of using `watch`, a `std::weak_ptr<Wind>`, is safe?"
+    options:
+      - { text: "`if (!watch.expired()) { std::cout << watch.lock()->value_; }`", why: "Could the sensor end between the check and the use?", mistake: expired-then-lock }
+      - { text: "`if (auto w = watch.lock()) { std::cout << w->value_; }`", correct: true }
+      - { text: "`std::cout << watch.lock()->value_;`", why: "What if `lock()` gives an empty one?", mistake: lock-no-check }
+      - { text: "`std::cout << watch->value_;`", why: "Does a `weak_ptr` have `->`?", mistake: weak-arrow }
+    explain: "`lock()` checks and takes ownership in one step, and `w` keeps the sensor alive while you use it."
+  - id: c-bug
+    type: bug
+    concept: break-cycle
+    prompt: "In this design nothing is ever given back. Choose the line that makes the cycle."
+    code: |
+      struct Cabin;
+      struct Station {
+          std::vector<std::shared_ptr<Cabin>> cabins_;
+      };
+      struct Cabin {
+          int number_ = 0;
+          std::shared_ptr<Station> station_;
+      };
+    line: 7
+    hint: "Which arrow goes back, from cabin to station?"
+    explain: "The station owns the cabins, and each cabin owns the station. Make line 7 a `std::weak_ptr<Station>`."
+  - id: c-blank
+    type: blank
+    concept: lock
+    prompt: "Fill the gap so that the program prints `42`."
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      int main() {
+          auto a = std::make_shared<int>(42);
+          std::weak_ptr<int> w = a;
+          if (auto p = ____) {
+              std::cout << *p << "\n";
+          }
+          return 0;
+      }
+    accept: ["w.lock()"]
+    hint: "Which function of a `weak_ptr` gives you an owner?"
+    explain: "`w.lock()` gives a `shared_ptr` to the 42, because `a` still owns it."
+  - id: c-counts
+    type: choice
+    concept: control-block-counts
+    prompt: "What does `watch.use_count()` count?"
+    options:
+      - { text: "The `shared_ptr`s that own the object", correct: true }
+      - { text: "The `weak_ptr`s that watch the object", why: "Would the watcher count itself?", mistake: count-watchers }
+      - { text: "Owners and watchers together", why: "Only one of the two keeps the object alive. Which one is counted?", mistake: count-watchers }
+      - { text: "How often `lock()` was called", why: "A `lock()` adds an owner only while its result lives.", mistake: count-locks }
+    explain: "It reads the owner count in the control block. When it is 0, the watcher is expired."
+  - id: c-order
+    type: order
+    concept: lock
+    prompt: "Build a program that watches a number, changes it through `lock()`, and then lets the owner go. One line does not belong."
+    lines: ["#include <memory>", "int main() {", "    auto owner = std::make_shared<int>(7);", "    std::weak_ptr<int> watch = owner;", "    if (auto p = watch.lock()) {", "        *p = 8;", "    }", "    owner.reset();", "    return 0;", "}"]
+    extra: ["    *watch = 8;"]
+    hint: "A watcher has no `*`. You must ask it first."
+    explain: "The watcher is made from the owner, asked with `lock()` while the owner lives, and only then the owner lets go. `*watch` does not compile."
+references:
+  - { title: "cppreference: std::weak_ptr", url: "https://en.cppreference.com/w/cpp/memory/weak_ptr" }
+  - { title: "cppreference: std::weak_ptr::lock", url: "https://en.cppreference.com/w/cpp/memory/weak_ptr/lock" }
+  - { title: "C++ Core Guidelines: R.24 Use std::weak_ptr to break cycles of shared_ptrs", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-weak_ptr" }
+  - { title: "learncpp.com: Circular dependency issues with std::shared_ptr, and std::weak_ptr", url: "https://www.learncpp.com/cpp-tutorial/circular-dependency-issues-with-stdshared_ptr-and-stdweak_ptr/" }

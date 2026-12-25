@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 const C_WORDS = "auto|break|case|char|const|continue|default|do|double|else|enum|float|for|if|int|long|return|short|signed|sizeof|static|struct|switch|typedef|unsigned|void|while|bool|class|using|namespace|new|delete|public|private|template|std";
 const PY_WORDS = "and|as|break|class|continue|def|elif|else|except|False|finally|for|from|if|import|in|is|lambda|None|not|or|pass|raise|return|True|try|while|with|yield";
 
+const RS_WORDS = "as|break|const|continue|crate|else|enum|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|trait|true|type|use|where|while|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|usize|isize|f32|f64|bool|char|str|String|Vec|Option|Some|None|Result|Ok|Err";
 const SH_WORDS = "if|then|elif|else|fi|for|in|while|until|do|done|case|esac|function|local|export|readonly|declare|return|exit|break|continue";
 
 /** Variable name -> colour number. The same colour is used for its place in memory. */
@@ -15,8 +16,8 @@ function names(text: string, hues: Hues | undefined, at: number): ReactNode {
 
 function tokens(line: string, language: string, hues?: Hues): ReactNode[] {
   if (language === "text") return [line];
-  const py = language === "python", sh = language === "bash";
-  const re = new RegExp(`(${sh ? "(?<=^|\\s)#.*" : py ? "#.*" : "//.*|/\\*.*?\\*/"})|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|<\\w+(?:\\.h)?>(?=\\s*$))|\\b(\\d[\\w.]*)\\b|(${py || sh ? "" : "^\\s*#\\w+|"}\\b(?:${sh ? SH_WORDS : py ? PY_WORDS : C_WORDS})\\b)`, "g");
+  const py = language === "python", sh = language === "bash", rs = language === "rust";
+  const re = new RegExp(`(${sh ? "(?<=^|\\s)#.*" : py ? "#.*" : "//.*|/\\*.*?\\*/"})|("(?:\\\\.|[^"\\\\])*"|${rs ? "'(?:\\\\.|[^'\\\\])'" : "'(?:\\\\.|[^'\\\\])*'"}|<\\w+(?:\\.h)?>(?=\\s*$))|\\b(\\d[\\w.]*)\\b|(${py || sh || rs ? "" : "^\\s*#\\w+|"}\\b(?:${sh ? SH_WORDS : py ? PY_WORDS : rs ? RS_WORDS : C_WORDS})\\b)`, "g");
   const out: ReactNode[] = [];
   let at = 0;
   for (const m of line.matchAll(re)) {

@@ -1,0 +1,517 @@
+id: the-night-shift
+kind: project
+title: The night shift
+tagline: One night job that never runs twice, keeps a record, and makes sure that a person hears about trouble.
+minutes: 120
+after: exit-codes-and-alerts
+context:
+  - The backup of the Hill branch runs every night at 02:30. Tariq can start it by hand, the timer catches up after a pause, and some nights the computer is switched off.
+  - "Each input line is one night: the day and what happened. You build the job's wrapper step by step: a lock, a log, alerts and a heartbeat."
+  - Every run starts with fresh files, so nothing can break.
+rules:
+  - Each line is `DAY RESULT`. DAY is written year-month-day, the nights follow each other day by day, and the first one is 2026-06-01.
+  - RESULT is `ok` (the backup works), `fail` (it fails), `busy` (another run holds the lock all night) or `off` (the computer is off; nothing runs that night).
+starter: |
+  #!/bin/bash
+  # backup RESULT: plays one night's backup. ok works, fail fails. Leave it as it is.
+  backup() {
+    [[ $1 == ok ]]
+  }
+  # night DAY RESULT: one night of the job. Write it here.
+  night() {
+    backup "$2"
+    echo "$1: done"
+  }
+  # Each input line is one night. Leave this loop as it is until a stage asks you to change it.
+  while read -r day result; do
+    if [[ $result == off ]]; then
+      continue
+    fi
+    if [[ $result == busy ]]; then
+      exec 8> backup.lock
+      flock 8
+    fi
+    night "$day" "$result"
+    exec 8>&-
+  done
+stages:
+  - id: lock
+    title: One at a time
+    level: warm-up
+    concept: lock-block
+    story: "Tariq: \"What happens if I start it while the timer's run is still busy?\""
+    task: 'Write `night DAY RESULT`. It runs `backup "$2"` inside a block that locks `backup.lock` with `flock -n`. The block ends with status 0 when the backup worked, 1 when it failed, and 75 when the lock was taken. After the block, print `DAY: done`, `DAY: failed` or `DAY: busy, skipped`, chosen by that status.'
+    hints:
+      - Which pattern locks a block and frees the lock at its end, and how can the block end with a status of your choice?
+      - '`( flock -n 9 || exit 75; backup "$2" || exit 1 ) 9> backup.lock`, then `case $? in`.'
+      - '`case $? in 0) echo "$1: done" ;; 75) echo "$1: busy, skipped" ;; *) echo "$1: failed" ;; esac`'
+    mustUse:
+      - pattern: \bflock\s+-n
+        say: Take the lock with flock -n.
+    tests:
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 fail
+        about: a good and a bad night
+        expect: |
+          2026-06-01: done
+          2026-06-02: failed
+      - stdin: |
+          2026-06-01 busy
+          2026-06-02 off
+          2026-06-03 ok
+        about: a busy night and a night when the computer was off
+        expect: |
+          2026-06-01: busy, skipped
+          2026-06-03: done
+      - stdin: |
+          2026-06-01 fail
+          2026-06-02 busy
+          2026-06-03 fail
+        about: busy between two failures
+        hidden: true
+        expect: |
+          2026-06-01: failed
+          2026-06-02: busy, skipped
+          2026-06-03: failed
+    solution: |
+      #!/bin/bash
+      # backup RESULT: plays one night's backup. ok works, fail fails. Leave it as it is.
+      backup() {
+        [[ $1 == ok ]]
+      }
+      # night DAY RESULT: one night of the job. Write it here.
+      night() {
+        (
+          flock -n 9 || exit 75
+          backup "$2" || exit 1
+        ) 9> backup.lock
+        case $? in
+          0) echo "$1: done" ;;
+          75) echo "$1: busy, skipped" ;;
+          *) echo "$1: failed" ;;
+        esac
+      }
+      # Each input line is one night. Leave this loop as it is until a stage asks you to change it.
+      while read -r day result; do
+        if [[ $result == off ]]; then
+          continue
+        fi
+        if [[ $result == busy ]]; then
+          exec 8> backup.lock
+          flock 8
+        fi
+        night "$day" "$result"
+        exec 8>&-
+      done
+    wrong:
+      - find: |2
+              flock -n 9 || exit 75
+        put: |2
+              flock -n 9
+        why: a busy night runs the backup anyway
+      - find: |2
+              75) echo "$1: busy, skipped" ;;
+        put: ""
+        why: a busy night looks like a failure
+    solutionNotes: "The block's status is a small promise: 0, 1 or 75. Everything after the block decides by that number, and never has to guess."
+  - id: log
+    title: Write it down
+    level: core
+    concept: log-fields
+    story: 'Ines: "At eight in the morning, the screen of the night is long gone. Give me lines I can search."'
+    task: "Write `log DAY LEVEL DETAILS`, which adds a line to `night.log`: the time 02:30 of that day in ISO 8601 and UTC (`2026-06-01T02:30:00Z`), the level padded to five characters, `job=backup` and the details. A run with the lock logs `INFO` `event=start` inside the block, and after it `INFO` `event=end status=0` or `ERROR` `event=end status=1`. A refused run logs `WARN` `event=skipped reason=busy`. Nothing else goes to the screen: empty the log before the loop and print it after the loop."
+    hints:
+      - Which `date` call turns a day into the ISO time at 02:30?
+      - "`date -u -d \"$1 02:30\" +%Y-%m-%dT%H:%M:%SZ`, and `printf '%s %-5s job=backup %s\\n'` with `>>`."
+      - Replace the three `echo` lines of the `case` with `log` calls, and add `log "$1" INFO 'event=start'` right after the `flock` line.
+    mustUse:
+      - pattern: \blog\s*\(\)
+        say: Write a function log.
+      - pattern: \bdate\b[^\n]*-d
+        say: Make the time from the day with date -d.
+    tests:
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 fail
+        about: a good and a bad night
+        expect: |
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-02T02:30:00Z INFO  job=backup event=start
+          2026-06-02T02:30:00Z ERROR job=backup event=end status=1
+      - stdin: |
+          2026-06-01 busy
+          2026-06-02 off
+          2026-06-03 ok
+        about: a busy night and a night when the computer was off
+        expect: |
+          2026-06-01T02:30:00Z WARN  job=backup event=skipped reason=busy
+          2026-06-03T02:30:00Z INFO  job=backup event=start
+          2026-06-03T02:30:00Z INFO  job=backup event=end status=0
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 busy
+          2026-06-03 ok
+        about: a busy night between two good ones
+        hidden: true
+        expect: |
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-02T02:30:00Z WARN  job=backup event=skipped reason=busy
+          2026-06-03T02:30:00Z INFO  job=backup event=start
+          2026-06-03T02:30:00Z INFO  job=backup event=end status=0
+    solution: |
+      #!/bin/bash
+      # backup RESULT: plays one night's backup. ok works, fail fails. Leave it as it is.
+      backup() {
+        [[ $1 == ok ]]
+      }
+      # log DAY LEVEL DETAILS: one line in night.log, at 02:30 UTC of that day.
+      log() {
+        printf '%s %-5s job=backup %s\n' "$(date -u -d "$1 02:30" +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" >> night.log
+      }
+      # night DAY RESULT: one night of the job. Write it here.
+      night() {
+        (
+          flock -n 9 || exit 75
+          log "$1" INFO 'event=start'
+          backup "$2" || exit 1
+        ) 9> backup.lock
+        case $? in
+          0) log "$1" INFO 'event=end status=0' ;;
+          75) log "$1" WARN 'event=skipped reason=busy' ;;
+          *) log "$1" ERROR 'event=end status=1' ;;
+        esac
+      }
+      : > night.log
+      # Each input line is one night. Leave this loop as it is until a stage asks you to change it.
+      while read -r day result; do
+        if [[ $result == off ]]; then
+          continue
+        fi
+        if [[ $result == busy ]]; then
+          exec 8> backup.lock
+          flock 8
+        fi
+        night "$day" "$result"
+        exec 8>&-
+      done
+      cat night.log
+    wrong:
+      - find: ">> night.log"
+        put: "> night.log"
+        why: the log keeps only its last line
+      - find: '*) log "$1" ERROR'
+        put: '*) log "$1" INFO'
+        why: a failed night looks like normal news
+    solutionNotes: A night that got the lock has a start and an end line. A start without an end would show a run that died in the middle.
+  - id: alerts
+    title: Tell a person, once
+    level: core
+    concept: alert-on-change
+    story: 'Wren: "Who is told when it fails? And please not every night of a long failure."'
+    task: "Write `send_alert DAY TEXT`, which adds `DAY: ALERT TEXT` to `alerts.txt`. The state of the last night is kept in `last-status` (write 0 into it before the loop). After each night that got the lock, alert `the backup failed` when the state goes from good to bad, and `the backup works again` when it goes from bad to good, and then write the night's status into `last-status`. A busy night changes nothing. At the end print `--- log ---`, the log, `--- alerts ---` and the alerts."
+    hints:
+      - What must the function remember from the block before `case` uses `$?`?
+      - Save `local status=$?` right after the block. For 75, `return 0` before you look at the state.
+      - '`last=$(cat last-status)`, then `if (( status != 0 && last == 0 )); then ... elif (( status == 0 && last != 0 )); then ... fi`, then `echo "$status" > last-status`.'
+    mustUse:
+      - pattern: \bsend_alert\s*\(\)
+        say: Write a function send_alert.
+    tests:
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 fail
+          2026-06-03 fail
+          2026-06-04 ok
+        about: a failure of two nights
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-02T02:30:00Z INFO  job=backup event=start
+          2026-06-02T02:30:00Z ERROR job=backup event=end status=1
+          2026-06-03T02:30:00Z INFO  job=backup event=start
+          2026-06-03T02:30:00Z ERROR job=backup event=end status=1
+          2026-06-04T02:30:00Z INFO  job=backup event=start
+          2026-06-04T02:30:00Z INFO  job=backup event=end status=0
+          --- alerts ---
+          2026-06-02: ALERT the backup failed
+          2026-06-04: ALERT the backup works again
+      - stdin: |
+          2026-06-01 fail
+          2026-06-02 busy
+          2026-06-03 ok
+        about: a busy night inside a failure
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z ERROR job=backup event=end status=1
+          2026-06-02T02:30:00Z WARN  job=backup event=skipped reason=busy
+          2026-06-03T02:30:00Z INFO  job=backup event=start
+          2026-06-03T02:30:00Z INFO  job=backup event=end status=0
+          --- alerts ---
+          2026-06-01: ALERT the backup failed
+          2026-06-03: ALERT the backup works again
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 off
+          2026-06-03 ok
+        about: no reason to alert
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-03T02:30:00Z INFO  job=backup event=start
+          2026-06-03T02:30:00Z INFO  job=backup event=end status=0
+          --- alerts ---
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 busy
+          2026-06-03 ok
+        about: a busy night between two good ones
+        hidden: true
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-02T02:30:00Z WARN  job=backup event=skipped reason=busy
+          2026-06-03T02:30:00Z INFO  job=backup event=start
+          2026-06-03T02:30:00Z INFO  job=backup event=end status=0
+          --- alerts ---
+    solution: |
+      #!/bin/bash
+      # backup RESULT: plays one night's backup. ok works, fail fails. Leave it as it is.
+      backup() {
+        [[ $1 == ok ]]
+      }
+      # log DAY LEVEL DETAILS: one line in night.log, at 02:30 UTC of that day.
+      log() {
+        printf '%s %-5s job=backup %s\n' "$(date -u -d "$1 02:30" +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" >> night.log
+      }
+      send_alert() {
+        echo "$1: ALERT $2" >> alerts.txt
+      }
+      # night DAY RESULT: one night of the job. Write it here.
+      night() {
+        (
+          flock -n 9 || exit 75
+          log "$1" INFO 'event=start'
+          backup "$2" || exit 1
+        ) 9> backup.lock
+        local status=$?
+        case $status in
+          0) log "$1" INFO 'event=end status=0' ;;
+          75) log "$1" WARN 'event=skipped reason=busy' ;;
+          *) log "$1" ERROR 'event=end status=1' ;;
+        esac
+        if (( status == 75 )); then
+          return 0
+        fi
+        local last
+        last=$(cat last-status)
+        if (( status != 0 && last == 0 )); then
+          send_alert "$1" 'the backup failed'
+        elif (( status == 0 && last != 0 )); then
+          send_alert "$1" 'the backup works again'
+        fi
+        echo "$status" > last-status
+      }
+      : > night.log
+      : > alerts.txt
+      echo 0 > last-status
+      # Each input line is one night. Leave this loop as it is until a stage asks you to change it.
+      while read -r day result; do
+        if [[ $result == off ]]; then
+          continue
+        fi
+        if [[ $result == busy ]]; then
+          exec 8> backup.lock
+          flock 8
+        fi
+        night "$day" "$result"
+        exec 8>&-
+      done
+      echo '--- log ---'
+      cat night.log
+      echo '--- alerts ---'
+      cat alerts.txt
+    wrong:
+      - find: |2
+            if (( status == 75 )); then
+              return 0
+            fi
+        put: ""
+        why: a busy night counts as a failure
+      - find: |2
+            echo "$status" > last-status
+        put: ""
+        why: every failed night sends an alert again
+    solutionNotes: "Busy is not bad and not good: it is no news. Leaving the state untouched is what keeps it from making noise."
+  - id: heartbeat
+    title: The silent nights
+    level: stretch
+    required: false
+    concept: heartbeat-check
+    story: 'Wren: "And if the computer is off for two nights? Then there is no status, and no alert."'
+    task: "Each successful night writes `DAY 02:30` into `last-success`. Before the loop, write `2026-05-31 02:30` into it, as if the night before had worked. Remember the day of every input line, also of `off` nights. After the alerts, print `--- heartbeat ---` and check at 09:00 of the last day: whole hours since the last success (round down). More than 26: `ALERT: no success for H hours`. Otherwise: `fine: last success H hours ago`."
+    hints:
+      - "After the loop, `$day` is empty: `read` cleared it at the end of the input. Where do you keep the last day?"
+      - Save `last_day=$day` as the first line in the loop, before the `continue` of the off nights.
+      - '`hours=$(( ($(date -u -d "$last_day 09:00" +%s) - $(date -u -d "$(cat last-success)" +%s)) / 3600 ))`'
+    mustUse:
+      - pattern: last-success
+        say: Keep the time of the last success in last-success.
+    tests:
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 ok
+        about: two good nights
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-02T02:30:00Z INFO  job=backup event=start
+          2026-06-02T02:30:00Z INFO  job=backup event=end status=0
+          --- alerts ---
+          --- heartbeat ---
+          fine: last success 6 hours ago
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 off
+          2026-06-03 off
+        about: two nights with the computer off
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          --- alerts ---
+          --- heartbeat ---
+          ALERT: no success for 54 hours
+      - stdin: |
+          2026-06-01 ok
+          2026-06-02 fail
+        about: one failed night
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z INFO  job=backup event=end status=0
+          2026-06-02T02:30:00Z INFO  job=backup event=start
+          2026-06-02T02:30:00Z ERROR job=backup event=end status=1
+          --- alerts ---
+          2026-06-02: ALERT the backup failed
+          --- heartbeat ---
+          ALERT: no success for 30 hours
+      - stdin: |
+          2026-06-01 fail
+          2026-06-02 busy
+        about: no success at all
+        hidden: true
+        expect: |
+          --- log ---
+          2026-06-01T02:30:00Z INFO  job=backup event=start
+          2026-06-01T02:30:00Z ERROR job=backup event=end status=1
+          2026-06-02T02:30:00Z WARN  job=backup event=skipped reason=busy
+          --- alerts ---
+          2026-06-01: ALERT the backup failed
+          --- heartbeat ---
+          ALERT: no success for 54 hours
+    solution: |
+      #!/bin/bash
+      # backup RESULT: plays one night's backup. ok works, fail fails. Leave it as it is.
+      backup() {
+        [[ $1 == ok ]]
+      }
+      # log DAY LEVEL DETAILS: one line in night.log, at 02:30 UTC of that day.
+      log() {
+        printf '%s %-5s job=backup %s\n' "$(date -u -d "$1 02:30" +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" >> night.log
+      }
+      send_alert() {
+        echo "$1: ALERT $2" >> alerts.txt
+      }
+      # night DAY RESULT: one night of the job. Write it here.
+      night() {
+        (
+          flock -n 9 || exit 75
+          log "$1" INFO 'event=start'
+          backup "$2" || exit 1
+        ) 9> backup.lock
+        local status=$?
+        case $status in
+          0)
+            log "$1" INFO 'event=end status=0'
+            echo "$1 02:30" > last-success
+            ;;
+          75) log "$1" WARN 'event=skipped reason=busy' ;;
+          *) log "$1" ERROR 'event=end status=1' ;;
+        esac
+        if (( status == 75 )); then
+          return 0
+        fi
+        local last
+        last=$(cat last-status)
+        if (( status != 0 && last == 0 )); then
+          send_alert "$1" 'the backup failed'
+        elif (( status == 0 && last != 0 )); then
+          send_alert "$1" 'the backup works again'
+        fi
+        echo "$status" > last-status
+      }
+      : > night.log
+      : > alerts.txt
+      echo 0 > last-status
+      echo '2026-05-31 02:30' > last-success
+      # Each input line is one night. Leave this loop as it is until a stage asks you to change it.
+      while read -r day result; do
+        last_day=$day
+        if [[ $result == off ]]; then
+          continue
+        fi
+        if [[ $result == busy ]]; then
+          exec 8> backup.lock
+          flock 8
+        fi
+        night "$day" "$result"
+        exec 8>&-
+      done
+      echo '--- log ---'
+      cat night.log
+      echo '--- alerts ---'
+      cat alerts.txt
+      echo '--- heartbeat ---'
+      hours=$(( ($(date -u -d "$last_day 09:00" +%s) - $(date -u -d "$(cat last-success)" +%s)) / 3600 ))
+      if (( hours > 26 )); then
+        echo "ALERT: no success for $hours hours"
+      else
+        echo "fine: last success $hours hours ago"
+      fi
+    wrong:
+      - find: |2
+            last_day=$day
+            if [[ $result == off ]]; then
+              continue
+            fi
+        put: |2
+            if [[ $result == off ]]; then
+              continue
+            fi
+            last_day=$day
+        why: nights when the computer was off are not counted
+      - find: (( hours > 26 ))
+        put: (( hours > 72 ))
+        why: two lost nights pass without an alert
+    solutionNotes: The heartbeat does not ask what the job said. It asks when it last succeeded, which works even for a job that never started. On a real server it runs on another computer.
+debrief:
+  idea: "**A night job has three duties besides its work.** It must not run twice, it must leave a record that can be read alone, and it must make sure that a person hears about trouble, including the trouble of not running at all."
+  cost: "Each duty adds a few lines and a small file: a lock file, a log, a state file, a stamp. They are cheap, and each one answers a question that Wren will ask."
+  other:
+    - title: systemd
+      text: "A systemd service gets some of this for free: the journal keeps its output, `systemctl status` shows the last result, and `OnFailure=` can start an alert. The lock and the heartbeat are still your job."
+    - title: Monitoring tools
+      text: Tools such as Prometheus with Alertmanager, or a heartbeat service on the internet, do the alert-on-change and the heartbeat for many jobs at once. Your wrapper then only reports its status to them.
+  mistakes:
+    - Reading `$?` after another command has already changed it.
+    - Counting a busy run as a failure, which sends alerts for nothing.
+    - Watching only the job's own messages, so that a job that never runs stays silent.
+  spot: "Every task that runs without a person watching: backups, reports, data imports, certificate renewals, cleaning jobs."

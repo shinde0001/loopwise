@@ -1,0 +1,398 @@
+id: the-city-goes-live
+kind: project
+title: The city goes live
+tagline: The bike hire opens to the whole city. Fix what the review found, guard the door, and let the program check itself.
+minutes: 120
+after: code-review
+context:
+  - "Tomorrow the bike hire opens to everybody in the city. The starter can sign people up, log them in and rent bikes, and it works on a good day. Priyanka reviewed it and left three comments at the top of the file. Each comment is one stage of this project."
+  - "Your program reads one command from each line. Everything stays in memory while it runs, so every run starts with no users and with full racks. A login gives back a signed token, `user=NAME.TAG`, where TAG is the HMAC of `user=NAME` with the station key. The function `tag_of` already makes it."
+rules:
+  - "Every line of input is one command. The last command is always `end`, which prints nothing."
+  - "The words of a command are separated by one space. Names and passwords are single words without a dot, and capital letters count."
+  - "The racks start with 5 bikes at Park, 2 at Harbour and 0 at Museum."
+  - "A command with an unknown first word, or with the wrong number of words, prints `error: bad command`."
+starter: |
+  import hashlib
+  import hmac
+  import random
+  import secrets
+
+  # Comments from the review:
+  # - "Passwords are stored as a plain sha256 hash and compared with ==."
+  # - "LOGIN tells a stranger which names exist, and accepts any password length."
+  # - "RENT believes every token and every number."
+  KEY = b"station-key-2026"
+  STOCK = {"Park": 5, "Harbour": 2, "Museum": 0}
+  users = {}
+
+
+  def tag_of(data):
+      return hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+
+
+  def sign_up(name, password):
+      if name in users:
+          return "error: name taken"
+      users[name] = hashlib.sha256(password.encode()).hexdigest()
+      return "ok"
+
+
+  def log_in(name, password):
+      if name not in users:
+          return "error: no such user"
+      if users[name] != hashlib.sha256(password.encode()).hexdigest():
+          return "error: wrong name or password"
+      data = "user=" + name
+      return data + "." + tag_of(data)
+
+
+  def book(stock, station, text):
+      count = int(text)
+      stock[station] -= count
+      return f"ok {stock[station]} left"
+
+
+  def rent(stock, token, station, text):
+      return book(stock, station, text)
+
+
+  stock = dict(STOCK)
+  while True:
+      words = input().split()
+      if words == ["end"]:
+          break
+      if words[0] == "SIGNUP" and len(words) == 3:
+          print(sign_up(words[1], words[2]))
+      elif words[0] == "LOGIN" and len(words) == 3:
+          print(log_in(words[1], words[2]))
+      elif words[0] == "RENT" and len(words) == 4:
+          print(rent(stock, words[1], words[2], words[3]))
+      else:
+          print("error: bad command")
+stages:
+  - id: review
+    title: "The first comment"
+    level: warm-up
+    concept: password-hash
+    story: "Priyanka's first two comments are about passwords. If someone steals the user list, a plain sha256 hash can be guessed in minutes, and a login that says `no such user` tells a stranger which names to try."
+    task: "Change `SIGNUP NAME PASSWORD`: a taken name still prints `error: name taken`, and then a password shorter than 8 characters prints `error: too short`. Store each password with a slow hash, `hashlib.scrypt` or `hashlib.pbkdf2_hmac`, and its own random salt of 16 bytes. Change `LOGIN NAME PASSWORD`: compare with `hmac.compare_digest`, and print `error: wrong name or password` both for a wrong password and for a name that does not exist. A good login still prints the token. You may delete the comments you fixed."
+    hints:
+      - "What must the server keep for each user, so that it can check a password later without knowing it?"
+      - "Keep a pair for each name: the salt and the slow hash. Make the salt with `secrets.token_bytes(16)`."
+      - "At login, take the salt of that user, hash the new password with it, and compare the two results with `hmac.compare_digest`. A name that does not exist gets the same message as a wrong password."
+    mustUse:
+      - { pattern: "\\b(scrypt|pbkdf2_hmac)\\s*\\(", say: "The output is right. Now store the passwords with a slow hash: `hashlib.scrypt` or `hashlib.pbkdf2_hmac`." }
+      - { pattern: "\\b(token_bytes|urandom)\\s*\\(", say: "The output is right. Now give every password its own random salt, with `secrets.token_bytes(16)`." }
+      - { pattern: "\\bcompare_digest\\s*\\(", say: "The output is right. Now compare the hashes with `hmac.compare_digest`, which takes the same time for every answer." }
+    tests:
+      - { stdin: "SIGNUP noor bluebike42\nLOGIN noor bluebike42\nLOGIN noor bluebike43\nLOGIN sam bluebike42\nend", expect: "ok\nuser=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb\nerror: wrong name or password\nerror: wrong name or password", about: "sign up, log in, a wrong password, a stranger" }
+      - { stdin: "SIGNUP sam short\nSIGNUP sam longer-one\nSIGNUP sam another-one\nend", expect: "error: too short\nok\nerror: name taken", about: "too short, then a name that is taken" }
+      - { stdin: "SIGNUP ana pass1234\nLOGIN ana pass1234\nLOGIN ana pass12345\nend", expect: "ok\nuser=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb\nerror: wrong name or password", hidden: true, about: "exactly 8 characters" }
+      - { stdin: "SIGNUP ben 1234567\nLOGIN ben 1234567\nLOGIN ben\nend", expect: "error: too short\nerror: wrong name or password\nerror: bad command", hidden: true, about: "7 characters, and a command with a word missing" }
+    solution: |
+      import hashlib
+      import hmac
+      import random
+      import secrets
+
+      KEY = b"station-key-2026"
+      STOCK = {"Park": 5, "Harbour": 2, "Museum": 0}
+      users = {}
+
+
+      def tag_of(data):
+          return hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+
+
+      def slow_hash(password, salt):
+          return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+      def sign_up(name, password):
+          if name in users:
+              return "error: name taken"
+          if len(password) < 8:
+              return "error: too short"
+          salt = secrets.token_bytes(16)
+          users[name] = (salt, slow_hash(password, salt))
+          return "ok"
+
+
+      def log_in(name, password):
+          if name not in users:
+              return "error: wrong name or password"
+          salt, digest = users[name]
+          if not hmac.compare_digest(slow_hash(password, salt), digest):
+              return "error: wrong name or password"
+          data = "user=" + name
+          return data + "." + tag_of(data)
+
+
+      def book(stock, station, text):
+          count = int(text)
+          stock[station] -= count
+          return f"ok {stock[station]} left"
+
+
+      def rent(stock, token, station, text):
+          return book(stock, station, text)
+
+
+      stock = dict(STOCK)
+      while True:
+          words = input().split()
+          if words == ["end"]:
+              break
+          if words[0] == "SIGNUP" and len(words) == 3:
+              print(sign_up(words[1], words[2]))
+          elif words[0] == "LOGIN" and len(words) == 3:
+              print(log_in(words[1], words[2]))
+          elif words[0] == "RENT" and len(words) == 4:
+              print(rent(stock, words[1], words[2], words[3]))
+          else:
+              print("error: bad command")
+    wrong:
+      - { find: "if len(password) < 8:", put: "if len(password) < 7:", why: "a password of 7 characters is accepted" }
+      - { find: "        return \"error: wrong name or password\"\n    salt, digest", put: "        return \"error: no such user\"\n    salt, digest", why: "a stranger learns which names exist" }
+      - { find: "    if not hmac.compare_digest(slow_hash(password, salt), digest):", put: "    if False:", why: "any password logs in" }
+      - { find: "    if name in users:", put: "    if False:", why: "a second sign-up overwrites the first" }
+    solutionNotes: "The server never keeps a password, only the salt and the slow hash. The salt makes the same password look different for every user, so a thief must guess each one alone, and scrypt makes every guess slow. The same message for both mistakes means a stranger learns nothing about which names exist."
+  - id: door
+    title: "The door"
+    level: core
+    concept: signed-token
+    story: "The third comment: `RENT` believes every token and every number. Anybody can type `user=noor.abc` and rent Noor's bikes, and `RENT ... Park -3` puts bikes into the rack that were never there."
+    task: "Make `RENT TOKEN STATION COUNT` check at the door, in this order, and stop at the first problem. The token must be `DATA.TAG` with the right tag for DATA, else `error: who are you?`. The station must be one of the racks, else `error: unknown station`. The count must be a whole number from 1 to 20, else `error: bad count`. The rack must hold that many bikes, else `error: not enough bikes`. Only then the bikes leave the rack, and it prints `ok N left`. Compare the tags with `hmac.compare_digest`."
+    hints:
+      - "Which value can a stranger change? Every word after `RENT`. So each one needs a check before it is used."
+      - "Split the token at its last dot with `token.rpartition(\".\")`. If there is no dot, or the tag is not `tag_of(data)`, the token is false."
+      - "In `book`, check the station first, then turn the count into a number inside `try`, then check its range, then the rack."
+    mustUse:
+      - { pattern: "(compare_digest[\\s\\S]*){2}", say: "The output is right. Now compare the tag of the token with `hmac.compare_digest` too, not with `==`." }
+    tests:
+      - { stdin: "SIGNUP noor bluebike42\nLOGIN noor bluebike42\nRENT user=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb Park 2\nRENT user=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb Park 4\nRENT user=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb Moon 1\nRENT user=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb Park 0\nRENT user=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb Park two\nend", expect: "ok\nuser=noor.9e6e98cdf7d7e7b388327eb8a1d0d55377b1f9fe6075b4d049808d0930ea3ddb\nok 3 left\nerror: not enough bikes\nerror: unknown station\nerror: bad count\nerror: bad count", about: "a day at the Park station" }
+      - { stdin: "RENT user=noor.abc Park 1\nRENT user=noor Park 1\nRENT user=amara.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 1\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Harbour 2\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Harbour 1\nend", expect: "error: who are you?\nerror: who are you?\nerror: who are you?\nok 0 left\nerror: not enough bikes", about: "made-up tokens, a borrowed tag, and a real token" }
+      - { stdin: "RENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 21\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 20\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park -3\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Museum 1\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Moon two\nend", expect: "error: bad count\nerror: not enough bikes\nerror: bad count\nerror: not enough bikes\nerror: unknown station", hidden: true, about: "the edges of the count, and the order of the checks" }
+      - { stdin: "RENT forged.0000 Moon two\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 5\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 1\nend", expect: "error: who are you?\nok 0 left\nerror: not enough bikes", hidden: true, about: "a forged token is stopped first; all bikes rented" }
+    solution: |
+      import hashlib
+      import hmac
+      import random
+      import secrets
+
+      KEY = b"station-key-2026"
+      STOCK = {"Park": 5, "Harbour": 2, "Museum": 0}
+      users = {}
+
+
+      def tag_of(data):
+          return hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+
+
+      def slow_hash(password, salt):
+          return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+      def sign_up(name, password):
+          if name in users:
+              return "error: name taken"
+          if len(password) < 8:
+              return "error: too short"
+          salt = secrets.token_bytes(16)
+          users[name] = (salt, slow_hash(password, salt))
+          return "ok"
+
+
+      def log_in(name, password):
+          if name not in users:
+              return "error: wrong name or password"
+          salt, digest = users[name]
+          if not hmac.compare_digest(slow_hash(password, salt), digest):
+              return "error: wrong name or password"
+          data = "user=" + name
+          return data + "." + tag_of(data)
+
+
+      def book(stock, station, text):
+          if station not in stock:
+              return "error: unknown station"
+          try:
+              count = int(text)
+          except ValueError:
+              return "error: bad count"
+          if not 1 <= count <= 20:
+              return "error: bad count"
+          if count > stock[station]:
+              return "error: not enough bikes"
+          stock[station] -= count
+          return f"ok {stock[station]} left"
+
+
+      def rent(stock, token, station, text):
+          data, dot, tag = token.rpartition(".")
+          if not dot or not hmac.compare_digest(tag, tag_of(data)):
+              return "error: who are you?"
+          return book(stock, station, text)
+
+
+      stock = dict(STOCK)
+      while True:
+          words = input().split()
+          if words == ["end"]:
+              break
+          if words[0] == "SIGNUP" and len(words) == 3:
+              print(sign_up(words[1], words[2]))
+          elif words[0] == "LOGIN" and len(words) == 3:
+              print(log_in(words[1], words[2]))
+          elif words[0] == "RENT" and len(words) == 4:
+              print(rent(stock, words[1], words[2], words[3]))
+          else:
+              print("error: bad command")
+    wrong:
+      - { find: "if not dot or not hmac.compare_digest(tag, tag_of(data)):", put: "if not dot:", why: "any tag is believed" }
+      - { find: "if not 1 <= count <= 20:", put: "if count < 1:", why: "there is no upper limit on the count" }
+      - { find: "    if count > stock[station]:\n        return \"error: not enough bikes\"\n", put: "", why: "the rack goes below zero" }
+      - { find: "    if station not in stock:\n        return \"error: unknown station\"\n    try:", put: "    try:", why: "an unknown station crashes the program" }
+    solutionNotes: "The server does not need to remember tokens: the tag proves that it made the token itself, because only the server knows the key. That is also why a token works without a login in the same run. The checks in `book` run from the cheapest question to the one that needs the rack, and every answer is a clear message instead of a crash."
+  - id: self-check
+    title: "The self-check"
+    level: core
+    concept: test-oracle
+    story: "Amara asks how sure you are. You tested a few cases by hand, but the city will type things you never thought of. So the program gets a command that tests `book` on hundreds of cases against a second, simpler version of it."
+    task: "Add `CHECK SEED COUNT`, where SEED and COUNT are written with digits only (anything else is `error: bad command`). Write `model(stock, station, text)`, a tiny `book` that only knows the texts `1`, `2` and `3` as counts. Make `rng = random.Random(SEED)`. For each of COUNT cases, pick first a station with `rng.choice([\"Park\", \"Harbour\", \"Museum\", \"Moon\"])`, then a text with `rng.choice([\"-1\", \"0\", \"1\", \"2\", \"3\", \"two\"])`. Give the case to `book` and to `model`, each with its own copy of the racks as they were at the start. A case is a problem if the two answers differ, or the two copies differ afterwards. An answer that starts with `ok` counts as booked, and then the bikes go back into both copies. Print `CHECK COUNT cases: P problems, B booked`. The real racks never change."
+    hints:
+      - "Why can the model be so short? Because it only has to be right for the six texts the check can pick."
+      - "Make two copies with `dict(STOCK)`: one for `book`, one for `model`. Compare the answers and the copies after every case."
+      - "Count `booked` when the answer starts with `ok`, and add `int(text)` back to the station in both copies."
+    mustUse:
+      - { pattern: "\\brandom\\.Random\\s*\\(", say: "The output is right. Now make the cases with `random.Random(seed)`, so that the same seed always gives the same cases." }
+      - { pattern: "\\bdef\\s+model\\s*\\(", say: "The output is right. Now write the second, simpler version as a function `model`." }
+    tests:
+      - { stdin: "CHECK 1 200\nCHECK 7 50\nend", expect: "CHECK 200 cases: 0 problems, 57 booked\nCHECK 50 cases: 0 problems, 13 booked", about: "two seeds" }
+      - { stdin: "CHECK 5 0\nCHECK x 5\nCHECK 3 -1\nend", expect: "CHECK 0 cases: 0 problems, 0 booked\nerror: bad command\nerror: bad command", about: "no cases, and numbers that are not numbers" }
+      - { stdin: "CHECK 2026 1000\nend", expect: "CHECK 1000 cases: 0 problems, 205 booked", hidden: true, about: "a thousand cases" }
+      - { stdin: "RENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 3\nCHECK 1 200\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 2\nRENT user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb Park 1\nend", expect: "ok 2 left\nCHECK 200 cases: 0 problems, 57 booked\nok 0 left\nerror: not enough bikes", hidden: true, about: "the check does not touch the real racks" }
+    solution: |
+      import hashlib
+      import hmac
+      import random
+      import secrets
+
+      KEY = b"station-key-2026"
+      STOCK = {"Park": 5, "Harbour": 2, "Museum": 0}
+      users = {}
+
+
+      def tag_of(data):
+          return hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+
+
+      def slow_hash(password, salt):
+          return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+      def sign_up(name, password):
+          if name in users:
+              return "error: name taken"
+          if len(password) < 8:
+              return "error: too short"
+          salt = secrets.token_bytes(16)
+          users[name] = (salt, slow_hash(password, salt))
+          return "ok"
+
+
+      def log_in(name, password):
+          if name not in users:
+              return "error: wrong name or password"
+          salt, digest = users[name]
+          if not hmac.compare_digest(slow_hash(password, salt), digest):
+              return "error: wrong name or password"
+          data = "user=" + name
+          return data + "." + tag_of(data)
+
+
+      def book(stock, station, text):
+          if station not in stock:
+              return "error: unknown station"
+          try:
+              count = int(text)
+          except ValueError:
+              return "error: bad count"
+          if not 1 <= count <= 20:
+              return "error: bad count"
+          if count > stock[station]:
+              return "error: not enough bikes"
+          stock[station] -= count
+          return f"ok {stock[station]} left"
+
+
+      def model(stock, station, text):
+          if station not in stock:
+              return "error: unknown station"
+          if text not in ["1", "2", "3"]:
+              return "error: bad count"
+          if int(text) > stock[station]:
+              return "error: not enough bikes"
+          stock[station] -= int(text)
+          return f"ok {stock[station]} left"
+
+
+      def check(seed, count):
+          rng = random.Random(seed)
+          real, simple = dict(STOCK), dict(STOCK)
+          problems = 0
+          booked = 0
+          for _ in range(count):
+              station = rng.choice(["Park", "Harbour", "Museum", "Moon"])
+              text = rng.choice(["-1", "0", "1", "2", "3", "two"])
+              answer = book(real, station, text)
+              if answer != model(simple, station, text) or real != simple:
+                  problems += 1
+              if answer.startswith("ok"):
+                  booked += 1
+                  real[station] += int(text)
+                  simple[station] += int(text)
+          return f"CHECK {count} cases: {problems} problems, {booked} booked"
+
+
+      def rent(stock, token, station, text):
+          data, dot, tag = token.rpartition(".")
+          if not dot or not hmac.compare_digest(tag, tag_of(data)):
+              return "error: who are you?"
+          return book(stock, station, text)
+
+
+      stock = dict(STOCK)
+      while True:
+          words = input().split()
+          if words == ["end"]:
+              break
+          if words[0] == "SIGNUP" and len(words) == 3:
+              print(sign_up(words[1], words[2]))
+          elif words[0] == "LOGIN" and len(words) == 3:
+              print(log_in(words[1], words[2]))
+          elif words[0] == "RENT" and len(words) == 4:
+              print(rent(stock, words[1], words[2], words[3]))
+          elif words[0] == "CHECK" and len(words) == 3 and words[1].isdecimal() and words[2].isdecimal():
+              print(check(int(words[1]), int(words[2])))
+          else:
+              print("error: bad command")
+    wrong:
+      - { find: "rng = random.Random(seed)", put: "rng = random.Random(count)", why: "the seed is ignored" }
+      - { find: "            real[station] += int(text)\n            simple[station] += int(text)\n", put: "", why: "the bikes are not put back after each case" }
+      - { find: "        if answer.startswith(\"ok\"):", put: "        if answer.startswith(\"error\"):", why: "the wrong answers are counted as booked" }
+    solutionNotes: "The model is a test oracle: a second answer that is so simple you can trust it by reading it. The seed makes every run repeatable, so a problem found today can be shown to Priyanka tomorrow. 0 problems is no proof, but a few hundred cases in less than a second find much more than a few cases by hand."
+debrief:
+  idea: "You took a program that worked on a good day and made it ready for strangers. **Passwords** are kept only as a salt and a slow hash, and a login never tells which part was wrong. **Tokens** carry a tag that only the server can make, and `RENT` checks every word **at the door** before it touches a rack. A **seeded self-check** compares `book` with a tiny model on hundreds of cases, so the next change is safe to make."
+  cost: "A login costs one scrypt hash, which is slow on purpose: a few hundredths of a second for a customer, but years for a thief with a stolen list. A `RENT` costs one HMAC and a few comparisons. `CHECK` costs one call of `book` and one of `model` for each case, so it grows in a straight line with COUNT."
+  other:
+    - { title: "Tokens with an end", text: "A real token also carries a time, such as `user=noor;until=1767225600`, so a stolen token stops working after a while. The tag covers the time too, so nobody can make it longer." }
+    - { title: "A session table", text: "The server could keep a dictionary from random session ids to names instead of signed tokens. Logging out is then easy, because the server deletes the entry, but every server must share the table." }
+    - { title: "A property test library", text: "Libraries such as Hypothesis pick the cases for you and make a failing case as small as they can. Your `CHECK` does the same job by hand, with a seed and a model." }
+  mistakes:
+    - "Hashing passwords with plain sha256, without a salt. Two users with the same password then have the same hash, and a stolen list falls quickly."
+    - "Comparing a tag with `==`. The time it takes can tell an attacker how many characters were right."
+    - "Checking the count before the station, or turning the text into a number outside `try`. The program then crashes on `Moon two`, where a clear message was asked for."
+    - "Letting `CHECK` use the real racks. The self-check then changes what a customer sees."
+  spot: "Every program that opens to the public needs the same three things: secrets stored so that a thief learns nothing, every value from outside checked at the door, and tests that run far more cases than a person could type. That is the end of the Python course, and the start of your own programs."

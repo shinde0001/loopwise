@@ -1,0 +1,372 @@
+id: mutable-borrowing
+title: "Borrowing to change: &mut"
+tagline: Lend a value for changing, and learn the one rule that keeps it safe.
+minutes: 35
+concepts: [mutable-borrow, deref, one-writer, no-read-while-write, mut-or-return]
+requires: [borrowing, mutability]
+goals:
+  - Lend a value with &mut, so that a function can change it for the caller
+  - Change a borrowed number with *
+  - Explain the rule of one writer or many readers
+  - Read the messages E0499 and E0502, and repair the program
+example:
+  output: |
+    Old Mill 10:30 (late)
+    Late ferries: 1
+  lines:
+    "2": "The board text. It will be changed, so it is made with `let mut`."
+    "3": "A counter that will be changed too, so it also needs `mut`."
+    "4": "Two **mutable borrows**: `&mut board` and `&mut late_count`. The function may change both. main stays the owner."
+    "5": "After the call, the borrows have ended, and main sees the changed text."
+    "6": "The counter was changed by the function too. It is 1 now."
+    "9": "`&mut String` and `&mut u32`: borrowed values that the function may change."
+    "10": "`push_str` changes the text through the borrow. A method call works directly."
+    "11": "For a number, `*count` means the value behind the borrow. `*count += 1` adds 1 to the number of main."
+demos:
+  no-mut: { fails: not-mutable }
+  counter: { output: "Tickets sold: 3\n" }
+  two-writers: { fails: two-mutable-borrows }
+  one-then-other: { output: "Swan 09:00 (late)\n" }
+  read-while-write: { fails: borrow-conflict }
+  by-return: { output: "Swan (late)\n" }
+  by-mut: { output: "Swan (late)\n" }
+  write-it: { output: "Cars on board: 4\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: mutable-borrow
+    prompt: "mark_late should add a word to the board of main. What does it need?"
+    options:
+      - { text: "To own the board", why: "Then main would lose it, or must get it back. Is there a lighter way?", mistake: must-own-to-change }
+      - { text: "A borrow that allows changing", correct: true }
+      - { text: "A & borrow is enough, if main has let mut", why: "A & borrow only looks, whatever the owner allows.", mistake: borrow-can-change }
+      - { text: "A clone of the board", why: "Then the change happens to the clone, and the board of main stays the same.", mistake: clone-changes-original }
+    explain: "Rust has a second kind of borrow for exactly this: `&mut`. The function may change the value, and the owner keeps it."
+  - id: fill-mut
+    type: blank
+    concept: mutable-borrow
+    prompt: "Fill the gap in the call, so that the function may change the board."
+    code: |
+      fn main() {
+          let mut board = String::from("Swan 09:00");
+          mark_late(____);
+          println!("{}", board);
+      }
+
+      fn mark_late(text: &mut String) {
+          text.push_str(" (late)");
+      }
+    accept: ["&mut board"]
+    hint: Lend it, and say that it may be changed.
+    explain: "`&mut board` lends the String for changing. The parameter type `&mut String` must match."
+  - id: why-let-mut
+    type: choice
+    concept: mutable-borrow
+    prompt: "`let board = String::from(\"Swan\");` without mut, then `mark_late(&mut board);`. What does Rust say?"
+    options:
+      - { text: "It accepts, because the function is the one that changes", why: "The value belongs to board. Who decides whether it may change?", mistake: borrow-overrides-mut }
+      - { text: "It refuses: board is not declared as mutable", correct: true }
+      - { text: "It accepts, and makes board mutable by itself", why: "Rust never changes your declarations.", mistake: borrow-overrides-mut }
+      - { text: "It refuses: Strings cannot be borrowed", why: "You borrowed Strings in the last lesson.", mistake: borrow-overrides-mut }
+    explain: "The owner decides. A value without `mut` may not change, and you cannot lend more than you have. Write `let mut board`."
+  - id: fill-star
+    type: blank
+    concept: deref
+    prompt: "Fill the gap, so that each call adds 1 to the counter of main."
+    code: |
+      fn main() {
+          let mut sold = 0;
+          sell(&mut sold);
+          sell(&mut sold);
+          println!("{}", sold);
+      }
+
+      fn sell(count: &mut u32) {
+          ____ += 1;
+      }
+    accept: ["*count"]
+    hint: count is the borrow. You want to change the number behind it.
+    explain: "`*count` is the number behind the borrow. Without the `*`, Rust says that `+=` cannot be used on a `&mut u32`."
+  - id: predict-counter
+    type: output
+    concept: deref
+    prompt: Three calls change one counter. What appears?
+    code: |
+      fn main() {
+          let mut cars = 2;
+          add(&mut cars, 3);
+          add(&mut cars, 1);
+          println!("Cars: {}", cars);
+      }
+
+      fn add(count: &mut u32, more: u32) {
+          *count += more;
+      }
+    answer: "Cars: 6"
+    hint: Each call changes the number of main, not a copy.
+    explain: "2 + 3 = 5, then 5 + 1 = 6. Through `&mut`, the function changes the original."
+  - id: predict-copy-vs-mut
+    type: output
+    concept: mut-or-return
+    prompt: "One function gets a copy, the other a &mut. What appears?"
+    code: |
+      fn main() {
+          let mut n = 10;
+          copy_add(n);
+          mut_add(&mut n);
+          println!("{}", n);
+      }
+
+      fn copy_add(mut x: u32) {
+          x += 5;
+          println!("{}", x);
+      }
+
+      fn mut_add(x: &mut u32) {
+          *x += 1;
+      }
+    answer: "15\n11"
+    hint: Which of the two functions can change n of main?
+    explain: "copy_add changes its own copy and prints 15. mut_add changes the n of main to 11."
+  - id: predict-push
+    type: output
+    concept: mutable-borrow
+    prompt: "A text is changed twice through &mut. What appears?"
+    code: |
+      fn main() {
+          let mut line = String::from("Ash Bay");
+          add(&mut line, " 09:00");
+          add(&mut line, " gate 2");
+          println!("{}", line);
+      }
+
+      fn add(text: &mut String, more: &str) {
+          text.push_str(more);
+      }
+    answer: "Ash Bay 09:00 gate 2"
+    hint: Each call adds to the same text.
+    explain: "Both borrows change the String of main, one after the other."
+  - id: rule
+    type: choice
+    concept: one-writer
+    prompt: "What is the rule for borrows of one value at the same moment?"
+    options:
+      - { text: "Any number of & and &mut together", why: "Then a reader could see a change in the middle.", mistake: no-borrow-rule }
+      - { text: "Either one &mut, or any number of &", correct: true }
+      - { text: "Only one borrow of any kind", why: "Many readers were fine in the last lesson.", mistake: one-reader }
+      - { text: "One &mut and one &", why: "Can someone read safely while someone else writes?", mistake: no-borrow-rule }
+    explain: "One writer alone, or many readers. Never both. This one rule prevents a whole family of bugs."
+  - id: two-writers-choice
+    type: choice
+    concept: one-writer
+    prompt: "`let a = &mut board;` and then `let b = &mut board;`, and after that both a and b are used. What happens?"
+    options:
+      - { text: "Both work, and the changes come in order", why: "Rust does not know that order is safe here. What does it say?", mistake: no-borrow-rule }
+      - { text: "Rust refuses: board is borrowed as mutable more than once", correct: true }
+      - { text: "b replaces a, and a becomes empty", why: "A borrow is not a move. a still exists and is still used.", mistake: borrow-is-move }
+      - { text: "The program stops when b is used", why: "Rust checks borrows before the program runs.", mistake: runtime-not-compile }
+    explain: "Message E0499: `cannot borrow board as mutable more than once at a time`. Finish with a before you make b."
+  - id: bug-read-write
+    type: bug
+    concept: no-read-while-write
+    prompt: "Rust says `cannot borrow board as immutable because it is also borrowed as mutable`. Choose the line that reads at the wrong moment."
+    code: |
+      fn main() {
+          let mut board = String::from("Swan");
+          let writer = &mut board;
+          println!("{}", board);
+          writer.push_str(" (late)");
+      }
+    line: 4
+    hint: writer is still needed in line 5. Which line reads in between?
+    explain: "Line 4 reads board while writer still holds its borrow. Move the print below line 5, and all is fine."
+  - id: borrow-ends-mut
+    type: output
+    concept: one-writer
+    prompt: "Two &mut, one after the other. What appears?"
+    code: |
+      fn main() {
+          let mut board = String::from("Swan");
+          let a = &mut board;
+          a.push_str("!");
+          let b = &mut board;
+          b.push_str("?");
+          println!("{}", board);
+      }
+    answer: "Swan!?"
+    hint: When is a used for the last time?
+    explain: "a is finished after line 4. Then b may borrow. A borrow lasts until its last use, also for `&mut`."
+  - id: order-mut
+    type: order
+    concept: deref
+    prompt: "Build a function that adds 1 to a counter of the caller. One line does not belong."
+    lines: ["fn sell(count: &mut u32) {", "    *count += 1;", "}"]
+    extra: ["    count += 1;"]
+    hint: Which line changes the number behind the borrow?
+    explain: "`*count` reaches the number. `count += 1` would try to add to the borrow itself, and Rust refuses."
+  - id: mut-or-return
+    type: choice
+    concept: mut-or-return
+    prompt: "A function changes the board text for main. Which is usually clearer?"
+    options:
+      - { text: "Take a String, change it, give it back", why: "It works, but every call needs let board = ... Is there something shorter?", mistake: must-own-to-change }
+      - { text: "Take &mut String and change it", correct: true }
+      - { text: "Take &String and change it", why: "A & borrow cannot change.", mistake: borrow-can-change }
+      - { text: "Clone the board inside the function", why: "Then main never sees the change.", mistake: clone-changes-original }
+    explain: "With `&mut`, the call is one line, and main keeps its board. Giving back is fine for values that a function makes new."
+check:
+  - id: c-what
+    type: choice
+    concept: mutable-borrow
+    prompt: "What may a function do with a parameter `text: &mut String`?"
+    options:
+      - { text: "Only read it", why: "That is a & borrow. What does mut add?", mistake: borrow-can-change }
+      - { text: "Read and change it, while the caller stays the owner", correct: true }
+      - { text: "Keep it, as its new owner", why: "A borrow is never an owner.", mistake: borrow-is-move }
+      - { text: "Change a copy of it", why: "No copy is made.", mistake: clone-changes-original }
+    explain: "A `&mut` borrow may read and change. The owner gets the changed value back when the borrow ends."
+  - id: c-output
+    type: output
+    concept: deref
+    prompt: What appears?
+    code: |
+      fn main() {
+          let mut free = 10;
+          take(&mut free, 4);
+          take(&mut free, 5);
+          println!("{}", free);
+      }
+
+      fn take(seats: &mut u32, n: u32) {
+          *seats -= n;
+      }
+    answer: "1"
+    hint: Both calls change the same number.
+    explain: "10 - 4 = 6, then 6 - 5 = 1."
+  - id: c-blank
+    type: blank
+    concept: mutable-borrow
+    prompt: "Fill in the type of the parameter, so that the function can add text."
+    code: |
+      fn main() {
+          let mut board = String::from("Reed Point");
+          late(&mut board);
+          println!("{}", board);
+      }
+
+      fn late(text: ____) {
+          text.push_str(" (late)");
+      }
+    accept: ["&mut String"]
+    hint: A borrowed String that may change.
+    explain: "`&mut String` is a String borrowed for changing."
+  - id: c-bug
+    type: bug
+    concept: one-writer
+    prompt: "Rust says `cannot borrow board as mutable more than once at a time`. Choose the line where the second borrow is made."
+    code: |
+      fn main() {
+          let mut board = String::from("Swan");
+          let one = &mut board;
+          let two = &mut board;
+          one.push_str("!");
+          two.push_str("?");
+      }
+    line: 4
+    hint: one is still used in line 5.
+    explain: "two is made while one is still needed. Use one first, then make two."
+  - id: c-rule
+    type: choice
+    concept: no-read-while-write
+    prompt: "Why may nobody read a value while a &mut borrow of it is in use?"
+    options:
+      - { text: "Reading is slow", why: "Speed is not the reason.", mistake: no-borrow-rule }
+      - { text: "The reader could see a value that is being changed", correct: true }
+      - { text: "Reading would move the value", why: "Reading only borrows.", mistake: borrow-is-move }
+      - { text: "It is allowed, Rust only warns", why: "Rust refuses it, with E0502.", mistake: runtime-not-compile }
+    explain: "One writer alone, or many readers. Then nobody ever sees a half-done change."
+  - id: c-mut
+    type: choice
+    concept: mutable-borrow
+    prompt: "What must be true before `&mut cars` is allowed?"
+    options:
+      - { text: "cars was made with let mut", correct: true }
+      - { text: "cars is a String", why: "Numbers can be borrowed with &mut too.", mistake: borrow-overrides-mut }
+      - { text: "cars was printed before", why: "Printing has nothing to do with it.", mistake: borrow-overrides-mut }
+      - { text: "Nothing, &mut always works", why: "Try it without mut.", mistake: borrow-overrides-mut }
+    explain: "Only a value that may change can be lent for changing."
+  - id: c-order
+    type: output
+    concept: one-writer
+    prompt: "Read, then change. What appears?"
+    code: |
+      fn main() {
+          let mut board = String::from("Wren");
+          let r = &board;
+          println!("{}", r);
+          board.push_str(" 11:00");
+          println!("{}", board);
+      }
+    answer: "Wren\nWren 11:00"
+    hint: When is r used for the last time?
+    explain: "r is finished after line 4. Then the owner may change the text."
+exercises:
+  - id: late-mark
+    title: Mark it late
+    level: warm-up
+    concept: mutable-borrow
+    story: "The ferry to Ash Bay is late, and the board should say so."
+    task: "Rust refuses the program. Repair it so that `mark_late` changes the board of main through a `&mut` borrow. The board shows `Ash Bay 09:00 (late)`."
+    hints:
+      - "Three places: the let, the call, and the parameter."
+      - "The owner needs mut. The call and the type need &mut."
+      - "`let mut board`, `mark_late(&mut board);` and `fn mark_late(text: &mut String)`."
+    broken: true
+    mustUse:
+      - { pattern: "&\\s*mut\\s+String", say: "It works, but please change the board through a &mut String." }
+    tests:
+      - { expect: "Ash Bay 09:00 (late)", about: "the late board" }
+    solutionNotes: "Each of the three places says something different. `let mut`: this value may change. `&mut board`: I lend it for changing. `&mut String`: this function will change it."
+  - id: wind-tally
+    title: Calm and storm
+    level: core
+    concept: deref
+    story: "Four wind readings come in. Halla wants two numbers: calm readings below 20, and storm readings of 40 or more."
+    task: "The user types four wind readings, one on each line. Write `fn record(wind: u32, calm: &mut u32, storm: &mut u32)` that adds 1 to calm if the wind is below 20, and 1 to storm if it is 40 or more. Call it for each reading. At the end, print `Calm: ` and `Storm: ` with the numbers. Remove the line that prints each reading."
+    hints:
+      - "Both counters live in main, and the function must change them. Which borrow fits?"
+      - "Inside record, change the numbers behind the borrows with *."
+      - "`if wind < 20 { *calm += 1; } else if wind >= 40 { *storm += 1; }`, and the call `record(wind, &mut calm, &mut storm);`."
+    mustUse:
+      - { pattern: "fn\\s+record\\s*\\([^)]*&\\s*mut[^)]*&\\s*mut", say: "The numbers are right. Please count in a function record with two &mut counters." }
+    tests:
+      - { stdin: "5\n45\n20\n40\n", expect: "Calm: 1\nStorm: 2", about: "a mixed day" }
+      - { stdin: "1\n2\n3\n4\n", expect: "Calm: 4\nStorm: 0", about: "a calm day" }
+      - { stdin: "25\n30\n35\n39\n", expect: "Calm: 0\nStorm: 0", about: "neither calm nor storm" }
+      - { stdin: "19\n20\n39\n40\n", expect: "Calm: 1\nStorm: 1", hidden: true, about: "the limits exactly" }
+    solutionNotes: "Two `&mut` borrows of two different values at the same time are fine. The rule of one writer is about one value. The function changes both counters, and main owns them all the time."
+  - id: board-lines
+    title: Build the board
+    level: stretch
+    required: false
+    concept: mutable-borrow
+    story: "The departure board is one long String. Each port gets its own numbered line."
+    task: "The user types three ports, one on each line. Make the board `let mut`. Write `fn add_line(board: &mut String, n: u32, port: &str)` that adds a line like `1. Ash Bay` and a new line to the board. Call it for each port with the numbers 1 to 3, then print the whole board with `print!`. Remove the line that prints each port."
+    hints:
+      - "The loop needs the number of the turn now. Which range gives 1, 2, 3?"
+      - "push_str takes a borrowed text. format! makes a String from a pattern, and & lends it."
+      - "`board.push_str(&format!(\"{}. {}\\n\", n, port));` and the call `add_line(&mut board, n, line.trim());`."
+    mustUse:
+      - { pattern: "fn\\s+add_line\\s*\\(\\s*board\\s*:\\s*&\\s*mut\\s+String", say: "The board is right. Please write add_line with board: &mut String." }
+    tests:
+      - { stdin: "Ash Bay\nOld Mill\nReed Point\n", expect: "DEPARTURES\n1. Ash Bay\n2. Old Mill\n3. Reed Point", about: "three ports" }
+      - { stdin: "North Pier\nNorth Pier\nStonehaven\n", expect: "DEPARTURES\n1. North Pier\n2. North Pier\n3. Stonehaven", about: "the same port twice" }
+      - { stdin: "  Ash Bay  \nOld Mill\nStonehaven\n", expect: "DEPARTURES\n1. Ash Bay\n2. Old Mill\n3. Stonehaven", hidden: true, about: "spaces around a port" }
+    solutionNotes: "`line.trim()` is a `&str` that borrows from line. It fits the parameter `port: &str`. The function changes one value, the board, and only looks at the other."
+ownWords:
+  prompt: "Pim asks: \"Why may I lend the board to three readers, but only to one writer?\" Explain &mut, the * for numbers, and the rule."
+  model: "&mut lends a value so that the borrower may change it, while the owner keeps it. The owner must be made with let mut. For a number, *count means the number behind the borrow, so *count += 1 changes the caller's number. The rule is: at one moment, either one &mut or any number of & borrows. Readers do not disturb each other, but a reader next to a writer could see a half-done change, and two writers could get in each other's way. A borrow lasts until its last use, so one after the other is fine."
+references:
+  - { title: "The Rust Programming Language: Mutable references", url: "https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html#mutable-references" }
+  - { title: "Rust by Example: Mutability (borrowing)", url: "https://doc.rust-lang.org/rust-by-example/scope/borrow/mut.html" }
+  - { title: "Rust error index: E0499", url: "https://doc.rust-lang.org/error_codes/E0499.html" }

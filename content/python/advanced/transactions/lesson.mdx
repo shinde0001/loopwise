@@ -1,0 +1,256 @@
+=== open | Charged, but no trip
+
+Ending a trip is two changes: take the price from the customer's credit, and store the trip. Here is the desk program, in small. It has a typing mistake in the second step, as real programs sometimes do:
+
+<Code name="half-done" title="Two steps, each committed on its own" />
+
+Noor paid 60 cents, and there is no trip. The first step was committed and is final. The second never happened. A power cut or a full disk would have the same effect, without any typing mistake.
+
+<Ask id="open-guess" />
+
+<Say who="Amara" role="runs the servers">And the server does not crash once a year. It crashes when it is busiest, in the middle of something.</Say>
+
+=== understand | All or nothing
+
+### Changing rows: UPDATE and DELETE
+
+So far, rows only went in. **`UPDATE`** changes rows that are there, **`DELETE`** removes rows:
+
+```sql
+UPDATE customers SET credit = credit - 60 WHERE name = 'Noor'
+DELETE FROM trips WHERE bike = 4
+```
+
+`SET credit = credit - 60` works out the new value from the old one, row by row. `WHERE` chooses the rows, as in a `SELECT`. After an `UPDATE` or `DELETE`, **`cursor.rowcount`** tells how many rows were changed. 0 means that no row matched: that is not an error, so check it yourself.
+
+<Code name="update" title="Change, remove, and count" edit />
+
+<Ask id="rowcount-output" />
+
+**Without `WHERE`, every row changes.** SQL does not ask "are you sure?":
+
+<Code name="no-where" title="UPDATE without WHERE" edit />
+
+### A rule in the table: CHECK
+
+A table can hold its own rules. `credit INTEGER CHECK (credit >= 0)` means: the credit may never be negative. A change that breaks the rule is refused with `sqlite3.IntegrityError`, and the row stays as it was:
+
+<Code name="check" title="Sam has 50 cents, the trip costs 125" />
+
+The database now guards the rule, for every program that writes to it, also the ones that somebody writes next year.
+
+<Ask id="check-choice" />
+
+### A transaction
+
+A **transaction** is a group of changes that the database treats as one: either all of them become final, or none of them. There is no state in between that anybody can see.
+
+Think of buying a coat in a shop. You hand over your card, and the shop hands over the coat. If the card is refused, you do not walk out with the coat. Both things happen, or neither.
+
+A transaction ends in one of two ways:
+
+| Ending | What happens to the changes |
+|---|---|
+| **commit** | all of them become final |
+| **rollback** | all of them are undone, as if they never happened |
+
+<Ask id="all-or-nothing" />
+
+### In Python: one commit for the whole piece of work
+
+You already know half of it. Python's `sqlite3` begins a transaction by itself before the first `INSERT`, `UPDATE` or `DELETE`. Everything until `db.commit()` belongs to it. **`db.rollback()`** undoes everything since the last commit.
+
+The mistake of the opening program was a commit after each step. Commit once, after the last step, and roll back when anything fails:
+
+<Code name="rollback" title="Refused, and the trip is undone too" edit />
+
+The `INSERT` of the trip had already run. The rollback took it back, together with the refused `UPDATE`. Press the buttons in the lab to see what each connection sees, and what is final in the file:
+
+<CommitLabPy />
+
+<Ask id="rollback-output" />
+
+<Ask id="crash-choice" />
+
+### with db: commit or rollback for you
+
+A `with` block on a connection does exactly this pattern:
+
+```python
+with db:
+    db.execute("INSERT INTO trips VALUES (?, ?, ?)", (name, bike, minutes))
+    db.execute("UPDATE customers SET credit = credit - ? WHERE name = ?", (price, name))
+```
+
+- If the block ends normally, `with` calls `commit()`.
+- If an exception leaves the block, `with` calls `rollback()` and lets the exception go on, so that you can still catch it.
+
+**It does not close the connection.** That is different from `with open(...)`, which closes the file.
+
+<Code name="with-db" title="One trip paid, one refused" edit />
+
+<Ask id="with-output" />
+
+<Note>
+
+**The idea in three lines**
+
+A transaction is a group of changes that happen all together or not at all.\
+commit makes them final, and rollback undoes every change since the last commit.\
+with db: commits at the end of the block and rolls back when an error leaves it.
+
+</Note>
+
+=== inside | How SQLite keeps the promise, even in a power cut
+
+A database file lives on a disk, and a power cut can stop the computer between any two writes. How can SQLite promise "all or nothing"?
+
+Before SQLite changes a part of `hire.db`, it copies the old content of that part into a second file next to it: **`hire.db-journal`**, the **journal**. Then it changes the database file. The moment of the commit is the moment the journal is deleted. You can watch the journal appear and go:
+
+<Code name="journal" title="The journal during a transaction" />
+
+If the power fails before the commit, the journal is still there at the next start. SQLite sees it, copies the old parts back, and the database is as it was before the transaction. If the power fails after the commit, the journal is gone and the changes stay. Either way, nobody ever sees half.
+
+### What other connections see
+
+While a transaction is open, other connections see the state of the last commit. Two connections to one file show it:
+
+<Code name="two-views" title="The desk changes, the office waits" />
+
+<Deeper title="For the curious: autocommit, BEGIN and WAL">
+
+`sqlite3.connect("hire.db", isolation_level=None)` switches off the automatic transactions. Every statement is then final at once, and you write `db.execute("BEGIN")` and `db.execute("COMMIT")` yourself. Python 3.12 added another way to say the same, an `autocommit` setting. This course uses Python 3.10, where `isolation_level` is the way.
+
+The journal of this lesson is SQLite's normal "rollback journal". `PRAGMA journal_mode = WAL` switches to a write-ahead log: changes go into a `-wal` file first, and readers can go on reading while somebody writes. Many apps use WAL.
+
+The four promises of a transaction are often called **ACID**: atomic (all or nothing), consistent (the rules hold), isolated (others do not see the middle) and durable (after the commit, it stays).
+
+</Deeper>
+
+=== read | Read every line
+
+Two trips end. One customer can pay, the other cannot.
+
+<Read />
+
+Change Sam's minutes from 25 to 10. Say what the four lines show now, then run it.
+
+<Code name="example" title="Paying for a trip" edit />
+
+=== predict | What is final?
+
+<Ask id="predict-delete" />
+
+<Ask id="predict-with-error" />
+
+<Ask id="fill-rollback" />
+
+<Ask id="bug-commit-between" />
+
+<Ask id="predict-two-views" />
+
+=== write | The parts store
+
+A repair takes a part from the store. The repair and the store must agree.
+
+<Code name="write-it" title="A repair and its part" edit />
+
+<Try>
+
+- Add `repair(7, "brake")` and `repair(12, "brake")`. What happens to the second one?
+- Swap the two lines inside `with db:`. Does the result change? Why not?
+- Replace `with db:` by plain lines that end with `db.commit()`, and call `repair(9, "chain")`. What is in `repairs` now?
+- Remove `CHECK (count >= 0)` from the table. What does the stock say after a repair with a chain?
+
+</Try>
+
+=== solve | Changes that belong together
+
+In each task, the customers Noor (300 cents), Sam (50 cents) and Priyanka (0 cents) are already in the table `customers`, where the credit may not go below 0. A trip costs 5 cents a minute.
+
+<Exercise id="top-up" />
+
+<Exercise id="pay-for-ride" />
+
+<Exercise id="move-bikes" />
+
+=== judge | Use it well
+
+### What belongs in one transaction?
+
+| Put into one transaction | Keep apart |
+|---|---|
+| changes that are wrong without each other: a trip and its payment | changes that make sense alone: two different customers' trips |
+| a check and the change it allows | long waits, for example for input from a person |
+
+A transaction should be short. While it is open, it holds a lock on the file, and other connections that want to write must wait.
+
+### Mistakes nearly everyone makes
+
+<Trap title="A commit after each step">
+
+Each commit ends a transaction. Two commits make two transactions, and the crash between them leaves half of the work. Commit once, at the end of the piece of work.
+
+</Trap>
+
+<Trap title="Expecting with db: to close">
+
+`with db:` commits or rolls back. The connection stays open. Call `db.close()` when you are done with it.
+
+</Trap>
+
+<Trap title="An UPDATE that found nothing">
+
+`UPDATE ... WHERE name = 'Amara'` with no such customer changes 0 rows and raises no error. Check `rowcount`, and raise an exception yourself inside `with db:` to undo the rest.
+
+</Trap>
+
+<Trap title="Forgetting WHERE">
+
+`UPDATE customers SET credit = 0` sets every credit to 0. Write the `WHERE` first, and test it as a `SELECT` before you turn it into an `UPDATE` or `DELETE`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Banks and shops**: a transfer takes money from one account and adds it to another, in one transaction.
+- **Booking systems**: a seat is marked as taken and the booking is stored together.
+- **Installers and updates** that must not leave a half-changed system behind use the same idea.
+
+### Interview questions
+
+<Interview q="What is a transaction?">
+A group of database changes that is atomic: either all of them are committed, or all of them are rolled back. Other connections never see the state in between.
+</Interview>
+
+<Interview q="What does with conn: do in Python's sqlite3?">
+It commits the transaction when the block ends without an exception, and rolls it back when an exception leaves the block. It does not close the connection.
+</Interview>
+
+<Interview q="How does SQLite survive a power failure in the middle of a write?">
+With its rollback journal it first saves the original pages in a separate file. If that file is still there at the next start, the transaction did not finish, and SQLite restores the original pages. The commit is the moment the journal is removed.
+</Interview>
+
+### What this connects to
+
+`with db:` is a **context manager**, like `with open(...)`, but with another job. Raising your own **exception** inside it is the clean way to undo a piece of work.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A name with a quote
+
+The desk program is safe against crashes now. Then Sam calls again.
+
+<Say who="Sam" role="hire desk">A new customer is called O'Neill. When I search for the name, the program stops with a syntax error.</Say>
+
+The old search program builds its SQL with an f-string. A quote in a name breaks it. And a name typed on purpose could do much worse.
+
+**Next time:** safe queries: never paste text into SQL.
+
+<Finish />

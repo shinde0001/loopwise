@@ -1,0 +1,197 @@
+=== open | A disk that filled slowly
+
+The disk at Station did not fill in one night. It filled a little every night, for weeks. Here is how full it was at 07:00 each morning of the last week:
+
+<Code name="creep" title="One week at Station" />
+
+<Say who="Wren" role="auditor">Every number was there to see. The report counts errors, and there was no error yet. Could something have told us on Friday?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Measure, compare with a limit, report a change
+
+**Monitoring** means measuring the health of a computer again and again, and reacting before something breaks. A health check has three parts: a **measurement**, a **limit**, and a **reaction** when the measurement crosses the limit. Like the oil light in a car: it does not wait for the engine to stop.
+
+On Loopwise, the numbers of the sandbox change from run to run, so the scripts here read **copies** of what a real server printed. On the server you would run the command itself.
+
+### The disk: df -P
+
+`df` shows how full each disk is. With `-P` it uses a fixed format with one line per disk, so that a script can read it safely:
+
+<Code name="df-parse" title="Which disk, how full" />
+
+The fifth field is the **capacity**, the part that is used, with a `%`. The sixth is the place where the disk appears in the folder tree, called the **mount point**: `/` is the main disk, `/srv/backup` a second one.
+
+<Ask id="df-field" />
+
+<Ask id="df-percent" />
+
+### Memory: MemAvailable, not MemFree
+
+Linux uses free memory as a fast copy of recently read files, the **cache**, and gives it back when a program needs it. So `MemFree` is low on a healthy server. The number that matters is `MemAvailable`: how much programs could get now. Both are in `/proc/meminfo`, a file that the kernel writes on demand.
+
+<Code name="meminfo" title="3% free, and yet fine" />
+
+<Ask id="mem-which" />
+
+### Services: is it running?
+
+On a server with systemd, `systemctl is-active backup.timer` prints the state of a unit (`active`, `inactive`, `failed`) and ends with status 0 only for `active`. `systemctl --failed` lists all failed units. Loopwise has no systemd, so a function plays it here:
+
+<Code name="service" title="Three units, two problems" />
+
+<Ask id="service-status" />
+
+### Two levels
+
+One limit is often too little. A **warning** level says: look at it this week. A **critical** level says: act now.
+
+<Code name="levels" title="ok, WARN, CRITICAL" />
+
+<Ask id="level-edge" />
+
+<ThresholdLabSh />
+
+<Note>
+
+**The idea in three lines**
+
+- A health check measures, compares with a limit, and reacts before something breaks.
+- Read the disk with `df -P`, the memory with `MemAvailable` from `/proc/meminfo`, a service with `systemctl is-active`.
+- Use a warning and a critical level, so that people learn early and act in time.
+
+</Note>
+
+=== inside | Values that sit on the limit
+
+A disk at 89%, 91%, 89%, 90% crosses a limit of 90 again and again. Each crossing would send an alert and an all clear: the check **flaps**. The cure is two limits: alert at 90, and give the all clear only below 80. Between them, the check keeps its state. Engineers call this **hysteresis**; a room thermostat works the same way.
+
+<Code name="flap" title="Six messages or two" />
+
+Step through the check with two limits:
+
+<Trace name="inside" />
+
+<Ask id="flap-count" />
+
+### When will it be full?
+
+A limit says that the disk **is** full. A forecast says **when** it will be. From two measurements, the growth per day and the free space give the days that are left:
+
+<Code name="days-left" title="Two mornings, one forecast" />
+
+This is a straight line through two points. Real use goes up and down, so take mornings a week apart, and treat the answer as a warning, not a promise.
+
+<Ask id="days-calc" />
+
+<Deeper title="For the curious: full without being full">
+
+A disk can also run out of **inodes**, the entries that describe files. Millions of tiny files use them up while space is left, and `df -h` looks fine. `df -i` shows the inodes. Also, ext4 disks keep about 5% for the system by default, so a normal user's writes can fail before `df` shows 100%.
+
+</Deeper>
+
+=== read | Two disks, two states
+
+<Read />
+
+=== predict | What will the check say?
+
+<Ask id="awk-state" />
+
+<Ask id="mem-percent" />
+
+<Ask id="hyst-bug" />
+
+=== write | Check all disks
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Skip the header line with `NR > 1`.
+- Remove the `%` with `sub("%", "", use)` and print `CRITICAL` for 90 and more.
+- Add `WARN` for 80 to 89.
+- Count the disks that are not ok, and end the script with status 1 if there is one.
+
+</Try>
+
+=== solve | Three checks
+
+<Exercise id="disk-limits" />
+
+<Exercise id="no-flapping" />
+
+<Exercise id="days-left" />
+
+=== judge | What to watch
+
+Watch what has broken before, and what would stop the library: the disks, the memory, the timers of the night jobs, the backup disk. Do not alert on a number that nobody can act on. A check that runs every five minutes needs hysteresis or alert-on-change, or it sends hundreds of messages a day.
+
+<Trap title="MemFree as the warning">
+
+It is low on every healthy Linux server. Watch `MemAvailable`.
+
+</Trap>
+
+<Trap title="Plain df in a script">
+
+Without `-P`, a long disk name can push the numbers onto the next line. Use `df -P`.
+
+</Trap>
+
+<Trap title="One limit">
+
+A value that sits on the limit sends an alert and an all clear every few minutes. Use two limits.
+
+</Trap>
+
+<Trap title="Only the percentage">
+
+90% of a small log disk is a few megabytes; 90% of a big backup disk can be years of room. Look at the growth too.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Monitoring systems** such as Nagios, Zabbix or Prometheus run checks like these on thousands of servers.
+- **Cloud services** alert when a disk passes a limit, with the same warn and critical levels.
+- **Phones** warn when storage is almost full, long before it is.
+- **Thermostats** use two limits so that the heating does not switch on and off every minute.
+
+### Interview questions
+
+<Interview q="Why is MemFree a bad sign to watch on Linux?">
+Linux uses free memory as file cache and gives it back on demand. MemAvailable shows how much programs can really get.
+</Interview>
+
+<Interview q="What is flapping, and how do you stop it?">
+A value near a limit makes the check change state again and again. Two limits (hysteresis) or a time that a state must last stop it.
+</Interview>
+
+<Interview q="How would you warn before a disk is full?">
+A warning level below the critical one, and a forecast from the growth per day, for example from measurements a week apart.
+</Interview>
+
+### What this connects to
+
+awk and `(( ))` from earlier courses, alert-on-change from the lesson about alerts. The next module protects what these disks hold.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What if it is gone?
+
+The checks run every five minutes now. On Sunday the disk at Hill did not fill up: it broke. Ines replaced it on Monday.
+
+<Say who="Bo" role="library desk">The new disk is empty. The member list of Hill was on the old one. There is a backup, isn't there?</Say>
+
+There is one archive, made every night, on the same server room's backup disk. Is that enough?
+
+**Next time:** full and incremental backups, how many copies you need, and where they must be.
+
+<Finish />

@@ -1,0 +1,244 @@
+=== open | The temperature of a wind message
+
+The sensors send three kinds of messages to the control room: a wind value, a temperature, or a fault with a text. Kofi made one struct with room for all three, and a number `kind` that says which part is valid:
+
+<Code name="open" title="One struct for three kinds" edit />
+
+<Say who="Rafael" role="control room">The screen said 0 degrees. It was a wind message. Nobody noticed for an hour.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The number `kind` is right. But nothing stops anybody from reading the wrong member.</Say>
+
+<Say who="Edda" role="chief engineer">Then the type itself must know what it holds, and refuse the rest.</Say>
+
+=== understand | A value that is one of several types
+
+`std::variant` from the header `<variant>` holds **exactly one** value, of one of the types you list. It always knows which one.
+
+```cpp
+using Message = std::variant<Wind, Temperature, Fault>;
+
+Message m = Wind{45};          // now m holds a Wind
+m = Fault{"cable sensor"};     // now it holds a Fault, and the Wind is gone
+```
+
+Each of the listed types is called an **alternative**. A variant is about as large as its largest alternative, plus a small number that says which one it holds. It is a value: no heap, no pointer.
+
+Think of a parcel locker. One door, one parcel. The label on the door says what is inside: shoes, a book, or a letter. You cannot open it and find a book where the label says shoes.
+
+<Ask id="what-variant" />
+
+### Asking what is inside
+
+| You write | You get |
+|---|---|
+| `std::holds_alternative<Wind>(m)` | `true` if `m` holds a `Wind` now |
+| `std::get<Wind>(m)` | the `Wind` inside, or an exception if `m` holds something else |
+| `std::get_if<Wind>(&m)` | a pointer to the `Wind`, or `nullptr` |
+
+<Code name="hold" title="Asking, then taking" edit />
+
+`std::get` with the wrong type does not give you a made-up 0, as Kofi's struct did. It throws `std::bad_variant_access`:
+
+<Code name="wrong-get" title="The wrong alternative" edit />
+
+<Ask id="wrong-get" />
+
+`std::get_if` asks and takes in one step. It wants the address of the variant, and gives back a pointer that is `nullptr` when the type does not fit:
+
+<Code name="get-if" title="Ask and take in one step" edit />
+
+<Ask id="get-if" />
+
+### visit: one function for each alternative
+
+Asking type by type gets long. `std::visit` does the asking for you. You give it an object with one `operator()` for each alternative, and it calls the one that fits:
+
+```cpp
+struct Show {
+    void operator()(const Wind& w) const { ... }
+    void operator()(const Temperature& t) const { ... }
+    void operator()(const Fault& f) const { ... }
+};
+
+std::visit(Show{}, m);   // calls the operator() for what m holds
+```
+
+Such an object is called a **visitor**. You met `operator()` in the lesson on deleters. Here a struct has three of them, for three different parameter types.
+
+<Code name="example" title="The inbox" edit />
+
+The best part: if you forget one alternative, the compiler refuses. Add a fourth type to `Message`, and every visitor that does not handle it stops the build. The message is long and hard to read, but it comes on your desk:
+
+```text
+error: no type named 'type' in 'struct std::invoke_result<Show, Snow&>'
+```
+
+<Ask id="visit-what" />
+
+### Try it
+
+<VariantLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A `std::variant` holds exactly one value of the types you list, and always knows which one.
+- `holds_alternative`, `get` and `get_if` ask and take; `get` with the wrong type throws.
+- `std::visit` with a visitor calls the right function for what is inside, and the compiler checks that none is missing.
+
+</Note>
+
+=== inside | What a variant is made of
+
+Inside, a variant is a piece of memory large enough for the largest alternative, and a small number, the **index**, that says which alternative lives there now. `m.index()` gives it: 0 for the first type in the list, 1 for the second, and so on.
+
+When you assign a new alternative, the variant first destroys the old value, then builds the new one in the same memory, and changes the index. That is why no member of an old kind can be read by mistake: it no longer exists.
+
+`std::visit` looks at the index and calls the matching function. It is about as fast as a `switch`.
+
+<Ask id="index" />
+
+A visitor can also give back a value. Each `operator()` returns the same type, and `std::visit` returns it:
+
+<Code name="returns" title="A visitor that answers" edit />
+
+<Ask id="visit-return" />
+
+<Deeper title="For the curious: an empty variant and the overloaded trick">
+
+A variant always holds a value. A new variant holds its first alternative, made with its default constructor. If you need "nothing yet", put `std::monostate` first in the list: an empty type made for this. Many programs also write the visitor from lambdas, with a small helper called `overloaded`. It needs templates with any number of types, which come in the module "Generic code".
+
+</Deeper>
+
+=== read | The inbox
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add `Temperature{18}` to the inbox and predict the output. Then remove the `operator()` for `Fault` from `Show`, and look at the first error. Why is it good that this does not compile?
+
+=== predict | Which kind is it?
+
+<Ask id="predict-visit" />
+
+<Ask id="predict-index" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-choose" />
+
+=== write | One message, two kinds
+
+Type the program yourself:
+
+<Code name="write-it" title="A message that changes its kind" edit />
+
+<Try>
+
+- Before you run it: what does `m.index()` print at the end?
+- Add `m = Fault{"door"};` and visit again. Which index does it have now?
+- Print `std::get<Temperature>(m).celsius` at the end. Read the message.
+- Add a type `struct Snow { int cm = 0; };` to `Message`. What does the compiler say about `Show`, and how do you fix it?
+- Write `Message empty;`. Which alternative does it hold, and with which value?
+
+</Try>
+
+=== solve | Messages that know their kind
+
+<Exercise id="kinds" />
+
+<Exercise id="visitor" />
+
+<Exercise id="danger" />
+
+=== judge | Use it well
+
+### variant, virtual, or optional?
+
+| You need | Use |
+|---|---|
+| a value, or nothing | `std::optional<T>` from the last course |
+| one of a few types that you know now, as values | `std::variant` |
+| one of many types, and others can add new ones later | a base class with `virtual` functions |
+| a type for each case, and new operations are added often | `std::variant`: a new visitor needs no change in the types |
+| new types are added often, operations rarely | `virtual`: a new class needs no change in the old code |
+
+A variant keeps its values in place, without the heap and without pointers. A base class lets a library accept types that it has never seen. Choose by what will change.
+
+### Mistakes nearly everyone makes
+
+<Trap title="std::get without asking first">
+
+<Code name="wrong-get" title="An exception nobody catches" edit />
+
+Ask with `holds_alternative`, use `get_if`, or let `std::visit` choose.
+
+</Trap>
+
+<Trap title="Two alternatives of the same type">
+
+`std::variant<int, int>` compiles, but `std::get<int>` cannot know which one you mean. Give each kind its own small struct: `Wind` and `Temperature`, not `int` and `int`. The names also make the code read like the problem.
+
+</Trap>
+
+<Trap title="A visitor with a catch-all">
+
+A visitor can have a function that takes everything, with templates. Then the compiler no longer tells you about a forgotten type. It is the `default` of a `switch` again. Handle each alternative by name.
+
+</Trap>
+
+<Trap title="Keeping a pointer from get_if">
+
+`get_if` gives a pointer into the variant. After `m = Fault{...}`, the old `Wind` is destroyed, and the pointer leads nowhere. Use it right away.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Messages and events**: network protocols, user interfaces and games pass "one of these kinds" around. You will build a small protocol later in this course.
+- **Parsers**: a value read from a configuration file is a number, a text or a list.
+- **State machines**: a lift is `Stopped`, `Moving` or `Broken`, each with its own data.
+
+### Interview questions
+
+<Interview q="What is std::variant, and how is it better than a union?">
+A type-safe union: it holds one value of one of its listed types and tracks which one through an index. Accessing the wrong alternative throws bad_variant_access (std::get) or returns nullptr (std::get_if), instead of undefined behaviour. It also runs constructors and destructors properly when the alternative changes.
+</Interview>
+
+<Interview q="How does std::visit work?">
+It takes a callable and one or more variants, looks at the active index and calls the overload for the active type. All alternatives must be handled, otherwise it does not compile, and all overloads must return the same type.
+</Interview>
+
+<Interview q="When would you choose std::variant over virtual functions?">
+When the set of types is closed and known, and you want value semantics without heap allocation. Adding a new operation is easy (write a visitor), adding a new type means updating all visitors. With virtual functions it is the other way round.
+</Interview>
+
+### What this connects to
+
+**`std::optional`** from the last course is a variant with two cases: a value, or nothing. **`enum class`** gave you named cases with a `switch` that checks them; a variant adds data to each case, and `visit` checks it in the same way. Next, looking at data that belongs to somebody else, without copying it.
+
+=== prove | Show that it knows its kind
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A copy for every look
+
+The messages know their kind now. Nobody reads the temperature of a wind message again.
+
+Then Leila looks at the function that checks the names of stations in each message. It takes a `std::string`. The messages come in as long texts, and for every name the program makes a new string.
+
+<Say who="Leila" role="speed and safety">Three hundred messages a second, and each one copies its names, only to look at them.</Say>
+
+<Say who="Edda" role="chief engineer">A function that only looks does not need its own copy. It needs a view.</Say>
+
+**Next time:** looking without copying, `std::string_view` and `std::span`.
+
+<Finish />

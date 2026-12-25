@@ -122,7 +122,7 @@ export function BuildDeskCpp() {
       <div className="head"><span>The building desk</span>{count(won, DESK_GOALS)}</div>
       <div className="pad">
         <p className="lead-in">You have two source files and one header. Give the commands yourself, one at a time.</p>
-        <div className="cif-files"><div><span className="mono small">report.hpp</span><pre className="mf-code">{files["report.hpp"].trimEnd()}</pre></div><div><span className="mono small">report.cpp, the line that prints</span><pre className="mf-code">{files["report.cpp"].split("\n")[4].trim()}</pre></div></div>
+        <div className="cif-files"><div><span className="mono small">report.hpp</span><pre className="mf-code" tabIndex={0} aria-label="report.hpp">{files["report.hpp"].trimEnd()}</pre></div><div><span className="mono small">report.cpp, the line that prints</span><pre className="mf-code" tabIndex={0} aria-label="The line that prints">{files["report.cpp"].split("\n")[4].trim()}</pre></div></div>
         <div className="row" role="group" aria-label="Change a file">
           <button type="button" className="btn" onClick={() => give("header")}>Change the limit in report.hpp to {d.limit === 60 ? 50 : 60}</button>
           <button type="button" className="btn" onClick={() => give("source")}>Change the word in report.cpp to {d.word === "Wind" ? "Measured" : "Wind"}</button>

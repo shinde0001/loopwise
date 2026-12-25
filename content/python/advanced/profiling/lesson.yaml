@@ -1,0 +1,345 @@
+id: profiling
+title: "Finding slow code"
+tagline: Do not guess where the time goes. Let a profiler count it, then work on the biggest part first.
+minutes: 30
+concepts: [measuring-time, timeit, profiler, hot-spot]
+requires: []
+goals:
+  - Explain why measured times change from run to run, and what to do about it
+  - Compare two small ways of doing something with `timeit`
+  - Profile a program with `cProfile` and read `ncalls`, `tottime` and `cumtime`
+  - Find the hot spot, and say how much a change can save at most
+example:
+  output: |
+    stations used: 300
+    night_report: 1 call
+    station_name: 6000 calls
+  lines:
+    "1": "`cProfile` is the profiler that comes with Python."
+    "2": "`pstats` reads the numbers that the profiler collected."
+    "5": "Finds the name of a station by walking through the list from the front."
+    "6": "One round for each station, until the number fits."
+    "7": "Compares the code of this station with the number that is looked for."
+    "8": "Found: the loop ends here."
+    "9": "Only if no station fits."
+    "12": "The report: one name for each trip."
+    "13": "Calls `station_name` once for every trip."
+    "14": "Counts the different names."
+    "17": "300 stations, numbered 0 to 299."
+    "18": "6,000 trips, each one at one of the stations."
+    "19": "Makes a profiler. It does not watch anything yet."
+    "20": "From here on, the profiler notes every call and every return."
+    "21": "Runs the report while the profiler watches, and prints its result."
+    "22": "Stops watching."
+    "23": "A dictionary from the name of a function to its number of calls."
+    "24": "Each key holds the file, the line and the name. Each row holds the numbers of one function."
+    "25": "`row[1]` is the number of calls."
+    "26": "The report itself was called once."
+    "27": "The lookup was called once per trip: that is where to look first."
+demos:
+  report: { output: "(1000, 1564850)\n" }
+  timeit-compare: { output: "the set was faster: True\nmore than 100 times faster: True\n" }
+  own-profiler: { output: "{'fee': 3, 'rate': 2}\n" }
+  hot-spot: { output: "most own time: station_name\nfee is not the problem: True\n" }
+  write-it: { output: "ways: 233\ncalls of ways: 465\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: hot-spot
+    prompt: "Which part of the night report do you expect to take the most time?"
+    options:
+      - { text: "`fee`, because it does arithmetic", why: "One line of arithmetic per trip. How much work is that?", mistake: arithmetic-is-slow }
+      - { text: "`station_name`, because it walks through all stations for every trip", correct: true }
+      - { text: "`print`, because writing to the screen is slow", why: "How many times does the program print?", mistake: print-is-slow }
+      - { text: "Building the list of stations at the start", why: "That happens once. What happens 6,000 times?", mistake: setup-is-slow }
+    explain: "A guess is a good start, but only a measurement can prove it. The profiler will show the numbers."
+  - id: time-varies
+    type: choice
+    concept: measuring-time
+    prompt: "The same program takes 0.0617 seconds, then 0.0659. What is the best explanation?"
+    options:
+      - { text: "Python got slower between the two runs", why: "Python is the same program both times.", mistake: python-degrades }
+      - { text: "Other work shares the computer, so every run takes a little more or less", correct: true }
+      - { text: "`perf_counter` is not precise", why: "It is very precise. It measures what really happened.", mistake: clock-imprecise }
+    explain: "A measured time always varies a little. Measure several times and compare, or count steps."
+  - id: timeit-what
+    type: choice
+    concept: timeit
+    prompt: "Why does `timeit` run the lookup 100 times, and not once?"
+    options:
+      - { text: "One run is too short to measure well, many runs together are not", correct: true }
+      - { text: "The first 99 runs warm up the computer, only the last one counts", why: "`timeit` gives the total of all runs.", mistake: timeit-last }
+      - { text: "Python needs 100 runs to find the set", why: "The set is there from the start.", mistake: timeit-needs-runs }
+    explain: "A single lookup in a set takes far less than a millionth of a second. Many runs give a time that can be measured."
+  - id: read-columns
+    type: choice
+    concept: profiler
+    prompt: "In the profile, which number shows that `station_name` is called once per trip?"
+    options:
+      - { text: "`tottime`, 0.118", why: "That is a time. Which column counts?", mistake: wrong-column }
+      - { text: "`ncalls`, 6000", correct: true }
+      - { text: "`percall`, 0.000", why: "That is the time of one call, rounded.", mistake: wrong-column }
+    explain: "`ncalls` counts calls. 6,000 calls for 6,000 trips."
+  - id: tot-or-cum
+    type: choice
+    concept: profiler
+    prompt: "`night_report` has a `cumtime` of 0.161 but a `tottime` of only 0.026. What does that tell you?"
+    options:
+      - { text: "Most of its time is spent in the functions it calls", correct: true }
+      - { text: "The profiler made a mistake, the two should be equal", why: "The two columns measure different things.", mistake: columns-equal }
+      - { text: "`night_report` is the hot spot, because its `cumtime` is the largest", why: "A large `cumtime` can come from the functions below it.", mistake: cum-is-hot }
+    explain: "`cumtime` includes the calls. The work happens mostly in `station_name`."
+  - id: amdahl
+    type: output
+    concept: hot-spot
+    prompt: "A report of 60 minutes. Writing takes 3 of them and becomes 100 times faster. What does this print?"
+    code: |
+      write = 3
+      rest = 57
+      print(rest + write / 100)
+    answer: "57.03"
+    hint: "Only the 3 minutes change."
+    explain: "Almost an hour stays. The big part was never touched."
+  - id: own-profiler
+    type: output
+    concept: profiler
+    prompt: "The tiny profiler of the lesson, with other rides. What does this print?"
+    code: |
+      import sys
+
+      calls = {}
+
+
+      def watch(frame, event, arg):
+          if event == "call":
+              name = frame.f_code.co_name
+              calls[name] = calls.get(name, 0) + 1
+
+
+      def fee(minutes):
+          return 0 if minutes <= 30 else rate(minutes - 30)
+
+
+      def rate(extra):
+          return 100 + 10 * extra
+
+
+      sys.setprofile(watch)
+      for minutes in [5, 50, 31, 30]:
+          fee(minutes)
+      sys.setprofile(None)
+      print(calls)
+    answer: "{'fee': 4, 'rate': 2}"
+    hint: "`rate` is only called for rides over 30 minutes."
+    explain: "`fee` runs four times, `rate` twice: for 50 and 31 minutes."
+  - id: predict-calls
+    type: output
+    concept: profiler
+    prompt: "How often is `station_name` called? What does this print?"
+    code: |
+      count = 0
+
+
+      def station_name(number):
+          global count
+          count += 1
+          return f"Station {number}"
+
+
+      names = [station_name(n) for n in [3, 3, 7, 3]]
+      print(count, len(set(names)))
+    answer: "4 2"
+    hint: "Each trip asks again, even for a station it asked about before."
+    explain: "Four calls for four trips, but only two different names. The repeated questions are wasted work."
+  - id: predict-recursion
+    type: output
+    concept: profiler
+    prompt: "`ways` calls itself twice. How many calls does `ways(4)` make in total? What does this print?"
+    code: |
+      count = 0
+
+
+      def ways(n):
+          global count
+          count += 1
+          if n <= 1:
+              return 1
+          return ways(n - 1) + ways(n - 2)
+
+
+      print(ways(4), count)
+    answer: "5 9"
+    hint: "`ways(2)` makes 3 calls and `ways(3)` makes 5. `ways(4)` is one call plus both of those."
+    explain: "1 + 5 + 3 = 9 calls. The same small questions are asked again and again."
+  - id: bug-profile
+    type: bug
+    concept: profiler
+    prompt: "The profile shows no call of `night_report` at all. Choose the line that is in the wrong place."
+    code: |
+      import cProfile
+      profiler = cProfile.Profile()
+      profiler.enable()
+      profiler.disable()
+      night_report(trips, stations)
+    line: 4
+    hint: "When does the profiler watch?"
+    explain: "The profiler stops before the report starts. `disable` belongs after the call."
+  - id: order-profile
+    type: order
+    concept: profiler
+    prompt: "Build a program that profiles the sum while it runs, then prints `499500`. One line does not belong."
+    lines: ["import cProfile", "profiler = cProfile.Profile()", "profiler.enable()", "total = sum(range(1000))", "profiler.disable()", "print(total)"]
+    extra: ["profiler.print_stats()"]
+    hint: "Make the profiler, switch it on, do the work, switch it off."
+    explain: "`print_stats` would print measured times, which differ in every run. The sum itself is always 499500."
+exercises:
+  - id: how-often
+    title: How often is it called?
+    level: warm-up
+    concept: profiler
+    story: "Noor suspects that `ways` does the same work many times. They want the number of calls, measured and not guessed."
+    task: "Read a number `n`. Run `ways(n)` under `cProfile`, then print `ways: RESULT` and `calls: COUNT`, where COUNT comes from the profiler."
+    hints:
+      - "The starter prints 0 as the count. Which tool counts calls for you?"
+      - "`profiler = cProfile.Profile()`, `profiler.enable()`, the call, `profiler.disable()`."
+      - "Loop over `pstats.Stats(profiler).stats.items()` and print `row[1]` where the name is `ways`."
+    mustUse:
+      - { pattern: "cProfile|setprofile", say: "The output is right. Now let the profiler count the calls." }
+    tests:
+      - { stdin: "5", expect: "ways: 8\ncalls: 15", about: "five steps" }
+      - { stdin: "10", expect: "ways: 89\ncalls: 177", about: "ten steps" }
+      - { stdin: "1", expect: "ways: 1\ncalls: 1", hidden: true, about: "one step" }
+      - { stdin: "15", expect: "ways: 987\ncalls: 1973", hidden: true, about: "fifteen steps" }
+    solutionNotes: "Each extra step makes about 1.6 times more calls. The next lesson shows how to remember answers, so each `ways(k)` is worked out only once."
+  - id: hot-spot
+    title: The calls of the night report
+    level: core
+    concept: hot-spot
+    story: "Before anything is changed, Noor wants the calls of the three working functions of the report, from a real profile."
+    task: "The input is trips, `STATION MINUTES` per line, then `end`. Keep the report as it is. Run `night_report()` under `cProfile`, then print `NAME COUNT` for each of `read_trips`, `name_of` and `fee` that was called at least once, most calls first, equal counts in the order of the alphabet."
+    hints:
+      - "The report must stay the same. Where do the profiler lines go: inside `night_report`, or around its call?"
+      - "Collect `calls[name] = row[1]` only for the three names. A function that was never called is not in the profile at all."
+      - "`sorted(calls, key=lambda n: (-calls[n], n))` sorts by count, high first, then by name."
+    mustUse:
+      - { pattern: "cProfile", say: "The output is right. Now take the counts from `cProfile`, not from your own counting." }
+    tests:
+      - { stdin: "1 45\n2 10\n1 31\n3 5\nend", expect: "stations: 3\nfees: 360\nname_of 4\nfee 2\nread_trips 1", about: "four trips, two of them long" }
+      - { stdin: "1 40\n2 40\nend", expect: "stations: 2\nfees: 400\nfee 2\nname_of 2\nread_trips 1", about: "a tie between two functions" }
+      - { stdin: "end", expect: "stations: 0\nfees: 0\nread_trips 1", hidden: true, about: "a night without trips" }
+      - { stdin: "4 30\n9 31\n4 5\nend", expect: "stations: 2\nfees: 110\nname_of 3\nfee 1\nread_trips 1", hidden: true, about: "a ride of exactly 30 minutes and an unknown station" }
+    solutionNotes: "`read_trips` is called once, but it may still take long: count and time are two different questions. Here the counts already show the shape: one lookup per trip."
+  - id: fast-report
+    title: The report in a blink
+    level: stretch
+    required: false
+    concept: hot-spot
+    story: "The profile showed the hot spot: `station_name` walks through all stations for every trip. With 20,000 stations and 50,000 trips, the report never finishes in time."
+    task: "The input is two numbers: how many stations and how many trips. Keep the output exactly the same, and make the report fast enough for the big tests. Change only how the names are found."
+    hints:
+      - "What does `station_name` do again and again, for every trip?"
+      - "Build one dictionary from number to name, once, before the loop. `dict(stations)` does it, because each station is a pair."
+      - "Then `name_of.get(number, \"unknown\")` replaces the call of `station_name`."
+    tests:
+      - { stdin: "10 25", expect: "used: 10\nfirst: Station 0\nlast: Station 6", about: "a small city" }
+      - { stdin: "300 6000", expect: "used: 300\nfirst: Station 0\nlast: Station 181", about: "the size of the example" }
+      - { stdin: "1 5", expect: "used: 1\nfirst: Station 0\nlast: Station 0", hidden: true, about: "one station" }
+      - { stdin: "20000 50000", expect: "used: 20000\nfirst: Station 0\nlast: Station 2081", hidden: true, about: "a big city: too slow with a search through the list" }
+    solutionNotes: "The dictionary is built once, with one step per station. Each lookup then takes about one step, instead of a walk through up to 20,000 stations. The work went from stations times trips to stations plus trips."
+ownWords:
+  prompt: "Sam still wants to buy a faster computer. Explain to them how you find out why the night report is slow, and why measuring comes before changing."
+  model: "First I measure instead of guessing, because the slow part is often not the one that looks slow. I run the report under a profiler, cProfile, which counts how often each function is called and how long it takes. The function with most of the time is the hot spot. I make that part faster, because making a small part faster can save only that small share. Then I measure again, with data as big as the real one. A faster computer only helps a little if the work grows with the square of the trips."
+check:
+  - id: c-first
+    type: choice
+    concept: hot-spot
+    prompt: "A program is too slow. What should come first?"
+    options:
+      - { text: "Rewrite the part that looks the most complicated", why: "Does complicated mean slow?", mistake: guess-the-spot }
+      - { text: "Measure where the time goes, for example with cProfile", correct: true }
+      - { text: "Rewrite everything with faster tools", why: "Most of the program may already be fast.", mistake: rewrite-all }
+    explain: "Measure first. The profile shows the few places that matter."
+  - id: c-tottime
+    type: choice
+    concept: profiler
+    prompt: "Which column of a profile shows the time spent inside one function itself?"
+    options:
+      - { text: "`cumtime`", why: "That one also includes the functions it calls.", mistake: wrong-column }
+      - { text: "`ncalls`", why: "That one counts calls.", mistake: wrong-column }
+      - { text: "`tottime`", correct: true }
+    explain: "`tottime` leaves out the calls to other functions. A function with a big `tottime` does the work itself."
+  - id: c-calls
+    type: output
+    concept: profiler
+    prompt: "Calls counted by hand. What does this print?"
+    code: |
+      calls = {"name_of": 0}
+
+
+      def name_of(n):
+          calls["name_of"] += 1
+          return f"Station {n}"
+
+
+      for trip in range(3):
+          for stop in range(4):
+              name_of(stop)
+      print(calls)
+    answer: "{'name_of': 12}"
+    hint: "Three rounds of four."
+    explain: "A call inside two loops runs for every pair. That is how a small line becomes a hot spot."
+  - id: c-blank
+    type: blank
+    concept: profiler
+    prompt: "Fill the gap, so that the profiler watches the report."
+    code: |
+      import cProfile
+
+      profiler = cProfile.Profile()
+      profiler.____()
+      total = sum(range(10))
+      profiler.disable()
+      print(total)
+    accept: ["enable"]
+    hint: "The opposite of `disable`."
+    explain: "`enable()` starts watching, `disable()` stops. Everything in between is in the profile."
+  - id: c-share
+    type: output
+    concept: hot-spot
+    prompt: "Parts of a report in minutes. One part becomes 100 times faster. What does this print?"
+    code: |
+      parts = {"load": 4, "names": 48, "fees": 5, "write": 3}
+      parts["names"] = parts["names"] / 100
+      print(round(sum(parts.values())))
+    answer: "12"
+    hint: "4 + 0.48 + 5 + 3."
+    explain: "From 60 to about 12 minutes, because the big part changed. Now `fees` and `load` are the biggest parts."
+  - id: c-bug
+    type: bug
+    concept: measuring-time
+    prompt: "The profile says the report is fast, but the real one takes an hour. Choose the line that makes the measurement useless."
+    code: |
+      import cProfile
+      trips = read_all_trips()
+      trips = trips[:10]
+      profiler = cProfile.Profile()
+      profiler.enable()
+      night_report(trips)
+      profiler.disable()
+    line: 3
+    hint: "How much data does the profile see?"
+    explain: "With 10 trips everything is fast. A part that grows with the data stays hidden. Profile with data as large as the real one."
+  - id: c-timeit
+    type: choice
+    concept: timeit
+    prompt: "Why do the programs of this course print `set_time < list_time` and not the two times?"
+    options:
+      - { text: "The times change in every run, the comparison with a wide margin does not", correct: true }
+      - { text: "Python cannot print numbers with many digits", why: "It can print them.", mistake: python-cannot-print }
+      - { text: "`timeit` keeps the times secret", why: "It returns them as numbers.", mistake: timeit-secret }
+    explain: "A test must give the same answer every time. A comparison that is true by a factor of a hundred does."
+references:
+  - { title: "Python documentation: The Python Profilers", url: "https://docs.python.org/3.10/library/profile.html" }
+  - { title: "Python documentation: timeit", url: "https://docs.python.org/3.10/library/timeit.html" }
+  - { title: "Python documentation: time.perf_counter", url: "https://docs.python.org/3.10/library/time.html#time.perf_counter" }
+  - { title: "Wikipedia: Amdahl's law", url: "https://en.wikipedia.org/wiki/Amdahl%27s_law" }

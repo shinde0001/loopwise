@@ -1,5 +1,5 @@
-import { mkdtemp, rm, writeFile, mkdir, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, rm, writeFile, mkdir, realpath, readdir } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { filesProblem, FILE_MARK, splitFiles, wholeLine, type SourceFile } from "./files";
 import { runInSandbox, type SandboxResult } from "./sandbox";
@@ -51,7 +51,7 @@ async function shellUser(dir: string): Promise<Record<string, string>> {
   return { [users]: "/etc/passwd", [groups]: "/etc/group", ...(awk ? { [awk]: "/etc/alternatives/awk" } : {}) };
 }
 
-const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main.py", bash: "main.sh" })[l];
+const fileName = (l: Language) => ({ c: "main.c", cpp: "main.cpp", python: "main.py", bash: "main.sh", rust: "main.rs" })[l];
 
 interface Compiled { ok: boolean; diagnostics: Diagnostic[]; problem?: SandboxResult["killedBy"] }
 
@@ -78,7 +78,7 @@ async function compile(dir: string, language: "c" | "cpp", code: string, mode: "
       language === "c" ? "gcc" : "g++", language === "c" ? "-std=c17" : "-std=c++20",
       "-O0", "-g", "-Wall", "-Wextra", "-fdiagnostics-format=json",
       ...(mode === "run" ? ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] : ["-no-pie"]),
-      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", "-pthread", ...(language === "c" && /#\s*include\s*<sqlite3\.h>/.test(code) ? ["-lsqlite3"] : []),
+      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", "-pthread", ...(/#\s*include\s*<sqlite3\.h>/.test(code) ? ["-lsqlite3"] : []),
     ],
     readOnly: { ...work, [PRELUDE]: "/lib-loopwise/prelude.c" },
     writable: { [path.join(/*turbopackIgnore: true*/ dir, "out")]: "/out" },
@@ -89,6 +89,105 @@ async function compile(dir: string, language: "c" | "cpp", code: string, mode: "
     diagnostics.push({ severity: "error", message: "The compiler needed too much time or memory for this code." });
   }
   return { ok: r.exitCode === 0, diagnostics, problem: r.killedBy };
+}
+
+/**
+ * The Rust toolchain of rustup, seen read-only at /opt/rust inside the sandbox.
+ * LOOPWISE_RUST may name another toolchain folder (the one that holds bin/rustc).
+ */
+let toolchain: Promise<string | null> | undefined;
+const rustToolchain = () => (toolchain ??= (async () => {
+  if (process.env.LOOPWISE_RUST) return process.env.LOOPWISE_RUST;
+  const root = path.join(/*turbopackIgnore: true*/ homedir(), ".rustup", "toolchains");
+  const all = await readdir(root).catch(() => [] as string[]);
+  const pick = all.find((t) => t.startsWith("stable")) ?? all[0];
+  return pick ? path.join(/*turbopackIgnore: true*/ root, pick) : null;
+})());
+
+/**
+ * rustc, edition 2021, without optimisation and with debug assertions, so that an overflow panics.
+ * Many files work as in C: `// file: main.rs` first, then other .rs files that main.rs names with `mod`,
+ * and data files with `# file: trips.txt`. Data files are copied into the folder where the program runs.
+ */
+async function compileRust(dir: string, code: string): Promise<Compiled & { files: SourceFile[] | null }> {
+  await mkdir(path.join(/*turbopackIgnore: true*/ dir, "out"), { recursive: true });
+  const files = splitFiles(code);
+  let work: Record<string, string> = { [path.join(/*turbopackIgnore: true*/ dir, "main.rs")]: "/work/main.rs" };
+  if (files) {
+    const problem = filesProblem(files);
+    if (problem) return { ok: false, files, diagnostics: [{ severity: "error", message: `The program cannot be built: ${problem}` }] };
+    const src = path.join(/*turbopackIgnore: true*/ dir, "src");
+    await mkdir(src);
+    for (const f of files) await writeFile(path.join(/*turbopackIgnore: true*/ src, f.name), f.text);
+    work = { [src]: "/work" };
+  }
+  const rust = await rustToolchain();
+  if (!rust) return { ok: false, files, diagnostics: [{ severity: "error", message: "Rust is not installed on this server." }] };
+  const r = await runInSandbox({
+    argv: [
+      "/opt/rust/bin/rustc", "--edition", "2021", "--crate-name", "main", "--error-format=json",
+      "-C", "opt-level=0", "-C", "debug-assertions=on", "-C", "overflow-checks=on", "-C", "linker=/usr/bin/gcc",
+      "--remap-path-prefix", "/work/=", "/work/main.rs", "-o", "/out/main",
+    ],
+    readOnly: { ...work, [rust]: "/opt/rust" },
+    writable: { [path.join(/*turbopackIgnore: true*/ dir, "out")]: "/out" },
+    wallMs: 30_000, cpuSeconds: 25, memoryMb: 900, maxTasks: 64, maxOutputBytes: 2 * 1024 * 1024,
+  });
+  const diagnostics = parseRustc(r.stderr, files);
+  if (r.killedBy || r.signal) diagnostics.push({ severity: "error", message: "The compiler needed too much time or memory for this code." });
+  else if (r.exitCode !== 0 && !diagnostics.some((d) => d.severity === "error")) diagnostics.push({ severity: "error", message: r.stderr.trim().split("\n").at(-1) || "The program could not be built." });
+  return { ok: r.exitCode === 0, diagnostics, problem: r.killedBy, files };
+}
+
+interface RustSpan { file_name: string; line_start: number; column_start: number; is_primary: boolean; label: string | null; expansion?: { span: RustSpan } | null }
+interface RustItem { $message_type?: string; message: string; level: string; code?: { code: string } | null; spans: RustSpan[]; children: { message: string; level: string }[] }
+
+/**
+ * rustc's JSON lines, in the same shape as gcc's. `option` holds the error code (E0382) or the
+ * name of the warning (unused_variables), which the explanations use. The label of the place
+ * (such as "value borrowed here after move") is added to the message, because it often says the most.
+ */
+export function parseRustc(text: string, files?: readonly SourceFile[] | null): Diagnostic[] {
+  const found: Diagnostic[] = [];
+  const own = (f: string) => (files ? files.some((x) => x.name === f) : f === "main.rs");
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let d: RustItem;
+    try { d = JSON.parse(line); } catch { continue; }
+    if (d.$message_type && d.$message_type !== "diagnostic") continue;
+    if (!d.spans.length && /^(aborting due to|Some errors have|For more information|\d+ warnings? emitted)/.test(d.message)) continue;
+    const severity = d.level.startsWith("error") ? "error" : d.level === "warning" ? "warning" : "note";
+    // A mistake inside println! is reported in the text of the macro: follow it back to the student's line.
+    let at = d.spans.find((s) => s.is_primary) ?? d.spans[0];
+    while (at && !own(at.file_name) && at.expansion) at = at.expansion.span;
+    const inOwn = at && own(at.file_name);
+    const label = at?.is_primary && at.label && !d.message.includes(at.label) && !/^(not found in this scope|unexpected token)$/.test(at.label) ? ` (${at.label})` : "";
+    const item: Diagnostic = { severity, message: d.message + label, option: d.code?.code ?? "rustc" };
+    if (inOwn) {
+      if (!files) Object.assign(item, { line: at.line_start, column: at.column_start });
+      else Object.assign(item, { line: wholeLine(files, at.file_name, at.line_start), column: at.column_start, file: at.file_name });
+    }
+    found.push(item);
+  }
+  return found;
+}
+
+/** The panic of a Rust program, in a few plain lines: its message, and the line of the student's code. */
+export function tidyPanic(text: string, files?: readonly SourceFile[] | null): string {
+  const m = text.match(/thread '[^']*'(?: \(\d+\))? panicked at ([\w/-]+\.rs):(\d+):\d+:\n([\s\S]*?)(?:\nnote: run with `RUST_BACKTRACE|$)/);
+  if (!m) return text.replaceAll("/work/", "");
+  const line = files ? wholeLine(files, m[1], Number(m[2])) : m[1] === "main.rs" ? Number(m[2]) : undefined;
+  const before = text.slice(0, m.index).replaceAll("/work/", "").trimStart();
+  return `${before}The program panicked: ${m[3].trim()}\n${line ? `at line ${line}${files ? ` (${m[1]}, line ${m[2]})` : ""}\n` : ""}`;
+}
+
+function rustResult(r: SandboxResult, diagnostics: Diagnostic[], files: SourceFile[] | null): RunResult {
+  const panicked = /thread '[^']*'(?: \(\d+\))? (panicked at|has overflowed its stack)/.test(r.stderr);
+  const res = toResult(r, diagnostics, null);
+  if (panicked && (res.status === "ok" || res.status === "memory_limit")) res.status = "runtime_error";
+  if (r.stderr.includes("has overflowed its stack")) res.status = "runtime_error";
+  if (/memory allocation of \d+ bytes failed/.test(r.stderr)) res.status = "memory_limit";
+  return { ...res, stderr: tidyPanic(r.stderr, files) };
 }
 
 interface GccItem {
@@ -219,6 +318,18 @@ export class LocalRunner implements Runner {
           // Like a real terminal, the screen shows results and errors in the order in which they happen.
           argv = ["bash", "-c", `cp -r --no-preserve=mode /world/. "$HOME" && exec bash /app/main.sh 2>&1`];
           readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "main.sh")]: "/app/main.sh", [WORLD]: "/world", ...await shellUser(dir) };
+        } else if (language === "rust") {
+          const c = await compileRust(dir, code);
+          diagnostics = c.diagnostics;
+          if (!c.ok) return stdins.map(() => failed("compile_error", diagnostics));
+          argv = ["/app/main"];
+          readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "out", "main")]: "/app/main" };
+          const data = c.files?.filter((f) => !f.name.endsWith(".rs"));
+          if (data?.length) {
+            // Every run gets its own copy of the data files, so that a program can also change them.
+            readOnly[path.join(/*turbopackIgnore: true*/ dir, "src")] = "/src";
+            argv = ["sh", "-c", `for f in ${data.map((f) => f.name).join(" ")}; do cp /src/$f /work/$f; chmod u+w /work/$f; done && exec /app/main`];
+          }
         } else {
           const c = await compile(dir, language, code, "run");
           diagnostics = c.diagnostics;
@@ -231,9 +342,9 @@ export class LocalRunner implements Runner {
           const raw = await runInSandbox({
             argv, stdin, readOnly, home: language === "bash" ? SHELL_HOME : undefined,
             wallMs: 5_000, cpuSeconds: 3, memoryMb: 256, maxTasks: 24, maxOutputBytes: MAX_OUTPUT,
-            env: { ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never", ...(language === "bash" ? SHELL_ENV : {}) },
+            env: { RUST_BACKTRACE: "0", ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never", ...(language === "bash" ? SHELL_ENV : {}) },
           });
-          results.push(language === "bash" ? shellResult(raw) : toResult(raw, diagnostics, filesOf(language, code)));
+          results.push(language === "bash" ? shellResult(raw) : language === "rust" ? rustResult(raw, diagnostics, splitFiles(code)) : toResult(raw, diagnostics, filesOf(language, code)));
         }
         return results;
       }));
@@ -256,6 +367,8 @@ export class LocalRunner implements Runner {
         };
         let argv: string[];
         let diagnostics: Diagnostic[] = [];
+        // No step view for Rust: the lesson says so instead of starting a program.
+        if (req.language === "rust") return { ...empty("ok"), end: { kind: "exit", message: "Step through is not available for Rust." } };
         if (filesOf(req.language, req.code)) return empty("compile_error", [{ severity: "error", message: "Step through follows a program of one file only" }]);
         if (req.language === "python") {
           readOnly[path.join(SRC, "tracer", "trace_python.py")] = "/app/trace.py";

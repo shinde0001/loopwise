@@ -1,0 +1,260 @@
+=== open | 127 tickets are missing
+
+The station has ten ticket gates now. Each gate runs in a thread of its own, and each one adds its sales to one shared counter, `sold`. At the end of the day, the numbers do not fit.
+
+<Code name="lost-sales" title="Ten gates, one counter" edit />
+
+Run it a few times. The number is wrong, and it is a different wrong number each time.
+
+<Say who="Leila" role="speed and safety">Each gate sold its tickets. I watched them. And still the counter forgets some. What if two gates sell at the same moment?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">That is exactly the question. One line of C++ is not one step for the processor.</Say>
+
+=== understand | One at a time
+
+### One line, three steps
+
+For the processor, `sold = sold + 1;` is three steps:
+
+1. **Read** the value of `sold`.
+2. **Add** 1 to it.
+3. **Write** the new value back into `sold`.
+
+Between any two steps, the operating system may let another thread work. Here is a bad moment:
+
+| Gate A | Gate B | `sold` |
+|---|---|---|
+| reads 5 | | 5 |
+| | reads 5 | 5 |
+| adds 1: 6 | | 5 |
+| | adds 1: 6 | 5 |
+| writes 6 | | 6 |
+| | writes 6 | 6 |
+
+Two tickets were sold, and the counter grew by one. The sale of gate A is lost.
+
+<Ask id="three-steps" />
+
+### A data race
+
+This has a name. A **data race** happens when two threads use the same place in memory at the same time, at least one of them writes, and nothing makes them take turns.
+
+In C++, a data race is **undefined behaviour**: the language promises nothing about the result. Lost sales are the most common effect, but not the only one. That is why the demo may print a different number on each run, and sometimes even the right one, and why nobody can tell you the number in advance.
+
+<Ask id="what-race" />
+
+### A key for the counter
+
+A **mutex** (short for "mutual exclusion") is a lock that only one thread can hold at a time. Think of the key of a ticket box: whoever has the key may open the box. Everybody else waits until the key comes back.
+
+```cpp
+std::mutex sold_lock;
+
+sold_lock.lock();     // take the key, or wait for it
+sold = sold + 1;      // only one thread at a time is here
+sold_lock.unlock();   // give the key back
+```
+
+The lines between `lock` and `unlock` are called the **critical section**: the part where only one thread may be.
+
+<Code name="lock-unlock" title="Take turns" edit />
+
+<Ask id="lock-what" />
+
+### Let a guard give the key back
+
+If you forget `unlock`, or an exception jumps over it, the mutex stays locked forever, and every other gate waits forever. So you do not call `unlock` yourself. You use RAII, as with `std::unique_ptr`:
+
+```cpp
+{
+    std::lock_guard<std::mutex> guard(sold_lock);   // locks here
+    sold = sold + 1;
+}                                                    // unlocks here
+```
+
+`std::lock_guard` locks the mutex in its constructor and unlocks it in its destructor, at the closing brace. Here is the station again, with a guard:
+
+<Code name="example" title="Ten gates that take turns" edit />
+
+<Ask id="guard-unlock" />
+
+<Ask id="guard-when" />
+
+### Try it
+
+You are the operating system again. Both gates sell one ticket. Choose who does the next step. Can you lose a sale?
+
+<LostSaleLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- When two threads change the same value without taking turns, changes get lost. That is a data race.
+- A mutex lets one thread at a time into the critical section. The others wait.
+- `std::lock_guard` locks the mutex and gives it back by itself at the end of its scope.
+
+</Note>
+
+=== inside | What a lock costs
+
+When a thread calls `lock` and the mutex is free, it takes it at once. That is quick. When another thread holds it, the waiting thread is put to sleep by the operating system, and woken up when the mutex is free again. That is slow, compared with an addition.
+
+So ten gates that lock for every single ticket spend much of their time waiting for each other. The cure: **lock as briefly as you can.** Let each gate count in a local variable, which only it sees, and lock once at the end:
+
+<Code name="locally" title="Count alone, report once" edit />
+
+<Ask id="short-lock" />
+
+But not too briefly. A check and the change that depends on it must stand under the **same** lock. If a gate checks "is a seat left?" and then locks, another gate can take the seat between the two.
+
+### Two locks, two threads, no way out
+
+Sometimes a change needs two mutexes. A move of tickets from the valley box to the summit box must hold both. Now think of this:
+
+- Thread 1 locks the valley, then wants the summit.
+- Thread 2 locks the summit, then wants the valley.
+
+Each one holds what the other needs, and each one waits for the other. Nobody can go on. This is a **deadlock**: the program hangs until somebody stops it. No message appears, it just does nothing.
+
+<Ask id="deadlock-why" />
+
+`std::scoped_lock` takes several mutexes at once, and it does that in a way that cannot deadlock, whatever order you write them in:
+
+<Code name="two-locks" title="Both boxes, one lock" edit />
+
+<Deeper title="For the curious: why the compiler does not find races">
+
+The compiler translates one function at a time. It cannot know which functions will run in which threads at the same moment. Tools exist that watch a program while it runs and report races: **ThreadSanitizer** (g++ option `-fsanitize=thread`) is the best known. Loopwise does not use it, because it cannot run together with the memory check. In your own projects, run your tests with it from time to time.
+
+</Deeper>
+
+=== read | The station with a guard
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Move the line with `std::lock_guard` above the `for`, so that each gate locks once for all its tickets. Is the result still 2000? What happens to the idea of ten gates working at the same time?
+
+=== predict | Locked or lost?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-check" />
+
+<Ask id="predict-copy" />
+
+=== write | Boarding at two doors
+
+Guests board one cabin through two doors. Type the program:
+
+<Code name="write-it" title="Two doors, one count" edit />
+
+<Try>
+
+- Remove the line with `std::lock_guard`. Run it three times. What do you see?
+- Put the guard back, and make a third door with 1000 guests. Which number do you expect?
+- Write `std::scoped_lock` instead of `std::lock_guard<std::mutex>`. Does anything change?
+- Count in a local variable first, and lock once at the end of `board`.
+
+</Try>
+
+=== solve | Gates that take turns
+
+<Exercise id="ten-gates" />
+
+<Exercise id="best-gate" />
+
+<Exercise id="last-seats" />
+
+=== judge | Use it well
+
+### When a mutex, and when not?
+
+| The situation | What to do |
+|---|---|
+| Several threads change the same value | A mutex, with a guard |
+| Each thread has its own data | No lock needed |
+| Several threads only read data that nobody changes | No lock needed |
+| A check, and a change that depends on it | Both under one lock |
+| A change that needs two mutexes | `std::scoped_lock` with both |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Checking outside the lock">
+
+`if (seats > 0)` before the lock, and `seats--` inside it: two gates can both see the last seat. The check and the change belong together.
+
+</Trap>
+
+<Trap title="Holding the lock during long work">
+
+A gate that reads a file or counts for a second while it holds the mutex makes all other gates wait. Do the work first, lock only for the change.
+
+</Trap>
+
+<Trap title="Copying an object with a mutex">
+
+<Code name="copy-mutex" title="A box with a lock" edit />
+
+A `std::mutex` can be neither copied nor moved. A struct that has one cannot be copied either, unless you write its copy yourself.
+
+</Trap>
+
+<Trap title="Two locks in different orders">
+
+If one part of the program locks a then b, and another locks b then a, a deadlock waits for the right moment. Use `std::scoped_lock`, or one fixed order everywhere.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Bank accounts**: a transfer changes two balances, and both must change together.
+- **Databases** lock rows or tables while they change them. The module after the next one uses SQLite, which does this for you.
+- **Logging**: several threads write lines into one log file, and a lock keeps each line whole.
+
+### Interview questions
+
+<Interview q="What is a data race, and why is it dangerous?">
+Two threads access the same memory location at the same time, at least one of them writes, and there is no synchronization between them. In C++ it is undefined behaviour. In practice, updates get lost or values are seen half written, and the bug appears only sometimes, so tests often miss it.
+</Interview>
+
+<Interview q="Why use std::lock_guard instead of lock() and unlock()?">
+RAII: the guard unlocks in its destructor, on every path out of the scope, including return and exceptions. A missing unlock would block all other threads forever.
+</Interview>
+
+<Interview q="What is a deadlock, and how do you avoid it?">
+Two or more threads each hold a lock and wait for a lock that another one holds, so none can continue. Avoid it by locking several mutexes together with std::scoped_lock (or std::lock), by always locking in the same global order, and by not calling unknown code while holding a lock.
+</Interview>
+
+### What this connects to
+
+**RAII** from the intermediate course is what makes `std::lock_guard` safe. **Undefined behaviour** returns: a data race is one, like a position outside of a vector. And **invariants** of a class, such as "seats are never below 0", must also hold when several threads use the object.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A gate that keeps asking
+
+The counter is right now. Then Kofi builds a new part: one thread takes online bookings from the internet and puts them into a list. A second thread prints the tickets. When the list is empty, the printer thread asks again, and again, and again.
+
+```cpp
+while (true) {
+    std::lock_guard<std::mutex> guard(list_lock);
+    if (!bookings.empty()) { ... }
+}
+```
+
+<Say who="Leila" role="speed and safety">The printer does nothing all night, and still one core is at a hundred percent.</Say>
+
+**Next time:** a thread that sleeps until somebody wakes it, with a condition variable.
+
+<Finish />

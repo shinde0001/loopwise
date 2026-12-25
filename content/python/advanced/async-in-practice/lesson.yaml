@@ -1,0 +1,362 @@
+id: async-in-practice
+title: "Many requests with asyncio"
+tagline: Ask many services at once, but never too many, never for too long, and never let one failure stop the rest.
+minutes: 35
+concepts: [semaphore, async-timeout, gather-errors, to-thread]
+requires: [async-basics]
+goals:
+  - Limit how many coroutines work at the same time with `asyncio.Semaphore`
+  - Give up on a slow coroutine with `asyncio.wait_for`, and catch `asyncio.TimeoutError`
+  - Keep going when some coroutines fail, with `return_exceptions=True`
+  - Run a blocking function such as `urlopen` from async code with `asyncio.to_thread`
+example:
+  output: |
+    10 answers, first: S1: dry
+    most at the same time: 3
+  lines:
+    "1": "The module for the event loop."
+    "3": "How many questions run right now."
+    "4": "The most that ever ran at the same time."
+    "7": "One question. It gets the shared limit as an argument."
+    "8": "The function changes the two names of the program."
+    "9": "`async with limit:` waits until one of the 3 places is free, and gives it back at the end of the block."
+    "10": "One more question is running."
+    "11": "Remember the highest number seen."
+    "12": "The wait for the answer. Meanwhile the event loop runs the others."
+    "13": "This question is over."
+    "14": "The answer, returned after the place was given back."
+    "17": "The main coroutine."
+    "18": "A semaphore with 3 places: at most 3 coroutines inside `async with limit` at once."
+    "19": "Ten stations: S1 to S10."
+    "20": "`gather` starts all ten. Seven of them wait at the semaphore at first."
+    "21": "All ten answers came, in order."
+    "22": "And never more than 3 at the same time."
+    "25": "Starts the event loop with `main`."
+demos:
+  no-limit: { output: "100 answers\nmost at the same time: 100\n" }
+  timeout: { output: "['Park: dry', 'Lake: too slow']\n" }
+  errors: { output: "Park: dry\nfailed: KeyError('Atlantis')\nLake: dry\n" }
+  blocking-urlopen: { output: "took at least 0.6 seconds: True\n" }
+  to-thread: { output: "['Harbour: dry', 'Museum: dry', 'Park: dry', 'Lake: dry']\nfour answers in less than the time of two: True\n" }
+  write-it: { output: "Park: dry\nLake: too slow\nHarbour: dry\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: semaphore
+    prompt: "`no-limit` sends 100 questions at the same moment. Why would the weather office not like that?"
+    options:
+      - { text: "A service serves only so many at once; the rest are refused or slow everybody down", correct: true }
+      - { text: "100 questions cost more than 100 questions one after another", why: "The work is the same. What is different for the service?", mistake: cost-same }
+      - { text: "asyncio cannot send more than 10 at once", why: "It sent 100 without complaint. Who has a problem then?", mistake: asyncio-limit }
+    explain: "Every service has a limit. Many answer 429 Too Many Requests or 503 when it is crossed, and some block the client for a while."
+  - id: semaphore-what
+    type: choice
+    concept: semaphore
+    prompt: "What does `asyncio.Semaphore(3)` do?"
+    options:
+      - { text: "It lets at most 3 coroutines be inside `async with` at the same time; the others wait for a free place", correct: true }
+      - { text: "It runs the program 3 times", why: "It counts places, not runs.", mistake: semaphore-runs }
+      - { text: "It makes every coroutine wait 3 seconds", why: "It waits only when all places are taken.", mistake: semaphore-sleeps }
+    explain: "A semaphore is a lock with several places. A lock is a semaphore with one place."
+  - id: semaphore-shared
+    type: bug
+    concept: semaphore
+    prompt: "This should allow 3 questions at a time, but all 100 run at once. Choose the line that is the cause."
+    code: |
+      import asyncio
+
+
+      async def ask(station):
+          limit = asyncio.Semaphore(3)
+          async with limit:
+              await asyncio.sleep(0.1)
+    line: 5
+    hint: "How many semaphores exist when ask runs 100 times?"
+    explain: "Every call makes its own semaphore with 3 free places. Make one semaphore in `main` and pass it to every call, as in the example."
+  - id: predict-most
+    type: output
+    concept: semaphore
+    prompt: "Five questions, two places. What does this print?"
+    code: |
+      import asyncio
+
+      inside = []
+
+
+      async def ask(n, limit):
+          async with limit:
+              inside.append(n)
+              await asyncio.sleep(0.1)
+              inside.remove(n)
+              return n
+
+
+      async def main():
+          limit = asyncio.Semaphore(2)
+          jobs = [ask(n, limit) for n in range(5)]
+          task = asyncio.gather(*jobs)
+          await asyncio.sleep(0.05)
+          print(inside)
+          print(await task)
+
+
+      asyncio.run(main())
+    answer: "[0, 1]\n[0, 1, 2, 3, 4]"
+    hint: "After 0.05 seconds, the first two hold the places."
+    explain: "Questions 0 and 1 take the two places; 2, 3 and 4 wait. All results come in the end, in order."
+  - id: wait-for-what
+    type: choice
+    concept: async-timeout
+    prompt: "What does `await asyncio.wait_for(ask(\"Lake\"), timeout=0.2)` do when `ask` needs 0.5 seconds?"
+    options:
+      - { text: "After 0.2 seconds, it cancels `ask` and raises `asyncio.TimeoutError`", correct: true }
+      - { text: "It returns `None` after 0.2 seconds", why: "How would you then tell a slow answer from an answer that is None?", mistake: timeout-returns-none }
+      - { text: "It waits the full 0.5 seconds, then raises", why: "Then the timeout would not save any time.", mistake: timeout-waits }
+    explain: "`wait_for` stops the coroutine and raises. In Python 3.10 the error is `asyncio.TimeoutError`, which is not the same class as the built-in `TimeoutError`."
+  - id: timeout-name
+    type: blank
+    concept: async-timeout
+    prompt: "Python 3.10: fill in the name of the error that `wait_for` raises."
+    code: |
+      import asyncio
+
+
+      async def main():
+          try:
+              await asyncio.wait_for(asyncio.sleep(1), timeout=0.1)
+          except asyncio.____:
+              print("too slow")
+
+
+      asyncio.run(main())
+    accept: ["TimeoutError"]
+    hint: "It lives in the module `asyncio`, and its name says what happened."
+    explain: "`asyncio.TimeoutError`. Since Python 3.11 it is the same as the built-in `TimeoutError`; in 3.10 it is a class of its own."
+  - id: gather-fail
+    type: choice
+    concept: gather-errors
+    prompt: "Without `return_exceptions=True`, one of ten coroutines in `gather` raises a `KeyError`. What happens?"
+    options:
+      - { text: "`await gather(...)` raises that `KeyError`, and the nine results are not given to you", correct: true }
+      - { text: "The `KeyError` is printed, and `gather` returns the nine others", why: "Who would print it? Look at `errors` without the extra argument.", mistake: gather-skips }
+      - { text: "Nothing: errors in coroutines are ignored", why: "An error is never silently ignored by `await`.", mistake: errors-ignored }
+    explain: "With `return_exceptions=True`, the error takes the place of the result in the list instead, and you decide what to do with each one."
+  - id: predict-errors
+    type: output
+    concept: gather-errors
+    prompt: "What does this print?"
+    code: |
+      import asyncio
+
+
+      async def bikes(station):
+          return {"Park": 4}[station]
+
+
+      async def main():
+          results = await asyncio.gather(bikes("Park"), bikes("Moon"), return_exceptions=True)
+          print(results[0], type(results[1]).__name__)
+
+
+      asyncio.run(main())
+    answer: "4 KeyError"
+    hint: "The error stands in the list where the result would be."
+    explain: "The list keeps the order: the result for Park, then the error for Moon."
+  - id: blocking-urlopen-why
+    type: choice
+    concept: to-thread
+    prompt: "In `blocking-urlopen`, three calls of `urlopen` inside coroutines take as long as one after another. Why?"
+    options:
+      - { text: "`urlopen` is an ordinary function: it holds the thread while it waits, and the loop cannot switch", correct: true }
+      - { text: "The server answers only one at a time", why: "It is a `ThreadingHTTPServer`, which answers many at once.", mistake: server-serial }
+      - { text: "`gather` runs coroutines one after another", why: "In the last lesson, `gather` ran them at the same time. What is different now?", mistake: async-sequential }
+    explain: "Only `await` gives the turn away. `urlopen` has no `await` inside, so it is blocking, like `time.sleep`."
+  - id: to-thread-what
+    type: choice
+    concept: to-thread
+    prompt: "What does `await asyncio.to_thread(fetch, url)` do?"
+    options:
+      - { text: "It runs `fetch(url)` in a helper thread, and pauses the coroutine until the result is there", correct: true }
+      - { text: "It turns `fetch` into a coroutine function for good", why: "`fetch` stays an ordinary function. Where does it run?", mistake: to-thread-converts }
+      - { text: "It runs `fetch` in a new process", why: "The name says where it runs.", mistake: thread-is-process }
+    explain: "The waiting happens in a thread, so the event loop stays free. Combine it with a semaphore, so that only a few threads are busy."
+  - id: order-careful
+    type: order
+    concept: async-timeout
+    prompt: "Give up on a slow wait, and print `too slow`. One line does not belong."
+    lines: ["import asyncio", "async def main():", "    try:", "        await asyncio.wait_for(asyncio.sleep(1), timeout=0.1)", "    except asyncio.TimeoutError:", "        print(\"too slow\")", "asyncio.run(main())"]
+    extra: ["        await asyncio.wait_for(asyncio.sleep, timeout=0.1)"]
+    hint: "`wait_for` needs a coroutine object, so the sleep must be called."
+    explain: "`asyncio.sleep(1)` is the coroutine. Without the brackets, `wait_for` would get a function and raise a TypeError."
+exercises:
+  - id: limit
+    title: Not more than allowed
+    level: warm-up
+    concept: semaphore
+    story: "The weather office allows a certain number of questions at the same time. Our program asks every station at once."
+    task: "Read two numbers: how many stations to ask, and how many questions are allowed at the same time. Use one `asyncio.Semaphore` so that never more than the allowed number of `ask` calls are inside their wait. The starter prints the number of answers and the most that ran at the same time."
+    hints:
+      - "Where must a question wait for a free place?"
+      - "Make `limit = asyncio.Semaphore(allowed)` once in `main`, and give it to every `ask`."
+      - "In `ask`, put everything from `busy += 1` to `busy -= 1` into `async with limit:`."
+    mustUse:
+      - { pattern: "Semaphore\\(", say: "The output is right. Now limit the questions with an `asyncio.Semaphore`." }
+    tests:
+      - { stdin: "10 3", expect: "10 answers\nmost at the same time: 3", about: "ten stations, three at a time" }
+      - { stdin: "4 1", expect: "4 answers\nmost at the same time: 1", about: "one at a time" }
+      - { stdin: "2 5", expect: "2 answers\nmost at the same time: 2", hidden: true, about: "more places than stations" }
+    solutionNotes: "The places are given back at the end of `async with`, also after an error. No lock is needed for `busy` and `most`: between two awaits, only one coroutine runs."
+  - id: timeouts
+    title: Do not wait for ever
+    level: core
+    concept: async-timeout
+    story: "Some stations answer late or never. The morning check must be done in time, with a clear line for every station."
+    task: "The input holds pairs of a station and its answer time in tenths of a second, such as `Park 1 Lake 5`. In `careful`, give each `ask` at most 0.25 seconds with `asyncio.wait_for`. A station that answers in time prints `Park: dry`, a slow one `Lake: too slow`. Keep the order of the input."
+    hints:
+      - "Which function of `asyncio` stops a coroutine after a time?"
+      - "`await asyncio.wait_for(ask(station, tenths), timeout=0.25)` inside `try`."
+      - "Catch `asyncio.TimeoutError` (in Python 3.10 not the same as `TimeoutError`) and return `f\"{station}: too slow\"`."
+    mustUse:
+      - { pattern: "wait_for\\(", say: "The output is right. Now give up after 0.25 seconds with `asyncio.wait_for`." }
+    tests:
+      - { stdin: "Park 1 Lake 5 Harbour 2", expect: "Park: dry\nLake: too slow\nHarbour: dry", about: "one slow station" }
+      - { stdin: "Museum 9", expect: "Museum: too slow", about: "only a slow station" }
+      - { stdin: "A 0 B 1 C 2 D 3 E 4", expect: "A: dry\nB: dry\nC: dry\nD: too slow\nE: too slow", hidden: true, about: "times around the limit" }
+    solutionNotes: "All stations wait at the same time, so the whole check takes about 0.25 seconds, however many stations are slow. Without the timeout, one station that never answers would stop the whole check."
+  - id: summary
+    title: The morning summary
+    level: stretch
+    required: false
+    concept: gather-errors
+    story: "Sometimes a station name in the list is wrong. Noor wants one line per station, and a summary, even on a bad morning."
+    task: "Pairs of a station and its time in tenths, as before. `ask` raises a `KeyError` for a station that is not in `STATIONS`. Run all with `gather` and `return_exceptions=True`. Print `Park: dry`, `Lake: too slow` or `Atlantis: unknown station` for each station in input order, then `2 answers, 1 too slow, 1 unknown`."
+    hints:
+      - "What does `gather` do with the first `KeyError` without the extra argument?"
+      - "`results = await asyncio.gather(*jobs, return_exceptions=True)`, then check each result with `isinstance(result, KeyError)`."
+      - "The station of a `KeyError` is `result.args[0]`. Count the three kinds in three names."
+    mustUse:
+      - { pattern: "return_exceptions\\s*=\\s*True", say: "The output is right. Now let `gather` return the errors with `return_exceptions=True`." }
+    tests:
+      - { stdin: "Park 1 Atlantis 1 Lake 5 Museum 2", expect: "Park: dry\nAtlantis: unknown station\nLake: too slow\nMuseum: dry\n2 answers, 1 too slow, 1 unknown", about: "all three kinds" }
+      - { stdin: "Harbour 1", expect: "Harbour: dry\n1 answers, 0 too slow, 0 unknown", about: "a good morning" }
+      - { stdin: "Moon 1 Mars 9 Lake 9", expect: "Moon: unknown station\nMars: too slow\nLake: too slow\n0 answers, 2 too slow, 1 unknown", hidden: true, about: "an unknown station that is also slow counts as too slow" }
+    solutionNotes: "The timeout comes first, so a wrong name that is also slow never reaches its `KeyError`. With `return_exceptions=True`, each result is a value or an error, in input order, and nothing is lost."
+ownWords:
+  prompt: "Amara asks how the morning check can ask a hundred stations at once without hurting the weather office or waiting for ever. Explain the tools of this lesson."
+  model: "gather starts all questions at the same time in one thread. A Semaphore with a few places, shared by all, lets only that many be inside async with at once, so the service is not flooded. asyncio.wait_for gives each question a time limit and raises asyncio.TimeoutError when it is over. return_exceptions=True lets gather put errors into the list instead of stopping, so one bad station does not lose the others. And urlopen is blocking, so it must run with asyncio.to_thread, or the whole loop waits."
+check:
+  - id: c-semaphore
+    type: choice
+    concept: semaphore
+    prompt: "What is the difference between a `Lock` and a `Semaphore(5)`?"
+    options:
+      - { text: "A lock lets one in at a time, the semaphore five", correct: true }
+      - { text: "A semaphore is only for processes", why: "`asyncio.Semaphore` is for coroutines, and `threading` has one too.", mistake: semaphore-processes }
+      - { text: "None: both let any number in", why: "Then neither would be useful.", mistake: lock-no-limit }
+    explain: "Both protect a place. The number of places is what differs."
+  - id: c-timeout
+    type: output
+    concept: async-timeout
+    prompt: "What does this print?"
+    code: |
+      import asyncio
+
+
+      async def ask(seconds):
+          await asyncio.sleep(seconds)
+          return "dry"
+
+
+      async def main():
+          for seconds in [0.05, 0.3]:
+              try:
+                  print(await asyncio.wait_for(ask(seconds), timeout=0.1))
+              except asyncio.TimeoutError:
+                  print("too slow")
+
+
+      asyncio.run(main())
+    answer: "dry\ntoo slow"
+    hint: "Which wait is longer than 0.1 seconds?"
+    explain: "The first answers in time. The second is cancelled after 0.1 seconds."
+  - id: c-errors
+    type: choice
+    concept: gather-errors
+    prompt: "What does `return_exceptions=True` change in `gather`?"
+    options:
+      - { text: "Errors are put into the result list instead of being raised", correct: true }
+      - { text: "Errors are retried until they work", why: "`gather` does not retry anything.", mistake: gather-retries }
+      - { text: "Errors are printed and removed from the list", why: "The list keeps one item per coroutine.", mistake: gather-skips }
+    explain: "Each place in the list holds a result or the error of that coroutine."
+  - id: c-to-thread
+    type: bug
+    concept: to-thread
+    prompt: "Three of these run one after another, not at the same time. Choose the line to change."
+    code: |
+      import asyncio
+      from urllib.request import urlopen
+
+
+      async def ask(url):
+          with urlopen(url, timeout=2) as response:
+              return response.read()
+    line: 6
+    hint: "Which call holds the thread while it waits?"
+    explain: "Move the blocking call into a helper function `fetch(url)`, and write `return await asyncio.to_thread(fetch, url)`."
+  - id: c-blank
+    type: blank
+    concept: semaphore
+    prompt: "Fill in the word that takes a place of the semaphore for the block."
+    code: |
+      import asyncio
+
+
+      async def main():
+          limit = asyncio.Semaphore(2)
+          async ____ limit:
+              print("inside")
+
+
+      asyncio.run(main())
+    accept: ["with"]
+    hint: "As with locks and files."
+    explain: "`async with limit:` waits for a free place and gives it back at the end of the block."
+  - id: c-most
+    type: output
+    concept: semaphore
+    prompt: "Six questions, a semaphore with 2 places, each question 0.1 seconds. About how many rounds of 0.1 seconds does it take? This program counts them."
+    code: |
+      import asyncio
+
+      rounds = set()
+
+
+      async def ask(limit, start):
+          async with limit:
+              rounds.add(round((asyncio.get_running_loop().time() - start) * 10))
+              await asyncio.sleep(0.1)
+
+
+      async def main():
+          limit = asyncio.Semaphore(2)
+          start = asyncio.get_running_loop().time()
+          await asyncio.gather(*[ask(limit, start) for _ in range(6)])
+          print(len(rounds))
+
+
+      asyncio.run(main())
+    answer: "3"
+    hint: "Two at a time, six in all."
+    explain: "Rounds start at 0, 0.1 and 0.2 seconds. A wider limit would make it faster, as long as the service allows it."
+  - id: c-order
+    type: order
+    concept: gather-errors
+    prompt: "Collect the results of two coroutines, one of which times out, and print `4 TimeoutError`. One line does not belong."
+    lines: ["import asyncio", "async def main():", "    slow = asyncio.wait_for(asyncio.sleep(1), timeout=0.01)", "    results = await asyncio.gather(asyncio.sleep(0, 4), slow, return_exceptions=True)", "    print(results[0], type(results[1]).__name__)", "asyncio.run(main())"]
+    extra: ["    results = await asyncio.gather(asyncio.sleep(0, 4), slow)"]
+    hint: "Without the extra argument, the first error is raised by `gather` itself."
+    explain: "With `return_exceptions=True`, the error object of the slow one stands in the list, after the 4."
+references:
+  - { title: "Python documentation: asyncio synchronization (Semaphore)", url: "https://docs.python.org/3.10/library/asyncio-sync.html" }
+  - { title: "Python documentation: Coroutines and Tasks (wait_for, gather, to_thread)", url: "https://docs.python.org/3.10/library/asyncio-task.html" }
+  - { title: "MDN: 429 Too Many Requests", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429" }

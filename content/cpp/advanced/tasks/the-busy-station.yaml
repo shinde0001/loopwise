@@ -1,0 +1,592 @@
+id: the-busy-station
+kind: project
+title: The busy station
+tagline: Ten gates, one counter of seats, ticket numbers, prices from three places and a printer. Everything from the module on working side by side, in one program.
+minutes: 120
+after: futures-and-async
+context:
+  - "The valley station is the busiest place of the region. Up to ten gates sell tickets for the evening cabins at the same time. Leila wants proof that no seat is ever sold twice and no ticket number is ever given twice, on any day."
+  - "Your program reads one command from each line. Each command `run` lets several gates sell at the same time, in threads. Which gate sells which seat changes from run to run, so the program prints only totals that are always the same."
+rules:
+  - "Every line of input is one command. The last command is always `close`, which prints `Goodbye`."
+  - "The words of a command are separated by one space. All numbers are whole numbers from 0 to 1000."
+  - "Print only from `main`, or from a thread while `main` waits for it. Threads finish in any order."
+starter: |
+      #include <iostream>
+      #include <mutex>
+      #include <sstream>
+      #include <string>
+      #include <thread>
+      #include <vector>
+
+      int main() {
+          std::string text;
+          while (std::getline(std::cin, text) && text != "close") {
+              std::cout << "Unknown command\n";
+          }
+          std::cout << "Goodbye\n";
+          return 0;
+      }
+
+stages:
+  - id: gates
+    title: "Ten gates, no seat twice"
+    level: warm-up
+    concept: mutex
+    story: "The evening cabins have a fixed number of seats. Up to ten gates sell at the same time, one ticket after another, and a seat must never be sold twice."
+    task: "Handle three commands. `seats N` sets the free seats to N and prints `Seats: 10`. `run K1 K2 ...` starts one thread for each number: a gate that wants to sell that many tickets, one at a time. A ticket is sold only if a seat is free, otherwise it is refused. After all gates have finished, print `Sold 9, refused 0` for this run. More than ten numbers print `Too many gates`, and nothing is sold. `left` prints `Left: 1`. Every other line prints `Unknown command`."
+    hints:
+      - "Which values do all gates share? Which check and which change must happen together?"
+      - "Keep `seats`, `sold` and `refused` outside of all functions, with one `std::mutex`. A function `gate(int wanted)` sells in a loop. `run` sets `sold` and `refused` to 0, starts the threads and joins them."
+      - "In each round of `gate`: `std::lock_guard<std::mutex> guard(seats_lock);` then `if (seats > 0) { seats--; sold++; } else { refused++; }`. Print the line of the run only after all joins."
+    mustUse:
+      - { pattern: "\\b(lock_guard|scoped_lock|unique_lock)\\b", say: "The output is right, but only by luck. Protect the seats with a `std::lock_guard`." }
+      - { pattern: "\\bthread\\b", say: "The output is right. Now let every gate sell in a thread of its own." }
+    tests:
+      - { stdin: "seats 10\nrun 4 3 2\nleft\nclose", expect: "Seats: 10\nSold 9, refused 0\nLeft: 1\nGoodbye", about: "enough seats" }
+      - { stdin: "seats 5\nrun 4 4\nleft\nrun 1\nclose", expect: "Seats: 5\nSold 5, refused 3\nLeft: 0\nSold 0, refused 1\nGoodbye", about: "more wishes than seats" }
+      - { stdin: "hello\nleft\nclose", expect: "Unknown command\nLeft: 0\nGoodbye", about: "an unknown command" }
+      - { stdin: "seats 3\nrun 1 1 1 1 1 1 1 1 1 1 1\nrun 2\nrun 2\nrun\nclose", expect: "Seats: 3\nToo many gates\nSold 2, refused 0\nSold 1, refused 1\nSold 0, refused 0\nGoodbye", hidden: true, about: "too many gates, several runs, and a run without gates" }
+      - { stdin: "close", expect: "Goodbye", hidden: true, about: "a day that ends at once" }
+    solution: |
+      #include <iostream>
+      #include <mutex>
+      #include <sstream>
+      #include <string>
+      #include <thread>
+      #include <vector>
+
+      int seats = 0;
+      int sold = 0;
+      int refused = 0;
+      std::mutex seats_lock;
+
+      void gate(int wanted) {
+          for (int i = 0; i < wanted; i++) {
+              std::lock_guard<std::mutex> guard(seats_lock);
+              if (seats > 0) {
+                  seats--;
+                  sold++;
+              } else {
+                  refused++;
+              }
+          }
+      }
+
+      void run(const std::vector<int>& wanted) {
+          sold = 0;
+          refused = 0;
+          std::vector<std::thread> gates;
+          for (int w : wanted) {
+              gates.push_back(std::thread(gate, w));
+          }
+          for (std::thread& t : gates) {
+              t.join();
+          }
+          std::cout << "Sold " << sold << ", refused " << refused << "\n";
+      }
+
+      int main() {
+          std::string text;
+          while (std::getline(std::cin, text) && text != "close") {
+              std::istringstream words(text);
+              std::string command;
+              words >> command;
+              if (command == "seats") {
+                  words >> seats;
+                  std::cout << "Seats: " << seats << "\n";
+              } else if (command == "run") {
+                  std::vector<int> wanted;
+                  int w = 0;
+                  while (words >> w) {
+                      wanted.push_back(w);
+                  }
+                  if (wanted.size() > 10) {
+                      std::cout << "Too many gates\n";
+                  } else {
+                      run(wanted);
+                  }
+              } else if (command == "left") {
+                  std::cout << "Left: " << seats << "\n";
+              } else {
+                  std::cout << "Unknown command\n";
+              }
+          }
+          std::cout << "Goodbye\n";
+          return 0;
+      }
+    wrong:
+      - { find: "if (seats > 0) {", put: "if (seats >= 0) {", why: "one seat too many is sold" }
+      - { find: "            refused++;\n", put: "", why: "refused tickets are not counted" }
+      - { find: "    sold = 0;\n", put: "", why: "the sales of earlier runs are counted again" }
+      - { find: "wanted.size() > 10", put: "wanted.size() > 11", why: "eleven gates are accepted" }
+    solutionNotes: "The check `seats > 0` and the change `seats--` stand under one lock. Which gate gets the last seat changes from run to run, but the totals never do, and that is what the station needs."
+  - id: numbers
+    title: "A number for every ticket"
+    level: core
+    concept: fetch-add
+    story: "Every ticket gets a number, counted from 1 over the whole day. No two tickets may ever have the same number."
+    task: "When a gate has sold a ticket, it takes the next number from a `std::atomic<int>` with `fetch_add`, outside of the lock of the seats, and keeps it in a vector of its own. After the joins, `run` checks that the numbers of this run follow each other with none twice, and prints `Sold 5, refused 3, tickets 1 to 5`. A run that sold nothing prints only `Sold 0, refused 3`. If the check fails, print `, tickets wrong` instead of the range (it never should)."
+    hints:
+      - "Which value gives the first number of this run, before any gate starts?"
+      - "Give `gate` a second parameter `std::vector<int>& mine`, and start it with `std::ref(numbers[g])`. Before the threads start, read `int first = next_ticket.load();`."
+      - "In `gate`, remember in a `bool got` whether the ticket was sold, and after the lock: `if (got) { mine.push_back(next_ticket.fetch_add(1)); }`. In `run`, every number `n` must have its own place `n - first` from 0 to `sold - 1`."
+    mustUse:
+      - { pattern: "\\bfetch_add\\b|\\+\\+\\s*next_ticket|next_ticket\\s*\\+\\+", say: "The output is right, but only by luck. Take each number with `fetch_add`." }
+    tests:
+      - { stdin: "seats 10\nrun 4 3 2\nleft\nclose", expect: "Seats: 10\nSold 9, refused 0, tickets 1 to 9\nLeft: 1\nGoodbye", about: "one run" }
+      - { stdin: "seats 5\nrun 4 4\nseats 3\nrun 2 2\nclose", expect: "Seats: 5\nSold 5, refused 3, tickets 1 to 5\nSeats: 3\nSold 3, refused 1, tickets 6 to 8\nGoodbye", about: "the numbers go on in the next run" }
+      - { stdin: "seats 0\nrun 3\nseats 2\nrun 1\nrun 1\nclose", expect: "Seats: 0\nSold 0, refused 3\nSeats: 2\nSold 1, refused 0, tickets 1 to 1\nSold 1, refused 0, tickets 2 to 2\nGoodbye", hidden: true, about: "a run that sells nothing" }
+      - { stdin: "hello\nclose", expect: "Unknown command\nGoodbye", hidden: true, about: "an unknown command" }
+    solution: |
+      #include <atomic>
+      #include <functional>
+      #include <iostream>
+      #include <mutex>
+      #include <sstream>
+      #include <string>
+      #include <thread>
+      #include <vector>
+
+      int seats = 0;
+      int sold = 0;
+      int refused = 0;
+      std::mutex seats_lock;
+      std::atomic<int> next_ticket{1};
+
+      void gate(int wanted, std::vector<int>& mine) {
+          for (int i = 0; i < wanted; i++) {
+              bool got = false;
+              {
+                  std::lock_guard<std::mutex> guard(seats_lock);
+                  if (seats > 0) {
+                      seats--;
+                      sold++;
+                      got = true;
+                  } else {
+                      refused++;
+                  }
+              }
+              if (got) {
+                  int number = next_ticket.fetch_add(1);
+                  mine.push_back(number);
+              }
+          }
+      }
+
+      void run(const std::vector<int>& wanted) {
+          sold = 0;
+          refused = 0;
+          int first = next_ticket.load();
+          std::vector<std::vector<int>> numbers(wanted.size());
+          std::vector<std::thread> gates;
+          for (std::size_t g = 0; g < wanted.size(); g++) {
+              gates.push_back(std::thread(gate, wanted[g], std::ref(numbers[g])));
+          }
+          for (std::thread& t : gates) {
+              t.join();
+          }
+          std::vector<bool> seen(static_cast<std::size_t>(sold), false);
+          bool right = true;
+          for (const std::vector<int>& mine : numbers) {
+              for (int n : mine) {
+                  int place = n - first;
+                  if (place < 0 || place >= sold || seen[static_cast<std::size_t>(place)]) {
+                      right = false;
+                  } else {
+                      seen[static_cast<std::size_t>(place)] = true;
+                  }
+              }
+          }
+          std::cout << "Sold " << sold << ", refused " << refused;
+          if (!right) {
+              std::cout << ", tickets wrong";
+          } else if (sold > 0) {
+              std::cout << ", tickets " << first << " to " << first + sold - 1;
+          }
+          std::cout << "\n";
+      }
+
+      int main() {
+          std::string text;
+          while (std::getline(std::cin, text) && text != "close") {
+              std::istringstream words(text);
+              std::string command;
+              words >> command;
+              if (command == "seats") {
+                  words >> seats;
+                  std::cout << "Seats: " << seats << "\n";
+              } else if (command == "run") {
+                  std::vector<int> wanted;
+                  int w = 0;
+                  while (words >> w) {
+                      wanted.push_back(w);
+                  }
+                  if (wanted.size() > 10) {
+                      std::cout << "Too many gates\n";
+                  } else {
+                      run(wanted);
+                  }
+              } else if (command == "left") {
+                  std::cout << "Left: " << seats << "\n";
+              } else {
+                  std::cout << "Unknown command\n";
+              }
+          }
+          std::cout << "Goodbye\n";
+          return 0;
+      }
+    wrong:
+      - { find: "next_ticket.fetch_add(1)", put: "next_ticket.fetch_add(1) + 1", why: "the numbers start at 2" }
+      - { find: "int first = next_ticket.load();", put: "int first = 1;", why: "every run believes it starts at 1" }
+    solutionNotes: "The lock of the seats is held only for the check and the change. The number comes from the atomic, after the lock, and each gate keeps its numbers in its own vector, so nothing else needs a lock."
+  - id: quote
+    title: "The price of a trip"
+    level: core
+    concept: async-exception
+    story: "At the gates, customers ask for the price of a trip. It comes from three slow lookups: the base price, an extra for the weather, and a discount. The weather service has no data for trips above 9."
+    task: "Add the command `price T`. Run the three lookups `base_price`, `weather_extra` and `discount` with `std::async` and `std::launch::async`, all before the first `get`. Base: `20 + 5 * T`. Weather: 3 for an even trip, 0 for an odd one, and for a trip above 9 it throws a `std::runtime_error` with the text `no weather data`. Discount: 4 for trips above 2, else 0. Print `Trip 4: 39`, or `Trip 12: no weather data`."
+    hints:
+      - "Where does an exception of a task come out, and where must the `try` be?"
+      - "Write the three lookups as functions. In `price`, start three futures, then compute `base.get() + extra.get() - off.get()` inside a `try`."
+      - "`catch (const std::runtime_error& e) { std::cout << \"Trip \" << trip << \": \" << e.what() << \"\\n\"; }`"
+    mustUse:
+      - { pattern: "std\\s*::\\s*async[^]*std\\s*::\\s*async[^]*std\\s*::\\s*async", say: "The output is right. Now run each of the three lookups in a `std::async`." }
+      - { pattern: "\\bcatch\\b", say: "The output is right. Now catch the exception where you call `get`." }
+    tests:
+      - { stdin: "price 4\nprice 1\nclose", expect: "Trip 4: 39\nTrip 1: 25\nGoodbye", about: "two trips" }
+      - { stdin: "price 12\nprice 9\nclose", expect: "Trip 12: no weather data\nTrip 9: 61\nGoodbye", about: "no weather data" }
+      - { stdin: "seats 2\nrun 1 1\nprice 0\nprice 10\nclose", expect: "Seats: 2\nSold 2, refused 0, tickets 1 to 2\nTrip 0: 23\nTrip 10: no weather data\nGoodbye", hidden: true, about: "sales and prices on one day" }
+    solution: |
+      #include <atomic>
+      #include <functional>
+      #include <future>
+      #include <iostream>
+      #include <mutex>
+      #include <sstream>
+      #include <stdexcept>
+      #include <string>
+      #include <thread>
+      #include <vector>
+
+      int seats = 0;
+      int sold = 0;
+      int refused = 0;
+      std::mutex seats_lock;
+      std::atomic<int> next_ticket{1};
+
+      void gate(int wanted, std::vector<int>& mine) {
+          for (int i = 0; i < wanted; i++) {
+              bool got = false;
+              {
+                  std::lock_guard<std::mutex> guard(seats_lock);
+                  if (seats > 0) {
+                      seats--;
+                      sold++;
+                      got = true;
+                  } else {
+                      refused++;
+                  }
+              }
+              if (got) {
+                  int number = next_ticket.fetch_add(1);
+                  mine.push_back(number);
+              }
+          }
+      }
+
+      int base_price(int trip) {
+          return 20 + trip * 5;
+      }
+
+      int weather_extra(int trip) {
+          if (trip > 9) {
+              throw std::runtime_error("no weather data");
+          }
+          return trip % 2 == 0 ? 3 : 0;
+      }
+
+      int discount(int trip) {
+          return trip > 2 ? 4 : 0;
+      }
+
+      void run(const std::vector<int>& wanted) {
+          sold = 0;
+          refused = 0;
+          int first = next_ticket.load();
+          std::vector<std::vector<int>> numbers(wanted.size());
+          std::vector<std::thread> gates;
+          for (std::size_t g = 0; g < wanted.size(); g++) {
+              gates.push_back(std::thread(gate, wanted[g], std::ref(numbers[g])));
+          }
+          for (std::thread& t : gates) {
+              t.join();
+          }
+          std::vector<bool> seen(static_cast<std::size_t>(sold), false);
+          bool right = true;
+          for (const std::vector<int>& mine : numbers) {
+              for (int n : mine) {
+                  int place = n - first;
+                  if (place < 0 || place >= sold || seen[static_cast<std::size_t>(place)]) {
+                      right = false;
+                  } else {
+                      seen[static_cast<std::size_t>(place)] = true;
+                  }
+              }
+          }
+          std::cout << "Sold " << sold << ", refused " << refused;
+          if (!right) {
+              std::cout << ", tickets wrong";
+          } else if (sold > 0) {
+              std::cout << ", tickets " << first << " to " << first + sold - 1;
+          }
+          std::cout << "\n";
+      }
+
+      void price(int trip) {
+          std::future<int> base = std::async(std::launch::async, base_price, trip);
+          std::future<int> extra = std::async(std::launch::async, weather_extra, trip);
+          std::future<int> off = std::async(std::launch::async, discount, trip);
+          try {
+              int value = base.get() + extra.get() - off.get();
+              std::cout << "Trip " << trip << ": " << value << "\n";
+          } catch (const std::runtime_error& e) {
+              std::cout << "Trip " << trip << ": " << e.what() << "\n";
+          }
+      }
+
+      int main() {
+          std::string text;
+          while (std::getline(std::cin, text) && text != "close") {
+              std::istringstream words(text);
+              std::string command;
+              words >> command;
+              if (command == "seats") {
+                  words >> seats;
+                  std::cout << "Seats: " << seats << "\n";
+              } else if (command == "run") {
+                  std::vector<int> wanted;
+                  int w = 0;
+                  while (words >> w) {
+                      wanted.push_back(w);
+                  }
+                  if (wanted.size() > 10) {
+                      std::cout << "Too many gates\n";
+                  } else {
+                      run(wanted);
+                  }
+              } else if (command == "left") {
+                  std::cout << "Left: " << seats << "\n";
+              } else if (command == "price") {
+                  int trip = 0;
+                  words >> trip;
+                  price(trip);
+              } else {
+                  std::cout << "Unknown command\n";
+              }
+          }
+          std::cout << "Goodbye\n";
+          return 0;
+      }
+    wrong:
+      - { find: "int value = base.get() + extra.get() - off.get();", put: "int value = base.get() + extra.get() + off.get();", why: "the discount is added" }
+      - { find: "    if (trip > 9) {", put: "    if (trip > 10) {", why: "trip 10 gets weather data" }
+    solutionNotes: "If `extra.get()` throws, the futures `base` and `off` are still destroyed cleanly: each one waits for its task. No thread is left running, and no exception escapes into nowhere."
+  - id: printer
+    title: "The ticket printer"
+    level: stretch
+    required: false
+    concept: condition-variable
+    story: "Every sold ticket must be printed. A printer thread runs all day and sleeps when there is nothing to print. At the end of the day, it reports how many tickets it printed."
+    task: "Start a printer thread at the beginning of `main`. Each gate puts the number of every sold ticket into a `std::queue<int>`, under a mutex of its own, and rings a `std::condition_variable`. The printer waits with a condition, takes the numbers out one by one and counts them. At `close`, set a flag `closed` under the lock, ring, and join the printer. The printer stops when the queue is empty and closed, and prints `Printed: 9 tickets`. Then `main` prints `Goodbye`."
+    hints:
+      - "What are the two good reasons for the printer to wake up? Both belong into its condition."
+      - "Printer: `while (true)` with a `std::unique_lock`, `print_bell.wait(lock, [] { return !to_print.empty() || closed; });`, `if (to_print.empty()) { break; }`, then `pop` and count."
+      - "In `gate`, after `fetch_add`: lock `print_lock`, `to_print.push(number);`, unlock, `print_bell.notify_one();`. In `main` after the loop: set `closed = true` under `print_lock`, `notify_one`, `p.join();`."
+    mustUse:
+      - { pattern: "\\.wait\\s*\\([^;]*\\[", say: "The output is right, but only by luck. Let the printer wait with `wait` and a condition." }
+    tests:
+      - { stdin: "seats 10\nrun 4 3 2\nclose", expect: "Seats: 10\nSold 9, refused 0, tickets 1 to 9\nPrinted: 9 tickets\nGoodbye", about: "one run" }
+      - { stdin: "close", expect: "Printed: 0 tickets\nGoodbye", about: "nothing to print" }
+      - { stdin: "seats 3\nrun 5\nseats 4\nrun 1 1\nprice 2\nclose", expect: "Seats: 3\nSold 3, refused 2, tickets 1 to 3\nSeats: 4\nSold 2, refused 0, tickets 4 to 5\nTrip 2: 33\nPrinted: 5 tickets\nGoodbye", hidden: true, about: "two runs and a price" }
+    solution: |
+      #include <atomic>
+      #include <condition_variable>
+      #include <functional>
+      #include <future>
+      #include <iostream>
+      #include <mutex>
+      #include <queue>
+      #include <sstream>
+      #include <stdexcept>
+      #include <string>
+      #include <thread>
+      #include <vector>
+
+      int seats = 0;
+      int sold = 0;
+      int refused = 0;
+      std::mutex seats_lock;
+      std::atomic<int> next_ticket{1};
+
+      std::queue<int> to_print;
+      bool closed = false;
+      std::mutex print_lock;
+      std::condition_variable print_bell;
+
+      void printer() {
+          int printed = 0;
+          while (true) {
+              std::unique_lock<std::mutex> lock(print_lock);
+              print_bell.wait(lock, [] { return !to_print.empty() || closed; });
+              if (to_print.empty()) {
+                  break;
+              }
+              to_print.pop();
+              printed++;
+          }
+          std::cout << "Printed: " << printed << " tickets\n";
+      }
+
+      void gate(int wanted, std::vector<int>& mine) {
+          for (int i = 0; i < wanted; i++) {
+              bool got = false;
+              {
+                  std::lock_guard<std::mutex> guard(seats_lock);
+                  if (seats > 0) {
+                      seats--;
+                      sold++;
+                      got = true;
+                  } else {
+                      refused++;
+                  }
+              }
+              if (got) {
+                  int number = next_ticket.fetch_add(1);
+                  mine.push_back(number);
+                  {
+                      std::lock_guard<std::mutex> guard(print_lock);
+                      to_print.push(number);
+                  }
+                  print_bell.notify_one();
+              }
+          }
+      }
+
+      int base_price(int trip) {
+          return 20 + trip * 5;
+      }
+
+      int weather_extra(int trip) {
+          if (trip > 9) {
+              throw std::runtime_error("no weather data");
+          }
+          return trip % 2 == 0 ? 3 : 0;
+      }
+
+      int discount(int trip) {
+          return trip > 2 ? 4 : 0;
+      }
+
+      void run(const std::vector<int>& wanted) {
+          sold = 0;
+          refused = 0;
+          int first = next_ticket.load();
+          std::vector<std::vector<int>> numbers(wanted.size());
+          std::vector<std::thread> gates;
+          for (std::size_t g = 0; g < wanted.size(); g++) {
+              gates.push_back(std::thread(gate, wanted[g], std::ref(numbers[g])));
+          }
+          for (std::thread& t : gates) {
+              t.join();
+          }
+          std::vector<bool> seen(static_cast<std::size_t>(sold), false);
+          bool right = true;
+          for (const std::vector<int>& mine : numbers) {
+              for (int n : mine) {
+                  int place = n - first;
+                  if (place < 0 || place >= sold || seen[static_cast<std::size_t>(place)]) {
+                      right = false;
+                  } else {
+                      seen[static_cast<std::size_t>(place)] = true;
+                  }
+              }
+          }
+          std::cout << "Sold " << sold << ", refused " << refused;
+          if (!right) {
+              std::cout << ", tickets wrong";
+          } else if (sold > 0) {
+              std::cout << ", tickets " << first << " to " << first + sold - 1;
+          }
+          std::cout << "\n";
+      }
+
+      void price(int trip) {
+          std::future<int> base = std::async(std::launch::async, base_price, trip);
+          std::future<int> extra = std::async(std::launch::async, weather_extra, trip);
+          std::future<int> off = std::async(std::launch::async, discount, trip);
+          try {
+              int value = base.get() + extra.get() - off.get();
+              std::cout << "Trip " << trip << ": " << value << "\n";
+          } catch (const std::runtime_error& e) {
+              std::cout << "Trip " << trip << ": " << e.what() << "\n";
+          }
+      }
+
+      int main() {
+          std::thread p(printer);
+          std::string text;
+          while (std::getline(std::cin, text) && text != "close") {
+              std::istringstream words(text);
+              std::string command;
+              words >> command;
+              if (command == "seats") {
+                  words >> seats;
+                  std::cout << "Seats: " << seats << "\n";
+              } else if (command == "run") {
+                  std::vector<int> wanted;
+                  int w = 0;
+                  while (words >> w) {
+                      wanted.push_back(w);
+                  }
+                  if (wanted.size() > 10) {
+                      std::cout << "Too many gates\n";
+                  } else {
+                      run(wanted);
+                  }
+              } else if (command == "left") {
+                  std::cout << "Left: " << seats << "\n";
+              } else if (command == "price") {
+                  int trip = 0;
+                  words >> trip;
+                  price(trip);
+              } else {
+                  std::cout << "Unknown command\n";
+              }
+          }
+          {
+              std::lock_guard<std::mutex> guard(print_lock);
+              closed = true;
+          }
+          print_bell.notify_one();
+          p.join();
+          std::cout << "Goodbye\n";
+          return 0;
+      }
+    wrong:
+      - { find: "        printed++;\n", put: "", why: "the printer forgets to count" }
+      - { find: "                to_print.push(number);\n", put: "", why: "sold tickets never reach the printer" }
+    solutionNotes: "The printer is a worker that lives all day, so it is a `std::thread` with a queue, not a `std::async`. It prints only after `closed`, while `main` waits at `join`, so nothing else writes to the screen at that moment."
+debrief:
+  idea: "Your station follows a few rules that make threads safe. **Shared data has one guard**: the seats, `sold` and `refused` change only under their mutex, and the check stands under the same lock as the change. **One number needs no mutex**: the ticket counter is an atomic, and `fetch_add` hands out every number once. **Results travel in futures**: the three lookups give back values or exceptions. **A worker sleeps until there is work**: the printer waits on a condition variable and stops when the queue is empty and closed."
+  cost: "Every ticket takes the mutex once, so ten gates spend much of their time waiting for each other. On a real busy day, each gate could reserve a block of seats at once, and the counter would be touched ten times instead of a thousand. Each `run` starts new threads, which is fine for a few runs; a server that runs all day would keep a fixed group of worker threads, a thread pool, and give them jobs through a queue."
+  other:
+    - { title: "Seats as an atomic", text: "The seats could also be a `std::atomic<int>` with a `compare_exchange_weak` loop, as in the atomics lesson. That removes the mutex, but `sold` and `refused` must then be atomics too, and the three counters are no longer changed together. For three values that belong together, the mutex is simpler." }
+    - { title: "Gates as futures", text: "Each gate could be a `std::async` that gives back its own count of sold and refused tickets, and `run` would add them up. Then the gates share only the seats. That is a good design too: fewer shared values, fewer locks." }
+    - { title: "A printer per gate", text: "Each gate could print its own tickets. But then several threads write to the screen at once, and lines mix. One printer with a queue keeps the output in one place." }
+  mistakes:
+    - "Checking `seats > 0` before taking the lock. Two gates see the last seat, and both sell it. The tests rarely show it, which makes it worse."
+    - "Printing the result of a run before all gates are joined, or printing from the gates themselves. The order and the numbers then change from run to run."
+    - "Calling `get` right after each `std::async`. The program is right, but the lookups run one after another."
+    - "Forgetting to ring the bell after `closed = true`. The printer sleeps forever, and the program never ends."
+  spot: "Ticket shops, booking systems for hotels and flights, warehouses that ship orders, chat servers with many users: whenever many people want the same limited things at the same moment, you will build it like this station."

@@ -1,0 +1,249 @@
+=== open | A copy that nobody needs
+
+The cable car has grown. One system now runs every lift in the region, takes bookings online, and reads sensors every second. Edda, Rafael and Kofi are still in the control room. A new colleague has joined them: **Leila**, who checks speed and safety for the whole system.
+
+Leila's first find is in the archive of tickets. Every ticket is handed to `Archive::keep`, which stores it. `Ticket` reports each time it is copied or moved, so that we can see what happens:
+
+<Code name="open" title="The archive copies every ticket" edit />
+
+<Say who="Leila" role="speed and safety">The first copy is fine: the desk still uses Ana's ticket afterwards. But Ben's ticket is made only to be stored. Nobody can ever use it again. Why do we copy it?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Rafael" role="control room">Can `keep` not just take the ticket, instead of copying it?</Say>
+
+<Say who="Edda" role="chief engineer">Only if it knows that nobody needs the ticket afterwards. C++ can tell it. Every value in your code is one of two kinds, and the compiler always knows which.</Say>
+
+=== understand | Values that stay, and values that go
+
+Look at the two calls again. They hand over two very different things:
+
+- `archive.keep(mine);` hands over `mine`. It has a name, and it lives on after this line. The desk prints it on the next line.
+- `archive.keep(make_ticket("Ben"));` hands over a **temporary**: a value that was made for this line only. It has no name. At the end of the line it is gone.
+
+C++ has a word for each kind. A value that stays, with a name or a place you can point to, is an **lvalue**. A value that goes, made for one moment, is an **rvalue**. The names are old: an lvalue could stand on the left of `=`, an rvalue only on the right. You do not need to remember that. Remember "stays" and "goes".
+
+| Expression | Kind | Why |
+|---|---|---|
+| `mine` | stays (lvalue) | a variable with a name |
+| `tickets[0]` | stays (lvalue) | a place inside a container |
+| `make_ticket("Ben")` | goes (rvalue) | a result, made for this line |
+| `a + b` | goes (rvalue) | a new value that nobody has named |
+| `42` | goes (rvalue) | a plain number |
+
+Think of two sofas. One stands in a flat where people still live. If you want it, you must buy your own copy. The other stands on the street, put out for collection. You may simply take it, because nobody will miss it.
+
+<Ask id="stay-or-go" />
+
+### Two kinds of reference
+
+You know `Ticket&` and `const Ticket&`. There is a third kind of reference, written with two signs: `Ticket&&`. It is called an **rvalue reference**, and it accepts only values that go.
+
+| Reference | Accepts values that stay | Accepts values that go |
+|---|---|---|
+| `std::string&` | yes | no |
+| `const std::string&` | yes | yes |
+| `std::string&&` | no | yes |
+
+So `const std::string&` takes everything. That is why the old `keep` worked for both calls: it simply could not tell them apart.
+
+<Code name="bind" title="Three references" edit />
+
+A plain `&` refuses a value that goes. The compiler stops:
+
+<Code name="bind-refused" title="A plain reference to a temporary" edit />
+
+<Ask id="which-binds" />
+
+### One function for each kind
+
+Now `keep` can have two versions. You know this: two functions with one name and different parameters. The compiler picks the version that fits best.
+
+```cpp
+void keep(const Ticket& t) { tickets_.push_back(t); }            // stays: copy it
+void keep(Ticket&& t) { tickets_.push_back(std::move(t)); }      // goes: take it
+```
+
+A value that stays fits only the first one. A value that goes fits both, but `&&` fits better, so the second one runs.
+
+<Code name="example" title="Two versions of keep" edit />
+
+<Ask id="which-keep" />
+
+### std::move: "I am done with this"
+
+`done` is a variable, so it stays. But the desk does not need Cleo's ticket after the call. `std::move(done)` says so. You met it in the last course: it is only a cast. It changes nothing in `done`. It tells the compiler: treat this as a value that goes. So `keep(Ticket&&)` runs and takes the ticket.
+
+After that, `done` still exists, but its name may be empty. Do not read it again before you give it a new value.
+
+<Ask id="move-cast" />
+
+### Try it
+
+<CategoryLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A value that stays has a name and lives on; a value that goes is a temporary that ends with its line.
+- `T&&` accepts only values that go, so a function can take them instead of copying them.
+- `std::move(x)` changes nothing in `x`: it only lets `x` be treated as a value that goes.
+
+</Note>
+
+=== inside | A name always stays
+
+Here is a surprise that catches nearly everyone. Inside `keep(Ticket&& t)`, the parameter `t` has a name. So inside the function, `t` is a value that stays. If you write `push_back(t)`, it is copied:
+
+<Code name="forgot-inside" title="The right function, and still a copy" edit />
+
+The right version ran, and it still copied. The rule is simple and strict: **if it has a name, it stays.** The type `Ticket&&` only says what the function accepted. It does not change what `t` is inside. That is why the example writes `push_back(std::move(t))`: once more, you say "I am done with this".
+
+<Ask id="named-stays" />
+
+### How long a value that goes lives
+
+A temporary lives until the end of the whole statement, at the semicolon. Then its destructor runs. There is one exception: if you give a temporary a `const&` name, it lives as long as that name.
+
+<Code name="temporary" title="Until the semicolon" edit />
+
+<Ask id="temp-ends" />
+
+<Deeper title="For the curious: the five names of the standard">
+
+The standard splits the two kinds further. A **prvalue** ("pure" rvalue) is a value that goes and was never an object with a place before, such as `42` or `make_ticket("Ben")`. An **xvalue** ("expiring" value) is an object that has a place but is about to give up its content: `std::move(done)` is one. Together they are the rvalues. Lvalues and xvalues together are called **glvalues** ("generalised" lvalues). You need these words only to read the standard or cppreference. For your code, "stays" and "goes" is enough.
+
+</Deeper>
+
+=== read | Two versions of keep
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a line `archive.keep(Ticket("Dan"));` before `return 0;`. Which version of `keep` runs? Then change the call with `mine` to `archive.keep(std::move(mine));`, and look at the line "still mine". What does it print, and why must you not rely on it?
+
+=== predict | Copy or take?
+
+<Ask id="predict-calls" />
+
+<Ask id="predict-name" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-const" />
+
+=== write | Copy or take
+
+Type the program yourself:
+
+<Code name="write-it" title="Two versions of put" edit />
+
+<Try>
+
+- Before you run it: which lines say "copy", and which say "take"?
+- Remove the version with `&&`. What do all four lines print now?
+- Put the `&&` version back, and remove the `const&` version. Which call does the compiler refuse, and why?
+- Add `const` in front of `std::string word`. Which line changes, and why does `std::move` not help?
+- Add `put("ice");`. A text in quotes is turned into a new `std::string` first. Is that a value that stays or one that goes?
+
+</Try>
+
+=== solve | Take, do not copy
+
+<Exercise id="move-in" />
+
+<Exercise id="find-copies" />
+
+<Exercise id="one-keep" />
+
+=== judge | Use it well
+
+### How should a function take a value?
+
+| The function | Parameter |
+|---|---|
+| Only reads the value | `const T&`. It takes everything and copies nothing |
+| Changes the caller's variable | `T&` |
+| Stores the value, and speed matters | two versions: `const T&` copies, `T&&` takes |
+| Stores the value, simple code matters | `T` by value, then `std::move` it into place: one extra move, one function |
+| Is the copy of an `int` or a `double` | just `T`. A move is no faster than a copy |
+
+Most of the time, `const T&` for reading is all you need. Write a `T&&` version only where a copy costs something real: long texts, big vectors, many objects.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Forgetting std::move inside the && version">
+
+<Code name="forgot-inside" title="A name always stays" edit />
+
+The parameter has a name, so it is a value that stays. Write `std::move(t)` where you hand it on.
+
+</Trap>
+
+<Trap title="Reading a variable after std::move">
+
+After `keep(std::move(done))`, `done.name_` may be empty, or may not be. The standard library promises only that the object is valid. Give it a new value, or do not use it again.
+
+</Trap>
+
+<Trap title="std::move on a const value">
+
+<Code name="const-move" title="A const value cannot be taken" edit />
+
+A `const` object may not be changed, and taking its content would change it. So `std::move(fixed)` does not fit `std::string&&`, and the `const&` version copies. No error, no warning: only a copy that you did not expect.
+
+</Trap>
+
+<Trap title="return std::move(x)">
+
+`return x;` for a local variable already moves, or even builds the result in the caller's place. `return std::move(x);` can stop that second, better trick. g++ warns about it with `-Wall` in many cases. Write `return x;`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The standard library** has both versions in many places: `std::vector::push_back(const T&)` and `push_back(T&&)`, and the same for `insert` and for assignment.
+- **Code reviews** for fast code ask: "this is a temporary, is it copied somewhere?". Tools such as clang-tidy point out a missing `std::move`.
+- **Every move constructor** that you write in the next lesson takes a `T&&`. Now you know why it can take the content of the other object.
+
+### Interview questions
+
+<Interview q="What is the difference between an lvalue and an rvalue?">
+An lvalue names an object that lives on after the expression, such as a variable or v[0]; you can take its address. An rvalue is a temporary or a plain value, such as a function result or a + b, that ends with the full expression. Rvalue references (T&&) bind only to rvalues, which lets a function take their content instead of copying it.
+</Interview>
+
+<Interview q="What does std::move do?">
+Nothing at run time. It is a cast to an rvalue reference (an xvalue). It allows overload resolution to choose a move constructor or a T&& overload. The object is only changed if one of those functions takes its content.
+</Interview>
+
+<Interview q="Inside void f(std::string&& s), is s an lvalue or an rvalue?">
+An lvalue, because it has a name. Its type is an rvalue reference, but using s copies. To pass it on as an rvalue you must write std::move(s).
+</Interview>
+
+### What this connects to
+
+**Copy and move** from the last course showed you the two operations. This lesson showed how the compiler decides between them: by the kind of value. **The rule of five**, next, uses `T&&` to write a move constructor for a class that owns something by hand.
+
+=== prove | Show that you know which is which
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | The class that owns by hand
+
+The archive now copies only what must be copied. Leila counts again: half as many copies as yesterday.
+
+Then Kofi brings a class from the radio hub. Each cabin talks to the control room on a radio channel, and the hub has only a few. The class takes a channel in its constructor and gives it back in its destructor. There is no smart pointer, because the hub's library hands out numbers, not objects.
+
+<Say who="Kofi" role="maintainer at the Northern Peak">I put two of them into a vector, and the hub says that channel 1 was given back twice.</Say>
+
+<Say who="Edda" role="chief engineer">A class that owns something by hand needs more than a destructor. It needs five functions, or none.</Say>
+
+**Next time:** the rule of five.
+
+<Finish />

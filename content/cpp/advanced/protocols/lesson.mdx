@@ -1,0 +1,251 @@
+=== open | book 4book 2
+
+Leila has written a test counter that sends its orders very fast. The server of the last lesson reads once per order. This is what it heard:
+
+<Code name="glued" title="Two orders, one read" edit />
+
+<Say who="Rafael" role="control room">The counter wrote two orders. The server got one strange one. Where did the border go?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">A socket only carries bytes. The meaning of the bytes is our job. We need a few rules that every counter and the server keep.</Say>
+
+=== understand | Rules for the bytes on the line
+
+A **protocol** is a set of rules for a conversation between programs. You know protocols from daily life. On a radio, every message ends with "over", so that the other side knows it may speak now. A letter has the address in a fixed place, so that every post office can read it.
+
+Our protocol must answer three questions:
+
+| Question | Our answer |
+|---|---|
+| Where does a message end? | at the byte for a new line, `\n` |
+| Which orders exist? | `BOOK` and a number of seats, and `FREE` |
+| What does the server answer? | one line for every order: `OK`, `FREE 7`, `ERR full` or `ERR bad order` |
+
+The protocol says nothing about the language of the programs. A counter in C++ and a server in another language can talk, if both keep the same rules.
+
+<Ask id="what-protocol" />
+
+### Finding the end: framing
+
+Cutting a stream of bytes into messages is called **framing**. The simplest way is an **end mark**: one byte that never appears inside a message. Here it is the new line, so every order is one line of text.
+
+The bytes still arrive as the network likes. One read can give a part of an order, or two orders and a half. So the server keeps a **buffer**: a text where it collects the bytes that came. Then it takes out every complete line, and leaves the rest to wait.
+
+<Ask id="end-mark" />
+
+A small class does this work. `feed` adds what one read gave, and `next` takes out one complete line, if there is one:
+
+```cpp
+class LineReader {
+public:
+    void feed(const std::string& bytes) { buffer_ += bytes; }
+    bool next(std::string& line);   // true if a complete line was there
+private:
+    std::string buffer_;
+};
+```
+
+<Ask id="buffer-after" />
+
+### Try it
+
+<FramingLabCpp />
+
+### Never trust the bytes
+
+A port is open to every program that can reach it. And even our own counters have bugs. So every order is checked, word by word, before the server believes it:
+
+<Code name="bad-orders" title="Wrong orders" edit />
+
+Two rules make the protocol robust:
+
+- **Check at the border.** The function that reads the order checks it. After that, the rest of the server works only with checked values.
+- **Answer every order.** A wrong order gets a clear error, and the server goes on. The counter never waits for an answer that does not come.
+
+<Ask id="trust" />
+
+<Ask id="answer-all" />
+
+### The whole server side
+
+Here the counter sends three orders in two pieces, and the cut falls in the middle of `FREE`:
+
+<Code name="example" title="Three orders, two pieces" edit />
+
+<Note>
+
+**The idea in three lines**
+
+- A protocol is a set of rules that both sides keep: where a message ends, which messages exist, and what the answers are.
+- A line reader collects the bytes in a buffer and gives out only complete lines, however the network cut them.
+- Every message from outside is checked, and every one gets an answer, also the wrong ones.
+
+</Note>
+
+=== inside | Inside the line reader
+
+Follow the buffer of the example. The two pieces may arrive in one read or in two. Say they arrive in two:
+
+| Read gives | Buffer after `feed` | Lines out | Buffer after |
+|---|---|---|---|
+| `BOOK 3⏎FRE` | `BOOK 3⏎FRE` | `BOOK 3` | `FRE` |
+| `E⏎BOOK 9⏎` | `FREE⏎BOOK 9⏎` | `FREE`, `BOOK 9` | (empty) |
+
+`find` looks for the end mark from the start of the buffer. `erase` removes the line and its end mark, so the next `find` starts with the next order. Nothing is lost, and nothing is read twice.
+
+<Ask id="predict-glued" />
+
+### A limit for the buffer
+
+What if a client sends bytes and never an end mark? The buffer grows, and grows, until the memory of the server is full. One bad client would stop the server for everybody. So a real protocol names a largest message, and the reader checks it:
+
+<Code name="too-long" title="A line without an end" edit />
+
+<Ask id="limit" />
+
+### A length in front
+
+There is a second common way of framing. Each message starts with its length: `6:BOOK 3` means "6 bytes follow". The reader first reads the length, then waits until so many bytes are there.
+
+| | End mark | Length in front |
+|---|---|---|
+| Easy to read for a person | yes | less |
+| Any byte allowed inside | no, not the end mark | yes |
+| The reader knows the size early | no | yes |
+
+Text protocols, such as the first versions of the web (HTTP), use end marks. Protocols for pictures, sound or files use lengths.
+
+<Ask id="prefix" />
+
+<Deeper title="For the curious: versions of a protocol">
+
+Protocols change. Next year, `BOOK` may need a second number for the lift. Old counters will still send the old form. A common answer is a greeting at the start: the counter sends `HELLO 1`, and the server answers with the version it speaks. Then both know which rules count on this line. The program in the next step starts like that.
+
+Another good habit: keep the words of the protocol in one place of the program, for example in constants. Then a change of the protocol is a change in one place.
+
+</Deeper>
+
+=== read | Three orders, two pieces
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Move the cut: let `first` end after `BOOK 3`, without the end mark, and let `second` start with it. Does the output change? Then add the order `BOOK x` with its end mark. Which answer do you expect?
+
+=== predict | What does the server answer?
+
+<Ask id="predict-answers" />
+
+<Ask id="predict-bug" />
+
+=== write | A greeting and a question
+
+A second small protocol, for the screens in the stations. Type it, then change it.
+
+<Code name="write-it" title="HELLO and STATUS" edit />
+
+<Try>
+
+- Add the order `STATUS 3` to the input. Which answer do you expect?
+- Write `STATUS 2 4` into the input. It is accepted. Change `answer` so that a word too many is refused.
+- Remove the `\n` after the last order. Does `std::getline` still find it? (A line reader that looks for the end mark would not.)
+- Add an order `BYE` with the answer `BYE`.
+
+</Try>
+
+=== solve | A protocol that holds
+
+<Exercise id="answer-orders" />
+
+<Exercise id="line-reader" />
+
+<Exercise id="length-prefix" />
+
+=== judge | Use it well
+
+### Which framing?
+
+| The messages | A good framing |
+|---|---|
+| Short orders and answers that people may read in a log | one line each, with an end mark |
+| Pictures, files, any bytes | the length in front |
+| Many fields with names, between different teams | an existing format, such as JSON lines |
+| Very much data, where every byte counts | an existing binary format |
+
+Before you invent a protocol, look for one that exists. A protocol of your own is good for a small closed system, like the counters and the server here.
+
+### Mistakes nearly everyone makes
+
+<Trap title="One read is one message">
+
+It works in tests on one computer, where small messages usually arrive in one piece. It fails on a busy network. Always collect in a buffer and frame.
+
+</Trap>
+
+<Trap title="A buffer without a limit">
+
+A client that never sends the end mark fills the memory of the server. Name a largest message, and close the line of a client that breaks it.
+
+</Trap>
+
+<Trap title="Silence for a wrong order">
+
+If the server ignores a wrong order, the counter waits for an answer for ever. Every order gets exactly one answer.
+
+</Trap>
+
+<Trap title="Accepting a little more">
+
+`BOOK 3 4` or `BOOK 3x` read as `BOOK 3` today. A server that accepts more than the rules say makes every client depend on that, and the rules can never be made clear again. Refuse what the rules do not allow.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Mail** is sent with SMTP, a text protocol in which every order is one line, like `MAIL FROM:`.
+- **Redis**, a fast database, speaks a protocol with lines and lengths together.
+- **The web** began with lines of text (HTTP/1.1). Newer versions (HTTP/2) use lengths in front, because they carry many parts at the same time.
+
+### Interview questions
+
+<Interview q="How do you frame messages on a TCP connection?">
+Either with a delimiter that cannot occur inside a message, such as a newline, or with a length prefix in front of each message. The receiver buffers incoming bytes and extracts only complete messages; incomplete data stays in the buffer for the next read.
+</Interview>
+
+<Interview q="How should a server treat input from the network?">
+As untrusted: validate every field at the boundary, reject anything outside the specification with a clear error response, never crash or block on bad input, and limit the size of messages so that a client cannot exhaust memory.
+</Interview>
+
+<Interview q="Delimiter or length prefix: what are the trade-offs?">
+Delimiters are simple and human-readable but the delimiter must be escaped or forbidden inside messages. Length prefixes allow arbitrary binary content and let the reader allocate early, but are harder to read and debug by hand. Both need a maximum size.
+</Interview>
+
+### What this connects to
+
+The **sockets** of the last lesson carry the bytes. **`std::istringstream`** from the beginner course reads the words. **Error design** gave the rule that errors go back to the one who can act: here, the counter.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | The server restarts
+
+The counters and the server understand each other. Orders arrive whole, wrong ones are refused. On Tuesday night, Kofi installs a new version of the server and starts it again.
+
+```text
+FREE -> FREE 10
+```
+
+<Say who="Rafael" role="control room">Ten seats free? This morning we had sold seven. Where are the bookings?</Say>
+
+The bookings lived in a variable. When the program ended, they were gone. They must be kept in a place that survives a restart, and that can answer questions such as "all bookings of lift 4".
+
+**Next time:** storing data in a database.
+
+<Finish />

@@ -1,0 +1,310 @@
+id: passwords
+title: Storing passwords the right way
+tagline: Keep a slow, salted fingerprint of each password, so that a stolen table gives a thief almost nothing.
+minutes: 35
+concepts: [password-hash, salt, slow-hash, compare-digest]
+requires: []
+goals:
+  - Explain why a server stores a hash and never the password
+  - Give every user a random salt with `secrets`, and say why it need not be secret
+  - Hash passwords with `hashlib.scrypt` or `hashlib.pbkdf2_hmac`, and say why fast hashes are wrong here
+  - Check a login with `hmac.compare_digest`
+example:
+  output: |
+    same record: False
+    True
+    False
+  lines:
+    "1": "`hashlib` has the hash functions, also the slow ones for passwords."
+    "2": "`hmac` has `compare_digest`, a comparison that gives no hint through its timing."
+    "3": "`secrets` makes random bytes that nobody can predict."
+    "6": "Called once, at sign-up. It makes the record that the server keeps."
+    "7": "A new salt of 16 random bytes, different for every user and every sign-up."
+    "8": "`scrypt` mixes the password bytes with the salt. `n`, `r` and `p` set how much work and memory it costs."
+    "9": "The record is the salt and the hash. The password itself is not kept."
+    "12": "Called at every login, with the typed password and the stored record."
+    "13": "Takes the record apart into its two values."
+    "14": "Hashes the typed password again, with the same salt and the same settings."
+    "15": "`True` only if both hashes are equal. It takes the same time wherever they differ."
+    "18": "Ana signs up with `summer24`."
+    "19": "Ben signs up with the same password, and gets another salt."
+    "20": "The two records differ, because their salts differ. Prints `False`."
+    "21": "The right password gives the same hash. Prints `True`."
+    "22": "One capital letter changes the whole hash. Prints `False`."
+demos:
+  plain: { output: "True\nFalse\nana summer24\nben summer24\ncleo Tr4m-violet-88\n" }
+  fingerprint: { output: "summer24 2d952035ac63eb42 64\nsummer24 2d952035ac63eb42 64\nsummer25 4e8b85de237307e1 64\n" }
+  twins: { output: "without salt, equal: True\nwith salt, equal: False\nsalt length: 16 bytes\n" }
+  record: { output: "scrypt 16384 8 1\nsalt: 32 hex digits\nhash: 128 hex digits\n" }
+  one-salt: { output: "True\n" }
+  write-it: { output: "right password: True\nwrong password: False\ndigest length: 32\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: password-hash
+    prompt: "Somebody copies the file of `users`. What do they have?"
+    options:
+      - { text: "Nothing useful, because the file is only a backup", why: "Read the last two lines that the program printed.", mistake: backup-is-safe }
+      - { text: "Every password, ready to log in as anyone", correct: true }
+      - { text: "Only the names, because Python hides the values of a dictionary", why: "The values are plain texts in the file, and the loop prints them.", mistake: dict-hides-values }
+      - { text: "Only the passwords of the people who logged in today", why: "Does the dictionary know who logged in today?", mistake: only-recent }
+    explain: "The passwords are stored as they were typed. Many people use the same password on other sites, so the damage goes beyond this app."
+  - id: same-input
+    type: choice
+    concept: password-hash
+    prompt: "The first two lines of `fingerprint` are equal. Why is that useful for a login?"
+    options:
+      - { text: "Hashing the typed password again gives the stored hash, if the password is right", correct: true }
+      - { text: "It shows that sha256 is broken, because two users have the same hash", why: "Equal inputs must give equal hashes. Is that a fault?", mistake: equal-hash-broken }
+      - { text: "The server can turn the hash back into the password to compare", why: "A hash has no way back.", mistake: hash-reversible }
+    explain: "A hash always gives the same value for the same input. That is what lets the server check a password without keeping it."
+  - id: hex-length
+    type: output
+    concept: password-hash
+    prompt: "A very long text this time. What does this print?"
+    code: |
+      import hashlib
+
+      text = "Park " * 1000
+      print(len(hashlib.sha256(text.encode()).hexdigest()))
+    answer: "64"
+    hint: "Does the length of a hash depend on the input?"
+    explain: "sha256 always gives 32 bytes, written as 64 hex digits, for any input."
+  - id: salt-secret
+    type: choice
+    concept: salt
+    prompt: "The salt is stored in the same table as the hash. Is that a mistake?"
+    options:
+      - { text: "Yes, a salt must be kept in a separate, secret place", why: "What is the job of the salt? Does it need secrecy for that?", mistake: salt-is-secret }
+      - { text: "No, its job is to make every hash different, not to be secret", correct: true }
+      - { text: "Yes, because a thief can then undo the hash with the salt", why: "A hash has no way back, with or without the salt.", mistake: hash-reversible }
+    explain: "The server needs the salt at every login, so it lives next to the hash. It forces the thief to attack each account on its own."
+  - id: why-slow
+    type: choice
+    concept: slow-hash
+    prompt: "Why is a slow hash good for passwords, but bad for most other work?"
+    options:
+      - { text: "A slow hash gives longer hashes, and longer means safer", why: "The length of the result is not what is slow.", mistake: longer-is-safer }
+      - { text: "The server checks one password at login, a thief must check millions of guesses", correct: true }
+      - { text: "Slow hashes cannot be computed on graphics cards at all", why: "They can, only far fewer at a time.", mistake: no-gpu }
+    explain: "The cost hits both sides, but the customer pays it once per login, and the thief pays it for every guess."
+  - id: compare-why
+    type: choice
+    concept: compare-digest
+    prompt: "What does `hmac.compare_digest` do better than `==`?"
+    options:
+      - { text: "It finds more differences between the two values", why: "Both give the same answer, True or False.", mistake: compare-finds-more }
+      - { text: "Its time does not tell where the two values start to differ", correct: true }
+      - { text: "It hashes both values again before it compares", why: "It only compares. The hashing happened before.", mistake: compare-hashes }
+    explain: "The answer is the same as with `==`. Only the timing is different: it gives no hint."
+  - id: record-settings
+    type: choice
+    concept: slow-hash
+    prompt: "Why does the record also store `scrypt`, `16384`, `8` and `1`?"
+    options:
+      - { text: "So that an old record can still be checked after the settings were raised", correct: true }
+      - { text: "So that a thief cannot tell which function was used", why: "They are stored in plain text. Who can read them?", mistake: settings-hide }
+      - { text: "Because scrypt refuses to run without a record of its settings", why: "scrypt only needs the arguments of the call.", mistake: settings-required }
+    explain: "To check a password, the server must use exactly the settings that made the hash. Storing them makes it possible to change the settings later."
+  - id: predict-encode
+    type: output
+    concept: password-hash
+    prompt: "One space more at the end. What does this print?"
+    code: |
+      import hashlib
+
+      a = hashlib.sha256("summer24".encode()).hexdigest()
+      b = hashlib.sha256("summer24 ".encode()).hexdigest()
+      print(a == b, len(a) == len(b))
+    answer: "False True"
+    hint: "Any change in the input changes the hash. Does it change its length?"
+    explain: "The space is part of the input, so the hash is completely different. The length stays 64."
+  - id: predict-digest
+    type: output
+    concept: slow-hash
+    prompt: "`digest()` gives bytes, `hex()` writes them as hex digits. What does this print?"
+    code: |
+      import hashlib
+
+      d = hashlib.pbkdf2_hmac("sha256", b"blue", b"salt-of-16-bytes", 1000)
+      print(len(d), len(d.hex()))
+    answer: "32 64"
+    hint: "pbkdf2 with sha256 gives as many bytes as sha256. Each byte becomes two hex digits."
+    explain: "32 bytes, and two hex digits for each byte."
+  - id: bug-one-salt
+    type: bug
+    concept: salt
+    prompt: "Ana and Ben chose the same password, and their records are equal. Choose the line that causes it."
+    code: |
+      import hashlib
+      import secrets
+      salt = secrets.token_bytes(16)
+      def make_record(password):
+          digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+          return salt, digest
+      ana = make_record("summer24")
+      ben = make_record("summer24")
+    line: 3
+    hint: "How many salts does this program make?"
+    explain: "The salt is made once, outside the function, so every user gets the same one. Make it inside `make_record`."
+  - id: order-check
+    type: order
+    concept: salt
+    prompt: "Build a program that keeps the salt and the hash together in one record, and prints its length `48`. The salt is fixed here only to keep the example short. One line does not belong."
+    lines: ["import hashlib", "def make_record(password, salt):", "    digest = hashlib.pbkdf2_hmac(\"sha256\", password.encode(), salt, 1000)", "    return salt + digest", "record = make_record(\"summer24\", b\"0123456789abcdef\")", "print(len(record))"]
+    extra: ["    digest = hashlib.sha256(password.encode()).digest()"]
+    hint: "First the function, then a call of it, then the print."
+    explain: "16 bytes of salt and 32 bytes of hash. The other line would store a fast hash without the salt mixed in."
+  - id: which-hash
+    type: choice
+    concept: slow-hash
+    prompt: "A partner gets a key of 32 random bytes from `secrets`. Which hash is fine for storing it?"
+    options:
+      - { text: "Only scrypt, because every secret needs a slow hash", why: "How many guesses would a thief need for 32 random bytes?", mistake: always-slow }
+      - { text: "sha256 is fine, because nobody can guess 32 random bytes", correct: true }
+      - { text: "None: such a key must be stored as it is", why: "Then a stolen table gives the thief the key.", mistake: store-plain }
+    explain: "A slow hash protects weak secrets that people choose. A long random key is not weak, so a fast hash is enough."
+exercises:
+  - id: safe-login
+    title: A safe check for Ana
+    level: warm-up
+    concept: slow-hash
+    story: "Ana's account is stored as a plain sha256 hash. Amara wants it fixed before the backup is copied again."
+    task: "Make a salt with `secrets` and store a `scrypt` hash of `summer24`. Change `check`, so that it hashes the attempt the same way and compares with `hmac.compare_digest`. The input is one attempt per line, then `end`."
+    hints:
+      - "Two things change: how the record is made, and how it is compared. Which functions from the lesson do these two jobs?"
+      - "`salt = secrets.token_bytes(16)`, then `stored = hashlib.scrypt(..., salt=salt, n=2**14, r=8, p=1)`."
+      - "In `check`: make `attempt` with exactly the same call, then `return hmac.compare_digest(attempt, stored)`."
+    mustUse:
+      - { pattern: "\\b(scrypt|pbkdf2_hmac)\\s*\\(", say: "The output is right. Now store a slow hash with `hashlib.scrypt` or `hashlib.pbkdf2_hmac`." }
+      - { pattern: "compare_digest\\s*\\(", say: "The output is right. Now compare with `hmac.compare_digest`." }
+      - { pattern: "token_bytes\\s*\\(", say: "The output is right. Now make a salt with `secrets.token_bytes`." }
+    tests:
+      - { stdin: "summer24\nsummer25\nend", expect: "welcome\nwrong password", about: "the right and a wrong password" }
+      - { stdin: "Summer24\n summer24\nend", expect: "wrong password\nwrong password", about: "a capital letter and a space" }
+      - { stdin: "\nsummer2\nsummer24\nend", expect: "wrong password\nwrong password\nwelcome", hidden: true, about: "an empty attempt and a part of the password" }
+    solutionNotes: "`hashlib.pbkdf2_hmac(\"sha256\", password.encode(), salt, 100_000)` works the same way. What matters: a new random salt, a slow hash, the same settings at sign-up and at login."
+  - id: sign-up
+    title: Sign-up and login
+    level: core
+    concept: salt
+    story: "The app gets real accounts. Sam's version keeps passwords as they are, and tells a stranger which names exist."
+    task: "Commands, one per line, until `end`: `new NAME PASSWORD` and `login NAME PASSWORD` (no spaces inside a name or a password). `new` answers `name taken`, `too short` (fewer than 8 characters) or `created`. `login` answers `welcome NAME`, or `wrong name or password`, also for a name that does not exist. Store a salt and a slow hash for each user, and compare with `hmac.compare_digest`."
+    hints:
+      - "What should the dictionary hold for each name, if not the password? And what should a stranger learn from a wrong name?"
+      - "Store a pair `(salt, digest)` for each name. Make a new salt in every sign-up. Check the length before you store anything."
+      - "In login: if the name is missing, give the same answer as for a wrong password. Otherwise hash the attempt with the stored salt and use `compare_digest`."
+    mustUse:
+      - { pattern: "\\b(scrypt|pbkdf2_hmac)\\s*\\(", say: "The output is right. Now store a slow hash with `hashlib.scrypt` or `hashlib.pbkdf2_hmac`, never the password." }
+      - { pattern: "compare_digest\\s*\\(", say: "The output is right. Now compare with `hmac.compare_digest`." }
+      - { pattern: "token_bytes\\s*\\(", say: "The output is right. Now give every user a salt from `secrets.token_bytes`." }
+    tests:
+      - { stdin: "new ana summer24\nlogin ana summer24\nlogin ana summer25\nend", expect: "created\nwelcome ana\nwrong name or password", about: "sign up, then a right and a wrong login" }
+      - { stdin: "new ana summer24\nnew ana other-one\nnew bo short\nlogin bo short\nend", expect: "created\nname taken\ntoo short\nwrong name or password", about: "a taken name and a short password" }
+      - { stdin: "new ana summer24\nnew ben summer24\nlogin zed summer24\nlogin ben summer24\nlogin ana 12345678\nend", expect: "created\ncreated\nwrong name or password\nwelcome ben\nwrong name or password", hidden: true, about: "twins, and a name that does not exist" }
+      - { stdin: "new cy abcdefgh\nnew dee abcdefg\nlogin cy abcdefgh\nend", expect: "created\ntoo short\nwelcome cy", hidden: true, about: "exactly 8 and exactly 7 characters" }
+    solutionNotes: "The same answer for a missing name and a wrong password stops strangers from finding out who has an account. A careful server even hashes a dummy password for a missing name, so that the answer also takes the same time."
+  - id: raise-cost
+    title: Raise the cost
+    level: stretch
+    required: false
+    concept: slow-hash
+    story: "The old records were made with only 1000 rounds of PBKDF2. Noor wants 100,000, without asking every customer for a new password."
+    task: "Commands until `end`: `rounds NAME` prints the rounds of a record, `login NAME PASSWORD` checks a password. After a right login with fewer than `NEW_ROUNDS` rounds, make a new record with a new salt and `NEW_ROUNDS` rounds, store it, and answer `welcome, record updated`. A right login with a new record answers `welcome`."
+    hints:
+      - "The server knows the password only at one moment. Which moment is it?"
+      - "After `check` says yes, read the rounds from the record with `split(\"$\")`. Write a `make_record(password)` that builds the text in the same form."
+      - "`f\"pbkdf2${NEW_ROUNDS}${salt.hex()}${digest.hex()}\"` with a new `secrets.token_bytes(16)` salt."
+    mustUse:
+      - { pattern: "token_bytes\\s*\\(", say: "The output is right. Now give the new record a new salt from `secrets.token_bytes`." }
+    tests:
+      - { stdin: "rounds ana\nlogin ana summer24\nrounds ana\nlogin ana summer24\nend", expect: "1000\nwelcome, record updated\n100000\nwelcome", about: "a record is updated once" }
+      - { stdin: "login ana summer25\nrounds ana\nlogin zed summer24\nend", expect: "wrong name or password\n1000\nwrong name or password", about: "a wrong password changes nothing" }
+      - { stdin: "login ben harbour-7\nrounds ben\nrounds ana\nlogin ben harbour-8\nlogin ben harbour-7\nend", expect: "welcome, record updated\n100000\n1000\nwrong name or password\nwelcome", hidden: true, about: "the second user, and a wrong password after the update" }
+    solutionNotes: "This is how real systems raise their settings: every record says how it was made, and each one is renewed at the next successful login. Records of people who never come back stay old; some teams force a new password for them after a while."
+ownWords:
+  prompt: "Sam asks why the server cannot simply keep the passwords in a safe file. Explain what the server keeps instead, and what the salt and the slow hash each protect against."
+  model: "The server only needs to check a password, not to know it. So it keeps a hash: a fingerprint with no way back. Each user gets a random salt, stored next to the hash, so equal passwords give different records and a thief cannot use one list of hashes for everybody. The hash is slow on purpose, like scrypt or PBKDF2, so every guess costs the thief real time. At login the server hashes the typed password with the same salt and compares with hmac.compare_digest."
+check:
+  - id: c-store
+    type: choice
+    concept: password-hash
+    prompt: "What should a server keep for each user's password?"
+    options:
+      - { text: "The password, in a file that only the server can read", why: "Files get copied: backups, old disks, mistakes.", mistake: backup-is-safe }
+      - { text: "A sha256 hash of the password", why: "What does a thief do with a fast hash and a list of common passwords?", mistake: fast-hash-ok }
+      - { text: "A random salt and a slow hash of salt and password", correct: true }
+    explain: "Salt against lookup lists and twins, a slow hash against fast guessing."
+  - id: c-twins
+    type: output
+    concept: salt
+    prompt: "Two users, the same password, one salt each. What does this print?"
+    code: |
+      import hashlib
+      import secrets
+
+      a = hashlib.pbkdf2_hmac("sha256", b"summer24", secrets.token_bytes(16), 1000)
+      b = hashlib.pbkdf2_hmac("sha256", b"summer24", secrets.token_bytes(16), 1000)
+      print(a == b, len(a) == len(b))
+    answer: "False True"
+    hint: "Two different salts are mixed in."
+    explain: "Different salts give different hashes of the same length."
+  - id: c-blank
+    type: blank
+    concept: compare-digest
+    prompt: "Fill the gap with the name of the function, so that the comparison gives no hint through its timing."
+    code: |
+      import hmac
+
+      stored = b"\x01\x02\x03"
+      attempt = b"\x01\x02\x03"
+      print(hmac.____(attempt, stored))
+    accept: ["compare_digest"]
+    hint: "Its name says what it compares: digests."
+    explain: "`hmac.compare_digest` answers like `==`, without leaking where a difference starts."
+  - id: c-secret
+    type: choice
+    concept: salt
+    prompt: "Which module makes a salt?"
+    options:
+      - { text: "`random`, with a seed so the salt can be made again", why: "If the salt can be made again, can a thief make it too?", mistake: random-for-security }
+      - { text: "`secrets`, because nobody can predict what it gives", correct: true }
+      - { text: "`hashlib`, by hashing the user name", why: "Then everybody with the same name in two systems has the same salt, and anyone can compute it.", mistake: salt-from-name }
+    explain: "`random` is made for games and tests and can be predicted. Salts and keys come from `secrets`."
+  - id: c-fast
+    type: choice
+    concept: slow-hash
+    prompt: "A thief has the table with salts and sha256 hashes. What can they still do?"
+    options:
+      - { text: "Nothing, because the salts make the hashes different", why: "The salts are in the table. What stops guessing for one account?", mistake: salt-stops-all }
+      - { text: "Guess each account's password very fast, one account at a time", correct: true }
+      - { text: "Turn each hash back into the password with the salt", why: "A hash has no way back.", mistake: hash-reversible }
+    explain: "The salt stops shared work, the slowness stops fast guessing. A password table needs both."
+  - id: c-bug
+    type: bug
+    concept: password-hash
+    prompt: "This login works, but Amara refuses the change. Choose the line that is the problem."
+    code: |
+      import hashlib
+      import hmac
+      def log_in(name, password, users):
+          print("login try:", name, password)
+          salt, digest = users[name]
+          attempt = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+          return hmac.compare_digest(attempt, digest)
+    line: 4
+    hint: "Where does printed text end up on a server?"
+    explain: "The password is written to the screen, and on a server that means into a log. Never print a password."
+  - id: c-order
+    type: order
+    concept: compare-digest
+    prompt: "Build a program that prints `True` and then `False`. One line does not belong."
+    lines: ["import hmac", "def same(attempt, stored):", "    return hmac.compare_digest(attempt, stored)", "print(same(b\"abc\", b\"abc\"))", "print(same(b\"abc\", b\"abd\"))"]
+    extra: ["    return attempt is stored"]
+    hint: "The function first, then the equal pair, then the different pair."
+    explain: "`compare_digest` compares the contents. `is` asks if both names are the same object, which says nothing about the bytes."
+references:
+  - { title: "Python documentation: hashlib (scrypt and pbkdf2_hmac)", url: "https://docs.python.org/3.10/library/hashlib.html#key-derivation" }
+  - { title: "Python documentation: secrets", url: "https://docs.python.org/3.10/library/secrets.html" }
+  - { title: "Python documentation: hmac.compare_digest", url: "https://docs.python.org/3.10/library/hmac.html#hmac.compare_digest" }
+  - { title: "OWASP Password Storage Cheat Sheet", url: "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html" }

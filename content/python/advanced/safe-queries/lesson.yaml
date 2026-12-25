@@ -1,0 +1,356 @@
+id: safe-queries
+title: "Safe queries: never paste text into SQL"
+tagline: A value pasted into SQL can become code. A placeholder keeps it a value.
+minutes: 35
+concepts: [sql-injection, placeholder-safety, named-placeholder, allowed-list]
+requires: [first-sql, sqlite-from-python, transactions]
+goals:
+  - Show how a quote in a pasted value breaks SQL, and how an attacker uses it
+  - Pass every value with ? or a named placeholder, also numbers
+  - Choose table and column names from a fixed allowed list
+  - Explain why prepare and bind keep a value from becoming code
+example:
+  output: |
+    [('Noor', 300), ("O'Neill", 80)]
+    [('Noor', 300), ("O'Neill", 80), ('Sam', 50)]
+  lines:
+    "1": "Loads the module that talks to SQLite."
+    "3": "A new, empty database in memory."
+    "4": "A small table of made-up customers and their credit in cents."
+    "5": "Three customers. The quote in O'Neill is no problem, because the values go in through `?`."
+    "6": "The allowed list: what a user may ask for, and the SQL that the program itself writes for it."
+    "9": "`least` is a value. `sort` is the choice of a column."
+    "10": "Only a text from the list can come out. Anything else becomes the safe choice `name`."
+    "11": "The column comes from the list, so it may go into the text. The value stays a hole, `:least`."
+    "12": "The value travels in a dictionary, next to the SQL, and fills `:least`."
+    "15": "Customers with at least 60 cents, the largest credit first."
+    "16": "The text of an attack as the choice of a column. It is not in the list, so the program sorts by name."
+demos:
+  search-fstring: { fails: sql-syntax }
+  show-text: { output: "SELECT name, credit FROM customers WHERE name = 'Noor' ORDER BY name\nSELECT name, credit FROM customers WHERE name = 'O'Neill' ORDER BY name\n" }
+  injection: { output: "SELECT name, credit FROM customers WHERE name = 'x' OR '1'='1' ORDER BY name\n[('Noor', 300), (\"O'Neill\", 80), ('Sam', 50)]\n" }
+  safe: { output: "[('Noor', 300)]\n[(\"O'Neill\", 80)]\n[]\n" }
+  named: { output: "[(\"O'Neill\", 80), ('Sam', 50)]\n[('Noor', 300)]\n" }
+  no-names: { output: "table: near \"?\": syntax error\nsorted by a text: 3 rows, in no promised order\n" }
+  sort-by: { output: "[('Noor', 300), (\"O'Neill\", 80), ('Sam', 50)]\ncannot sort by credit; DELETE FROM customers\n" }
+  two-statements: { output: "refused: You can only execute one statement at a time.\n3 customers left\n" }
+  like: { output: "[(\"O'Neill\",)]\n" }
+  write-it: { output: "4 'new brakes'\n9 ''\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: sql-injection
+    prompt: "Why does the search for O'Neill fail, although the name is in the table?"
+    options:
+      - { text: "SQLite does not allow quotes in names", why: "The name was stored without trouble. How did it get in?", mistake: sqlite-no-quotes }
+      - { text: "The quote in the name ends the text in the SQL too early", correct: true }
+      - { text: "The f-string adds spaces around the name", why: "Print the built SQL in your head. Are there extra spaces?", mistake: fstring-spaces }
+      - { text: "The table is sorted, and O'Neill comes too late", why: "Sorting does not make SQL wrong. What does the message say?", mistake: sort-hides }
+    explain: "The f-string pastes the name between two quotes. The quote inside the name closes the text early, and the rest is read as SQL."
+  - id: what-sqlite-sees
+    type: choice
+    concept: sql-injection
+    prompt: "In `WHERE name = 'O'Neill'`, what does SQLite take for the text value?"
+    options:
+      - { text: "`O'Neill`", why: "Where does the first text in quotes end?", mistake: sees-whole-name }
+      - { text: "`O`", correct: true }
+      - { text: "`Neill`", why: "Which quote opens the text, and which one closes it?", mistake: sees-second-part }
+    explain: "The text is `'O'`. Then come `Neill` and a lonely quote, which are not valid SQL."
+  - id: injection-output
+    type: output
+    concept: sql-injection
+    prompt: "Another typed name, pasted with an f-string. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      typed = "nobody' OR credit > 60 OR name = '"
+      question = f"SELECT name FROM customers WHERE name = '{typed}' ORDER BY name"
+      print(db.execute(question).fetchall())
+    answer: "[('Noor',), (\"O'Neill\",)]"
+    hint: "Build the SQL by hand first: put the typed text between the two quotes of the f-string."
+    explain: "The SQL becomes `name = 'nobody' OR credit > 60 OR name = ''`. The typed text chose its own condition: every customer with more than 60 cents."
+  - id: who-types
+    type: choice
+    concept: sql-injection
+    prompt: "Who can carry out an SQL injection?"
+    options:
+      - { text: "Only somebody who can open the database file", why: "Did the attack in the demo open any file?", mistake: injection-needs-file }
+      - { text: "Anybody who can type a value that the program pastes into its SQL", correct: true }
+      - { text: "Only somebody who knows Python", why: "What did the attacker type: Python or SQL?", mistake: injection-needs-python }
+    explain: "The attacker needs only an input box. The program does the rest."
+  - id: safe-output
+    type: output
+    concept: placeholder-safety
+    prompt: "The attack, now with a placeholder. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      typed = "x' OR '1'='1"
+      rows = db.execute("SELECT name FROM customers WHERE name = ?", (typed,)).fetchall()
+      print(len(rows), "found")
+    answer: "0 found"
+    hint: "Is there a customer whose name is exactly this text?"
+    explain: "The whole text is one value. No customer has that name, so nothing is found."
+  - id: named-blank
+    type: blank
+    concept: named-placeholder
+    prompt: "Fill the gap with the dictionary, so that the program prints `[('Sam', 50)]`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      question = "SELECT name, credit FROM customers WHERE credit < :most ORDER BY name"
+      print(db.execute(question, ____).fetchall())
+    accept: ["{\"most\": 60}", "{'most': 60}", "{\"most\": 80}", "{'most': 80}", "dict(most=60)", "dict(most=80)"]
+    hint: "The key is the name after the colon, without the colon."
+    explain: "`{\"most\": 60}` fills `:most`. Only Sam has less than 60 cents."
+  - id: allowed-choice
+    type: choice
+    concept: allowed-list
+    prompt: "Users may sort a list by `name` or by `credit`. Which way is safe?"
+    options:
+      - { text: "`\"ORDER BY ?\"` with the typed choice as the value", why: "Look at the demo: what does ORDER BY sort by when it gets a value?", mistake: placeholder-for-name }
+      - { text: "Paste the typed choice into the SQL after removing all quotes", why: "Does `credit; DELETE FROM customers` contain a quote?", mistake: clean-the-text }
+      - { text: "Look up the choice in a fixed list of allowed names, and refuse anything else", correct: true }
+    explain: "A column name cannot be a placeholder. The program must decide which names may ever appear in its SQL."
+  - id: predict-plus
+    type: output
+    concept: sql-injection
+    prompt: "A number pasted with +. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      typed = "0 OR 1=1"
+      question = "SELECT name FROM customers WHERE credit = " + typed + " ORDER BY name"
+      print(len(db.execute(question).fetchall()))
+    answer: "3"
+    hint: "Write the finished SQL down. What does `OR 1=1` do?"
+    explain: "The SQL becomes `WHERE credit = 0 OR 1=1`, which is true for every row. A number needs a placeholder too."
+  - id: predict-named-twice
+    type: output
+    concept: named-placeholder
+    prompt: "One name, used twice. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      question = "SELECT name FROM customers WHERE credit >= :x OR name = :n ORDER BY name"
+      print(db.execute(question, {"n": "Sam", "x": 100}).fetchall())
+    answer: "[('Noor',), ('Sam',)]"
+    hint: "Each name in the SQL takes the value with the same key, whatever the order of the dictionary."
+    explain: "Noor has at least 100 cents. Sam is found by name. O'Neill fits neither."
+  - id: fill-placeholder
+    type: blank
+    concept: placeholder-safety
+    prompt: "Fill the gap, so that O'Neill is found safely and the program prints `(80,)`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      name = "O'Neill"
+      print(db.execute("SELECT credit FROM customers WHERE name = ____", (name,)).fetchone())
+    accept: ["?"]
+    hint: "One sign that marks a hole for a value."
+    explain: "The `?` takes the value of the tuple. The quote in the name is part of the value and never of the SQL."
+  - id: bug-paste
+    type: bug
+    concept: placeholder-safety
+    prompt: "This program can be attacked with a typed name. Choose the line to repair."
+    code: |
+      def credit_of(name):
+          question = "SELECT credit FROM customers WHERE name = '" + name + "'"
+          row = db.execute(question).fetchone()
+          if row is None:
+              return 0
+          return row[0]
+    line: 2
+    hint: "Where does the typed text become part of the SQL?"
+    explain: "Line 2 pastes the name into the text. Write `WHERE name = ?` there, and `db.execute(question, (name,))` in line 3."
+  - id: predict-sort-list
+    type: output
+    concept: allowed-list
+    prompt: "Three choices of a column. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      ALLOWED = {"name": "name", "credit": "credit DESC"}
+      for choice in ["credit", "Credit", "name"]:
+          if choice in ALLOWED:
+              rows = db.execute("SELECT name FROM customers ORDER BY " + ALLOWED[choice]).fetchall()
+              print(rows[0][0])
+          else:
+              print("refused", choice)
+    answer: "Noor\nrefused Credit\nNoor"
+    hint: "Is `Credit` with a capital C a key of the dictionary?"
+    explain: "Sorted by credit, Noor (300) is first; sorted by name, Noor is first too. `Credit` is not in the list, so it is refused."
+exercises:
+  - id: fix-search
+    title: Repair the search
+    level: warm-up
+    concept: placeholder-safety
+    story: "This is the old search program from the opening. Sam needs it to work for every name, and Amara needs it to be safe."
+    task: "The input has names, one on each line, then `end`. For each, print `Noor: 300` or `no customer Mira`. Repair `find`, so that every name works, also names with a quote, and no typed text can change the question."
+    hints:
+      - "What does the f-string do with the quote in O'Neill?"
+      - "Write a `?` where the name was, without quotes around it."
+      - "`db.execute(question, (name,))`, with the comma."
+    mustUse:
+      - { pattern: "\\.execute\\(\\s*(\"\"|\\w+)\\s*,", say: "The output is right. Now pass the name as a value with `?`." }
+    tests:
+      - { stdin: "Noor\nMira\nend", expect: "Noor: 300\nno customer Mira", about: "a customer and a name that is not there" }
+      - { stdin: "O'Neill\nend", expect: "O'Neill: 80", about: "a name with a quote" }
+      - { stdin: "x' OR '1'='1\nend", expect: "no customer x' OR '1'='1", hidden: true, about: "an attack that tries to find any customer" }
+      - { stdin: "Sam'; DELETE FROM customers; --\nSam\nend", expect: "no customer Sam'; DELETE FROM customers; --\nSam: 50", hidden: true, about: "an attack that tries a second statement" }
+    solutionNotes: "The fix is two small changes, and it works for every name that anybody will ever type. No cleaning of the text is needed."
+  - id: credit-range
+    title: Customers in a range
+    level: core
+    concept: named-placeholder
+    story: "A partner company will ask for customers with a credit in a certain range. Today, Noor types the ranges by hand."
+    task: "Each line of the input has two numbers, `LEAST MOST`, until `end`. Print every customer whose credit is between them (both included) as `Amara 120`, the largest credit first, with equal credits by name. If nobody fits, print `nobody`. A line that is not exactly two whole numbers prints `bad line: ` and the line. Pass the numbers with named placeholders."
+    hints:
+      - "The starter pastes the numbers into the SQL, and stops at a line with three words. What must be checked before the question?"
+      - "Check `len(parts) == 2` and `isdigit()` for both. In the SQL: `credit >= :least AND credit <= :most`."
+      - "`db.execute(question, {\"least\": int(parts[0]), \"most\": int(parts[1])})`, and `ORDER BY credit DESC, name`."
+    mustUse:
+      - { pattern: "\\.execute\\(\\s*(\"\"|\\w+)\\s*,", say: "The output is right. Now pass the two numbers as values, not inside the SQL text." }
+    tests:
+      - { stdin: "50 100\nend", expect: "O'Neill 80\nSam 50", about: "two customers in the range" }
+      - { stdin: "1000 2000\n0 0\nend", expect: "nobody\nPriyanka 0", about: "an empty range, and a range of exactly 0" }
+      - { stdin: "5 x\n1 2 3\nend", expect: "bad line: 5 x\nbad line: 1 2 3", about: "lines that are not two numbers" }
+      - { stdin: "0 300 OR 1=1\n100 300\nend", expect: "bad line: 0 300 OR 1=1\nNoor 300\nAmara 120", hidden: true, about: "an attack in a line, then a good line" }
+    solutionNotes: "Checking the input and using placeholders are two different jobs. The check gives a clear message for a bad line; the placeholder makes sure that no input can ever change the question, even if the check has a gap."
+  - id: sort-choice
+    title: Sorted the way they ask
+    level: stretch
+    required: false
+    concept: allowed-list
+    story: "The list of customers in the office app can be sorted. The app sends the word that the user clicked, but anybody can send any word."
+    task: "Each line is a choice, until `end`. For `name`, print the list of `(name, credit)` tuples sorted by name. For `credit`, sort by the largest credit first, with equal credits by name. For anything else, print `cannot sort by ` and the text, and run no SQL."
+    hints:
+      - "A column name cannot be a placeholder. What can the program check the choice against?"
+      - "A dictionary such as `{\"name\": \"name\", \"credit\": \"credit DESC, name\"}`, and `if sort not in ALLOWED:`."
+      - "Only `ALLOWED[sort]`, never `sort` itself, goes into the SQL text."
+    tests:
+      - { stdin: "credit\nend", expect: "[('Noor', 300), ('Amara', 120), (\"O'Neill\", 80), ('Sam', 50), ('Priyanka', 0)]", about: "sorted by credit" }
+      - { stdin: "name\nage\nend", expect: "[('Amara', 120), ('Noor', 300), (\"O'Neill\", 80), ('Priyanka', 0), ('Sam', 50)]\ncannot sort by age", about: "sorted by name, and an unknown column" }
+      - { stdin: "name DESC\nend", expect: "cannot sort by name DESC", hidden: true, about: "a choice that is valid SQL but not in the list" }
+      - { stdin: "credit; DELETE FROM customers\nname\nend", expect: "cannot sort by credit; DELETE FROM customers\n[('Amara', 120), ('Noor', 300), (\"O'Neill\", 80), ('Priyanka', 0), ('Sam', 50)]", hidden: true, about: "an attack, and the customers are all still there" }
+    solutionNotes: "The program, not the user, writes every word of SQL. The user only chooses between texts that the program already holds."
+ownWords:
+  prompt: "Amara will put the search on the internet next month. Explain SQL injection and the two rules that stop it."
+  model: "When a program pastes typed text into its SQL, with an f-string or +, part of the text can become SQL. A quote breaks the question, and an attacker can type something like x' OR '1'='1 to get every row. Rule one: every value goes in through a placeholder, ? or :name, so SQLite first fixes the meaning of the question and only then puts in the values, which are never read as SQL. Rule two: names of tables and columns cannot be placeholders, so a choice of a column is looked up in a fixed allowed list, and everything else is refused."
+check:
+  - id: c-injection
+    type: choice
+    concept: sql-injection
+    prompt: "What is SQL injection?"
+    options:
+      - { text: "Putting many rows into a table at once", why: "That is executemany. What does an attacker do?", mistake: injection-is-insert }
+      - { text: "Typed text that a program pastes into its SQL, so that part of it runs as SQL", correct: true }
+      - { text: "A virus that changes the database file on the disk", why: "Did the attack in this lesson touch any file?", mistake: injection-is-virus }
+    explain: "The program builds the SQL from the input, and the input changes the meaning of the question."
+  - id: c-built
+    type: output
+    concept: sql-injection
+    prompt: "What does this print? Only the text is built, nothing runs."
+    code: |
+      name = "Sam' OR '1'='1"
+      print(f"WHERE name = '{name}'")
+    answer: "WHERE name = 'Sam' OR '1'='1'"
+    hint: "Put the text in the place of the braces, exactly."
+    explain: "The quote after Sam closes the text, and `OR '1'='1'` becomes a second condition that is always true."
+  - id: c-safe
+    type: output
+    concept: placeholder-safety
+    prompt: "A name with a quote, through a placeholder. What does this print?"
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      typed = "O'Neill"
+      print(db.execute("SELECT credit FROM customers WHERE name = ?", (typed,)).fetchone())
+    answer: "(80,)"
+    hint: "Does the quote matter when the name is a value?"
+    explain: "The name is a value, quote included, and it is found."
+  - id: c-named
+    type: blank
+    concept: named-placeholder
+    prompt: "Fill the gap, so that the dictionary fills the hole and the program prints `[('Noor',)]`."
+    code: |
+      import sqlite3
+
+      db = sqlite3.connect(":memory:")
+      db.execute("CREATE TABLE customers (name TEXT PRIMARY KEY, credit INTEGER)")
+      db.executemany("INSERT INTO customers VALUES (?, ?)", [("Noor", 300), ("O'Neill", 80), ("Sam", 50)])
+
+      print(db.execute("SELECT name FROM customers WHERE credit > ____", {"least": 100}).fetchall())
+    accept: [":least"]
+    hint: "A colon and the key."
+    explain: "`:least` is a named placeholder. It takes the value of the key `least`."
+  - id: c-column
+    type: choice
+    concept: allowed-list
+    prompt: "Why can `?` not hold the name of a column?"
+    options:
+      - { text: "Because the plan, which needs the columns, is made before the values are put in", correct: true }
+      - { text: "Because column names may not contain letters", why: "Look at `credit`. What is it made of?", mistake: names-no-letters }
+      - { text: "Because SQLite has a list of forbidden column names", why: "Any name from CREATE TABLE is fine. What happens first: plan or values?", mistake: forbidden-names }
+    explain: "Prepare comes before bind. A hole can only be where a value belongs."
+  - id: c-bug
+    type: bug
+    concept: placeholder-safety
+    prompt: "This search can be attacked. Choose the line to repair."
+    code: |
+      def trips_of(name, least):
+          question = "SELECT bike, minutes FROM trips WHERE name = ? AND minutes >= " + str(least)
+          return db.execute(question, (name,)).fetchall()
+    line: 2
+    hint: "One value has a placeholder. Does the other one?"
+    explain: "`least` is pasted into the text. If it ever comes from input, it can change the question. Write `minutes >= ?` and pass `(name, least)`."
+  - id: c-order
+    type: order
+    concept: placeholder-safety
+    prompt: "Build a safe search that prints `[(\"O'Neill\", 80)]`. One line does not belong."
+    lines:
+      - "import sqlite3"
+      - "db = sqlite3.connect(\":memory:\")"
+      - "db.execute(\"CREATE TABLE customers (name TEXT, credit INTEGER)\")"
+      - "db.execute(\"INSERT INTO customers VALUES (?, ?)\", (\"O'Neill\", 80))"
+      - "typed = \"O'Neill\""
+      - "print(db.execute(\"SELECT * FROM customers WHERE name = ?\", (typed,)).fetchall())"
+    extra: ["print(db.execute(f\"SELECT * FROM customers WHERE name = '{typed}'\").fetchall())"]
+    hint: "The value goes in next to the SQL, both when it is stored and when it is searched."
+    explain: "The extra line pastes the name and stops with a syntax error at the quote."
+references:
+  - { title: "Python documentation: sqlite3, how to use placeholders", url: "https://docs.python.org/3.10/library/sqlite3.html" }
+  - { title: "OWASP: SQL Injection Prevention Cheat Sheet", url: "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html" }
+  - { title: "Wikipedia: SQL injection", url: "https://en.wikipedia.org/wiki/SQL_injection" }

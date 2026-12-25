@@ -1,0 +1,224 @@
+=== open | A function nobody wrote
+
+Kofi wants a spare cabin for the test track, exactly like cabin 4. Each `Cabin` owns its `Brake` through a `std::unique_ptr`. Kofi writes the obvious line:
+
+<Code name="nobody-wrote" title="A copy of cabin 4" edit />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">`use of deleted function Cabin::Cabin(const Cabin&)`. I never wrote that function. Who deleted it?</Say>
+
+<Say who="Rafael" role="control room">And when I copy a `std::vector` of measurements, it just works. Who wrote that one?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">The compiler writes these functions for every class. Today we look at what they do, and when they run without you noticing.</Say>
+
+=== understand | Copy, and move
+
+For every class, the compiler can write five special functions. You have met one of them already, the destructor:
+
+| Function | Written as | Runs when |
+|---|---|---|
+| Copy constructor | `Log(const Log& other)` | a new `Log` is made from an existing one: `Log b = a;` |
+| Copy assignment | `Log& operator=(const Log& other)` | an existing `Log` gets the value of another: `b = a;` |
+| Move constructor | `Log(Log&& other)` | a new `Log` is made from one that may be emptied |
+| Move assignment | `Log& operator=(Log&& other)` | an existing `Log` takes from one that may be emptied |
+| Destructor | `~Log()` | the `Log` dies |
+
+The compiler-written versions all work **member by member**. To copy a `Log`, it copies `name_` with the copy of `std::string`, then `winds_` with the copy of `std::vector`. To move a `Log`, it moves each member.
+
+A copy is a second, independent object. A **move** is a handover: the new object takes what the old one holds, and the old one may be left empty. Think of moving house. You can buy the same furniture again for the new flat, which is a copy. Or you carry the furniture over, which is a move: faster, and the old flat is empty afterwards.
+
+<Code name="example" title="A copy and a move" edit />
+
+<Ask id="member-by-member" />
+
+### Back to Kofi's cabin
+
+A `std::unique_ptr` cannot be copied: there would be two owners of one brake. So the compiler cannot write the copy of `Cabin` member by member, and it marks it as **deleted**. That was the message. But a `unique_ptr` can be moved, so the cabin can be moved:
+
+<Code name="move-cabin" title="Moving the cabin to the test track" edit />
+
+The brake is now on the test track, and `c4` has none. For a `unique_ptr`, that is promised: after a move, it is empty.
+
+### When copies happen
+
+Copies hide in ordinary lines. To see them, give the class a member that reports. `Tracer` writes its copy and move constructors only to print a word. This is the one kind of class where writing them is the point:
+
+<Code name="tracer" title="A member that reports" edit />
+
+<Ask id="which-copies" />
+
+<Ask id="predict-trace" />
+
+### Try it
+
+<CopyLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A copy makes a second object that is independent of the first.
+- A move hands over what the old object holds, and the old one may be left empty.
+- The compiler writes both for you, member by member. Let it, and write them yourself only in a rare class.
+
+</Note>
+
+=== inside | What std::move really is
+
+`std::move` moves nothing. It is a cast, like `static_cast`: it changes how the compiler sees an expression. `std::move(a)` says "you may take from `a`". Then the compiler chooses a function:
+
+- If a new object is made from it, and the type has a move constructor, the move constructor runs.
+- If there is none, the copy constructor runs. That is allowed, because a copy also leaves `a` intact.
+- If the receiver is a reference, nothing is made, so nothing is moved.
+
+<Ask id="what-move-does" />
+
+### The object that was moved from
+
+After a move, the old object still exists, and its destructor still runs at the end of its scope. But what does it hold? The standard library promises only that it is **valid**: you may give it a new value, or let it die. Its value is not fixed in general.
+
+Some types promise more. A `std::unique_ptr` is empty after a move. A `std::vector` is empty after its move constructor, as the example showed. For anything else, give the object a new value before you read it again.
+
+<Ask id="moved-from" />
+
+### A destructor that switches moving off
+
+If you write a destructor yourself, even an empty one, the compiler no longer writes the two move functions. The class can still be copied, so every move quietly becomes a copy:
+
+<Code name="destructor-copies" title="An empty destructor, a hidden copy" edit />
+
+<Ask id="dtor-trap" />
+
+<Deeper title="For the curious: the rule of three, five and zero">
+
+A class that owns something by hand, through a raw pointer from `new`, needs its own destructor. Then it also needs its own copy constructor and copy assignment, or copies would share the pointer and destroy it twice: that was the **rule of three**. With moves, two more functions joined: the **rule of five**. Modern C++ avoids the whole problem with the **rule of zero**: let each member own its resource, `std::vector`, `std::string`, `std::unique_ptr`, and write none of the five. The C++ Core Guidelines say it as C.20: "If you can avoid defining default operations, do."
+
+</Deeper>
+
+=== read | A log, copied and moved
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add `night = copy;` after the line with `std::move`, and print `night.size()`. Which function runs, and what do you expect? Then add a member `Tracer tracer_;` from the program above, and count the words it prints.
+
+=== predict | Copy, move, or neither?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-move" />
+
+<Ask id="predict-bug" />
+
+<Ask id="zero-rule" />
+
+=== write | Shifts of the week
+
+Type the program yourself:
+
+<Code name="write-it" title="A copy, a move, a new value" edit />
+
+<Try>
+
+- Print `morning.size()` right after the `push_back`. What does the standard library promise here, and what not?
+- Remove `std::move`. What changes on the screen, and what changes in the work the computer does?
+- Add `~Shift() {}` to the class. Does the program still work? Is it still a move?
+- Write `Shift copy = week[0];` and add a name to `copy`. How many names does `week[0]` have?
+
+</Try>
+
+=== solve | Copies in practice
+
+<Exercise id="no-copies" />
+
+<Exercise id="hand-over" />
+
+<Exercise id="rule-of-zero" />
+
+=== judge | Use it well
+
+### Copy, move, or a reference?
+
+| You want | Write |
+|---|---|
+| A function that only looks at an object | `const Log& log` |
+| A function that changes the original | `Log& log` |
+| A second, independent object | a copy: `Log b = a;` |
+| To hand an object over, and not use the old one again | `std::move(a)`, then give `a` a new value or let it die |
+| To give back a result from a function | `return result;`, without `std::move` |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Writing the copy yourself">
+
+<Code name="half-copy" title="The copy that forgot a member" edit />
+
+A hand-written copy must name every member, today and after every change of the class. The compiler-written one never forgets. Follow the rule of zero.
+
+</Trap>
+
+<Trap title="Reading an object after std::move">
+
+After `b = std::move(a);`, the value of `a` is not fixed, except for types that promise it. Give it a new value first. The memory check does not find this mistake: the object is valid, just not what you expect.
+
+</Trap>
+
+<Trap title="std::move on a const object">
+
+<Code name="const-move" title="std::move, and still a copy" edit />
+
+A `const` object may not change, so it cannot be taken from. The copy constructor accepts it, and nothing tells you. Do not make an object `const` if you plan to hand it over.
+
+</Trap>
+
+<Trap title="An empty destructor, just in case">
+
+`~Log() {}` looks harmless. It switches off the move functions, and every move becomes a copy. Write a destructor only when the class really has something to give back, and then think about all five functions.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **`std::vector` grows** by making a larger place and moving the old items into it. If the move constructor of the items may throw an error, it copies instead, to be safe. The compiler-written moves are marked as safe when all members are.
+- **Returning large results** such as a vector of a whole night of measurements is cheap, because of copy elision and moves. Older code passes a reference to fill instead, which is no longer needed.
+- **Types that own one thing**, such as files, network connections and threads, can be moved but not copied, just like `std::unique_ptr`.
+
+### Interview questions
+
+<Interview q="What is the difference between a copy and a move?">
+A copy creates an independent object with the same value; the source is unchanged. A move transfers the resources of the source into the new object, leaving the source in a valid but unspecified state. Moving is usually much cheaper for types that own memory, such as vector or string.
+</Interview>
+
+<Interview q="What does std::move do?">
+Nothing at runtime. It is a cast to an rvalue reference, which allows overload resolution to choose a move constructor or move assignment. If the type has no move operation, or the object is const, the copy operation is chosen instead.
+</Interview>
+
+<Interview q="What is the rule of zero?">
+Classes should not declare any of the special member functions (destructor, copy and move constructor and assignment) when members that manage their own resources can do the work. The compiler-generated versions are then correct, complete and efficient. Declaring only a destructor suppresses the implicit move operations.
+</Interview>
+
+### What this connects to
+
+**Lifetime** told you when an object dies, **RAII** who cleans up, `unique_ptr` and `shared_ptr` who owns. Copy and move complete the picture: what happens when an object is handed on. With the rule of zero, a well-built class gets all of it from its members.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson and finish the module.
+
+<Check />
+
+=== next | A new kind of car
+
+Nothing is forgotten any more: every lock is opened, every forecast removed, every brake goes with its cabin. Then the company buys new cars for the Northern Peak: a goods car without seats, which carries food and tools to the hut at the top.
+
+<Say who="Rafael" role="control room">It must be checked, counted and shown on the screen like every cabin. But it has a load instead of guests.</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">If I copy the whole `Cabin` class and change it, I have two classes to repair every winter. If I add `if (goods)` everywhere, I touch code that works.</Say>
+
+**Next time:** add a new kind of car without touching the old ones, with inheritance.
+
+<Finish />

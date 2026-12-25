@@ -1,0 +1,245 @@
+=== open | Rain is coming
+
+The weather office of the city offers a web service: ask for a city, get the rain for the next hours. If heavy rain is coming, Noor wants the vans to move bikes into the covered stations.
+
+This lesson cannot reach the internet, so each program starts a small pretend weather office inside itself, as in the last lessons. Our part is the other side now: the client.
+
+<Say who="Amara" role="servers">Asking is one line. But we will ask every ten minutes, all day, every day. Some day they will be slow. Some day they will be down. What does our program do then?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A good client
+
+### Asking: `urlopen`
+
+You have used it already. Now look at it closely:
+
+```python
+with urlopen(url, timeout=2) as response:
+    forecast = json.loads(response.read())
+```
+
+- `urlopen` sends a GET to the URL and waits for the answer.
+- `response.status` is the code, `response.headers` the headers.
+- `response.read()` gives the body as bytes, **once**. A second `read()` gives empty bytes.
+- `with` closes the connection at the end.
+
+<Ask id="response-read" />
+
+### Building the address safely
+
+A city name can hold a space or an `&`. A URL cannot hold a space, and `&` separates pairs. So text from outside must be **encoded**: written in a form that a URL can carry. `urlencode` does it for a whole query:
+
+<Code name="encode" title="Safe queries" />
+
+An f-string glues the text in as it is, and the request is refused before it leaves:
+
+<Code name="plain-f-string" title="A space in the address" />
+
+<Ask id="predict-encode" />
+
+<Ask id="why-encode" />
+
+This is the same rule as with SQL in the module on databases: never paste text from outside into a language of its own. Let a function encode it.
+
+### Four ways it can go
+
+Every call ends in one of these ways:
+
+| What happened | What `urlopen` does |
+|---|---|
+| The service answered 200 | returns the response |
+| The service answered 400 or more | raises **`HTTPError`**: `error.code`, `error.read()` |
+| Nobody answered: no server, no network | raises **`URLError`**: `error.reason` says why |
+| The answer did not come in time | raises **`TimeoutError`** |
+
+And one more, after `urlopen`: the body is not what you expected. Then `json.loads` raises `json.JSONDecodeError`.
+
+<Ask id="http-error-is" />
+
+<Ask id="which-error-down" />
+
+Choose a case, choose the `except` lines of the client, and see what happens:
+
+<CallLabPy />
+
+<Ask id="catch-order" />
+
+### Waiting: the timeout
+
+Without `timeout=`, `urlopen` waits as long as the other side keeps the connection open. A service that has accepted the connection and then hangs can hold your program for ever. With `timeout=2`, `urlopen` raises `TimeoutError` after 2 seconds of silence.
+
+<Ask id="timeout-why" />
+
+### Sending: `Request`
+
+For any other method, or for a body and headers, describe the request with `Request` and give it to `urlopen`:
+
+```python
+body = json.dumps({"station": "Park", "wet": True}).encode()
+request = Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+with urlopen(request, timeout=2) as response:
+    ...
+```
+
+<Note>
+
+**The idea in three lines**
+
+- Build the query with `urlencode`, and always give `urlopen` a timeout.
+- `HTTPError` means the service answered with an error; `URLError` means nobody answered; `TimeoutError` means too late.
+- Catch each case on its own, `HTTPError` before `URLError`, and give each its own message.
+
+</Note>
+
+<Deeper title="For the curious: the requests library">
+
+Most Python programmers call web services with **requests**, a library that you install with `pip install requests`. It does not run here. With it, the call is `requests.get(url, params={"city": city}, timeout=2)`: it encodes the query for you, and `response.json()` reads the body. It does **not** raise for error codes unless you call `response.raise_for_status()`. And it has no timeout unless you give one, just like `urlopen`.
+
+</Deeper>
+
+=== inside | One function, every case
+
+Here is a careful `rain` function, tried against a pretend service that fails in every way it can. Three lines take a free port and give it back at once, so we have a port where nobody listens. `error.reason.strerror` is the short reason that the computer gives.
+
+<Code name="weather" title="Every case, one function" />
+
+Look at the order of the `except` blocks. `HTTPError` is a kind of `URLError` (in the words of classes: a subclass), so it must come first. A `TimeoutError` while reading the answer is not a `URLError` at all: it comes from the connection itself.
+
+<Ask id="predict-timeout-kind" />
+
+And here is a call without a timeout, to a service that takes half a second. The program cannot do anything else while it waits. `time.monotonic()` is a clock that only moves forward, good for measuring a wait; the program prints only a comparison, because the exact time changes from run to run.
+
+<Code name="no-timeout" title="Waiting without a limit" />
+
+<Deeper title="For the curious: what a timeout counts">
+
+`timeout=2` is not a limit for the whole call. It counts the seconds of silence: to connect, and then for each piece of the answer. A service that sends one byte every second never times out. For a hard limit on the whole call, you need the tools of the module "Work at the same time".
+
+</Deeper>
+
+=== read | Read every line
+
+The forecast for Old Mill, with a safe query and a timeout.
+
+<Read />
+
+Add `"day": "Sun & Mon"` to the query, and print the path again. What became of the space and the `&`?
+
+<Code name="example" title="A safe question" edit />
+
+=== predict | Which error is it?
+
+<Ask id="blank-timeout" />
+
+<Ask id="retry-which" />
+
+<Ask id="order-client" />
+
+=== write | Sending a report
+
+Our stations report wet roads to the weather office with a POST. The pretend office repeats what it received.
+
+<Code name="write-it" title="A POST with JSON" edit />
+
+<Try>
+
+- Remove the `headers=...` part. Which `Content-Type` does `urlopen` send by itself?
+- Send to the path `/reports/7` with `method="PUT"`. What does the server answer, and why?
+- Change `timeout=2` to `timeout=0.000001`. What happens?
+
+</Try>
+
+=== solve | A client for every weather
+
+<Exercise id="forecast" />
+
+<Exercise id="careful-call" />
+
+<Exercise id="retry" />
+
+=== judge | Use it well
+
+### When to try again
+
+A second try helps only when the problem can pass by itself:
+
+| Result | Try again? |
+|---|---|
+| 503, 502, 504 (busy, or a gateway between us) | yes, a little later |
+| timeout | yes, if the request is idempotent |
+| no answer (refused) | maybe, after a longer pause |
+| 400, 401, 404 | no: the same request fails the same way |
+| broken JSON | no: tell a person |
+
+Wait longer after each failure, and stop after a few tries. A thousand clients that all repeat at once can keep a tired service down.
+
+### Mistakes nearly everyone makes
+
+<Trap title="No timeout">
+
+The program works for months, and then one night it hangs. Every `urlopen` needs `timeout=`.
+
+</Trap>
+
+<Trap title="except URLError above except HTTPError">
+
+The first matching `except` wins, and every `HTTPError` is a `URLError`. A 404 then reads as "no answer".
+
+</Trap>
+
+<Trap title="A bare except">
+
+`except:` or `except Exception:` catches everything, also a typo in your own code. The service gets the blame for your bug. Name the errors you expect.
+
+</Trap>
+
+<Trap title="Gluing text into the URL">
+
+`f"?city={city}"` breaks for `Old Mill`, and sends a wrong question for `Rock & Pool`. Use `urlencode`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every app** that shows maps, prices, weather or payments calls services like this.
+- **Libraries** such as requests and httpx make the call shorter, but the four cases stay the same.
+- **Monitoring** tools ask a service every minute and raise an alarm when it fails.
+
+### Interview questions
+
+<Interview q="How do you handle errors when calling an HTTP service from Python?">
+Set a timeout. Catch the error response separately from the missing response: with urllib, HTTPError before URLError, and TimeoutError for slowness. Check that the body has the expected form. Retry only failures that can pass, such as 503 or a timeout, with a growing pause and a limit.
+</Interview>
+
+<Interview q="What is exponential backoff?">
+After each failed try, wait about twice as long as before, often with a little randomness. It gives a struggling service room to recover and spreads out many clients.
+</Interview>
+
+<Interview q="Why must the query be encoded?">
+A URL can only hold certain characters, and some characters have a meaning there, such as ? & = and #. Encoding writes them in a safe form, so the server receives exactly the value that was meant.
+</Interview>
+
+### What this connects to
+
+**Exceptions** and **`try`, `except`, `else`, `finally`** from Python Intermediate are the tools of a careful client. **Idempotent** requests from the last lesson are the ones that may be repeated.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the project.
+
+<Check />
+
+=== next | One at a time is not enough
+
+The vans move bikes before the rain now, and the weather office may be slow or down without harm.
+
+<Say who="Amara" role="servers">One problem left. A hundred stations report every minute. Our server answers one request, then the next, then the next. If one weather call takes two seconds, ninety-nine stations wait.</Say>
+
+The answer is to do several things at the same time. First, put everything of this module together in the project.
+
+**Next time:** threads.
+
+<Finish />

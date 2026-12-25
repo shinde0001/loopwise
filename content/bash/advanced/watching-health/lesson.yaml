@@ -1,0 +1,282 @@
+id: watching-health
+title: "Watching disk, memory and services"
+tagline: Checks that warn before something breaks, and do not send a message every five minutes.
+minutes: 30
+concepts: [disk-check, memory-check, service-check, alert-limits]
+requires: [exit-codes-and-alerts, log-reports]
+goals:
+  - Read how full each disk is from the output of df -P
+  - Tell MemAvailable from MemFree, and work out the part of memory that is available
+  - Check whether a service is active from its state and exit status
+  - Use a warning and a critical level, two limits against flapping, and a forecast of when a disk is full
+example:
+  output: "CRITICAL / 91%\nok /srv/backup 50%\n"
+  lines:
+    "1": "Says that this file is for bash."
+    "2": "A comment: where the numbers come from. On the server, df -P would print them now."
+    "3": "Writes the copy into df.txt, up to END."
+    "4": "The header of df -P: size, used, available, capacity, and where the disk is mounted."
+    "5": "The main disk, mounted at /. 91% of it is used."
+    "6": "The backup disk, half full."
+    "7": "The end of the copy."
+    "8": "awk skips the header line, because NR, the line number, must be more than 1."
+    "9": "Takes the capacity and removes the % sign, so that it can be compared as a number."
+    "10": "90 or more is CRITICAL, 80 or more is WARN, everything else is ok."
+    "11": "Prints the state, the mount point and the capacity."
+    "12": "The end of the awk program. It reads df.txt."
+demos:
+  creep: { output: "Mon 84%\nTue 85%\nWed 87%\nThu 88%\nFri 90%\nSat 92%\nSun 95%\nerrors in the morning report on each of these days: 0\n" }
+  df-parse: { output: "/ 91%\n/srv/backup 50%\n" }
+  meminfo: { output: "free: 3%  available: 52%\n" }
+  service: { output: "ok backup.timer\nPROBLEM report.timer is inactive\nPROBLEM printer.service is failed\n" }
+  levels: { output: "50% ok\n80% WARN\n89% WARN\n90% CRITICAL\n99% CRITICAL\n" }
+  flap: { output: "--- one limit, 90:\nALERT 91%\nok again 89%\nALERT 90%\nok again 89%\nALERT 91%\nok again 85%\n--- alert at 90, all clear only below 80:\nALERT 91%\nok again 79%\n" }
+  days-left: { output: "growth: 754250 kB a day\nfull in about 2 days\n" }
+  inside: { output: "ALERT 91%\nok again 79%\nALERT 92%\n" }
+  write-it: { output: "91% /\n50% /srv/backup\n99% /var/log\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: alert-limits
+    prompt: "What could have warned Ines on Friday?"
+    options:
+      - { text: "A check that compares the disk's use with a limit every day", correct: true }
+      - { text: "More detail in the error lines of the backup", why: "There was no error yet on Friday.", mistake: errors-predict }
+      - { text: "Running the backup twice a night", why: "That fills the disk faster, and still tells nobody.", mistake: more-runs-more-safety }
+    explain: "A full disk is announced by numbers long before it causes errors. Someone has to look at the numbers."
+  - id: df-field
+    type: output
+    concept: disk-check
+    prompt: "What does awk print?"
+    code: |
+      printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' '/dev/sda1 100 91 9 91% /' '/dev/sdc1 100 99 1 99% /var/log' > df.txt
+      awk 'NR > 1 { print $6 }' df.txt
+    answer: "/\n/var/log"
+    hint: "NR > 1 skips the header. Which field is the mount point?"
+    explain: "The sixth field is where each disk is mounted."
+  - id: df-percent
+    type: output
+    concept: disk-check
+    prompt: "What is printed?"
+    code: |
+      echo '/dev/sda1 100 91 9 91% /' | awk '{ use = $5; sub("%", "", use); if (use >= 90) print "full", use; else print "fine", use }'
+    answer: "full 91"
+    hint: "What is left of `91%` after sub?"
+    explain: "sub removes the % sign. The rest compares as the number 91."
+  - id: mem-which
+    type: choice
+    concept: memory-check
+    prompt: "A server shows MemFree at 3% and MemAvailable at 52%. What is true?"
+    options:
+      - { text: "It is fine: most of the used memory is cache that Linux gives back", correct: true }
+      - { text: "It is about to run out of memory", why: "Which of the two numbers says what programs can still get?", mistake: memfree-matters }
+      - { text: "One of the two numbers must be wrong", why: "Both are right. They answer different questions.", mistake: meminfo-wrong }
+    explain: "Linux keeps file data in free memory, as cache. MemAvailable counts it as available."
+  - id: service-status
+    type: choice
+    concept: service-check
+    prompt: "`systemctl is-active printer.service` prints `failed`. What is its exit status?"
+    options:
+      - { text: "Not 0, because the unit is not active", correct: true }
+      - { text: "0, because the command itself worked", why: "is-active answers a question with its status, like grep.", mistake: status-means-ran }
+      - { text: "1 only if the unit does not exist", why: "Any state other than active gives a status that is not 0.", mistake: status-only-missing }
+    explain: "Status 0 only for active, so `if systemctl is-active -q unit; then` works."
+  - id: level-edge
+    type: output
+    concept: alert-limits
+    prompt: "What does the level function say for 79 and for 90?"
+    code: |
+      level() {
+        if (( $1 >= 90 )); then echo CRITICAL
+        elif (( $1 >= 80 )); then echo WARN
+        else echo ok
+        fi
+      }
+      echo "$(level 79) $(level 90)"
+    answer: "ok CRITICAL"
+    hint: "Is 79 at least 80? Is 90 at least 90?"
+    explain: "The limits count with `>=`: 90 is already critical, 79 is still fine."
+  - id: flap-count
+    type: output
+    concept: alert-limits
+    prompt: "With one limit at 90, how many alerts are sent?"
+    code: |
+      high=0
+      alerts=0
+      for use in 89 90 89 91 88 92; do
+        if (( use >= 90 && !high )); then alerts=$((alerts + 1)); high=1; fi
+        if (( use < 90 && high )); then high=0; fi
+      done
+      echo "$alerts"
+    answer: "3"
+    hint: "Each time the value goes from below 90 to 90 or more."
+    explain: "90, 91 and 92 each come after a value below 90. That is flapping."
+  - id: days-calc
+    type: output
+    concept: disk-check
+    prompt: "In how many days is the disk full?"
+    code: |
+      size=1000
+      used_day1=600
+      used_day5=800
+      per_day=$(( (used_day5 - used_day1) / 4 ))
+      echo "$(( (size - used_day5) / per_day )) days"
+    answer: "4 days"
+    hint: "Growth per day first, then the free space divided by it."
+    explain: "200 in 4 days is 50 a day. 200 left, so about 4 days."
+  - id: awk-state
+    type: output
+    concept: alert-limits
+    prompt: "What does awk print for three disks?"
+    code: |
+      printf '%s\n' '79%' '80%' '95%' | awk '{ use = $1; sub("%", "", use); print (use >= 90 ? "CRITICAL" : use >= 80 ? "WARN" : "ok") }'
+    answer: "ok\nWARN\nCRITICAL"
+    hint: "The first test that is true decides."
+    explain: "79 is below both limits, 80 reaches the warning, 95 the critical one."
+  - id: mem-percent
+    type: output
+    concept: memory-check
+    prompt: "Which part of the memory is available?"
+    code: |
+      printf '%s\n' 'MemTotal: 4000000 kB' 'MemFree: 100000 kB' 'MemAvailable: 1000000 kB' > m.txt
+      awk '$1 == "MemTotal:" { t = $2 } $1 == "MemAvailable:" { a = $2 } END { printf "%d%%\n", a * 100 / t }' m.txt
+    answer: "25%"
+    hint: "Available divided by total, times 100."
+    explain: "1000000 of 4000000 is 25%. `%%` prints a single % sign."
+  - id: hyst-bug
+    type: bug
+    concept: alert-limits
+    prompt: "This check should alert at 90 and give the all clear only below 80. It still flaps. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      high=0
+      while read -r use; do
+        if (( use >= 90 && !high )); then echo "ALERT $use%"; high=1; fi
+        if (( use < 90 && high )); then echo "ok $use%"; high=0; fi
+      done
+    line: 5
+    hint: "Where is the second limit?"
+    explain: "The all clear uses 90 again. With `use < 80`, values between 80 and 89 keep the alert state."
+exercises:
+  - id: disk-limits
+    title: Every disk, one word
+    level: warm-up
+    concept: disk-check
+    story: "Tariq wants one line per disk, with a word that says whether to worry."
+    task: "The input is the output of `df -P`: a header, then one line per disk. For each disk print `STATE MOUNT USE%`: `CRITICAL` from 90%, `WARN` from 80%, else `ok`."
+    hints:
+      - "Which line must be skipped, and which fields hold the capacity and the mount point?"
+      - "`NR > 1`, field 5 without its `%`, field 6."
+      - "`use = $5; sub(\"%\", \"\", use)`, then `print (use >= 90 ? \"CRITICAL\" : use >= 80 ? \"WARN\" : \"ok\"), $6, use \"%\"`"
+    tests:
+      - { stdin: "Filesystem     1024-blocks      Used Available Capacity Mounted on\n/dev/sda1         41152736  37243226   3909510      91% /\n/dev/sdb1        976284628 488142314 488142314      50% /srv/backup\n", expect: "CRITICAL / 91%\nok /srv/backup 50%", about: "the two disks of Station" }
+      - { stdin: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sdc1 1048576 1038090 10486 99% /var/log\n/dev/sdd1 1000 800 200 80% /home\n", expect: "CRITICAL /var/log 99%\nWARN /home 80%", about: "a full log disk and one at the warning level" }
+      - { stdin: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 790 210 79% /\n/dev/sdb1 1000 890 110 89% /srv\n/dev/sdc1 1000 900 100 90% /tmp\n", expect: "ok / 79%\nWARN /srv 89%\nCRITICAL /tmp 90%", hidden: true, about: "values right at the limits" }
+    solutionNotes: "`sub` changes the copy `use`, so the line itself stays as it was. With `-P`, every disk is on exactly one line."
+  - id: no-flapping
+    title: Two limits
+    level: core
+    concept: alert-limits
+    story: "The log disk at Centre sits between 88% and 92%. Ines got forty messages on Tuesday."
+    task: "Each input line is a reading in percent. Print `ALERT disk at N%` when a reading of 90 or more comes while there is no alert. Print `OK disk back at N%` when a reading below 80 comes while there is an alert. Print nothing else."
+    hints:
+      - "What must the check remember between two readings?"
+      - "A variable `high`, 0 or 1. Each message changes it."
+      - "`if (( use >= 90 && !high )); then ...; elif (( use < 80 && high )); then ...; fi`"
+    tests:
+      - { stdin: "88\n91\n89\n90\n79\n", expect: "ALERT disk at 91%\nOK disk back at 79%", about: "values around the upper limit" }
+      - { stdin: "95\n96\n85\n92\n", expect: "ALERT disk at 95%", about: "high from the start, never low enough" }
+      - { stdin: "70\n90\n80\n79\n90\n", expect: "ALERT disk at 90%\nOK disk back at 79%\nALERT disk at 90%", hidden: true, about: "the exact limits, twice" }
+    solutionNotes: "Between 80 and 89 nothing changes: the check keeps the state it had. That band is what stops the flapping."
+  - id: days-left
+    title: How long until full?
+    level: stretch
+    required: false
+    concept: disk-check
+    story: "Wren asks for a date, not a percentage: when will the Station disk be full at this rate?"
+    task: "Each input line is a morning: a day number and the used space in kB. Use the first and the last line. If the used space did not grow (or there is only one line), print `not growing`. Otherwise print `growth: G kB a day` (whole kB, rounded down) and `full in about D days` (the free space of the last morning divided by G, rounded down). The growth is always at least 1 kB a day when it grows."
+    hints:
+      - "Which two lines do you need, and how do you keep the last one?"
+      - "Read the first line before the loop; in the loop, keep overwriting `last_day` and `last_used`."
+      - "`per_day=$(( (last_used - first_used) / (last_day - first_day) ))`, then `(( (size - last_used) / per_day ))`."
+    tests:
+      - { stdin: "1 34567500\n7 39093000\n", expect: "growth: 754250 kB a day\nfull in about 2 days", about: "the week at Station" }
+      - { stdin: "1 20000000\n2 20000000\n3 19990000\n", expect: "not growing", about: "a disk that was cleaned" }
+      - { stdin: "5 40000000\n", expect: "not growing", about: "only one morning" }
+      - { stdin: "3 30000000\n4 30100000\n5 30300000\n6 30600000\n", expect: "growth: 200000 kB a day\nfull in about 52 days", hidden: true, about: "growth that speeds up" }
+    solutionNotes: "The forecast uses the first and the last point only, a straight line. It is a warning to plan, not an exact date."
+ownWords:
+  prompt: "Explain to Bo how the server room now notices a disk that fills up, before it is full."
+  model: "A check reads df -P every few minutes and compares each disk's capacity with two levels: WARN from 80% and CRITICAL from 90%. It alerts once when a disk reaches 90% and gives the all clear only below 80%, so a disk that sits around 90% does not send a message every time. From two mornings a week apart it also works out the growth per day and how many days are left, so we can act before it is full."
+check:
+  - id: c-measure
+    type: choice
+    concept: alert-limits
+    prompt: "What are the three parts of a health check?"
+    options:
+      - { text: "A measurement, a limit, and a reaction when the limit is crossed", correct: true }
+      - { text: "A log, a lock and a timer", why: "Those help a night job. What does a check need to decide?", mistake: check-parts-mixed }
+      - { text: "A backup, a restore and a test", why: "That is a later topic.", mistake: check-parts-mixed }
+    explain: "Measure, compare, react. Without the limit, a number is just a number."
+  - id: c-df
+    type: blank
+    concept: disk-check
+    prompt: "Fill the gap (an option) so that df prints one line per disk in a fixed format: `df ____`"
+    accept: ["-P", "--portability"]
+    hint: "P for portable."
+    explain: "`df -P` uses the POSIX format, safe for scripts."
+  - id: c-mem
+    type: choice
+    concept: memory-check
+    prompt: "Which line of /proc/meminfo tells how much memory programs can get now?"
+    options:
+      - { text: "MemAvailable", correct: true }
+      - { text: "MemFree", why: "Linux fills free memory with cache, so it is small on a healthy server.", mistake: memfree-matters }
+      - { text: "MemTotal", why: "That is the size of all memory, used or not.", mistake: memtotal-is-free }
+    explain: "MemAvailable counts free memory plus cache that can be given back."
+  - id: c-flap
+    type: output
+    concept: alert-limits
+    prompt: "Alert at 90, all clear below 80. Which messages appear?"
+    code: |
+      high=0
+      for use in 91 85 89 78 90; do
+        if (( use >= 90 && !high )); then echo "ALERT $use"; high=1
+        elif (( use < 80 && high )); then echo "ok $use"; high=0
+        fi
+      done
+    answer: "ALERT 91\nok 78\nALERT 90"
+    hint: "85 and 89 are between the limits."
+    explain: "Between 80 and 89 the state stays. 78 clears it, 90 sets it again."
+  - id: c-levels
+    type: choice
+    concept: alert-limits
+    prompt: "Why use both a WARN and a CRITICAL level?"
+    options:
+      - { text: "WARN gives time to plan, CRITICAL says act now", correct: true }
+      - { text: "So that every disk sends two messages", why: "The point is not more messages but earlier ones.", mistake: two-levels-two-alerts }
+      - { text: "Because df prints two numbers for each disk", why: "The levels are your choice, not df's.", mistake: levels-from-df }
+    explain: "A warning on Friday is better than a critical alert on Sunday night."
+  - id: c-service
+    type: choice
+    concept: service-check
+    prompt: "How can a script ask whether `backup.timer` is running?"
+    options:
+      - { text: "`systemctl is-active -q backup.timer` and look at its status", correct: true }
+      - { text: "`grep backup.timer /proc/meminfo`", why: "meminfo is about memory, not services.", mistake: meminfo-has-services }
+      - { text: "`df -P backup.timer`", why: "df is about disks.", mistake: df-has-services }
+    explain: "`-q` prints nothing; the status alone answers: 0 for active."
+  - id: c-forecast
+    type: output
+    concept: disk-check
+    prompt: "A disk of 500 GB has 300 GB used today and grew by 20 GB a day. What is printed?"
+    code: |
+      echo "$(( (500 - 300) / 20 )) days left"
+    answer: "10 days left"
+    hint: "Free space divided by growth per day."
+    explain: "200 GB free, 20 GB a day: about ten days."
+references:
+  - { title: "man7.org: df(1)", url: "https://man7.org/linux/man-pages/man1/df.1.html" }
+  - { title: "man7.org: proc_meminfo(5)", url: "https://man7.org/linux/man-pages/man5/proc_meminfo.5.html" }
+  - { title: "man7.org: systemctl(1)", url: "https://man7.org/linux/man-pages/man1/systemctl.1.html" }
+  - { title: "Wikipedia: Hysteresis", url: "https://en.wikipedia.org/wiki/Hysteresis" }

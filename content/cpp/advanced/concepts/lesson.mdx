@@ -1,0 +1,246 @@
+=== open | A rule that let the wrong sensor in
+
+In the intermediate course you learned to put a rule on a template. Kofi did that for the sensor library: a concept `Sensor` that says `s.read();` must work. Then the snow sensor arrived. Its `read()` gives a text, "12 cm":
+
+<Code name="loose-rule" title="A rule that only asks whether read() exists" edit />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The concept was supposed to stop this at the door. Instead the error is inside `average` again.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">The rule says "it must have a `read`". The library needs "it must have a `read` that gives a number". Say that, and the compiler can check it.</Say>
+
+=== understand | Rules that say what comes back
+
+### A requirement with a result
+
+Inside `requires ( ... ) { ... }`, a line such as `s.read();` only asks: does this compile? A line with braces and an arrow asks more:
+
+```cpp
+{ s.read() } -> std::convertible_to<double>;
+```
+
+This means: `s.read()` must compile, **and** its result must be a type that can become a `double`. After the arrow stands a concept. The compiler fills in the type of the result as its first argument, so this asks `std::convertible_to<type of s.read(), double>`.
+
+Think of a job advertisement. "Must have a driving licence" is the first kind of line. "Must have a licence for buses" is the second kind: it says what kind of licence.
+
+<Code name="clear-error" title="The same library, with a rule for the result" edit />
+
+Now the compiler stops at the call `average(snow)` and says there is no matching function, because `Snow` does not keep the rule.
+
+<Ask id="arrow-means" />
+
+### Exactly or nearly
+
+Two concepts of the library are used most after the arrow:
+
+| After the arrow | Accepts |
+|---|---|
+| `std::convertible_to<double>` | every type that can become a `double`: `int`, `float`, `double`, ... |
+| `std::same_as<int>` | exactly `int`, nothing else |
+
+Choose by what the body needs. A body that adds readings into a `double` needs `std::convertible_to<double>`. A body that must store the result in an `int` reference may need `std::same_as<int>`.
+
+<Ask id="same-or-convertible" />
+
+### A rule built from a rule
+
+A concept can use other concepts, joined with `&&` (and) and `||` (or), like conditions:
+
+```cpp
+template <typename S>
+concept Calibrated = Sensor<S> && requires(const S& s) {
+    { s.offset() } -> std::convertible_to<double>;
+};
+```
+
+`Calibrated` means: a `Sensor`, and one more thing.
+
+<Ask id="combine" />
+
+### The compiler chooses the stricter version
+
+Now there can be two versions of `report`: one for every `Sensor`, and one for `Calibrated` sensors, which adds the correction:
+
+<Code name="example" title="Two versions of report" edit />
+
+For `Wind`, only the first version fits. For `Thermometer`, both fit. Because `Calibrated` is built from `Sensor`, the compiler knows that every calibrated sensor is a sensor, so `Calibrated` is the stricter rule. It takes that version.
+
+<Ask id="choose-stricter" />
+
+### Try it
+
+<RequireLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+`{ s.read() } -> std::convertible_to<double>;` asks that the call works and what it gives back.\
+Build a strict concept from a loose one with `&&`.\
+When two versions fit, the compiler takes the one with the stricter concept.
+
+</Note>
+
+=== inside | How the compiler compares rules
+
+### Why built from, and not copied
+
+The compiler does not read two concepts and compare their lines. It only knows that one concept contains another when it is written with it, as `Sensor<S> && ...`. Here `Calibrated` repeats the line of `Sensor` instead:
+
+<Code name="two-rules" title="Two separate concepts" edit />
+
+Both versions fit, and neither rule is known to be stricter. The compiler refuses to guess: the call is **ambiguous**.
+
+<Ask id="why-ambiguous" />
+
+### Testing your own types
+
+A concept can be used like a `bool` constant: `Sensor<Wind>` is `true` or `false`, known while compiling. `static_assert` checks such a constant and stops the compiler with your message when it is `false`:
+
+<Code name="test-types" title="Checking the sensor types" edit />
+
+Put such a line next to every sensor type. When somebody changes `Door` later, the compiler says it at once, in the file of `Door`.
+
+<Ask id="static-check" />
+
+### A rule for one member
+
+A rule can also stand after a single member function of a class template. Then only that member needs it:
+
+<Code name="station" title="corrected() only for calibrated sensors" edit />
+
+<Ask id="member-rule" />
+
+All these checks happen while compiling. The program that runs contains only the versions that were chosen, and costs exactly as much as without concepts.
+
+<Deeper title="For the curious: asking inside a function">
+
+A requires expression can also stand inside a function, in an `if constexpr`, which the next lessons use more: `if constexpr (requires { s.offset(); }) { ... }`. The compiler keeps only the branch that fits the type. This is handy for one small difference. For larger differences, two overloads with two concepts are easier to read and to test.
+
+</Deeper>
+
+=== read | Two versions of report
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a struct `Snow` with `read()` that gives a `double` and `name()` that gives "snow", but no `offset`. Which version of `report` does it get? Then add `std::cout << Calibrated<Snow>;`.
+
+=== predict | Does it keep the rule?
+
+<Ask id="predict-yes-no" />
+
+<Ask id="predict-choice" />
+
+<Ask id="predict-exact" />
+
+<Ask id="predict-bug" />
+
+=== write | A rule for counters
+
+Every gate counts guests. This concept says what a counter must be able to do: `count()` on a `const` counter gives exactly an `int`, and `reset()` works on a counter that may change. Type it:
+
+<Code name="write-it" title="A concept for counters" edit />
+
+<Try>
+
+- Change `int count() const` in `Gate` to `long count() const`. What happens, and why?
+- Change `std::same_as<int>` to `std::convertible_to<int>` and try again.
+- Remove `const` from `int count() const`. Which requirement fails now?
+- Add `static_assert(Counter<Gate>);` under the struct, then break the struct on purpose and read the message.
+- Write a struct `Turnstile` that keeps the rule in its own way, and call `take_count` with it.
+
+</Try>
+
+=== solve | Rules at work
+
+<Exercise id="sensor-rule" />
+
+<Exercise id="calibrated" />
+
+<Exercise id="gate-counter" />
+
+=== judge | Use it well
+
+### Which kind of rule?
+
+| The template needs | Write |
+|---|---|
+| a call that works | `s.read();` |
+| a call with a result of a kind | `{ s.read() } -> std::convertible_to<double>;` |
+| exactly one result type | `{ c.count() } -> std::same_as<int>;` |
+| everything of another rule, and more | `Sensor<S> && requires ...` |
+| a rule for one member only | `requires Calibrated<S>` after the member |
+| a test of your own type | `static_assert(Sensor<Wind>);` |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A rule that does not match the body">
+
+If the body uses `+`, `<` or a member, the rule must ask for it, with the right result. A rule that asks for less lets wrong types in, and the old long error comes back.
+
+</Trap>
+
+<Trap title="A type after the arrow">
+
+`{ s.read() } -> double;` does not compile. After the arrow stands a concept: `std::convertible_to<double>` or `std::same_as<double>`.
+
+</Trap>
+
+<Trap title="Copying a rule instead of building on it">
+
+Two concepts with the same lines are still two unrelated rules. Overloads with them are ambiguous. Build the stricter one from the looser one.
+
+</Trap>
+
+<Trap title="Too strict with same_as">
+
+`std::same_as<double>` refuses a sensor that gives `int`. Use it only when the body really needs exactly that type.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The ranges library** of C++20 is built on concepts such as `std::ranges::range` and `std::sortable`. Its error messages name the concept that failed.
+- **`std::integral`, `std::floating_point`, `std::totally_ordered`** and many more are in `<concepts>`; build your own rules from them.
+- **Other languages** have the same idea under other names: interfaces, traits, protocols.
+
+### Interview questions
+
+<Interview q="What is the difference between a simple requirement and a compound requirement?">
+A simple requirement, such as s.read();, only checks that the expression is valid. A compound requirement, such as { s.read() } -> std::convertible_to of double, also checks the type of the result against a concept, and can require noexcept.
+</Interview>
+
+<Interview q="How does the compiler choose between two overloads constrained by different concepts?">
+By partial ordering of constraints, called subsumption. If the constraints of one overload imply those of the other, because its concept is built from the other with conjunction, the more constrained overload wins. Concepts that only look alike do not subsume each other, so the call is ambiguous.
+</Interview>
+
+<Interview q="Do concepts cost anything at run time?">
+No. They are checked during overload resolution at compile time. The generated code is the same as for an unconstrained template that is called with the same type.
+</Interview>
+
+### What this connects to
+
+**Templates in depth** made patterns with types and values; concepts are their contracts. The next lesson writes templates that take **any number of arguments**, and the last one of the module asks the compiler questions about types with **type traits**.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A log line with any number of values
+
+The sensor library now refuses wrong sensors at the door, and chooses the calibrated report by itself. Then Rafael wants a log.
+
+<Say who="Rafael" role="control room">Every message in the log has a different number of parts: a time and a text, or a time, a sensor, a value and a unit. I have written `log` with two, three and four parameters.</Say>
+
+<Say who="Leila" role="speed and safety">And on the busiest day, someone will need five.</Say>
+
+**Next time:** templates with any number of arguments.
+
+<Finish />

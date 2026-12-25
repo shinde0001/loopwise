@@ -1,0 +1,235 @@
+=== open | 41 readings, 40 values
+
+The night list counts its readings in a member `count_`, and keeps the values in a vector. Last night, the sensor sent the word `storm` once. The `catch` skipped it, as it should. But look at the numbers at the end:
+
+<Code name="half" title="A count that is one too high" />
+
+<Say who="Rafael" role="control room">Count 3, values 2. Which one do I believe?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The exception was caught. The program goes on. And it goes on with an object that lies.</Say>
+
+<Say who="Edda" role="chief engineer">Catching is only half of the work. After the `catch`, every object must still make sense.</Say>
+
+=== understand | First check, then change
+
+An exception ends a function in the middle. Every line before the `throw` has run. Every line after it never runs. So if a member function changes the object and then throws, the object stays **half changed**.
+
+The cure is an order of the lines: **first do every step that can throw, then change the object.**
+
+```cpp
+void add(const std::string& text) {
+    int wind = std::stoi(text);   // may throw: nothing has changed yet
+    winds_.push_back(wind);       // the first change
+    sum_ += wind;                 // cannot fail
+}
+```
+
+Think of a form at the ticket desk. You check every field first. Only when all fields are right, you hand it in. You do not hand in half a form and then notice that the date is missing.
+
+<Code name="example" title="The risky step first" edit />
+
+<Ask id="which-first" />
+
+### Try it
+
+<RollbackLabCpp />
+
+### Many values: all or nothing
+
+Sometimes one call adds many values. Each `push_back` is done at once. If the third value throws, the first two are already in:
+
+<Code name="batch" title="Half a batch" edit />
+
+<Ask id="batch-ask" />
+
+For **all or nothing**, do the risky work on a copy. Change the member only at the very end, when everything has worked:
+
+```cpp
+std::vector<int> fresh = winds_;        // a copy
+for (const std::string& text : texts) {
+    fresh.push_back(std::stoi(text));   // may throw: only the copy changes
+}
+winds_ = std::move(fresh);              // the only change, at the end
+```
+
+If something throws, the copy is thrown away with the function, and `winds_` is untouched. Moving a vector into another one cannot throw: it hands over the memory, as you saw in the lesson on moving.
+
+<Code name="copy-first" title="Work on a copy" edit />
+
+<Ask id="copy-ask" />
+
+The copy costs time and memory. Use it when half a change would be wrong, as for a batch.
+
+<Note>
+
+**The idea in three lines**
+
+- An exception leaves behind every change made before the `throw`.
+- So do every step that can throw first, and change the object last.
+- For all or nothing, change a copy, and move it into the member at the end.
+
+</Note>
+
+=== inside | Owners clean up on the way
+
+Some work must be undone, also when an exception comes. Here a sensor is marked as busy while it is read. The line that marks it free again stands after the risky step:
+
+<Code name="flag" title="A sensor that stays busy" edit />
+
+<Ask id="flag-ask" />
+
+You know the answer from RAII. On the way from `throw` to `catch`, every local object is destroyed, and its destructor runs. So give the job of "marking it free" to a destructor. A small class does it. Its constructor takes the flag and sets it. Its destructor sets it back:
+
+<Code name="guard" title="A guard that gives the sensor back" edit />
+
+A guard is not meant to be copied, so its copy constructor and copy assignment are deleted with `= delete`. Two guards for one flag would set it free twice.
+
+<Ask id="predict-guard" />
+
+This is also why the library works well with exceptions. A `std::vector`, a `std::string` or a `std::unique_ptr` gives back its memory in its destructor, whatever happens.
+
+### A destructor must never throw
+
+Destructors run during the way back to the `catch`. If a destructor threw a second exception at that moment, C++ could not follow two at once. So destructors are `noexcept` without the word: if an exception tries to leave one, the program ends.
+
+<Code name="destructor-throws" title="A destructor that throws" edit />
+
+<Ask id="predict-destructor" />
+
+<Deeper title="For the curious: the three promises">
+
+Programmers name three promises that a function can give:
+
+| Promise | After an exception |
+|---|---|
+| **No-throw** | There is no exception. Destructors, `swap` and moving a vector give this promise. |
+| **Strong** | Everything is as before the call: all or nothing. `add_all` with a copy gives it. |
+| **Basic** | Nothing is lost or broken, and every object keeps its rules, but values may have changed. |
+
+`std::vector::push_back` gives the strong promise: if it throws, the vector is as before. To keep it while it grows, the vector moves its items only if their move constructor is marked `noexcept`, or if they cannot be copied. Otherwise, it copies them. That is one reason to write `noexcept` on your own move constructors, if you ever write them.
+
+</Deeper>
+
+=== read | The night that stays right
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Line 11 cannot move up: it needs `wind` from line 9. Now imagine one more line, `sum_ += 1;`, before line 9. What would the last line print for the three texts?
+
+=== predict | What is left after the throw?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-copy" />
+
+<Ask id="predict-bug" />
+
+=== write | The guest counter
+
+Type the program yourself:
+
+<Code name="write-it" title="Guests in cabins" edit />
+
+<Try>
+
+- Move `cabins_ += 1;` to the first line of `add`. What does the last line print now?
+- Move it back. Change `-5` to `abc`. Which step throws now?
+- Add a member function `add_all` that takes a `std::vector<std::string>` and is all or nothing.
+- Call it with `{"2", "3", "x"}` inside a `try`. Do the guests change?
+
+</Try>
+
+=== solve | Objects that stay right
+
+<Exercise id="check-first" />
+
+<Exercise id="all-or-nothing" />
+
+<Exercise id="busy-guard" />
+
+=== judge | Use it well
+
+### Which tool for which change?
+
+| The change | A good way |
+|---|---|
+| One value, with one risky step | First the risky step, then the change |
+| Many values that belong together | Work on a copy, move it in at the end |
+| Something that must be given back: a flag, a file, a lock | A small class whose destructor gives it back |
+| Memory | `std::vector`, `std::string`, `std::unique_ptr`: they already do it |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Counting before checking">
+
+`count_++` as the first line looks natural: "a reading came in". But if the reading is refused, the count is wrong. Count last.
+
+</Trap>
+
+<Trap title="Repairing in the catch">
+
+A `catch` outside of the object cannot know what was half done. Do not try to set members back from there. Build the member function so that there is nothing to repair.
+
+</Trap>
+
+<Trap title="The line at the end that gives back">
+
+`busy_ = false;`, `close();` or `unlock();` as the last line of a function is skipped by every `throw` before it. Let a destructor do it.
+
+</Trap>
+
+<Trap title="A destructor that can fail">
+
+Saving a file or sending a message in a destructor can go wrong. If the destructor throws, the program ends. Do such work in a normal member function, such as `save()`, and let the destructor only give back.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Bank transfers and databases** are all or nothing: money leaves one account only if it arrives in the other. Databases call this a transaction.
+- **Text editors** save into a new file first, and replace the old file only when the new one is complete. A crash in the middle leaves the old file whole.
+- **The library**: `push_back`, `insert` into a `std::map` and many others give the strong promise. cppreference says so for each function.
+
+### Interview questions
+
+<Interview q="What are the exception safety guarantees?">
+No-throw: the operation never throws. Strong: if it throws, the state is as before the call (commit or rollback). Basic: if it throws, no resources leak and all objects stay valid, but their values may have changed. Every function should give at least the basic guarantee.
+</Interview>
+
+<Interview q="How do you give the strong guarantee?">
+Do all the work that can throw on a copy or on local variables, then commit with operations that cannot throw, such as a move or a swap. This is the copy-and-swap idea.
+</Interview>
+
+<Interview q="Why must destructors not throw?">
+Destructors run during stack unwinding. A second exception at that moment cannot be handled, so std::terminate is called. Since C++11, destructors are noexcept by default, so even a single throw out of a destructor ends the program.
+</Interview>
+
+### What this connects to
+
+**RAII** and **destructors** from the module on lifetime now show their real strength: they work on every way out of a function. **Moving** makes all or nothing cheap. And the **rules that always hold** from the lesson on invariants must also hold after an exception.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Is it an error at all?
+
+The night stays right now, even when the sensor sends nonsense. Then Rafael asks for something small: the strongest wind of the night.
+
+<Say who="Rafael" role="control room">And if the night had no readings at all, because the sensor was off?</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">Throw an exception? But an empty night is not a broken sensor. It happens every summer. Return -1? Then we are back at -999.</Say>
+
+Some values are not wrong. They are simply not there.
+
+**Next time:** a type for "maybe a value": `std::optional`.
+
+<Finish />

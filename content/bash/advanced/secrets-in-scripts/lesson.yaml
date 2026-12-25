@@ -1,0 +1,299 @@
+id: secrets-in-scripts
+title: "Passwords and keys in scripts"
+tagline: "Keep secrets out of the script, behind mode 600, off the command line and out of the trace."
+minutes: 30
+concepts: [secret-file, check-mode, no-arguments, quiet-trace]
+requires: [permissions-in-depth]
+goals:
+  - Keep a secret in its own file with mode 600, never in the script
+  - Refuse a secret file that others may read
+  - Explain why arguments are visible to every user, and pass secrets on standard input
+  - Keep secrets out of traces and out of the environment of other programs
+example:
+  output: "upload accepted"
+  lines:
+    "2": "A comment for people: what the script does."
+    "3": "Every new file is private from the start."
+    "4": "A folder for the secret. In real life it is made once, by the administrator."
+    "5": "The secret file, mode 600 because of the umask. Also only for this practice run."
+    "6": "A small upload program for this run. It reads the password from standard input."
+    "7": "Line 1 of upload.sh: read one line from standard input."
+    "8": "Line 2: accept or refuse."
+    "9": "End of upload.sh."
+    "11": "The name of the secret file."
+    "12": "Its mode as a number."
+    "13": "Anything but 600 or 400 means that somebody else may read it."
+    "14": "Then the script refuses, on the error stream..."
+    "15": "...and stops with status 1."
+    "16": "End of the check."
+    "17": "Reads the password into a name. read shows no value, even in a trace."
+    "18": "Gives the password to upload.sh on standard input, through a pipe that nobody else can read."
+    "19": "Removes the value as soon as it is no longer needed."
+demos:
+  refuse: { output: "refusing: secret/db.pass has mode 644\n" }
+  in-cmdline: { output: "What any user can read in /proc/PID/cmdline:\nbash worker.sh --password=Lib-2026-night\n" }
+  trace-leak: { output: "+ IFS=\n+ read -r password\n+ echo 'connecting with 14 characters of password'\nconnecting with 14 characters of password\n+ connect Lib-2026-night\n+ [[ -n Lib-2026-night ]]\n" }
+  env-inherit: { output: "the script itself sees: [only here]\nchild sees plain: []\nchild sees exported: [every child sees me]\n" }
+  inside: { output: "upload accepted\n" }
+  write-it: { output: "refusing: secret/db.pass has mode 644\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: secret-file
+    prompt: "Where should the database password of the backup script live?"
+    options:
+      - { text: "In the script, but in a comment that nobody reads", why: "A comment is part of the file, and spreads with every copy.", mistake: comment-hides }
+      - { text: "In a separate file that only the night job's account may read", correct: true }
+      - { text: "In the script, written backwards", why: "Anybody who reads the script can turn it round.", mistake: obscure-is-secure }
+    explain: "The script is shared; the secret is not. Keep them in two files with two different modes."
+  - id: where-file
+    type: choice
+    concept: secret-file
+    prompt: "The team keeps its scripts in a version history (git). Where does the password file go?"
+    options:
+      - { text: "Into the history too, so that it is never lost", why: "The history is copied to every colleague's machine, and keeps every old version.", mistake: secret-in-history }
+      - { text: "Outside the history, on the machine where the job runs, with mode 600", correct: true }
+      - { text: "Into the history, with mode 600", why: "The history does not keep that mode for others' copies.", mistake: mode-in-history }
+    explain: "A secret that was ever in a history counts as known. Keep it out from the start."
+  - id: mode-check
+    type: output
+    concept: check-mode
+    prompt: "The key file has mode 640. What does this print?"
+    code: |
+      echo 'Lib-2026-night' > db.pass
+      chmod 640 db.pass
+      mode=$(stat -c '%a' db.pass)
+      if [[ $mode != 600 && $mode != 400 ]]; then
+        echo "refusing: mode $mode"
+      else
+        echo "key accepted"
+      fi
+    answer: "refusing: mode 640"
+    hint: "640 lets the group read."
+    explain: "Only 600 and 400 keep everybody but the owner out. The group could read this one."
+  - id: argument-leak
+    type: choice
+    concept: no-arguments
+    prompt: "Why is `mysqldump --password=\"$pw\"` a leak, although `$pw` came from a file with mode 600?"
+    options:
+      - { text: "While mysqldump runs, every account on the machine can read its arguments", correct: true }
+      - { text: "Double quotes print the value on the screen", why: "Quotes do not print anything.", mistake: quotes-print }
+      - { text: "The file loses its mode 600 when it is read", why: "Reading never changes the mode.", mistake: read-changes-mode }
+    explain: "The command line of every process is public on the machine. Give the secret on standard input or in a file instead."
+  - id: fill-stdin
+    type: blank
+    concept: no-arguments
+    prompt: "Fill the gap so that the password reaches the program on standard input, not as an argument."
+    code: |
+      pw="Lib-2026-night"
+      check() { IFS= read -r given; [[ $given == "$pw" ]] && echo "accepted"; }
+      printf '%s\n' "$pw" ____ check
+    accept: ["|"]
+    hint: "The sign that joins the output of one command to the input of the next."
+    explain: "A pipe gives the text to check on its standard input. It prints accepted."
+  - id: trace-q
+    type: output
+    concept: quiet-trace
+    prompt: "The trace is on, but switched off around one step. What does this print?"
+    code: |
+      pw="Lib-2026-night"
+      use() { [[ -n $1 ]] && echo "used"; }
+      set -x
+      echo "start"
+      { set +x; } 2> /dev/null
+      use "$pw"
+      set -x
+      echo "end"
+    answer: "+ echo start\nstart\nused\n+ echo end\nend"
+    hint: "Which steps run while the trace is off? And does the line set +x itself appear?"
+    explain: "The braces with the redirect hide even the line + set +x. The call of use, with the password in it, is not traced."
+  - id: export-q
+    type: output
+    concept: quiet-trace
+    prompt: "What does this print?"
+    code: |
+      a="kept here"
+      export b="sent along"
+      echo "here: [$a]"
+      bash -c 'echo "child: [$a] [$b]"'
+    answer: "here: [kept here]\nchild: [] [sent along]"
+    hint: "Which of the two is copied into the new bash?"
+    explain: "Only exported variables reach other programs. A secret should not be one of them."
+  - id: stdin-cmdline
+    type: output
+    concept: no-arguments
+    prompt: "The worker gets its password on standard input. What does its command line show?"
+    code: |
+      echo 'read -r pw; sleep 0.3' > worker.sh
+      echo 'Lib-2026-night' | bash worker.sh --password-stdin &
+      sleep 0.1
+      line=$(tr '\0' ' ' < "/proc/$!/cmdline")
+      echo "${line% }"
+      wait
+    answer: "bash worker.sh --password-stdin"
+    hint: "What is written on the command line, and what goes through the pipe?"
+    explain: "The command line shows only the option. The password went through the pipe, which other users cannot read."
+  - id: order-secret
+    type: order
+    concept: check-mode
+    prompt: "Make a private key file, check it, and read it. One line does not belong."
+    lines:
+      - "umask 077"
+      - "echo 'Lib-2026-night' > key.txt"
+      - "[[ $(stat -c '%a' key.txt) == 600 ]] || exit 1"
+      - "IFS= read -r key < key.txt"
+      - "echo \"${#key} characters\""
+    extra: ["chmod 644 key.txt"]
+    hint: "Private first, then the check, then the use."
+    explain: "It prints 14 characters. The extra line would open the file, and the check would stop the script."
+  - id: history-q
+    type: choice
+    concept: secret-file
+    prompt: "A password was in the script for one day, and then removed. What must happen now?"
+    options:
+      - { text: "Nothing: it is gone from the script", why: "Where else is that version of the script still kept?", mistake: removed-is-safe }
+      - { text: "Change the password, because the old one must be seen as known", correct: true }
+      - { text: "Make the script mode 600", why: "Copies and the history already hold the old version.", mistake: close-after-leak }
+    explain: "Copies and histories keep old versions. A leaked secret is changed, not hidden."
+  - id: env-one
+    type: choice
+    concept: quiet-trace
+    prompt: "A tool can only read its password from the variable `PGPASSWORD`. What is the narrowest way?"
+    options:
+      - { text: "`export PGPASSWORD=\"$pw\"` at the top of the script", why: "Then every program after that line gets it.", mistake: export-for-all }
+      - { text: "`PGPASSWORD=\"$pw\" psql ...` on the one line that needs it", correct: true }
+      - { text: "`psql --password \"$pw\"`", why: "Now every account can read it.", mistake: argument-ok }
+    explain: "A variable in front of one command reaches only that command, for that one run."
+exercises:
+  - id: check-the-key
+    title: Refuse an open key
+    level: warm-up
+    concept: check-mode
+    story: "Somebody copied the key file and gave it the usual mode 644. The script used it anyway."
+    task: "The starter makes `secret/db.pass` with the mode from the input. Before reading it, check its mode: if it is not 600 or 400, print `refusing: secret/db.pass has mode M` and end with status 1. Otherwise go on as before."
+    hints:
+      - "Which command prints the mode as a number?"
+      - "Keep stat -c '%a' in a name and compare it with the two good modes."
+      - "`mode=$(stat -c '%a' secret/db.pass)`, then `if [[ $mode != 600 && $mode != 400 ]]; then`"
+    mustUse: [{ pattern: "\\bstat\\b", say: "Read the mode with stat." }]
+    tests:
+      - { stdin: "600\n", expect: "key accepted (14 characters)", about: "a private key" }
+      - { stdin: "644\n", expect: "refusing: secret/db.pass has mode 644", about: "a key that everybody can read" }
+      - { stdin: "400\n", expect: "key accepted (14 characters)", about: "a key that even the owner cannot change" }
+      - { stdin: "640\n", expect: "refusing: secret/db.pass has mode 640", hidden: true, about: "a key for the group" }
+    solutionNotes: "The check costs three lines and turns a silent leak into a clear stop. ssh does the same with private keys."
+  - id: no-trace
+    title: A trace without the password
+    level: core
+    concept: quiet-trace
+    story: "The night log of the debugging session holds the database password in clear text."
+    task: "Keep `set -x` for the whole job, but switch the trace off for the login line, so that neither the password nor a line `+ set +x` appears. Switch it on again after the login."
+    hints:
+      - "Which traced step shows the password?"
+      - "set +x before it, set -x after it. The line of set +x itself is traced too, unless you hide it."
+      - "`{ set +x; } 2> /dev/null` before the login line, `set -x` after it."
+    mustUse: [{ pattern: "set\\s+\\+x", say: "Switch the trace off with set +x." }]
+    tests:
+      - { expect: "+ IFS=\n+ read -r password\nlogged in\n+ echo 'report sent'\nreport sent", about: "the trace of the night job" }
+    solutionNotes: "set +x is itself a traced step. The braces with 2> /dev/null send its trace line away. read shows no value, so it may stay traced."
+  - id: stdin-not-argument
+    title: Off the command line
+    level: stretch
+    required: false
+    concept: no-arguments
+    story: "While the upload runs, the password is visible to every account on the machine."
+    task: "Change only the last line, so that upload.sh gets the password on standard input with the option `--password-stdin`. Then the line `visible to all:` shows no password."
+    hints:
+      - "Which option of upload.sh reads the password from somewhere else than the arguments?"
+      - "Print the password into a pipe, and put the option after bash upload.sh."
+      - "`printf '%s\\n' \"$password\" | bash upload.sh --password-stdin`"
+    mustUse: [{ pattern: "\\|\\s*bash\\s+upload", say: "Give the password to upload.sh through a pipe." }]
+    tests:
+      - { expect: "visible to all: bash upload.sh --password-stdin\nupload accepted", about: "the command line during the upload" }
+    solutionNotes: "printf is a builtin, so the password never appears on any command line. A here-string (<<< \"$password\") works as well."
+ownWords:
+  prompt: "Explain to Bo where the backup password lives now, and the places where it no longer leaks."
+  model: "The password lives in its own file with mode 600, outside the script and outside the history, and the script refuses the file if anybody else can read it. It is never an argument, because every account can read the arguments of a running program; it goes to the tool on standard input. The trace is switched off around it, it is not exported, and it is unset when it is no longer needed."
+check:
+  - id: c-where
+    type: choice
+    concept: secret-file
+    prompt: "Which place is right for a token that the night job needs?"
+    options:
+      - { text: "A variable at the top of the script", why: "Everyone who reads the script has it.", mistake: secret-in-script }
+      - { text: "A file with mode 600, owned by the night job's account", correct: true }
+      - { text: "A file with mode 644 in a hidden folder", why: "Hidden only means that ls does not show it. Anybody can read it.", mistake: hidden-is-secret }
+    explain: "Only the account that needs it may read it. Hiding is not protecting."
+  - id: c-ps
+    type: output
+    concept: no-arguments
+    prompt: "A program runs with a token as argument. What does this print?"
+    code: |
+      echo 'sleep 0.3' > job.sh
+      bash job.sh --token=abc123 &
+      sleep 0.1
+      grep -c 'abc123' "/proc/$!/cmdline"
+      wait
+    answer: "1"
+    hint: "Is the token part of the command line?"
+    explain: "The token is in the command line, which every account may read while the job runs."
+  - id: c-trace
+    type: bug
+    concept: quiet-trace
+    prompt: "The night log shows the password. Which line causes it?"
+    code: |
+      set -x
+      IFS= read -r pw < db.pass
+      echo "backup starts"
+      connect "$pw"
+      echo "backup done"
+    line: 4
+    hint: "Which traced step has the value in it?"
+    explain: "The trace shows + connect with the value filled in. Switch the trace off around this line."
+  - id: c-mode
+    type: choice
+    concept: check-mode
+    prompt: "Which modes may a script accept for its key file?"
+    options:
+      - { text: "600 and 400", correct: true }
+      - { text: "600 and 644", why: "644 lets everybody read it.", mistake: six-four-four }
+      - { text: "Any mode, if the file is in the home folder", why: "The folder does not change who can read the file.", mistake: home-is-safe }
+    explain: "Group and others must have nothing. The owner may read, and may write or not."
+  - id: c-export
+    type: output
+    concept: quiet-trace
+    prompt: "A variable in front of one command. What does this print?"
+    code: |
+      TOKEN=abc bash -c 'echo "first: [$TOKEN]"'
+      bash -c 'echo "second: [$TOKEN]"'
+    answer: "first: [abc]\nsecond: []"
+    hint: "How long does a variable in front of a command live?"
+    explain: "It reaches only that one command. The second bash never sees it."
+  - id: c-fill
+    type: blank
+    concept: quiet-trace
+    prompt: "Fill the gap so that the trace is switched off without a line of its own appearing."
+    code: |
+      set -x
+      echo "start"
+      { ____; } 2> /dev/null
+      echo "quiet"
+    accept: ["set +x"]
+    hint: "The opposite of set -x."
+    explain: "It prints + echo start, start and quiet. The trace of set +x went to /dev/null."
+  - id: c-order
+    type: order
+    concept: no-arguments
+    prompt: "Read a secret and hand it to a program on standard input. Put the lines in order."
+    lines:
+      - "umask 077"
+      - "echo 'abc123' > token.txt"
+      - "IFS= read -r token < token.txt"
+      - "printf '%s\\n' \"$token\" | wc -c"
+      - "unset token"
+    hint: "Private file, read, use, forget."
+    explain: "It prints 7: six characters and the new line went through the pipe, not through any argument."
+references:
+  - { title: "man7.org: proc(5), /proc/pid/cmdline", url: "https://man7.org/linux/man-pages/man5/proc.5.html" }
+  - { title: "Bash manual: the set builtin (xtrace)", url: "https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html" }
+  - { title: "OWASP: Secrets Management Cheat Sheet", url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html" }

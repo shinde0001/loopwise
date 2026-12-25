@@ -1,0 +1,201 @@
+=== open | One line in a million
+
+The alert came at 10:31: the backup at Station failed. The server room keeps one log for all five branches and all jobs. Here is a copy of a smaller day, with a hundred thousand lines:
+
+<Code name="overview" title="How big, and what does it look like?" />
+
+<Say who="Ines" role="system administrator">The line that says why is in there. A hundred thousand lines here, more than a million on a busy day. I am not scrolling.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Look at the size, then cut it down
+
+A big log is read like a big book that you have never seen: first the cover, then the index, then only the page you need. Nobody reads it from the first line.
+
+### 1. How big, and what does a line look like?
+
+`wc -l` counts the lines, `head` and `tail` show the first and the last ones. Now you know the format and the time that the log covers. Never `cat` a big log to the screen: it takes long, and you see only the end. Loopwise also stops a run that prints too much.
+
+<Ask id="first-step" />
+
+### 2. Count before you print
+
+`grep -c` prints only how many lines match. If the number is small, print them. If it is large, narrow the search first: a branch, a level, a job. `| head -n 3` shows only the first few.
+
+<Code name="count-first" title="Count, narrow, then look" />
+
+<Ask id="count-ask" />
+
+### 3. A time window
+
+The alert gives a time. Because each line starts with an ISO time, `awk` can keep a time window with a plain text comparison: everything from 10:25 and before 10:35.
+
+<Code name="window" title="Ten minutes around the alert" />
+
+`"2026-06-04T10:25"` is shorter than the times in the log, so every time from `10:25:00` on sorts after it. `< "2026-06-04T10:35"` stops before `10:35:00`. This only works because ISO times sort as text.
+
+<Ask id="window-count" />
+
+<Ask id="window-edge" />
+
+<Ask id="window-fill" />
+
+### 4. The lines around the error
+
+The error line says what failed. The lines just before it often say why. `grep -n` adds the line number, `-B 2` adds two lines **b**efore each match, `-A 1` one line **a**fter it:
+
+<Code name="context" title="An error with its neighbours" />
+
+In the output, `:` after the number marks the matching line, `-` marks a neighbour. When two groups are far apart, grep puts a line `--` between them.
+
+<ContextLabSh />
+
+<Ask id="context-mark" />
+
+### 5. What happens most often?
+
+Sometimes the question is not one error, but which errors come back. Take the field that names the error, sort it, count equal neighbours with `uniq -c`, and sort by the count:
+
+<Code name="top" title="The most common errors" />
+
+`uniq -c` counts only lines that stand **next to each other**, which is why `sort` comes first. `sort -rn` sorts by number (`-n`), largest first (`-r`).
+
+<Ask id="top-order" />
+
+<Note>
+
+**The idea in three lines**
+
+- Look at a big log from outside first: how many lines, the first and the last one.
+- Count before you print, then narrow down by branch, level and a time window that ISO times make easy.
+- Read the lines around an error with `grep -B` and `-A`, and find the most common errors with `sort | uniq -c | sort -rn`.
+
+</Note>
+
+=== inside | Reading less, reading faster
+
+`grep` reads the whole file, line by line. Two ways let it stop early when you need only the first match:
+
+<Code name="stop-early" title="Two ways to stop at the first one" />
+
+`grep -m 1` stops after one match. In `grep ... | head -n 1`, `head` ends after one line; the next time grep writes into the pipe, the system stops grep with the signal PIPE. Both give the same line, and neither reads the rest of the file.
+
+<Ask id="stop-why" />
+
+### Old logs are packed
+
+Rotated logs are often compressed with gzip, as `server.log.1.gz`. You do not need to unpack them: `zcat` prints the content, and `zgrep` searches it with the options of grep.
+
+<Code name="old-logs" title="Searching a packed log" />
+
+<Ask id="zgrep-ask" />
+
+<Deeper title="For the curious: following a log while it grows">
+
+On a real server, `tail -f server.log` prints new lines as they are written, and goes on until you press Ctrl+C. `less server.log` lets you page and search with `/`. Both wait for your keys, so they do not work on Loopwise. `journalctl -u backup --since '10:25' --until '10:35'` does the time window for logs that systemd keeps.
+
+</Deeper>
+
+=== read | A first look and a window
+
+<Read />
+
+=== predict | Which lines come out?
+
+<Ask id="uniq-trap" />
+
+<Ask id="uniq-bug" />
+
+<Ask id="before-after" />
+
+=== write | Find the Station error yourself
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Replace `cat server.log | grep ERROR` by `grep -c ' ERROR ' server.log`. How many?
+- Keep only Station with `' ERROR branch=station '`.
+- Add a window from 10:00 to 11:00 with awk.
+- Show the Station error with three lines before it.
+
+</Try>
+
+=== solve | Three searches
+
+<Exercise id="first-look" />
+
+<Exercise id="time-window" />
+
+<Exercise id="top-errors" />
+
+=== judge | When grep is not enough
+
+These tools read files that fit on one computer, and they are fast: grep reads millions of lines a second. When five branches send logs every second for a year, or when many people search at once, teams put logs into a search system that indexes them. The questions stay the same: how many, where, when, and what came just before.
+
+<Trap title="cat into the screen">
+
+You see the last screen of a million lines, and wait for all the others. Count first.
+
+</Trap>
+
+<Trap title="uniq without sort">
+
+`uniq -c` counts only equal neighbours. Without `sort` before it, one error that comes back later is counted again as a new one.
+
+</Trap>
+
+<Trap title="grep ERROR without spaces">
+
+It also finds `ERRORS` in a message or `error=` written in capitals. Search for the level with spaces around it, as in the format.
+
+</Trap>
+
+<Trap title="A window with local times">
+
+If the alert gives local time and the log is in UTC, the window is an hour or two off. Convert first.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Support teams** look for the lines around the moment a customer reported a problem.
+- **Security teams** count failed logins by address with `sort | uniq -c | sort -rn`.
+- **Developers** search a test log for the first error, because the later ones often follow from it.
+- **Search systems** for logs offer the same steps: filter by field, narrow by time, count by value.
+
+### Interview questions
+
+<Interview q="How do you find the ten most common errors in a log?">
+grep the error lines, cut out the error field with awk or cut, sort, uniq -c, sort -rn, head.
+</Interview>
+
+<Interview q="How do you see what happened just before an error?">
+grep -B with a number of lines, or grep -n to find the line number and sed -n to print a range around it.
+</Interview>
+
+<Interview q="Why does a text comparison work for a time window?">
+Because ISO 8601 times are written from the largest unit to the smallest with fixed widths, so text order is time order.
+</Interview>
+
+### What this connects to
+
+grep, awk, sort and uniq come from Bash Beginner and Intermediate. The ISO time and the key=value fields from the lesson about logs make every step here simple.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Every morning, the same questions
+
+Ines found it: the disk at Station was full. The next morning Bo asked how many loans were scanned at each branch, Wren asked how many errors there were, and Tariq asked whether Hill was slower than yesterday. Ines typed the same pipes again.
+
+<Say who="Bo" role="library desk">Could the computer not just send us one page with the answers, every morning?</Say>
+
+**Next time:** from logs to a daily report: counts by branch and hour, a page that reads well, and a comparison with yesterday.
+
+<Finish />

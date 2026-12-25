@@ -1,0 +1,236 @@
+=== open | A printer that keeps asking
+
+The station now sells tickets online. Kofi has built two threads. The **website** thread puts each new booking into a list. The **printer** thread takes bookings out of the list and prints a ticket for each one.
+
+When the list is empty, the printer asks again. And again. Here are three bookings, 20 milliseconds apart:
+
+<Code name="busy" title="Is there something? Is there something now?" edit />
+
+<Say who="Leila" role="speed and safety">More than a million questions for three tickets. At night, when nobody books, it asks all night, and one core is at full power.</Say>
+
+<Say who="Kofi" role="maintainer at the Northern Peak">What else can it do? It cannot know when the next booking comes.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">The website knows. Let the printer sleep, and let the website ring a bell.</Say>
+
+=== understand | Sleep until the bell rings
+
+### The cost of asking
+
+A loop that checks a condition again and again, as fast as it can, is called a **busy wait**. It gives correct results. But it keeps a whole core busy with nothing, and it keeps taking the mutex that the website needs.
+
+<Ask id="busy-cost" />
+
+### A bell between threads
+
+A **condition variable** is a tool for this. One thread waits on it and sleeps. Another thread changes the data and then **notifies** it: it rings the bell. The sleeping thread wakes up and looks at the data.
+
+Think of a small hotel at night. The receptionist does not walk to the door every minute to see whether a guest has come. They sleep in the back room, and a guest rings the bell on the desk.
+
+```cpp
+std::condition_variable bell;
+
+// the thread that waits:
+std::unique_lock<std::mutex> lock(m);
+bell.wait(lock, [] { return ready; });   // sleeps until ready is true
+
+// the thread that rings:
+{ std::lock_guard<std::mutex> guard(m); ready = true; }
+bell.notify_one();
+```
+
+The condition, here `ready`, is normal data, protected by a normal mutex. The bell carries no data. It only says: "look again".
+
+<Code name="one-signal" title="The driver waits for a cabin" edit />
+
+<Ask id="wait-does" />
+
+### A lock that can let go
+
+`wait` must give the mutex back while it sleeps. Otherwise the other thread could never change `ready`. A `std::lock_guard` cannot do that: it holds the mutex until its end.
+
+So `wait` needs a **`std::unique_lock`**. It is a guard too, and it also unlocks by itself at the end of its scope. But it can unlock and lock again in between. `wait` uses exactly that: unlock, sleep, wake up, lock again.
+
+<Ask id="unique-why" />
+
+<Ask id="one-signal-output" />
+
+### Always wait with a condition
+
+`wait` can be called with only the lock, `bell.wait(lock)`. Do not do that. Give it a condition, as a lambda. Then `wait` works like this:
+
+1. Check the condition. If it is true, return at once.
+2. Otherwise unlock, sleep, and after a wake-up lock again. Then go back to step 1.
+
+This protects against two problems:
+
+- **A bell that nobody heard.** If the website rings before the printer waits, the ring is gone. But the booking is in the list, and step 1 sees it.
+- **A wake-up without a reason.** C++ allows `wait` to wake up although nobody rang. It is called a **spurious wake-up**. Step 2 checks again and goes back to sleep.
+
+<Ask id="why-condition" />
+
+<Ask id="spurious" />
+
+### Try it
+
+Play the website and the printer. Switch the condition off, and see what goes wrong.
+
+<WaitQueueLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A thread that keeps asking wastes a core. Let it sleep on a condition variable instead.
+- The other thread changes the data under the mutex, and then rings with `notify_one` or `notify_all`.
+- Always give `wait` a condition, so that a missed bell or a wake-up without a reason does no harm.
+
+</Note>
+
+=== inside | A queue of work
+
+The website and the printer form a pattern that you will meet everywhere: one side **produces** work, the other side **consumes** it, and a queue lies between them. `std::queue` from `<queue>` is a line: `push` adds at the back, `front` looks at the first one, and `pop` removes it.
+
+Here is the whole printer:
+
+<Code name="example" title="The website and the printer" edit />
+
+Three details make it right:
+
+1. **The printer waits for two things**: a booking, or the end. `closed` is set once, when no more bookings will come.
+2. **It stops only when the list is empty and closed.** A booking that came just before the end is still printed.
+3. **It unlocks before it prints.** The booking is out of the list, and printing needs no shared data. So the website does not wait for the printer.
+
+<Ask id="predict-unlock" />
+
+### One bell or all bells?
+
+`notify_one` wakes one waiting thread (if any). `notify_all` wakes all of them. With one printer, both are the same. With several waiting threads, use `notify_one` for one new booking, which only one thread can take, and `notify_all` for a change that is news for everybody, such as `closed` or "the gate is open".
+
+<Code name="notify-all" title="Five guests, one gate" edit />
+
+<Ask id="notify-which" />
+
+<Deeper title="For the curious: what the system does while a thread sleeps">
+
+A sleeping thread is taken off the list of threads that want a core. It costs no time at all until somebody notifies the condition variable. On Linux, `std::condition_variable` is built on a tool of the system called a futex, a "fast user-space mutex". C++20 also has simpler tools for special cases: `std::latch` (wait until a counter reaches zero) and `std::counting_semaphore` (a counter of free places). g++ 11 has both.
+
+</Deeper>
+
+=== read | Website and printer
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Remove the last `bell.notify_one();`, just before `t.join();`. Run it a few times. Sometimes it still ends, sometimes it hangs until the time limit. Why does it sometimes end?
+
+=== predict | Who sleeps, who rings?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-bug" />
+
+=== write | The doors close
+
+The cabin may only leave when its doors are closed. Type the program:
+
+<Code name="write-it" title="Wait for the doors" edit />
+
+<Try>
+
+- Remove `doors_bell.notify_one();`. Does the program still end? Try it a few times. (The cabin thread may check before it sleeps.)
+- Put `std::this_thread::sleep_for(std::chrono::milliseconds(50));` (with `#include <chrono>`) before the block in `main`. Now remove the bell again. What happens?
+- Write `notify_all` instead of `notify_one`. With only one waiting thread, is there any difference?
+
+</Try>
+
+=== solve | Sleep and ring
+
+<Exercise id="cabin-ready" />
+
+<Exercise id="booking-queue" />
+
+<Exercise id="two-printers" />
+
+=== judge | Use it well
+
+### When a condition variable, and when not?
+
+| The situation | A good tool |
+|---|---|
+| A thread waits until other threads have done something | A condition variable, with a condition |
+| Threads only need to take turns on shared data | A mutex is enough |
+| One thread waits for one result of another | `std::future`, two lessons from now |
+| A thread must wait for a fixed time | `std::this_thread::sleep_for` |
+
+### Mistakes nearly everyone makes
+
+<Trap title="wait without a condition">
+
+`bell.wait(lock)` alone sleeps forever if the bell rang too early, and it may return without a reason. Always write the condition as a lambda.
+
+</Trap>
+
+<Trap title="Changing the data without the mutex">
+
+If the website sets `ready = true` without the mutex, the change can fall between the check and the sleep of the printer. Then the printer sleeps although `ready` is true. Change the data under the same mutex that `wait` uses.
+
+</Trap>
+
+<Trap title="Forgetting to ring at the end">
+
+A printer that waits for bookings sleeps forever after the last one, unless somebody sets `closed` and rings. Every waiting loop needs a way out.
+
+</Trap>
+
+<Trap title="notify_one for news that everybody needs">
+
+With several waiting threads, `notify_one` after `closed = true` wakes only one of them. The others sleep on. Use `notify_all` for changes that concern all.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Thread pools**: a few worker threads wait on a queue of tasks. Web servers and game engines work like this.
+- **Message queues** between programs, such as the ones in big online shops, use the same idea across many computers.
+- **The printer queue** of an office: documents wait in a line, and the printer takes them one by one.
+
+### Interview questions
+
+<Interview q="Why must you always use a predicate with condition_variable::wait?">
+Two reasons. A notification sent before the thread started waiting is lost, so the thread must check the data first. And wait may return spuriously, without any notification. A loop or the predicate form of wait checks the condition every time it wakes.
+</Interview>
+
+<Interview q="Why does wait take a std::unique_lock and not a std::lock_guard?">
+wait must release the mutex while the thread sleeps and lock it again before returning. std::lock_guard can only lock in its constructor and unlock in its destructor; std::unique_lock can unlock and relock in between.
+</Interview>
+
+<Interview q="What is the producer-consumer pattern?">
+One or more threads produce work items and put them into a shared queue; one or more threads take items out and process them. A mutex protects the queue, a condition variable lets consumers sleep while it is empty, and a closed flag tells them when to stop.
+</Interview>
+
+### What this connects to
+
+The **mutex** of the last lesson guards the data; the condition variable only wakes. **Lambdas** give `wait` its condition. And `std::chrono` durations from the modern-tools module work here too: `wait_for` waits with a time limit.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A lock for one number
+
+The printer sleeps, and the core is cool at night. Then Leila looks at the counter of today's visitors on the website. Every page view adds 1, from many threads at once, and each time a mutex is locked and unlocked.
+
+<Say who="Leila" role="speed and safety">A whole mutex, with sleeping and waking, for one little addition? The processor must have something smaller.</Say>
+
+It has. Some operations on a single number can be done in one indivisible step.
+
+**Next time:** atomic values.
+
+<Finish />

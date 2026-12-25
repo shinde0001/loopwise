@@ -1,6 +1,6 @@
 /**
  * Programs with many files, written as one text. A line `// file: fees.h` (in Python
- * `# file: fees.py`) starts a new file. Python programs can also bring data files. The text counts as many files only when its very first line is
+ * `# file: fees.py`, in Rust `// file: fees.rs`) starts a new file. Python programs can also bring data files. The text counts as many files only when its very first line is
  * such a mark, so every program written before stays one file.
  */
 export interface SourceFile {
@@ -10,7 +10,7 @@ export interface SourceFile {
   first: number;
 }
 
-export const FILE_MARK = /^(?:\/\/ file: ([A-Za-z0-9_-]+\.(?:c|h|cpp|hpp))|# file: ([A-Za-z0-9_-]+\.(?:py|txt|csv|json)))[ \t]*$/;
+export const FILE_MARK = /^(?:\/\/ file: ([A-Za-z0-9_-]+\.(?:c|h|cpp|hpp|rs))|# file: ([A-Za-z0-9_-]+\.(?:py|txt|csv|json)))[ \t]*$/;
 
 export function splitFiles(code: string): SourceFile[] | null {
   const lines = code.split("\n");
@@ -35,6 +35,7 @@ export function wholeLine(files: readonly SourceFile[], file: string | undefined
 export function filesProblem(files: readonly SourceFile[]): string | null {
   const twice = files.find((f, i) => files.findIndex((g) => g.name === f.name) !== i);
   if (twice) return `two files are called ${twice.name}`;
+  if (files.some((f) => f.name.endsWith(".rs"))) return files.some((f) => f.name === "main.rs") ? null : "there is no main.rs to start";
   if (files.some((f) => /\.(py|txt|csv|json)$/.test(f.name))) return files.some((f) => f.name === "main.py") ? null : "there is no main.py to start";
   if (!files.some((f) => /\.c(pp)?$/.test(f.name))) return `there is no ${files.some((f) => f.name.endsWith(".hpp")) ? ".cpp" : ".c"} file to compile`;
   return null;

@@ -1,0 +1,244 @@
+=== open | The password in every request
+
+The app asks the server for many things: the trips of a customer, the free bikes nearby, the bill of the month. In the first version, every request carries the name and the password:
+
+<Code name="every-time" title="The password, three times" />
+
+<Say who="Amara" role="servers">Every request is one more copy of the password on its way, and one more slow hash on my server. The app even keeps the password on the phone, to send it again.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Check once, then recognise
+
+At a museum, you show your ticket once at the door and get a wristband. After that, the staff only look at the wristband. The app needs a wristband too. On a server it is called a **token**: a piece of text that the server gives out after a good login, and that the app sends with every request instead of the password.
+
+### A session: a random token and a table
+
+The simplest way: after the login, the server makes a long random token and writes into a table, "this token belongs to ana". That pair is a **session**. When a request comes with the token, the server looks it up.
+
+<Code name="session" title="A session table" edit />
+
+`secrets.token_urlsafe(32)` makes 32 random bytes and writes them as 43 letters, digits, `-` and `_`. That text can travel in a web request without trouble. There are more possible tokens than atoms on Earth, so nobody can guess one.
+
+**Logging out** means deleting the token from the table. After that, the token is worth nothing, even if somebody copied it.
+
+<Ask id="guess-token" />
+
+<Ask id="logout" />
+
+### Only secrets, never random
+
+The module `random` makes numbers that look random, but they come from a fixed recipe. With the same **seed** (the starting value), the same numbers come again. Somebody who sees enough of them can work out the next ones.
+
+<Code name="predictable" title="The same token twice" edit />
+
+For tokens, salts and keys, always use `secrets`.
+
+### Tokens that end
+
+A token that works forever is a risk: a phone gets lost, a token ends up in a log. So every session gets an end time. Here the time is a number of minutes that the program passes in, so that the example gives the same result in every run.
+
+<Code name="expiry" title="A session of 60 minutes" edit />
+
+<Ask id="expiry-check" />
+
+### A signed token: no table needed
+
+Amara has ten servers, and each one would need the same session table. There is a second way. The server writes the data into the token itself, for example `user=ana`, and adds a **tag**: a kind of signature that only the server can make.
+
+The tag comes from **HMAC**, a hash that mixes in a secret **key**. The server knows the key, nobody else does. When a token comes back, the server computes the tag again. If somebody changed `ana` to `noor`, the tags no longer match.
+
+```python
+tag = hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+```
+
+<Ask id="hmac-key" />
+
+A signed token is not secret. Everybody can read its data part:
+
+<Code name="readable" title="The data can be read" edit />
+
+So never put anything secret into it. The tag protects against **changes**, not against **reading**.
+
+<Ask id="readable-token" />
+
+### Who are you, and what may you do?
+
+Two questions, two words:
+
+- **Authentication**: who is asking? The token answers that.
+- **Authorization**: is this person allowed to do this? A table of **roles** answers that, and the server asks it on every request.
+
+<Code name="roles" title="Who may do what" edit />
+
+Notice the last line: an unknown role gets no rights at all. When in doubt, say no.
+
+### Try it
+
+<TokenLabPy />
+
+<Note>
+
+**The idea in three lines**
+
+After one good login, the server gives out a token instead of asking for the password again.
+
+A session token is long, random and looked up in a table; a signed token carries its data and an HMAC tag.
+
+Every request is checked twice: who is asking, and are they allowed to do this?
+
+</Note>
+
+=== inside | What a server keeps, and why
+
+### Store the token as a hash
+
+A session table is as valuable as a password table: whoever copies it can use every live token. So store a hash of each token, not the token. A fast `sha256` is enough here, because 32 random bytes cannot be guessed.
+
+<Code name="stored-hash" title="The table holds only hashes" edit />
+
+<Ask id="hash-token" />
+
+### Where the token travels
+
+In a web request, the token goes into a **header**, a named line in front of the content. The usual one is `Authorization: Bearer <token>`. A website in a browser often uses a **cookie** instead: the browser keeps the token and sends it back by itself. In both cases, the connection must use **HTTPS**, so that nobody on the way can read the token.
+
+### Session or signed token?
+
+| | Session token in a table | Signed token |
+|---|---|---|
+| Server needs | a shared table | only the key |
+| Log out at once | delete the row | hard: it stays valid until it ends |
+| Data inside | none | readable by anybody |
+
+Many systems mix both: a short signed token (a few minutes) and a longer session in a table to get a new one.
+
+<Deeper title="For the curious: JWT and why HMAC exists">
+
+The most common signed tokens follow a standard called **JWT** (JSON Web Token). Its three parts are JSON data written in base64 and joined with dots, with a tag at the end, often made with HMAC and SHA-256. In Python, the package `PyJWT` reads and writes them.
+
+Why not simply `sha256(KEY + data)`? With sha256, somebody who knows one tag can compute a valid tag for longer data without the key. This trick is called a **length extension attack**. HMAC hashes twice in a special way, so the trick does not work. Always use `hmac`, never your own mix.
+
+</Deeper>
+
+=== read | Sign and check
+
+A token with a tag. Change the data and the server refuses it.
+
+<Read />
+
+Change the last line to `print(read(token + "0"))`. Before you run it, say what it prints.
+
+<Code name="example" title="A signed token" edit />
+
+=== predict | Who gets in?
+
+<Ask id="predict-split" />
+
+<Ask id="predict-role" />
+
+<Ask id="bug-expiry" />
+
+<Ask id="order-sign" />
+
+=== write | A token with an end
+
+The data now holds the user and the minute when the token ends.
+
+<Code name="write-it" title="Signed, with an end" edit />
+
+<Try>
+
+- Change `now=45` to `now=89`, then to `now=90`. Where exactly does the token end?
+- Add the line `KEY = b"new-key"` just before the first `print`. What happens to the token that was made with the old key?
+- Add `print(read("user=ana;until=999", now=95))`. Which check stops it?
+
+</Try>
+
+=== solve | Three checks at the door
+
+<Exercise id="check-tag" />
+
+<Exercise id="expiry" />
+
+<Exercise id="roles" />
+
+=== judge | Use it well
+
+### Which token for what?
+
+| Situation | Choose |
+|---|---|
+| One server, people must be able to log out at once | a session table |
+| Many servers, short requests, no shared table | a signed token that ends soon |
+| A partner company that calls the service | a long random key per partner, stored as a hash |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Trusting what the app says">
+
+A field `"user": "ana"` in a request proves nothing. Anybody can send any text. Only a token that the server made, and can check, tells who is asking.
+
+</Trap>
+
+<Trap title="A token made with random">
+
+`random` can be predicted. A token from `random.getrandbits` or `random.choice` is a door with a known key. Use `secrets`.
+
+</Trap>
+
+<Trap title="Secrets inside a signed token">
+
+The data of a signed token can be read by anybody who has it. A phone number, a password or an address does not belong there.
+
+</Trap>
+
+<Trap title="Checking who, but not what">
+
+The token is right, so the request is answered. But may a customer delete trips? Ask the second question on every request, on the server, and say no to anything unknown.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Logging in with Google or Microsoft** on another site uses a standard called OAuth. At the end, that site gets tokens much like these.
+- **Web frameworks** such as Django and Flask keep sessions with cookies. Flask's cookies are signed with HMAC, much like the tokens of this lesson.
+- **API keys** of services such as payment providers are long random tokens, one per customer.
+
+### Interview questions
+
+<Interview q="What is the difference between authentication and authorization?">
+Authentication finds out who is making the request, for example from a token. Authorization decides whether that identity may do the requested action, for example from its role. Both must be checked on the server for every request.
+</Interview>
+
+<Interview q="What does an HMAC tag protect against, and what not?">
+It shows that the data was made by someone with the key and was not changed. It does not hide the data: anyone with the token can read it.
+</Interview>
+
+<Interview q="Session tokens or signed tokens?">
+Session tokens are random and looked up in a server-side table, so they can be revoked at once but need shared storage. Signed tokens carry their data and need only the key, but are hard to revoke before they expire, so they should be short-lived.
+</Interview>
+
+### What this connects to
+
+The **salt and slow hash** of the last lesson check the password once. **HTTP headers** carry the token. And the **hmac** module gave you `compare_digest`: now you know what the rest of it does.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What else comes in?
+
+Every request now says who sends it, and the server checks what they may do. A partner logs in correctly, and sends this:
+
+<Say who="Noor" role="data work">The partner's token is fine. But they returned "-40" bikes to Park, and now Park has fewer than zero.</Say>
+
+A known sender is not the same as a good request.
+
+**Next time:** never trust what comes in.
+
+<Finish />

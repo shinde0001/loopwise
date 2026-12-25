@@ -1,0 +1,318 @@
+id: config-files
+title: "Settings for each machine"
+tagline: "One script for every branch: defaults for all, a small file for each machine, and no surprises."
+minutes: 30
+concepts: [settings-layers, read-not-source, known-keys, send-settings]
+requires: [many-machines]
+goals:
+  - Keep the values that differ between machines in key=value files, out of the script
+  - Load defaults and then a machine's own file, so that the narrower value wins
+  - Read a settings file as data, and reject unknown keys and bad values with the line number
+  - Send the settings for a machine to it through ssh
+example:
+  output: "harbour: keep 7 days, logs in logs\nhill: keep 14 days, logs in var/log\nconf/park.conf: unknown setting keep_day\npark: keep 7 days, logs in logs"
+  lines:
+    "2": "A comment for people: what the script is for."
+    "3": "A folder for the settings files."
+    "4": "The defaults for every branch: a comment and two settings, one on each line."
+    "5": "Hill's own file holds only what is different at Hill."
+    "6": "Park's file has a typing mistake: keep_day instead of keep_days."
+    "8": "An associative array: the values, found by their names."
+    "9": "A function that reads one settings file."
+    "10": "Two local names, so that the function does not change names outside."
+    "11": "Reads line by line. IFS='=' cuts at the first =, so the name goes into key and the rest into value."
+    "12": "Skips empty lines and comments."
+    "13": "Only known keys are accepted."
+    "14": "A known key: its value goes into the array and overwrites what was there."
+    "15": "Every other key gets a message with the file name, on the error stream."
+    "16": "End of case."
+    "17": "The file named in the first argument is the input of the loop."
+    "18": "End of the function."
+    "20": "The same steps for each branch."
+    "21": "Empties the array, so that no values from the last branch are left."
+    "22": "The defaults first."
+    "23": "Does this branch have its own file?"
+    "24": "Then it is read second, and its values win."
+    "25": "End of the if."
+    "26": "Prints the result for this branch."
+    "27": "End of the loop."
+demos:
+  two-files: { output: "keep 14 days, logs in logs\n" }
+  source-danger: { output: "--- with source:\nI am a settings file, and I just ran a command.\nkeep_days is 7\n--- read line by line:\nkey [keep_days], value [7]\nkey [log_dir], value [logs; echo \"I am a settings file, and I just ran a command.\"]\n", warns: true }
+  spaces: { output: "key [keep_days ], value [ 14]\nunknown setting: keep_days \n" }
+  layers: { output: "keep 14 days\nkeep 3 days\nkeep 14 days\n" }
+  send: { output: "sent, status 0\nkeep_days=14\n" }
+  inside: { output: "harbour: keep 7 days, logs in logs\nhill: keep 14 days, logs in var/log\nconf/park.conf: unknown setting keep_day\npark: keep 7 days, logs in logs\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: settings-layers
+    prompt: "Hill needs another log folder and longer backups. What keeps the night script easy to read for five branches?"
+    options:
+      - { text: "Copy the script once for each branch and change the copies", why: "Then a fix must be made five times, and the copies slowly drift apart.", mistake: copy-per-host }
+      - { text: "One script, and a small settings file for each branch", correct: true }
+      - { text: "An if for each branch inside the script", why: "It works for one branch. Picture it with five, each with three values.", mistake: if-per-host }
+    explain: "The code is the same everywhere. Only the values differ, so only the values should live apart."
+  - id: what-goes-where
+    type: choice
+    concept: settings-layers
+    prompt: "Every branch keeps logs in `logs`, except Hill. Where does `log_dir=logs` belong?"
+    options:
+      - { text: "In defaults.conf, and Hill's own value in hill.conf", correct: true }
+      - { text: "In each of the five branch files", why: "Then a change for all means five changes.", mistake: repeat-defaults }
+      - { text: "Only in hill.conf, because Hill is the special one", why: "Hill's value is var/log. Where do the other four find theirs?", mistake: default-in-exception }
+    explain: "The wide file holds the common value once. A narrow file holds only the exception."
+  - id: last-wins
+    type: output
+    concept: settings-layers
+    prompt: "Hill's file sets only one key. What does this print?"
+    code: |
+      printf '%s\n' 'keep_days=7' 'log_dir=logs' > defaults.conf
+      printf '%s\n' 'log_dir=var/log' > hill.conf
+      declare -A conf
+      for file in defaults.conf hill.conf; do
+        while IFS='=' read -r key value; do
+          conf[$key]=$value
+        done < "$file"
+      done
+      echo "${conf[keep_days]} ${conf[log_dir]}"
+    answer: "7 var/log"
+    hint: "Which file sets which key, and which file is read last?"
+    explain: "keep_days comes only from the defaults. log_dir is set twice, and the value from hill.conf overwrites the first one."
+  - id: fill-ifs
+    type: blank
+    concept: read-not-source
+    prompt: "Fill the gap so that `read` cuts each line at the `=` sign."
+    code: |
+      echo 'keep_days=14' > hill.conf
+      while ____ read -r key value; do
+        echo "$key -> $value"
+      done < hill.conf
+    accept: ["IFS='='", "IFS=\"=\""]
+    hint: "Set the separator of read, for this one command only."
+    explain: "IFS in front of read changes the separator just for that read. It prints keep_days -> 14."
+  - id: why-not-source
+    type: choice
+    concept: read-not-source
+    prompt: "Why does the night job not load `hill.conf` with `source`?"
+    options:
+      - { text: "source is slower than a while read loop", why: "Speed does not matter for ten lines. What does source do with a line?", mistake: source-is-slow }
+      - { text: "source cannot read lines with an = sign", why: "It can: name=value is a normal Bash line.", mistake: source-no-equals }
+      - { text: "source runs every line of the file as a command", correct: true }
+    explain: "Whoever can change the file could make the night job do anything it is allowed to do. Read it as plain data."
+  - id: spaces-bug
+    type: bug
+    concept: known-keys
+    prompt: "The script says `unknown setting` for a setting that looks right. Which line of the settings file is the cause?"
+    code: |
+      # Hill's settings
+      log_dir=var/log
+      keep_days = 14
+      night_hour=3
+    line: 3
+    hint: "Where exactly does read cut this line, and what is left of the key?"
+    explain: "The key becomes keep_days with a space at the end, which is not a known key. Write keep_days=14 without spaces."
+  - id: env-wins
+    type: output
+    concept: settings-layers
+    prompt: "The files gave `keep=14`. What does this print?"
+    code: |
+      keep=14
+      echo "${KEEP_DAYS:-$keep}"
+      KEEP_DAYS=3
+      echo "${KEEP_DAYS:-$keep}"
+    answer: "14\n3"
+    hint: "Is KEEP_DAYS set the first time?"
+    explain: "Without KEEP_DAYS the value from the files is taken. Once it is set, the narrower layer wins."
+  - id: send-file
+    type: choice
+    concept: send-settings
+    prompt: "What does `ssh hill 'cat > night.conf' < conf/hill.conf` do?"
+    options:
+      - { text: "It writes the local file conf/hill.conf into night.conf on Hill", correct: true }
+      - { text: "It copies night.conf from Hill into conf/hill.conf", why: "Look at the direction of each arrow, and where it runs.", mistake: send-reversed }
+      - { text: "It fails, because cat on Hill cannot see a file at Central", why: "cat does not open the file. Where does its input come from?", mistake: remote-cannot-read-stdin }
+    explain: "The local shell opens conf/hill.conf as the input of ssh. ssh sends it to Hill, where cat writes it into night.conf."
+  - id: value-equals
+    type: output
+    concept: read-not-source
+    prompt: "A value holds an `=` itself. What does this print?"
+    code: |
+      echo 'filter=kind=novel' > report.conf
+      IFS='=' read -r key value < report.conf
+      echo "$key | $value"
+    answer: "filter | kind=novel"
+    hint: "With two names, read puts everything after the first cut into the last name."
+    explain: "The last name gets the rest of the line, = signs included."
+  - id: reset-bug
+    type: bug
+    concept: settings-layers
+    prompt: "`defaults.conf` has no `log_dir`. Only `hill.conf` sets `log_dir=var/log`, and yet Park prints var/log too. Before which line is something missing?"
+    code: |
+      declare -A conf
+      for host in hill park; do
+        load conf/defaults.conf
+        [[ -f conf/$host.conf ]] && load "conf/$host.conf"
+        echo "$host: ${conf[log_dir]:-logs}"
+      done
+    line: 3
+    hint: "What is in conf when the loop starts with Park?"
+    explain: "The array still holds Hill's values. Put conf=() before line 3, so that each branch starts empty."
+  - id: order-load
+    type: order
+    concept: known-keys
+    prompt: "Read a settings file and complain about every unknown key. One line does not belong."
+    lines:
+      - "printf '%s\\n' 'keep_days=7' 'colour=red' > night.conf"
+      - "while IFS='=' read -r key value; do"
+      - "  case $key in"
+      - "    keep_days) echo \"keep $value days\" ;;"
+      - "    *) echo \"unknown setting $key\" ;;"
+      - "  esac"
+      - "done < night.conf"
+    extra: ["source night.conf"]
+    hint: "Make the file, then read it line by line."
+    explain: "It prints keep 7 days and unknown setting colour. source is not needed and would run the file."
+exercises:
+  - id: branch-settings
+    title: Hill's own values
+    level: warm-up
+    concept: settings-layers
+    story: "Tariq sees the default values for Hill. The file hill.conf is there, but nobody reads it."
+    task: "For each branch, load `conf/defaults.conf` and then, if it exists, `conf/NAME.conf`. Leave the line that prints as it is."
+    hints:
+      - "Which file is read now, and which one is missing?"
+      - "After the defaults, read the branch file, but only when it exists."
+      - "`if [[ -f conf/$host.conf ]]; then load \"conf/$host.conf\"; fi`"
+    mustUse: [{ pattern: "\\s-[fer]\\s", say: "Test that the branch file exists before you load it." }]
+    tests:
+      - { expect: "harbour: keep 7 days, logs in logs, starts at 2\nhill: keep 14 days, logs in var/log, starts at 2\npark: keep 7 days, logs in logs, starts at 3", about: "three branches" }
+    solutionNotes: "The branch file is read second, so its keys overwrite the defaults, and keys that it does not mention keep their default."
+  - id: strict-settings
+    title: A strict reader
+    level: core
+    concept: known-keys
+    story: "Somebody wrote `keep_day=30` into a file, and for three months Park kept 7 days."
+    task: "A settings file arrives on standard input. Skip empty lines and lines that start with `#`. Accept only `keep_days` (a whole number) and `log_dir`. For each other key print `line N: unknown setting KEY`; for a keep_days that is not a whole number print `line N: keep_days must be a whole number`. Count every line of the input for N. If there were problems, print `problems: N` and end with status 1. Otherwise print `settings ok: keep D days, logs in L`, with 7 and logs when a key is missing."
+    hints:
+      - "Which line number does a comment line have? It still counts."
+      - "Count each line first, then skip; a case on the key, and a pattern test for the number."
+      - "`[[ $value =~ ^[0-9]+$ ]]`, and at the end `${conf[keep_days]:-7}`."
+    mustUse: [{ pattern: "\\bcase\\b|=~", say: "Check each key against the known ones." }]
+    tests:
+      - { stdin: "keep_days=14\nlog_dir=var/log\n", expect: "settings ok: keep 14 days, logs in var/log", about: "a good file" }
+      - { stdin: "# Hill\nkeep_days=two weeks\nlog_dir=var/log\n", expect: "line 2: keep_days must be a whole number\nproblems: 1", about: "a word instead of a number" }
+      - { stdin: "\nkeep_day=30\n", expect: "line 2: unknown setting keep_day\nproblems: 1", about: "a typing mistake in a key" }
+      - { stdin: "log_dir=old\nkeep_days=\nmode=fast\n", expect: "line 2: keep_days must be a whole number\nline 3: unknown setting mode\nproblems: 2", hidden: true, about: "an empty value and a strange key" }
+      - { stdin: "", expect: "settings ok: keep 7 days, logs in logs", hidden: true, about: "an empty file" }
+    solutionNotes: "A strict reader turns a silent wrong value into a message with a line number. That is the difference between three months and three minutes."
+  - id: push-settings
+    title: Send each branch its settings
+    level: stretch
+    required: false
+    concept: send-settings
+    story: "The branches should not read files at Central at night. Each one gets its own final file."
+    task: "For each branch, load the defaults and its own file, then write all its settings as `key=value` lines, sorted, and send them through ssh into `night.conf` on that machine. Leave the second loop as it is: it shows what arrived."
+    hints:
+      - "The keys of an associative array come in no fixed order. What makes the file the same on every run?"
+      - "Loop over the keys, pipe the lines into sort and into a file, then give that file to ssh as its input."
+      - "`for key in \"${!conf[@]}\"; do echo \"$key=${conf[$key]}\"; done | sort > \"conf/$host.final\"` and `ssh \"$host\" 'cat > night.conf' < \"conf/$host.final\"`"
+    mustUse: [{ pattern: "ssh[^\\n]*<|<[^\\n]*ssh", say: "Send the file as the input of ssh." }]
+    tests:
+      - { expect: "== harbour\nkeep_days=7\nlog_dir=logs\nnight_hour=2\n== hill\nkeep_days=14\nlog_dir=var/log\nnight_hour=2\n== park\nkeep_days=7\nlog_dir=logs\nnight_hour=3", about: "three branches" }
+    solutionNotes: "The branch gets one finished file with all its values. It needs neither the defaults nor the other branches' files."
+ownWords:
+  prompt: "Explain to Tariq how the night job finds Hill's 14 days, and why a typing mistake no longer goes unnoticed."
+  model: "The script reads defaults.conf first, where keep_days is 7, and then hill.conf, where it is 14. The second value overwrites the first, so Hill gets 14 and everybody else 7. The files are read as data, line by line, never run. Every key is checked against a list of known keys, so keep_day is reported with its line number."
+check:
+  - id: c-layer
+    type: output
+    concept: settings-layers
+    prompt: "Two files set `night_hour`. What does this print?"
+    code: |
+      printf '%s\n' 'night_hour=2' > defaults.conf
+      printf '%s\n' 'night_hour=3' > park.conf
+      declare -A conf
+      for f in park.conf defaults.conf; do
+        while IFS='=' read -r k v; do conf[$k]=$v; done < "$f"
+      done
+      echo "${conf[night_hour]}"
+    answer: "2"
+    hint: "Look at the order of the files in the loop."
+    explain: "The defaults are read last here, so they overwrite Park's value. The narrow file must come last."
+  - id: c-source
+    type: choice
+    concept: read-not-source
+    prompt: "`branch.conf` holds the line `log_dir=$(rm -rf old)`. What happens with `IFS='=' read -r key value`?"
+    options:
+      - { text: "The folder old is removed while the line is read", why: "read does not run anything. Which command would?", mistake: read-runs-code }
+      - { text: "value holds the text $(rm -rf old), and nothing runs", correct: true }
+      - { text: "read stops with a syntax error", why: "For read, it is just text.", mistake: read-parses-code }
+    explain: "read stores text. Only source, eval or an unquoted use in a command could make it run."
+  - id: c-unknown
+    type: output
+    concept: known-keys
+    prompt: "A file with a typing mistake. What does this print?"
+    code: |
+      printf '%s\n' 'keep_days=7' 'keep_day=30' > night.conf
+      while IFS='=' read -r key value; do
+        case $key in
+          keep_days) echo "ok $value" ;;
+          *) echo "unknown $key" ;;
+        esac
+      done < night.conf
+    answer: "ok 7\nunknown keep_day"
+    hint: "Each line is checked against the one known key."
+    explain: "The typing mistake is caught instead of being ignored."
+  - id: c-env
+    type: choice
+    concept: settings-layers
+    prompt: "Ines wants Hill to keep 30 days, only for tonight's run. What is the narrowest way?"
+    options:
+      - { text: "Change keep_days in defaults.conf", why: "That changes every branch, and every night.", mistake: change-defaults }
+      - { text: "Run `KEEP_DAYS=30 bash night.sh` on Hill, if the script reads KEEP_DAYS", correct: true }
+      - { text: "Change hill.conf and change it back tomorrow", why: "Possible, but who remembers tomorrow?", mistake: edit-and-revert }
+    explain: "A variable in front of a command lives only for that one run."
+  - id: c-reset
+    type: blank
+    concept: settings-layers
+    prompt: "Fill the gap so that each branch starts with an empty array."
+    code: |
+      declare -A conf
+      for host in hill park; do
+        ____
+        [[ $host == hill ]] && conf[log_dir]=var/log
+        echo "$host: ${conf[log_dir]:-logs}"
+      done
+    accept: ["conf=()", "unset conf; declare -A conf"]
+    hint: "Give the array a value with nothing in it."
+    explain: "Without the reset, Park would print var/log, the value left over from Hill."
+  - id: c-send
+    type: output
+    concept: send-settings
+    prompt: "A file travels to Park and back. What does this print?"
+    code: |
+      ssh() { (cd "machines/$1" && bash -c "${*:2}"); }
+      mkdir -p machines/park
+      echo 'night_hour=3' > park.final
+      ssh park 'cat > night.conf' < park.final
+      ssh park 'cat night.conf' < /dev/null
+    answer: "night_hour=3"
+    hint: "Where does cat on Park get its input in the first ssh?"
+    explain: "The file travels as the input of ssh and is written on Park. The second ssh reads it back."
+  - id: c-order
+    type: order
+    concept: settings-layers
+    prompt: "Load the defaults, then the branch file, then print. Put the lines in order."
+    lines:
+      - "declare -A conf"
+      - "conf[keep_days]=7"
+      - "conf[keep_days]=14"
+      - "echo \"keep ${conf[keep_days]} days\""
+    hint: "The wide value first, the narrow one after it."
+    explain: "It prints keep 14 days, because the branch value came last."
+references:
+  - { title: "Bash manual: the read builtin", url: "https://www.gnu.org/software/bash/manual/html_node/Bash-Builtins.html" }
+  - { title: "OpenBSD manual: ssh_config(5)", url: "https://man.openbsd.org/ssh_config" }
+  - { title: "ShellCheck wiki: SC1090 (source of a file that changes)", url: "https://www.shellcheck.net/wiki/SC1090" }

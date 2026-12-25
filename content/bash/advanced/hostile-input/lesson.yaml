@@ -1,0 +1,282 @@
+id: hostile-input
+title: "Input that attacks"
+tagline: "Names that look like options, text that becomes code, paths that climb out: keep input as data."
+minutes: 35
+concepts: [dash-names, injection, allow-list, odd-names]
+requires: [secrets-in-scripts]
+goals:
+  - Protect commands from names that start with a dash, with -- or ./
+  - Explain command injection, and pass input as a quoted argument instead of gluing it into code
+  - Check input against an allow-list with =~, and refuse the rest with printf %q
+  - Handle paths with ../, numbers that are not numbers, and file names with new lines
+example:
+  output: "Bo Chan: 1\nrefused: -v\nrefused: Ana\\;\\ echo\\ HACKED\nrefused: ../secret"
+  lines:
+    "2": "A comment for people: what the script does."
+    "3": "The member file, for this practice run."
+    "4": "The requests from the desk: one ordinary name and three hostile ones."
+    "5": "The allow-list: a letter first, then only letters and spaces."
+    "7": "Reads one request at a time, exactly as it is."
+    "8": "A name that does not match the rule..."
+    "9": "...is refused. %q shows it safely, with every odd character marked."
+    "10": "Goes on with the next name."
+    "11": "End of the check."
+    "12": "A good name reaches grep as one argument after --, never as code."
+    "13": "End of the loop, which reads requests.txt."
+demos:
+  dash-name: { output: "cat *\n     1\tfirst\n     2\tsecond\ncat ./*\nfirst\nsecond\n" }
+  glued: { output: "glued into code:\n1\nHACKED\ngiven as an argument:\n0\n" }
+  quote-q: { output: "plain:\nLooking up Ana\nHACKED\nwith %q:\nLooking up Ana; echo HACKED\n" }
+  allow: { output: "ok: Ana Lee\nrefused: -v\nrefused: Bo\\;\\ rm\\ -rf\\ ~\nok: Ines Diaz\n" }
+  traversal: { output: "march -> March: 412 loans\n../secret/db -> Lib-2026-night\n" }
+  arith: { output: "this ran\ntotal: 0\n" }
+  newlines: { output: "ls | while read:\n[march.txt]\n[two]\n[lines.txt]\nfind -print0 | while read -d '':\n[./march.txt]\n[./two\nlines.txt]\n" }
+  inside: { output: "Bo Chan: 1\nrefused: -v\nrefused: Ana\\;\\ echo\\ HACKED\nrefused: ../secret\n" }
+  write-it: { output: "1\nHACKED\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: injection
+    prompt: "What does `bash -c \"grep -c $name members.txt\"` do with the name `x; rm -rf ~`?"
+    options:
+      - { text: "It counts the name x; rm -rf ~ and finds nothing", why: "The text is run as code. What does ; mean in code?", mistake: text-stays-text }
+      - { text: "It runs grep, and then deletes the home folder", correct: true }
+      - { text: "bash refuses the semicolon", why: "A semicolon is ordinary code for bash.", mistake: bash-refuses }
+    explain: "The name was glued into a text that bash runs. The semicolon ends grep and starts the attacker's command."
+  - id: fill-dashes
+    type: blank
+    concept: dash-names
+    prompt: "Fill the gap so that a file called `-n` is printed, not taken as an option."
+    code: |
+      touch -- -n
+      echo 'hello' > -n
+      cat ____ -n
+    accept: ["--"]
+    hint: "Two characters that end the options."
+    explain: "After --, cat treats -n as a file name. It prints hello."
+  - id: glued-q
+    type: output
+    concept: injection
+    prompt: "The same title, run by eval and printed by echo. What does this print?"
+    code: |
+      title='Dune; echo extra'
+      eval "echo Book: $title"
+      echo "Book: $title"
+    answer: "Book: Dune\nextra\nBook: Dune; echo extra"
+    hint: "eval runs the text as code. The second line only prints."
+    explain: "eval turned the title into two commands. The plain echo kept it as one piece of text."
+  - id: allow-q
+    type: output
+    concept: allow-list
+    prompt: "Four card numbers against the rule. What does this print?"
+    code: |
+      rule='^[0-9]{6}$'
+      for card in 123456 12345 '123456 ' 654321; do
+        if [[ $card =~ $rule ]]; then echo "ok $card"; else echo "no"; fi
+      done
+    answer: "ok 123456\nno\nno\nok 654321"
+    hint: "Exactly six digits, from the start ^ to the end $."
+    explain: "Five digits are too few, and a trailing space is not a digit. ^ and $ make the rule cover the whole text."
+  - id: regex-q
+    type: choice
+    concept: allow-list
+    prompt: "Why is `[[ $name =~ [A-Za-z]+ ]]` a weak check for a name?"
+    options:
+      - { text: "It is true when any part of the text has a letter, so x; rm -rf ~ passes", correct: true }
+      - { text: "It does not allow capital letters", why: "A-Z is in the brackets.", mistake: misread-range }
+      - { text: "=~ only works with numbers", why: "=~ works with any text.", mistake: regex-numbers }
+    explain: "Without ^ and $, the pattern needs to match only a part. Anchor it to the whole text."
+  - id: traversal-q
+    type: choice
+    concept: allow-list
+    prompt: "The script prints `reports/$month.txt`. Which check stops the month `../secret/db`?"
+    options:
+      - { text: "`[[ $month =~ ^[a-z]+$ ]]`", correct: true }
+      - { text: "`[[ -f reports/$month.txt ]]`", why: "That file exists. It is the secret.", mistake: exists-is-safe }
+      - { text: "`month=\"${month// /}\"`", why: "That only removes spaces.", mistake: strip-spaces }
+    explain: "Only letters leaves no room for / or . so the path cannot climb out."
+  - id: arith-q
+    type: choice
+    concept: allow-list
+    prompt: "A fine comes from a file and is added with `(( total += fine ))`. What must happen first?"
+    options:
+      - { text: "Nothing: (( )) only does arithmetic", why: "A value like x[$(command)0] makes Bash run the command.", mistake: arith-is-safe }
+      - { text: "Check it with `[[ $fine =~ ^[0-9]+$ ]]`", correct: true }
+      - { text: "Put it in quotes: `(( total += \"$fine\" ))`", why: "Inside (( )) the value is still worked out as a calculation.", mistake: quotes-in-arith }
+    explain: "A number that comes from outside is checked to be a number before any calculation."
+  - id: newline-q
+    type: choice
+    concept: odd-names
+    prompt: "Which loop handles a file name that holds a new line?"
+    options:
+      - { text: "`ls | while IFS= read -r f; do ...; done`", why: "read stops at the new line inside the name.", mistake: ls-loop }
+      - { text: "`find . -type f -print0 | while IFS= read -r -d '' f; do ...; done`", correct: true }
+      - { text: "`for f in $(ls); do ...; done`", why: "This splits at spaces and new lines.", mistake: for-ls }
+    explain: "The null character cannot be in a name, so it is a safe end mark. A glob such as for f in ./* is safe too."
+  - id: predict-eval
+    type: output
+    concept: injection
+    prompt: "A pretend ssh runs its text here. What does this print?"
+    code: |
+      ssh() { bash -c "${*:2}"; }
+      file='notes.txt; echo surprise'
+      printf -v safe '%q' "$file"
+      ssh hill "echo Sending $safe"
+    answer: "Sending notes.txt; echo surprise"
+    hint: "%q puts a backslash in front of every character that is special for the shell."
+    explain: "The far shell sees notes.txt\\;\\ echo\\ surprise and prints it as one word."
+  - id: predict-arg
+    type: output
+    concept: injection
+    prompt: "The text for bash -c is fixed, and the name comes as an argument. What does this print?"
+    code: |
+      name='Ana; echo HACKED'
+      bash -c 'echo "Looking up $1"' _ "$name"
+    answer: "Looking up Ana; echo HACKED"
+    hint: "The single quotes keep the code fixed. Where does $1 come from?"
+    explain: "The code never changes; the name arrives as $1 and is only printed. The _ fills $0."
+  - id: order-check
+    type: order
+    concept: allow-list
+    prompt: "Check a card number from the input, refuse it or look it up. One line does not belong."
+    lines:
+      - "card='12a456'"
+      - "rule='^[0-9]{6}$'"
+      - "if [[ ! $card =~ $rule ]]; then"
+      - "  printf 'refused: %q\\n' \"$card\""
+      - "  exit 1"
+      - "fi"
+      - "cat -- \"cards/$card.txt\""
+    extra: ["eval \"cat cards/$card.txt\""]
+    hint: "Rule first, then the check, then the use."
+    explain: "It prints refused: 12a456. The extra line would glue the card into code again."
+exercises:
+  - id: dash-files
+    title: The file called -n
+    level: warm-up
+    concept: dash-names
+    story: "Since this morning, the list of returns has line numbers. Somebody left a file called -n in the folder."
+    task: "Change only the last line, so that every file is printed and none is taken as an option."
+    hints:
+      - "What does cat see when the glob is expanded?"
+      - "End the options before the names, or make every name start with ./."
+      - "`cat -- *` or `cat ./*`"
+    mustUse: [{ pattern: "--|\\./\\*", say: "Use -- or ./* so that no name becomes an option." }]
+    tests:
+      - { expect: "Hill: 3 books\nPark: 5 books", about: "the returns of today" }
+    solutionNotes: "-- ends the options for nearly every command. ./* works even for the few commands that do not know --."
+  - id: no-glue
+    title: Take the name out of the code
+    level: core
+    concept: injection
+    story: "A name with a semicolon made the count script run a command of its own."
+    task: "The script reads one name and counts it in members.txt. Count it without bash -c: give the name to grep as one argument after `--`, so that any name stays data."
+    hints:
+      - "Which line turns the name into code?"
+      - "grep can be called directly, with the name in double quotes."
+      - "`count=$(grep -c -- \"$name\" members.txt)`"
+    mustUse: [{ pattern: "grep\\s+-c\\s+--\\s", say: "Give grep -c the name after --." }]
+    tests:
+      - { stdin: "Ana Lee\n", expect: "Ana Lee: 1", about: "a name with a space" }
+      - { stdin: "x; echo HACKED #\n", expect: "x; echo HACKED #: 0", about: "a name with a command in it" }
+      - { stdin: "Bo\n", expect: "Bo: 1", about: "part of a name" }
+      - { stdin: "Ines Diaz\n", expect: "Ines Diaz: 1", hidden: true, about: "another name with a space" }
+    solutionNotes: "Without bash -c there is no second shell to read the name as code. -- protects against names that start with a dash."
+  - id: only-cards
+    title: Only six digits
+    level: stretch
+    required: false
+    concept: allow-list
+    story: "Somebody asked for the card ../secret/db, and got the database password."
+    task: "Before a card is looked up, check that it is exactly six digits. Refuse any other input with `printf 'refused: %q\\n' \"$card\"`, and go on with the next line."
+    hints:
+      - "Describe what a good card looks like, from start to end."
+      - "Keep the pattern ^[0-9]{6}$ in a name, and test with =~."
+      - "`if [[ ! $card =~ $card_rule ]]; then printf 'refused: %q\\n' \"$card\"; continue; fi`"
+    mustUse: [{ pattern: "=~", say: "Check the card with =~ and a pattern." }]
+    tests:
+      - { stdin: "123456\n654321\n", expect: "123456: Ana Lee\n654321: Bo Chan", about: "two good cards" }
+      - { stdin: "123456\n../secret/db\n", expect: "123456: Ana Lee\nrefused: ../secret/db", about: "a path that climbs out" }
+      - { stdin: "-1\n12a456\n", expect: "refused: -1\nrefused: 12a456", about: "a dash and a letter" }
+      - { stdin: "654321; ls\n", expect: "refused: 654321\\;\\ ls", hidden: true, about: "a card with a command after it" }
+    solutionNotes: "The allow-list stops every attack at once, even those you did not think of. %q makes the refused input readable and harmless in the log."
+ownWords:
+  prompt: "Explain to Tariq why the name x; rm -rf ~ was dangerous, and the three habits that make it harmless."
+  model: "The script glued the name into a text that bash -c ran as code, so the semicolon ended grep and started the attacker's command. First, never build code from input: give it to the command as one quoted argument. Second, put -- or ./ in front of names, so that a name can never become an option. Third, check that the input looks like a name with an allow-list, and refuse everything else."
+check:
+  - id: c-inject
+    type: choice
+    concept: injection
+    prompt: "Which line is open to command injection?"
+    options:
+      - { text: "`grep -c -- \"$name\" members.txt`", why: "The name is one argument, never code.", mistake: argument-is-code }
+      - { text: "`ssh hill \"grep -c $name members.txt\"`", correct: true }
+      - { text: "`printf '%s\\n' \"$name\"`", why: "printf only prints its argument.", mistake: printf-runs }
+    explain: "ssh sends a text that the far shell runs. The name is glued into it."
+  - id: c-dash
+    type: output
+    concept: dash-names
+    prompt: "A file called -n, and the glob ./*. What does this print?"
+    code: |
+      mkdir -p box && cd box || exit 1
+      echo 'one' > a.txt
+      touch -- -n
+      cat ./* | wc -l
+    answer: "1"
+    hint: "Is ./-n an option?"
+    explain: "./-n is a name, and the file is empty. Only the line one is printed."
+  - id: c-allow
+    type: choice
+    concept: allow-list
+    prompt: "Why is an allow-list safer than a deny-list?"
+    options:
+      - { text: "It is shorter to write", why: "Not always; that is not the reason.", mistake: shorter }
+      - { text: "Whatever you forgot is refused, instead of let through", correct: true }
+      - { text: "Bash runs it faster", why: "Speed is not the point.", mistake: faster }
+    explain: "A deny-list must name every danger. An allow-list only names what is good."
+  - id: c-q
+    type: output
+    concept: allow-list
+    prompt: "A refused input, shown with %q. What does this print?"
+    code: |
+      printf 'refused: %q\n' 'a b;c'
+    answer: "refused: a\\ b\\;c"
+    hint: "%q puts a backslash in front of each special character."
+    explain: "The space and the semicolon are marked, so the text could be given back to a shell as one word."
+  - id: c-arg
+    type: blank
+    concept: injection
+    prompt: "Fill the gap so that the name reaches the fixed code as $1."
+    code: |
+      name='Bo; echo no'
+      bash -c 'echo "name: $1"' _ ____
+    accept: ["\"$name\""]
+    hint: "The name, in double quotes."
+    explain: "It prints name: Bo; echo no. The code stays the same, whatever the name is."
+  - id: c-path
+    type: bug
+    concept: allow-list
+    prompt: "Which line lets a request read files outside reports/?"
+    code: |
+      IFS= read -r month
+      [[ -n $month ]] || exit 1
+      [[ $month != *';'* ]] || exit 1
+      cat -- "reports/$month.txt"
+    line: 3
+    hint: "Which check is a deny-list that forgot something?"
+    explain: "It refuses only semicolons, so ../secret/db passes. Use an allow-list such as ^[a-z]+$."
+  - id: c-odd
+    type: output
+    concept: odd-names
+    prompt: "How many lines does this print?"
+    code: |
+      mkdir -p d && cd d || exit 1
+      touch $'a\nb'
+      find . -type f -print0 | while IFS= read -r -d '' f; do echo "file: ${#f} characters"; done | wc -l
+    answer: "1"
+    hint: "How many files are there?"
+    explain: "One file, read in one piece up to its null character, so the loop runs once."
+references:
+  - { title: "Bash manual: Conditional Constructs ([[ and =~)", url: "https://www.gnu.org/software/bash/manual/html_node/Conditional-Constructs.html" }
+  - { title: "BashFAQ/050: I'm trying to put a command in a variable", url: "https://mywiki.wooledge.org/BashFAQ/050" }
+  - { title: "OWASP: OS Command Injection Defense Cheat Sheet", url: "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html" }

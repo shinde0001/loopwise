@@ -1,0 +1,493 @@
+id: the-library-goes-unattended
+kind: project
+title: The library goes unattended
+tagline: One close-day job, made safe to run alone - checked input, every branch over ssh, a secret kept secret, and a dry run.
+minutes: 120
+after: script-review
+context:
+  - "Every evening the close-day job counts the loans of the branches and sends the total to the report service. From next month nobody will watch it: it runs alone, and its input comes from the desk."
+  - "You take the old job and fix what Wren's review found, one stage at a time. ssh and the report service are pretended by functions, so nothing leaves this computer."
+  - Every run starts with fresh files, so nothing can break.
+rules:
+  - "The first input line is the mode of the key file, such as `600`. In the last stage it may be followed by `dry`, as in `600 dry`."
+  - "Every other line is the name of a branch, as the desk typed it. Real branches have names in small letters; hill, park and oak have machines, river has none."
+starter: |
+  #!/bin/bash
+  # The practice world: the key, the loans, and the branch machines. Leave these lines as they are.
+  read -r key_mode run_mode
+  export run_mode  # "dry" or empty; only the last stage uses it
+  mkdir -p secret machines/hill machines/park machines/oak
+  echo 'Lib-2026-night' > secret/db.pass
+  chmod "$key_mode" secret/db.pass
+  printf '%s\n' 'hill Dune' 'park Emma' 'hill Emma' 'oak Dune' 'hill Ulysses' > loans.txt
+  printf '%s\n' Dune Emma Ulysses Kafka > machines/hill/loans.txt
+  printf '%s\n' Emma Momo > machines/park/loans.txt
+  : > machines/oak/loans.txt
+
+  # ssh BRANCH TEXT: a pretend ssh. It runs TEXT in machines/BRANCH, and reads the rest of
+  # its input like the real one, unless -n is given. Leave it as it is.
+  ssh() {
+    if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi
+    local host=$1; shift
+    [[ -d machines/$host ]] || { echo "ssh: connect to host $host: No route to host" >&2; return 255; }
+    (cd "machines/$host" && bash -c "$*"; s=$?; cat > /dev/null; exit "$s")
+  }
+
+  # send_report ...: plays the report service. Leave it as it is.
+  send_report() {
+    echo "visible to all: send_report $*"
+    local pw
+    if [[ $1 == --password-stdin ]]; then IFS= read -r pw; shift; else pw=$2; shift 2; fi
+    if [[ $pw == Lib-2026-night ]]; then echo "report sent: $1"; else echo "report refused"; fi
+  }
+
+  # The close-day job. Your part starts here.
+  total=0
+  while IFS= read -r branch; do
+    count=$(bash -c "grep -c '^$branch ' loans.txt")
+    echo "$branch: $count"
+    total=$(( total + count ))
+  done
+  echo "total: $total"
+  password=$(< secret/db.pass)
+  send_report --password "$password" "total=$total"
+stages:
+  - id: checked-names
+    title: Names, not code
+    level: warm-up
+    concept: allow-list
+    story: "Wren: \"Type hill' loans.txt; echo HACKED # at the desk, and see what the job runs.\""
+    task: "Before a branch is counted, check it against the rule `^[a-z]+$`. Refuse any other line with `printf 'refused: %q\\n' \"$branch\"`, and go on with the next line. Count with grep directly, with the branch as an argument after `--`, not with bash -c."
+    hints:
+      - "Which line turns the branch into code, and which lines decide whether a branch is good?"
+      - "Keep the rule in a name and test with =~. grep -c -- \"^$branch \" loans.txt counts without a second shell."
+      - "`if [[ ! $branch =~ $branch_rule ]]; then printf 'refused: %q\\n' \"$branch\"; continue; fi`"
+    mustUse:
+      - pattern: "=~"
+        say: "Check the branch with =~ and a rule."
+      - pattern: "grep\\s+-c\\s+--"
+        say: "Count with grep -c and --."
+    tests:
+      - stdin: |
+          600
+          hill
+          park
+        about: "two branches"
+        expect: |
+          hill: 3
+          park: 1
+          total: 4
+          visible to all: send_report --password Lib-2026-night total=4
+          report sent: total=4
+      - stdin: |
+          600
+          hill' loans.txt; echo HACKED #
+          oak
+        about: "a branch name that carries a command"
+        expect: |
+          refused: hill\'\ loans.txt\;\ echo\ HACKED\ #
+          oak: 1
+          total: 1
+          visible to all: send_report --password Lib-2026-night total=1
+          report sent: total=1
+      - stdin: |
+          600
+          Park
+          river
+          -v
+        about: "a capital letter, a branch without loans, and a dash"
+        hidden: true
+        expect: |
+          refused: Park
+          river: 0
+          refused: -v
+          total: 0
+          visible to all: send_report --password Lib-2026-night total=0
+          report sent: total=0
+    solution: |
+      #!/bin/bash
+      # The practice world: the key, the loans, and the branch machines. Leave these lines as they are.
+      read -r key_mode run_mode
+      export run_mode  # "dry" or empty; only the last stage uses it
+      mkdir -p secret machines/hill machines/park machines/oak
+      echo 'Lib-2026-night' > secret/db.pass
+      chmod "$key_mode" secret/db.pass
+      printf '%s\n' 'hill Dune' 'park Emma' 'hill Emma' 'oak Dune' 'hill Ulysses' > loans.txt
+      printf '%s\n' Dune Emma Ulysses Kafka > machines/hill/loans.txt
+      printf '%s\n' Emma Momo > machines/park/loans.txt
+      : > machines/oak/loans.txt
+
+      # ssh BRANCH TEXT: a pretend ssh. It runs TEXT in machines/BRANCH, and reads the rest of
+      # its input like the real one, unless -n is given. Leave it as it is.
+      ssh() {
+        if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi
+        local host=$1; shift
+        [[ -d machines/$host ]] || { echo "ssh: connect to host $host: No route to host" >&2; return 255; }
+        (cd "machines/$host" && bash -c "$*"; s=$?; cat > /dev/null; exit "$s")
+      }
+
+      # send_report ...: plays the report service. Leave it as it is.
+      send_report() {
+        echo "visible to all: send_report $*"
+        local pw
+        if [[ $1 == --password-stdin ]]; then IFS= read -r pw; shift; else pw=$2; shift 2; fi
+        if [[ $pw == Lib-2026-night ]]; then echo "report sent: $1"; else echo "report refused"; fi
+      }
+
+      # The close-day job. Your part starts here.
+      branch_rule='^[a-z]+$'
+      total=0
+      while IFS= read -r branch; do
+        if [[ ! $branch =~ $branch_rule ]]; then
+          printf 'refused: %q\n' "$branch"
+          continue
+        fi
+        count=$(grep -c -- "^$branch " loans.txt)
+        echo "$branch: $count"
+        total=$(( total + count ))
+      done
+      echo "total: $total"
+      password=$(< secret/db.pass)
+      send_report --password "$password" "total=$total"
+    wrong:
+      - find: "branch_rule='^[a-z]+$'"
+        put: "branch_rule='[a-z]+'"
+        why: "a name passes when only a part of it is letters"
+      - find: "    continue\n  fi\n  count"
+        put: "  fi\n  count"
+        why: "refused names are still counted"
+    solutionNotes: "The allow-list stops the attack before any command sees the name, and grep without bash -c could not run it anyway: two locks on one door."
+  - id: every-branch
+    title: Ask the branches
+    level: core
+    concept: ssh-stdin
+    story: "Ines: \"The branches keep their own loans now. Ask each machine; river has no machine yet.\""
+    task: "Count each branch on its machine: `ssh -n BRANCH 'wc -l < loans.txt'`, with the branch quoted and its error messages sent to /dev/null. When ssh fails, print `BRANCH: unreachable`, add nothing, and go on. Keep the check of the first stage."
+    hints:
+      - "The pretend ssh reads the rest of its input, like the real one. What does that do inside a read loop?"
+      - "-n gives ssh an empty input. if ! count=$(...); then checks the status of ssh."
+      - "`if ! count=$(ssh -n \"$branch\" 'wc -l < loans.txt' 2> /dev/null); then echo \"$branch: unreachable\"; continue; fi`"
+    mustUse:
+      - pattern: "ssh\\s+-n"
+        say: "Give ssh -n, so that it leaves the input to the loop."
+    tests:
+      - stdin: |
+          600
+          hill
+          river
+          park
+        about: "an unreachable branch in the middle"
+        expect: |
+          hill: 4
+          river: unreachable
+          park: 2
+          total: 6
+          visible to all: send_report --password Lib-2026-night total=6
+          report sent: total=6
+      - stdin: |
+          600
+          hill
+        about: "one branch"
+        expect: |
+          hill: 4
+          total: 4
+          visible to all: send_report --password Lib-2026-night total=4
+          report sent: total=4
+      - stdin: |
+          600
+          oak
+          hill
+          Park
+        about: "an empty branch, a full one and a refused name"
+        hidden: true
+        expect: |
+          oak: 0
+          hill: 4
+          refused: Park
+          total: 4
+          visible to all: send_report --password Lib-2026-night total=4
+          report sent: total=4
+    solution: |
+      #!/bin/bash
+      # The practice world: the key, the loans, and the branch machines. Leave these lines as they are.
+      read -r key_mode run_mode
+      export run_mode  # "dry" or empty; only the last stage uses it
+      mkdir -p secret machines/hill machines/park machines/oak
+      echo 'Lib-2026-night' > secret/db.pass
+      chmod "$key_mode" secret/db.pass
+      printf '%s\n' 'hill Dune' 'park Emma' 'hill Emma' 'oak Dune' 'hill Ulysses' > loans.txt
+      printf '%s\n' Dune Emma Ulysses Kafka > machines/hill/loans.txt
+      printf '%s\n' Emma Momo > machines/park/loans.txt
+      : > machines/oak/loans.txt
+
+      # ssh BRANCH TEXT: a pretend ssh. It runs TEXT in machines/BRANCH, and reads the rest of
+      # its input like the real one, unless -n is given. Leave it as it is.
+      ssh() {
+        if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi
+        local host=$1; shift
+        [[ -d machines/$host ]] || { echo "ssh: connect to host $host: No route to host" >&2; return 255; }
+        (cd "machines/$host" && bash -c "$*"; s=$?; cat > /dev/null; exit "$s")
+      }
+
+      # send_report ...: plays the report service. Leave it as it is.
+      send_report() {
+        echo "visible to all: send_report $*"
+        local pw
+        if [[ $1 == --password-stdin ]]; then IFS= read -r pw; shift; else pw=$2; shift 2; fi
+        if [[ $pw == Lib-2026-night ]]; then echo "report sent: $1"; else echo "report refused"; fi
+      }
+
+      # The close-day job. Your part starts here.
+      branch_rule='^[a-z]+$'
+      total=0
+      while IFS= read -r branch; do
+        if [[ ! $branch =~ $branch_rule ]]; then
+          printf 'refused: %q\n' "$branch"
+          continue
+        fi
+        if ! count=$(ssh -n "$branch" 'wc -l < loans.txt' 2> /dev/null); then
+          echo "$branch: unreachable"
+          continue
+        fi
+        echo "$branch: $count"
+        total=$(( total + count ))
+      done
+      echo "total: $total"
+      password=$(< secret/db.pass)
+      send_report --password "$password" "total=$total"
+    wrong:
+      - find: "ssh -n"
+        put: "ssh"
+        why: "the first ssh eats the names of the other branches"
+      - find: " 2> /dev/null); then"
+        put: "); then"
+        why: "the message of ssh appears among the counts"
+    solutionNotes: "A read loop and a program that reads its input share the same input. -n (or < /dev/null) keeps them apart."
+  - id: the-key
+    title: The key stays secret
+    level: core
+    concept: no-arguments
+    story: "Wren: \"The password is visible to every account while the report goes out, and nobody checks who may read the key.\""
+    task: "Before any work, check the mode of `secret/db.pass`: if it is not 600 or 400, print `refusing: secret/db.pass has mode M` and end with status 1. At the end, give the password to `send_report --password-stdin \"total=N\"` on standard input, not as an argument, and unset it afterwards."
+    hints:
+      - "Which line shows the password in visible to all? And where is the mode of the key checked?"
+      - "stat -c '%a' prints the mode. printf '%s\\n' \"$password\" | send_report --password-stdin ... sends it through a pipe."
+      - "`if [[ $mode != 600 && $mode != 400 ]]; then echo \"refusing: $key has mode $mode\"; exit 1; fi`"
+    mustUse:
+      - pattern: "\\bstat\\b"
+        say: "Read the mode of the key with stat."
+      - pattern: "--password-stdin"
+        say: "Use send_report --password-stdin."
+    tests:
+      - stdin: |
+          600
+          hill
+        about: "a private key"
+        expect: |
+          hill: 4
+          total: 4
+          visible to all: send_report --password-stdin total=4
+          report sent: total=4
+      - stdin: |
+          644
+          hill
+        about: "a key that everybody can read"
+        expect: |
+          refusing: secret/db.pass has mode 644
+      - stdin: |
+          400
+          park
+          oak
+        about: "a key that even the owner cannot change"
+        hidden: true
+        expect: |
+          park: 2
+          oak: 0
+          total: 2
+          visible to all: send_report --password-stdin total=2
+          report sent: total=2
+    solution: |
+      #!/bin/bash
+      # The practice world: the key, the loans, and the branch machines. Leave these lines as they are.
+      read -r key_mode run_mode
+      export run_mode  # "dry" or empty; only the last stage uses it
+      mkdir -p secret machines/hill machines/park machines/oak
+      echo 'Lib-2026-night' > secret/db.pass
+      chmod "$key_mode" secret/db.pass
+      printf '%s\n' 'hill Dune' 'park Emma' 'hill Emma' 'oak Dune' 'hill Ulysses' > loans.txt
+      printf '%s\n' Dune Emma Ulysses Kafka > machines/hill/loans.txt
+      printf '%s\n' Emma Momo > machines/park/loans.txt
+      : > machines/oak/loans.txt
+
+      # ssh BRANCH TEXT: a pretend ssh. It runs TEXT in machines/BRANCH, and reads the rest of
+      # its input like the real one, unless -n is given. Leave it as it is.
+      ssh() {
+        if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi
+        local host=$1; shift
+        [[ -d machines/$host ]] || { echo "ssh: connect to host $host: No route to host" >&2; return 255; }
+        (cd "machines/$host" && bash -c "$*"; s=$?; cat > /dev/null; exit "$s")
+      }
+
+      # send_report ...: plays the report service. Leave it as it is.
+      send_report() {
+        echo "visible to all: send_report $*"
+        local pw
+        if [[ $1 == --password-stdin ]]; then IFS= read -r pw; shift; else pw=$2; shift 2; fi
+        if [[ $pw == Lib-2026-night ]]; then echo "report sent: $1"; else echo "report refused"; fi
+      }
+
+      # The close-day job. Your part starts here.
+      key=secret/db.pass
+      mode=$(stat -c '%a' "$key")
+      if [[ $mode != 600 && $mode != 400 ]]; then
+        echo "refusing: $key has mode $mode"
+        exit 1
+      fi
+
+      branch_rule='^[a-z]+$'
+      total=0
+      while IFS= read -r branch; do
+        if [[ ! $branch =~ $branch_rule ]]; then
+          printf 'refused: %q\n' "$branch"
+          continue
+        fi
+        if ! count=$(ssh -n "$branch" 'wc -l < loans.txt' 2> /dev/null); then
+          echo "$branch: unreachable"
+          continue
+        fi
+        echo "$branch: $count"
+        total=$(( total + count ))
+      done
+      echo "total: $total"
+      IFS= read -r password < "$key"
+      printf '%s\n' "$password" | send_report --password-stdin "total=$total"
+      unset password
+    wrong:
+      - find: "$mode != 600 && $mode != 400"
+        put: "$mode != 600"
+        why: "a key with mode 400 is refused"
+      - find: "printf '%s\\n' \"$password\" | send_report --password-stdin"
+        put: "send_report --password \"$password\""
+        why: "the password is visible to every account again"
+    solutionNotes: "The check comes first, so a key that others can read stops the job before it touches any branch."
+  - id: dry-run
+    title: A rehearsal
+    level: stretch
+    required: false
+    concept: dry-option
+    story: "Bo: \"Before the first evening alone, can it show what it would do, without sending anything?\""
+    task: "When the first line ends with `dry` (the name `run_mode` then holds `dry`), do everything as before, but instead of sending print `dry run: would send total=N` and end with status 0. The key is still checked."
+    hints:
+      - "Which single step changes something outside the job?"
+      - "Ask run_mode just before the password is read."
+      - "`if [[ $run_mode == dry ]]; then echo \"dry run: would send total=$total\"; exit 0; fi`"
+    mustUse:
+      - pattern: "run_mode"
+        say: "Decide with run_mode."
+    tests:
+      - stdin: |
+          600 dry
+          hill
+        about: "a rehearsal"
+        expect: |
+          hill: 4
+          total: 4
+          dry run: would send total=4
+      - stdin: |
+          600
+          park
+        about: "a real evening"
+        expect: |
+          park: 2
+          total: 2
+          visible to all: send_report --password-stdin total=2
+          report sent: total=2
+      - stdin: |
+          644 dry
+          hill
+        about: "a rehearsal with an open key"
+        hidden: true
+        expect: |
+          refusing: secret/db.pass has mode 644
+    solution: |
+      #!/bin/bash
+      # The practice world: the key, the loans, and the branch machines. Leave these lines as they are.
+      read -r key_mode run_mode
+      export run_mode  # "dry" or empty; only the last stage uses it
+      mkdir -p secret machines/hill machines/park machines/oak
+      echo 'Lib-2026-night' > secret/db.pass
+      chmod "$key_mode" secret/db.pass
+      printf '%s\n' 'hill Dune' 'park Emma' 'hill Emma' 'oak Dune' 'hill Ulysses' > loans.txt
+      printf '%s\n' Dune Emma Ulysses Kafka > machines/hill/loans.txt
+      printf '%s\n' Emma Momo > machines/park/loans.txt
+      : > machines/oak/loans.txt
+
+      # ssh BRANCH TEXT: a pretend ssh. It runs TEXT in machines/BRANCH, and reads the rest of
+      # its input like the real one, unless -n is given. Leave it as it is.
+      ssh() {
+        if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi
+        local host=$1; shift
+        [[ -d machines/$host ]] || { echo "ssh: connect to host $host: No route to host" >&2; return 255; }
+        (cd "machines/$host" && bash -c "$*"; s=$?; cat > /dev/null; exit "$s")
+      }
+
+      # send_report ...: plays the report service. Leave it as it is.
+      send_report() {
+        echo "visible to all: send_report $*"
+        local pw
+        if [[ $1 == --password-stdin ]]; then IFS= read -r pw; shift; else pw=$2; shift 2; fi
+        if [[ $pw == Lib-2026-night ]]; then echo "report sent: $1"; else echo "report refused"; fi
+      }
+
+      # The close-day job. Your part starts here.
+      key=secret/db.pass
+      mode=$(stat -c '%a' "$key")
+      if [[ $mode != 600 && $mode != 400 ]]; then
+        echo "refusing: $key has mode $mode"
+        exit 1
+      fi
+
+      branch_rule='^[a-z]+$'
+      total=0
+      while IFS= read -r branch; do
+        if [[ ! $branch =~ $branch_rule ]]; then
+          printf 'refused: %q\n' "$branch"
+          continue
+        fi
+        if ! count=$(ssh -n "$branch" 'wc -l < loans.txt' 2> /dev/null); then
+          echo "$branch: unreachable"
+          continue
+        fi
+        echo "$branch: $count"
+        total=$(( total + count ))
+      done
+      echo "total: $total"
+      if [[ $run_mode == dry ]]; then
+        echo "dry run: would send total=$total"
+        exit 0
+      fi
+      IFS= read -r password < "$key"
+      printf '%s\n' "$password" | send_report --password-stdin "total=$total"
+      unset password
+    wrong:
+      - find: "  exit 0\n"
+        put: ""
+        why: "the rehearsal sends the report anyway"
+      - find: "$run_mode == dry"
+        put: "$run_mode == \"\""
+        why: "the real evening is the rehearsal"
+    solutionNotes: "Reading is safe in a rehearsal; only the one step that changes the world is skipped. The key check stays, so the rehearsal also finds an open key."
+debrief:
+  idea: "**A job that runs alone must be safe against everybody who is not watching it.** Input is checked and stays data, every machine is asked without stealing the input of the others, the secret never appears where others can read it, and a rehearsal shows the plan before the first real evening."
+  cost: "About twenty lines more than the old job, and one more input word. Each one closes a door that Wren found open."
+  other:
+    - title: Configuration tools
+      text: "Ansible and similar tools ask many machines at once, keep secrets in an encrypted vault, and have a check mode that works like the dry run."
+    - title: A secret store
+      text: "Instead of a key file, the job could ask a secret store such as HashiCorp Vault for the password when it starts. The store records every request."
+  mistakes:
+    - Checking input with a pattern that only needs to match a part of it.
+    - Calling ssh in a read loop without -n, so that only the first machine is asked.
+    - Passing a password as an argument, where every account can read it.
+    - A dry run that still changes something, or that skips the checks.
+  spot: "Every script that runs without a person: nightly reports, backups, imports from other systems, scripts that act on many servers."

@@ -1,0 +1,239 @@
+=== open | Two guards, one gate
+
+Each gate of the station has one electronic key. A guard takes the key at the start of a shift, and gives it back at the end. The class `GateKey` prints when a key comes back. Rafael made a copy for the second guard:
+
+<Code name="open" title="A copy of the key" edit />
+
+<Say who="Rafael" role="control room">Two guards hold gate 1. Which one is in charge? And the key came back twice, although only one exists.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">In the last lesson, the copy opened a second channel. Here that makes no sense: there is no second key for the same gate.</Say>
+
+<Say who="Edda" role="chief engineer">Then the right copy is no copy. The key may only change hands.</Say>
+
+=== understand | No copy, only a handover
+
+Some things exist once. A gate key, a lock, a seat reservation, an open network connection: a copy of them would be a lie. For such a type, C++ lets you forbid the copy and allow only the move. It is called a **move-only type**.
+
+You forbid a function with `= delete`. You met it in the course on RAII, for the guard of the panel:
+
+```cpp
+GateKey(const GateKey&) = delete;              // no copy constructor
+GateKey& operator=(const GateKey&) = delete;   // no copy assignment
+```
+
+The parameters have no name, because there is no body that could use them. Now every copy is refused before the program even runs:
+
+<Code name="refused" title="The compiler refuses the copy" edit />
+
+Think of the key of a rental car. You can hand it to the next driver. You cannot photocopy it.
+
+<Ask id="what-delete" />
+
+### The handover
+
+The two moves are written as in the last lesson. One new helper makes them short: `std::exchange(x, 0)` from `<utility>` gives back the old value of `x`, and sets `x` to 0 at the same time. So `gate_(std::exchange(other.gate_, 0))` takes the gate number and leaves 0, which means "no key".
+
+<Code name="handover" title="The key changes hands" edit />
+
+One key, one owner, one return. That is the whole idea of a move-only type.
+
+<Ask id="exchange" />
+
+### A class with a move-only member
+
+You write the five functions once, in `GateKey`. A class that **has** a `GateKey` as a member needs none of them. The compiler writes its moves member by member, and it cannot write a copy, because the key cannot be copied:
+
+<Code name="guard" title="A guard with a key, and no special functions" edit />
+
+`Guard` is move-only by itself. This is the rule of zero again: the small class owns, the bigger class just uses it. A class with a `std::unique_ptr` member is move-only for the same reason.
+
+<Ask id="member-move-only" />
+
+### Living with a move-only type
+
+Most code works as before. Only the places that would copy need a change:
+
+| You want to | Write |
+|---|---|
+| Put a key you hold into a vector | `board.push_back(std::move(key));` |
+| Make a key right inside the vector | `board.emplace_back(8);` |
+| Look at every key | `for (const GateKey& k : board)` |
+| Give a key to a function for good | a parameter `GateKey key`, called with `std::move(key)` |
+| Get a key from a function | `return k;` moves by itself |
+
+`emplace_back` is new. It takes the values for the constructor and builds the object in the vector's own memory, so nothing is moved at all.
+
+<Code name="in-place" title="Two ways onto the board" edit />
+
+<Ask id="emplace" />
+
+<Ask id="loop-ref" />
+
+### Try it
+
+<MoveOnlyLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A move-only type deletes its copies and keeps its moves, because the thing it owns exists only once.
+- A class with a move-only member is move-only by itself, without writing anything.
+- Hand such values on with `std::move`, build them in place with `emplace_back`, and look at them through references.
+
+</Note>
+
+=== inside | Why a vector asks for noexcept
+
+A vector keeps its elements side by side in one piece of memory. When that piece is full, it takes a larger one and brings every element over. Bringing them over by a move is cheap. But what if a move throws an exception halfway? Some elements are in the new piece, some in the old, and the vector is broken.
+
+So the vector plays safe. If the move constructor promises `noexcept`, it moves. If not, and the type can be copied, it copies: a failed copy leaves the old elements untouched. Here is a type that counts, first without the promise:
+
+<Code name="grow" title="A move without noexcept" edit />
+
+The same type with `noexcept` on the move:
+
+<Code name="grow-noexcept" title="A move with noexcept" edit />
+
+At each growth, the vector moves now instead of copying. For three signs it hardly matters. For a vector of a million long texts, it is the difference between copying every letter and handing over a million addresses.
+
+How much the vector grows each time is not fixed by the standard; this sandbox uses g++, which doubles. A move-only type has no copy to fall back on, so the vector moves it in any case. Still, write `noexcept` on every move that cannot fail.
+
+<Ask id="why-noexcept" />
+
+<Deeper title="For the curious: what a moved-from key may still do">
+
+After `GateKey b = std::move(a);`, the object `a` still exists. Our class promises that it holds 0, so `a.gate()` is safe and its destructor gives nothing back. You may also give it a new key with `a = GateKey(5);`. That is the usual promise of a good move-only type: after a move, the old object is empty, but every function that makes sense for an empty object still works. `std::unique_ptr` promises exactly this: it is `nullptr` after a move.
+
+</Deeper>
+
+=== read | The key board
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change `hand_to_guard(std::move(spare));` to `hand_to_guard(spare);` and read the first line of the message. Then put `std::move` back, and add `std::cout << spare.gate() << "\n";` after it. What does it print, and why is that safe for this class?
+
+=== predict | Where is the key?
+
+<Ask id="predict-out" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-assign" />
+
+<Ask id="predict-guard" />
+
+=== write | Keys on the board
+
+Type the program yourself:
+
+<Code name="write-it" title="Two keys onto the board" edit />
+
+<Try>
+
+- Before you run it: in which order do the keys come back at the end?
+- Write `board.push_back(mine);` without `std::move`. Read the first line of the message.
+- Replace `board.push_back(open_gate(5));` with `board.emplace_back(5);`. Which line disappears from the output, and why?
+- Add `GateKey other = std::move(board[0]);` before the line that prints. How many keys are on the board now, and what does `board[0].gate()` give?
+- Remove `noexcept` from the move constructor. Does the program still compile? (A move-only type has no copy to fall back on.)
+
+</Try>
+
+=== solve | Keys that only move
+
+<Exercise id="fix-main" />
+
+<Exercise id="move-only" />
+
+<Exercise id="take" />
+
+=== judge | Use it well
+
+### Move-only, copyable, or neither?
+
+| The thing your class stands for | Make it |
+|---|---|
+| A value: a time, a price, a list of names | copyable, with the rule of zero |
+| Something that exists once and changes hands: a key, a lock, a connection, a seat | move-only |
+| Something that must stay where it is, because others point to it | neither: delete the copies and the moves |
+| A resource from a library, held by a pointer | `std::unique_ptr` with your own way to give back (next lesson) |
+
+Do not make a type move-only only to be fast. A move-only type is harder to use: every copy must be thought about. Choose it when a copy would be **wrong**.
+
+### Mistakes nearly everyone makes
+
+<Trap title="A range for that copies">
+
+<Code name="loop-copy" title="Each round wants a copy" edit />
+
+`for (GateKey k : board)` makes a new key in every round. Write `const GateKey& k` to look, or `GateKey& k` to change.
+
+</Trap>
+
+<Trap title="A move without noexcept">
+
+It compiles, and it works. But for a type that can also be copied, a vector then copies at every growth. Moves that only hand over numbers or pointers cannot fail: say so.
+
+</Trap>
+
+<Trap title="Using the old name after the move">
+
+After `board.push_back(std::move(key));`, `key` holds 0. If your code then calls `key.gate()` and expects the old number, it is wrong, even though nothing crashes.
+
+</Trap>
+
+<Trap title="Deleting the copy but forgetting the moves">
+
+If you write only the two lines with `= delete`, the class has no moves either: the deleted copies count as written, so the compiler writes no moves. Then the class can neither be copied nor moved, and `push_back` fails. Write the moves, or `= default` them when the members move correctly by themselves.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The standard library**: `std::unique_ptr`, `std::thread`, `std::unique_lock`, `std::fstream` and `std::promise` are move-only. You will meet several of them later in this course.
+- **Resource handles** in every large program: a database connection, a file, a socket, a lease on a machine.
+- **Factory functions** return move-only objects by value, as `make_key` does. The caller becomes the owner.
+
+### Interview questions
+
+<Interview q="How do you make a class move-only, and why would you?">
+Delete the copy constructor and copy assignment, and provide (or default) the move constructor and move assignment, usually noexcept. You do it when the class represents a unique resource, such as a lock, a file or a connection, where a copy would mean two owners.
+</Interview>
+
+<Interview q="Why does std::vector care whether a move constructor is noexcept?">
+During reallocation it must keep the strong exception guarantee. With std::move_if_noexcept it moves elements only if the move cannot throw, or if the type cannot be copied; otherwise it copies, so that the old buffer stays intact if something throws.
+</Interview>
+
+<Interview q="What is the difference between push_back and emplace_back?">
+push_back takes an object and copies or moves it into the container. emplace_back takes constructor arguments and constructs the element directly in place. For a move-only type, push_back needs std::move of an existing object, while emplace_back needs no existing object at all.
+</Interview>
+
+### What this connects to
+
+**The rule of five** gave you the moves. Here you deleted the copies, which turns the rule of five into "three written, two deleted". **`std::unique_ptr`** from the last course is the most famous move-only type; next, you give it your own way to give back.
+
+=== prove | Show that it only moves
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A library with its own way to give back
+
+The keys only change hands now. In the evening, every key is back, once.
+
+Then the sensor company sends a new library. It is written in C, the language that C++ grew out of. You get a sensor with `sensor_open(4)` and must give it back with `sensor_close(s)`, never with `delete`.
+
+<Say who="Kofi" role="maintainer at the Northern Peak">Do I write the five functions again, for every kind of thing this library hands out?</Say>
+
+<Say who="Edda" role="chief engineer">No. `std::unique_ptr` can already own anything. You only tell it how to give it back.</Say>
+
+**Next time:** smart pointers for any resource.
+
+<Finish />

@@ -1,0 +1,346 @@
+id: views-of-data
+title: "Looking without copying: string_view and span"
+tagline: Read texts and rows of values through a window, without copying them, and know how long that window may be trusted.
+minutes: 35
+concepts: [string-view, view-parameter, span, view-lifetime]
+requires: [variant-and-visit]
+goals:
+  - Explain what a `std::string_view` holds, and why making a smaller one copies no letter
+  - Take `std::string_view` and `std::span<const T>` as parameters of functions that only read
+  - Cut a view with `substr`, `remove_prefix`, `remove_suffix`, `first`, `last` and `subspan`
+  - Recognise a view that outlives what it looks at, and avoid it
+example:
+  output: |
+    station Valley, wind = 45
+    field 5 is empty: 1
+  lines:
+    "3": "Announces `std::string_view`."
+    "5": "Gives back field number `number` of a message, as a view into the same letters."
+    "6": "Skips one field for each round."
+    "7": "The position of the next `;` in the view."
+    "8": "`npos` means: there is no `;` any more."
+    "9": "Then the field does not exist: an empty view."
+    "11": "Makes the window start after the `;`. No letter moves."
+    "13": "A window up to the next `;`, or to the end if there is none."
+    "17": "The message. This string owns the letters."
+    "18": "A view of `Valley`, inside `message`."
+    "19": "A view of `wind`."
+    "20": "A view of `45`."
+    "21": "A view prints like a string."
+    "22": "There is no field 5, so the view is empty: `empty()` is true, printed as 1."
+demos:
+  open: { output: "Valley known: 1\nSummit known: 1\n" }
+  look-or-copy: { output: "copy: Valley\nview: Halley\n" }
+  any-text: { output: "110\n" }
+  dangling: { fails: use-after-free }
+  span: { output: "51 14\n45 51 45\n" }
+  write-it: { output: "[temp;-4]\n[temp] has 4 letters\nkept: temp\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: string-view
+    prompt: "What does `message.substr(0, 6)` cost in the open?"
+    options:
+      - { text: "Nothing: it only points into `message`", why: "For a `std::string`, `substr` gives back a `std::string`. Who owns its letters?", mistake: substr-free }
+      - { text: "A new string, and a copy of six letters", correct: true }
+      - { text: "A copy of the whole message", why: "Only the part between 0 and 6 is copied.", mistake: substr-whole }
+      - { text: "A change of `message`: it is cut to six letters", why: "`substr` does not change the original.", mistake: substr-changes }
+    explain: "A `std::string` owns its letters, so a new one must copy them. For a function that only compares, that copy is wasted."
+  - id: what-view
+    type: choice
+    concept: string-view
+    prompt: "In \"A copy, and a view\", why does the view show `Halley`?"
+    options:
+      - { text: "The view copied the letters after the change", why: "When was the view made, before or after the change?", mistake: view-copies-late }
+      - { text: "`message[0] = 'H'` changed the view too, because a view owns the letters", why: "Who owns them?", mistake: view-owns }
+      - { text: "The view looks at the letters of `message` itself, so it shows every change", correct: true }
+      - { text: "It is undefined behaviour", why: "`message` still lives, so looking at it is fine.", mistake: view-ub }
+    explain: "A view holds only where the letters begin and how many there are. The letters are those of `message`."
+  - id: param
+    type: choice
+    concept: view-parameter
+    prompt: "Why is `bool is_known(std::string_view station)` better than `bool is_known(const std::string& station)`?"
+    options:
+      - { text: "It accepts a part of a text, or a text in quotes, without making a new string", correct: true }
+      - { text: "It can change the station name", why: "A view only looks.", mistake: view-changes }
+      - { text: "It keeps the name after the function returns", why: "A view owns nothing.", mistake: view-owns }
+      - { text: "It is the only way to compare with `==`", why: "Both can compare with `==`.", mistake: view-compare }
+    explain: "The `const std::string&` version must first build a string from a text in quotes or a part. The view just looks."
+  - id: remove-prefix
+    type: choice
+    concept: string-view
+    prompt: "`std::string_view v = \"Lake;temp;3\";` What does `v` show after `v.remove_prefix(5);`?"
+    options:
+      - { text: "`Lake;`", why: "Which letters are removed: the first five or the last?", mistake: prefix-keeps }
+      - { text: "`temp;3`", correct: true }
+      - { text: "`;temp;3`", why: "Count: L, a, k, e and `;` are five letters.", mistake: off-by-one }
+      - { text: "Nothing changes, because a view cannot be changed", why: "The view can change. The letters cannot.", mistake: view-fixed }
+    explain: "The window now starts five letters later. The text in quotes is untouched."
+  - id: span-what
+    type: choice
+    concept: span
+    prompt: "`today` holds 12, 30, 45, 28, 51, 20. What does `highest(all.subspan(2, 2))` look at?"
+    options:
+      - { text: "12 and 30", why: "Position 2 is the third value.", mistake: span-from-one }
+      - { text: "45, 28, 51 and 20", why: "The second 2 is the number of values.", mistake: span-to-end }
+      - { text: "45 and 28", correct: true }
+      - { text: "A copy of 45 and 28", why: "A span copies nothing.", mistake: span-copies }
+    explain: "`subspan(2, 2)` starts at position 2 and takes 2 values. The highest of 45 and 28 is 45."
+  - id: dangling
+    type: choice
+    concept: view-lifetime
+    prompt: "In \"A view of a string that is gone\", why is the memory check right?"
+    options:
+      - { text: "`make_station` returns a view of a local variable", why: "It returns a `std::string`. Which object does the view look at?", mistake: wrong-culprit }
+      - { text: "A view cannot hold more than 15 letters", why: "A view can look at any number of letters.", mistake: view-short }
+      - { text: "The view looks at a temporary string, which ends at the semicolon", correct: true }
+      - { text: "`std::cout` cannot print a view", why: "It can. The example prints views.", mistake: cannot-print-member }
+    explain: "The result of `make_station()` is a value that goes. The view keeps its address, but the letters are given back at the end of the line."
+  - id: return-view
+    type: choice
+    concept: view-lifetime
+    prompt: "Which function returns a view that is safe to use?"
+    options:
+      - { text: "`std::string_view first(std::string_view t) { return t.substr(0, 1); }`", correct: true }
+      - { text: "`std::string_view name() { std::string n = \"Lake\"; return n; }`", why: "When does `n` end?", mistake: view-of-local }
+      - { text: "`std::string_view upper(std::string_view t) { std::string u(t); return u; }`", why: "The view would look at `u`, which ends with the function.", mistake: view-of-local }
+      - { text: "`std::string_view make() { return std::string(\"Lake\"); }`", why: "The view would look at a temporary.", mistake: view-of-local }
+    explain: "The first one returns a window into the caller's letters, which still live. The others return windows onto strings that end with the function."
+  - id: predict-cut
+    type: output
+    concept: string-view
+    prompt: "Two views are cut. What does this print?"
+    code: |
+      #include <iostream>
+      #include <string_view>
+
+      int main() {
+          std::string_view v = "Summit;wind;30";
+          v.remove_prefix(v.find(';') + 1);
+          std::string_view kind = v.substr(0, v.find(';'));
+          v.remove_suffix(1);
+          std::cout << kind << "|" << v << "\n";
+          return 0;
+      }
+    answer: "wind|wind;3"
+    hint: "`kind` is a window of its own. Does cutting `v` later change it?"
+    explain: "After the first cut, `v` shows `wind;30`. `kind` shows `wind`. Then `v` loses its last letter: `wind;3`. `kind` stays as it was."
+  - id: predict-change
+    type: output
+    concept: string-view
+    prompt: "A string changes after a view of it was made. What does this print?"
+    code: |
+      #include <iostream>
+      #include <string>
+      #include <string_view>
+
+      int main() {
+          std::string text = "Lake";
+          std::string_view v = text;
+          std::string copy(v);
+          text[0] = 'B';
+          std::cout << v << " " << copy << "\n";
+          return 0;
+      }
+    answer: "Bake Lake"
+    hint: "Which of the two owns its own letters?"
+    explain: "The view looks at the letters of `text`, so it shows the `B`. `copy` was made from the view before the change, with its own letters."
+  - id: predict-bug
+    type: bug
+    concept: view-lifetime
+    prompt: "The memory check stops this program. Choose the line that makes a view of something that ends too early."
+    code: |
+      std::string read_line() {
+          std::string line;
+          std::getline(std::cin, line);
+          return line;
+      }
+      int main() {
+          std::string_view first = read_line();
+          std::cout << first << "\n";
+      }
+    line: 7
+    hint: "Which string does `first` look at, and when does it end?"
+    explain: "`read_line()` gives back a temporary string, which ends at the semicolon of line 7. Write `std::string first = read_line();`: the line needs an owner."
+  - id: predict-span
+    type: output
+    concept: span
+    prompt: "Three windows on one vector. What does this print?"
+    code: |
+      #include <iostream>
+      #include <span>
+      #include <vector>
+
+      int sum(std::span<const int> v) {
+          int s = 0;
+          for (int x : v) {
+              s += x;
+          }
+          return s;
+      }
+
+      int main() {
+          std::vector<int> w = {1, 2, 3, 4, 5};
+          std::span<const int> all = w;
+          std::cout << sum(all.first(2)) << " " << sum(all.last(2)) << " " << sum(all) << "\n";
+          return 0;
+      }
+    answer: "3 9 15"
+    hint: "`first(2)` is 1 and 2. `last(2)` is 4 and 5."
+    explain: "1 + 2 = 3, 4 + 5 = 9, and all five together are 15. No number was copied."
+exercises:
+  - id: known
+    title: Check without a copy
+    level: warm-up
+    concept: view-parameter
+    story: "Each message line is checked for a known station: Valley, Summit or Lake. Today every check makes a new string."
+    task: "Read lines until the input ends, and print `STATION: known` or `STATION: unknown`. The station is everything before the first `;` (or the whole line if there is none). Make `is_known` take a `std::string_view`, and cut the station out as a view, without `std::string` for the station."
+    hints:
+      - "Which line makes a new string only to look at it?"
+      - "`std::string_view view = line;` and then `view.substr(0, view.find(';'))` is a window, not a copy."
+      - "`bool is_known(std::string_view station)`. If `find` gives `npos`, `substr` simply takes the whole view."
+    mustUse:
+      - { pattern: "is_known\\s*\\(\\s*std::string_view", say: "The output is right. Now let `is_known` take a `std::string_view`." }
+      - { pattern: "^(?![^]*std::string\\s+station)", say: "The output is right. Now cut the station out as a view, not as a `std::string`." }
+    tests:
+      - { stdin: "Valley;wind;45\nMoon;temp;3", expect: "Valley: known\nMoon: unknown", about: "a known and an unknown station" }
+      - { stdin: "Lake;fault;door\nSummit\n;wind;5", expect: "Lake: known\nSummit: known\n: unknown", about: "a line without ; and a line without a station" }
+      - { stdin: "", expect: "", hidden: true, about: "no input" }
+    solutionNotes: "`line` owns the letters; every view looks into it. The views are used before the next line is read, so they never look at old letters."
+  - id: fields
+    title: The three fields
+    level: core
+    concept: string-view
+    story: "Rafael wants each message as a sentence: `Valley sends wind 45`. A message without a second field is broken."
+    task: "Read lines until the input ends. Write `std::string_view field(std::string_view text, int number)`, which gives back field `number` (counted from 0, separated by `;`), or an empty view if there is no such field. Print `STATION sends KIND VALUE`, or `broken: LINE` if the kind is empty."
+    hints:
+      - "How do you skip one field? What is left of the view after it?"
+      - "In a loop, `number` times: find the `;`, return `{}` if it is `npos`, otherwise `text.remove_prefix(semicolon + 1);`."
+      - "At the end, `return text.substr(0, text.find(';'));`."
+    mustUse:
+      - { pattern: "std::string_view\\s+field\\s*\\(\\s*std::string_view", say: "The output is right. Now write `std::string_view field(std::string_view text, int number)`." }
+    tests:
+      - { stdin: "Valley;wind;45\nLake;temp;-3", expect: "Valley sends wind 45\nLake sends temp -3", about: "two messages" }
+      - { stdin: "Summit;fault;door\nbroken\nLake;wind;0", expect: "Summit sends fault door\nbroken: broken\nLake sends wind 0", about: "a line with one field" }
+      - { stdin: ";;\nA;b;c", expect: "broken: ;;\nA sends b c", hidden: true, about: "empty fields" }
+    solutionNotes: "`field` copies no letter. Its parameter is a window of its own, so it may cut it smaller without touching the caller's view."
+  - id: windows
+    title: The day and the last three
+    level: stretch
+    required: false
+    concept: span
+    story: "Leila wants two averages of the wind: the whole day, and the last three values. One function should do both."
+    task: "Read wind values until the input ends. Print `N values`, then `day: A` with the average of all (0 if there are none), and, if there are at least three, `last 3: B`. Write `int average(std::span<const int> values)` and call it with the whole vector and with `last(3)`. Averages are whole numbers, cut down."
+    hints:
+      - "What must `average` do with an empty span?"
+      - "`std::span<const int> all = winds;` then `average(all)` and `average(all.last(3))`."
+      - "Add up with a range `for`, then divide by `static_cast<int>(values.size())`."
+    mustUse:
+      - { pattern: "average\\s*\\(\\s*std::span\\s*<\\s*const\\s+int\\s*>", say: "The output is right. Now write `int average(std::span<const int> values)`." }
+      - { pattern: "\\.last\\s*\\(\\s*3\\s*\\)", say: "The output is right. Now look at the last three with `last(3)`." }
+    tests:
+      - { stdin: "10 20 30 40", expect: "4 values\nday: 25\nlast 3: 30", about: "four values" }
+      - { stdin: "5 7", expect: "2 values\nday: 6", about: "fewer than three" }
+      - { stdin: "", expect: "0 values\nday: 0", hidden: true, about: "no values" }
+    solutionNotes: "The vector is never copied. Both calls look at the same numbers, through two windows of different sizes."
+ownWords:
+  prompt: "Explain to Rafael what a `std::string_view` is, why it saves copies, and when it is dangerous."
+  model: "A string_view holds only where some letters begin and how many there are. It owns no letters; it looks at those of a std::string or a text in quotes. So making a smaller view with substr or remove_prefix copies nothing, and a function that takes a string_view accepts every kind of text without making a new string. std::span does the same for numbers in a vector or array. The danger is lifetime: a view does not keep its letters alive. A view of a temporary, or of a string that ends or grows, looks at memory that is no longer there."
+check:
+  - id: c-output
+    type: output
+    concept: string-view
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <string_view>
+
+      int main() {
+          std::string_view v = "Valley;wind;45";
+          std::string_view a = v.substr(0, 6);
+          v.remove_prefix(12);
+          std::cout << a << v << a.size() + v.size() << "\n";
+          return 0;
+      }
+    answer: "Valley458"
+    hint: "Count the letters: `Valley;wind;` has 12."
+    explain: "`a` shows `Valley`, 6 letters. After removing 12, `v` shows `45`, 2 letters. 6 + 2 = 8."
+  - id: c-what
+    type: choice
+    concept: string-view
+    prompt: "What does a `std::string_view` hold?"
+    options:
+      - { text: "A copy of the letters", why: "Then it would cost as much as a string.", mistake: view-copies-late }
+      - { text: "Where the letters begin, and how many there are", correct: true }
+      - { text: "A `std::string` and a position in it", why: "It can look at a text in quotes too, which is not a `std::string`.", mistake: view-owns }
+      - { text: "Only the first letter", why: "Then it could not print `Valley`.", mistake: view-short }
+    explain: "That is why it is so cheap to make, to copy and to cut."
+  - id: c-param
+    type: choice
+    concept: view-parameter
+    prompt: "A function only reads the values of the caller's `std::vector<int>`. Which parameter fits best?"
+    options:
+      - { text: "`std::vector<int> v`", why: "That copies the whole vector at every call.", mistake: copy-param }
+      - { text: "`std::span<int> v`", why: "Should a function that only reads be able to change the values?", mistake: span-not-const }
+      - { text: "`std::span<const int> v`", correct: true }
+      - { text: "`std::string_view v`", why: "A string_view is for letters.", mistake: view-numbers }
+    explain: "A `span` of `const int` looks at the values without copying them, and cannot change them. It also accepts a `std::array` or a part."
+  - id: c-bug
+    type: bug
+    concept: view-lifetime
+    prompt: "This class sometimes prints nonsense. Choose the line that lets a view outlive its letters."
+    code: |
+      class Board {
+      public:
+          void set_title(const std::string& t) {
+              title_ = t;
+          }
+          void show() const {
+              std::cout << title_ << "\n";
+          }
+      private:
+          std::string_view title_;
+      };
+    line: 10
+    hint: "Who owns the letters of the title after `set_title` returns?"
+    explain: "The member only looks at the caller's string. If that string ends first, `show` reads freed letters. A member that keeps a text must be a `std::string`."
+  - id: c-blank
+    type: blank
+    concept: string-view
+    prompt: "Fill the gap so that the view loses its first 7 letters and the program prints `temp;-4`."
+    code: |
+      #include <iostream>
+      #include <string_view>
+
+      int main() {
+          std::string_view v = "Summit;temp;-4";
+          v.____(7);
+          std::cout << v << "\n";
+          return 0;
+      }
+    accept: ["remove_prefix"]
+    hint: "Which function makes the window start later?"
+    explain: "`remove_prefix(7)` moves the start of the window past `Summit;`. No letter is touched."
+  - id: c-temp
+    type: choice
+    concept: view-lifetime
+    prompt: "Which line makes a view that is safe to use on the next line?"
+    options:
+      - { text: "`std::string_view v = std::string(\"Lake\");`", why: "When does the temporary string end?", mistake: view-of-temp }
+      - { text: "`std::string_view v = make_name();` where `make_name` returns `std::string`", why: "Its result is a value that goes.", mistake: view-of-temp }
+      - { text: "`std::string_view v = \"Lake\";`", correct: true }
+      - { text: "`std::string_view v = name + \"!\";` where `name` is a `std::string`", why: "`name + \"!\"` is a new temporary string.", mistake: view-of-temp }
+    explain: "A text in quotes lives for the whole run of the program. The other three views look at strings that end at the semicolon."
+  - id: c-order
+    type: order
+    concept: string-view
+    prompt: "Build a program that cuts `wind` out of a message with a view. One line does not belong."
+    lines: ["#include <iostream>", "#include <string_view>", "int main() {", "    std::string_view v = \"Valley;wind;45\";", "    v.remove_prefix(7);", "    v.remove_suffix(3);", "    std::cout << v << \"\\n\";", "    return 0;", "}"]
+    extra: ["    v[0] = 'W';"]
+    hint: "A view cannot change the letters it looks at."
+    explain: "First the window starts after `Valley;`, then it ends before `;45`. Swapping the two cuts would give the same result, but this is the order the question asks for. `v[0] = 'W';` does not compile."
+references:
+  - { title: "cppreference: std::basic_string_view", url: "https://en.cppreference.com/w/cpp/string/basic_string_view" }
+  - { title: "cppreference: std::span", url: "https://en.cppreference.com/w/cpp/container/span" }
+  - { title: "C++ Core Guidelines: SL.str.2 Use std::string_view or gsl::span<char> to refer to character sequences", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rstr-view" }
+  - { title: "learncpp.com: Introduction to std::string_view", url: "https://www.learncpp.com/cpp-tutorial/introduction-to-stdstring_view/" }

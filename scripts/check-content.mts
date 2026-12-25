@@ -72,6 +72,8 @@ async function question(l: Lesson, where: string, q: Question) {
   }
   const answer = q.type === "choice" ? String(q.options.findIndex((o) => o.correct)) : q.type === "bug" ? String(q.line) : reveal(q);
   ok(grade(q, answer).correct, `${where}: its own answer is marked wrong`);
+  // A student cannot send an empty answer, so a program that prints nothing needs another kind of question.
+  if (q.type === "output") ok(q.answer.trim() !== "", `${where}: the answer is empty, and an empty answer cannot be sent`);
   if (q.type === "output") await prints(l, where, q.code, q.stdin, q.answer);
   if (q.type === "bug") ok(q.line >= 1 && q.line <= q.code.trimEnd().split("\n").length, `${where}: bug line is outside the code`);
   if (q.type === "blank" && q.code) {
@@ -81,9 +83,17 @@ async function question(l: Lesson, where: string, q: Question) {
     ok(outputs.size === 1, `${where}: accepted answers behave differently: ${JSON.stringify([...outputs])}`);
   }
   if (q.type === "order" && (l.language === "python" || l.language === "bash")) await prints(l, where, q.lines.join("\n"), q.stdin);
-  if (q.type === "order" && l.language !== "python" && l.language !== "bash" && q.lines.some((x) => x.trim().endsWith(";"))) {
+  // Rust: lines of a function body go into a main. Lines of their own fns get an empty main after them. Unused names are allowed here.
+  if (q.type === "order" && l.language === "rust" && q.lines.some((x) => /[;{}]\s*$/.test(x.trim()))) {
     const body = q.lines.join("\n");
-    await prints(l, where, body.includes("int main") ? body : l.language === "cpp" ? `#include <algorithm>\n#include <cmath>\n#include <iostream>\n#include <map>\n#include <string>\n#include <vector>\nint main() {\n${body}\nreturn 0;\n}` : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
+    const outside = q.lines.some((x) => /^(pub )?(fn|struct|enum|impl|trait|use|mod|const) /.test(x));
+    await prints(l, where, `#![allow(unused)]\n${/fn main\(\)/.test(body) ? body : outside ? `${body}\nfn main() {}` : `fn main() {\n${body}\n}`}`, q.stdin);
+  }
+  if (q.type === "order" && !["python", "bash", "rust"].includes(l.language) && q.lines.some((x) => x.trim().endsWith(";"))) {
+    const body = q.lines.join("\n");
+    // Lines that belong outside of a function (a namespace, a type, a header) get an empty main after them.
+    const outside = l.language === "cpp" && (/^(namespace|#)/.test(q.lines[0].trim()) || q.lines.some((x) => /^\w[\w:<>]* \w+\(.*\) \{$/.test(x)));
+    await prints(l, where, body.includes("int main") ? body : outside ? `#include <iostream>\n#include <string>\n#include <vector>\n${body}\nint main() {\nreturn 0;\n}` : l.language === "cpp" ? `#include <algorithm>\n#include <cmath>\n#include <iostream>\n#include <map>\n#include <string>\n#include <vector>\nint main() {\n${body}\nreturn 0;\n}` : `#include <stdio.h>\nint main(void) {\n${body}\nreturn 0;\n}`, q.stdin);
   }
 }
 

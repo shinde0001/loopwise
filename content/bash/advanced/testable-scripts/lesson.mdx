@@ -1,0 +1,207 @@
+=== open | A test that deletes the backups
+
+Ines changed one line in the night job on Friday. To check it, the student ran the whole job on the practice machine. It did its work: it removed the "old" backups, judged by today's date, in the real backup folder.
+
+<Say who="Wren" role="auditor">So the only way to test this script is to let it do its job. How would you test a fire alarm that way?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Pieces that can be called alone
+
+A script is **testable** when you can check its parts without letting it do its real work. Three habits make that possible.
+
+### 1. Decide in small functions
+
+Put each decision into a function that takes everything it needs as arguments and **prints** its answer. It changes nothing: no files removed, no messages sent. Such a function can be called a hundred times with made-up values, and nothing happens except the answers.
+
+```bash
+# too_old DAY TODAY KEEP: prints yes when DAY is more than KEEP days before TODAY.
+too_old() { ... }
+
+too_old 2026-06-01 2026-06-09 7     # yes
+```
+
+Think of a cashier and a calculator. The calculator only says how much. Whether the money changes hands is decided by the cashier. You can test the calculator all day without selling anything.
+
+<Ask id="decide-pure" />
+
+### 2. Let the world come in through variables
+
+The date of today and the folders are the parts of the outside world that a script touches. If they are written into the script, every test uses the real ones. So read them from variables, with the real value as the default:
+
+```bash
+root=${ROOT:-/srv/library}
+today=${TODAY:-$(date -u +%F)}
+```
+
+The night job works as before. A test says `ROOT=/tmp/test TODAY=2026-06-09 bash night.sh` and gets a world of its own. Such a place where a test can put in its own value is called a **seam**.
+
+<Code name="seams" title="A test folder of its own" />
+
+<Ask id="seam-value" />
+
+<Ask id="which-line" />
+
+### 3. Load the functions without running the job
+
+A test wants the functions of `night.sh`, so it uses `source night.sh`. But `source` runs every line of the file, the job included:
+
+<Code name="no-guard" title="The test did the work" />
+
+The fix is a **guard** at the end: run the main part only when the file was started as a program, not when it was loaded with `source`.
+
+```bash
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
+fi
+```
+
+<Ask id="fill-guard" />
+
+<Note>
+
+**The idea in three lines**
+
+- Small functions decide and print; only one place in the script acts.
+- Today's date and the folders come from variables, so a test can choose them.
+- A guard at the end lets a test load the functions without starting the job.
+
+</Note>
+
+=== inside | Who started this file?
+
+Two names tell a script how it was started:
+
+| Name | Holds |
+|---|---|
+| `$0` | the program that was started: the script when you run `bash night.sh`, or the test script that loaded it |
+| `${BASH_SOURCE[0]}` | the file that the current line is written in |
+
+When you run `bash night.sh`, both are `night.sh`, so the guard calls `main`. When `test.sh` loads it with `source night.sh`, `$0` is the test script, but the line is still written in `night.sh`. The two differ, and `main` does not run.
+
+<Code name="run-or-source" title="Run it, or load it" />
+
+<RunOrSourceLabSh />
+
+<Ask id="guard-run" />
+
+<Ask id="guard-source" />
+
+### Counting days with a fixed clock
+
+`date -u -d 2026-06-01 +%s` turns a date into **seconds since 1 January 1970**, the usual way computers count time. The difference of two such numbers, divided by 86400 (the seconds of one day), is a number of days. `-u` uses world time (UTC), so a change to summer time cannot shift a day.
+
+<Ask id="why-utc" />
+
+<Deeper title="For the curious: why not test with the real date?">
+
+A test that uses today's date passes today and may fail next month, without any change to the script. Such a **flaky** test teaches people to ignore failures. With a fixed date, the test gives the same answer on every run. The same is true for other values that change by themselves: random numbers, process ids, the name of the machine.
+
+</Deeper>
+
+=== read | Testing one decision
+
+<Read />
+
+Step through it, and see that `main` runs only in the last line:
+
+<Trace name="inside" />
+
+=== predict | Run, or only load?
+
+<Ask id="order-guard" />
+
+<Ask id="seam-test" />
+
+<Ask id="side-effect" />
+
+=== write | The fee letters
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Which line should not be there for a test?
+- Put the guard around the call of `main`, and run it again.
+- Add `bash fees.sh` at the end. Does main run now?
+- Add a test for 0 days, and one for 1000 days.
+
+</Try>
+
+=== solve | Make it testable
+
+<Exercise id="add-guard" />
+
+<Exercise id="fixed-clock" />
+
+<Exercise id="test-folder" />
+
+=== judge | Use it well
+
+Make a script testable as soon as it runs without a watcher, removes or sends anything, or is changed by more than one person. The cost is small: a guard of three lines, a few variables with defaults, and decisions moved into functions.
+
+A five-line script that you run by hand and read every time needs none of this. And do not split a script into twenty tiny functions only for tests: test the decisions that can go wrong, such as dates, limits and names.
+
+<Trap title="source without a guard">
+
+Loading the file runs the job. Every test is then a real run.
+
+</Trap>
+
+<Trap title="date of now inside a decision">
+
+The answer changes from day to day. Pass today as an argument or a variable.
+
+</Trap>
+
+<Trap title="A fixed path that tests share with the real job">
+
+A test that writes in `/srv/library` can damage the real data. Let tests use a folder from `mktemp -d`.
+
+</Trap>
+
+<Trap title="A function that decides and acts">
+
+`remove_if_old` cannot be tested without removing. Split it: `too_old` decides, one loop acts.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Larger shell projects** keep their functions in files that are only loaded, and start them from one small main file.
+- **bats** (Bash Automated Testing System) is a test tool for Bash that loads scripts in exactly this way.
+- **Build services** run the tests on every change, with a fixed date and empty folders.
+
+### Interview questions
+
+<Interview q="What does if [[ ${BASH_SOURCE[0]} == $0 ]] do?">
+It is true only when the file was started as a program. A test can then load the file with source and use its functions without starting the main part.
+</Interview>
+
+<Interview q="How do you test a script that uses today's date?">
+Read today from a variable with the real date as the default, such as `${TODAY:-$(date +%F)}`, and set that variable in the test.
+</Interview>
+
+<Interview q="Why separate deciding from doing?">
+A function that only prints a decision can be called with many inputs safely. The part that acts stays small and is easy to check by reading.
+</Interview>
+
+### What this connects to
+
+Functions, `source` and `${name:-default}` come from earlier courses. New is that they are arranged so that a test can reach every decision without the real world.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Twenty tests by hand
+
+The functions can now be tested. The student has written ten small test scripts, and runs each one by hand, reading every line of output.
+
+<Say who="Wren" role="auditor">And when one of the ten fails, at the bottom of a long screen, who notices?</Say>
+
+**Next time:** a small test runner of your own, which runs every test, counts, and gives one clear answer.
+
+<Finish />

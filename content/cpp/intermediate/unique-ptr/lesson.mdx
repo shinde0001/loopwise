@@ -1,0 +1,246 @@
+=== open | Who gives it back?
+
+Kofi's new case: a cabin is ordered in one function, and handed to the workshop later. It must live longer than the block that made it, so it lives on the heap. Kofi wrote it with `new`, and was careful to give it back:
+
+<Code name="two-deletes" title="Careful, twice" edit />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">`to_workshop` gives it back when the work is done. And `main` gives it back too, to be safe. Now the memory check is angry.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Rafael" role="control room">So who should write the `delete`? The workshop, or `main`?</Say>
+
+<Say who="Edda" role="chief engineer">The code cannot tell you. A `Cabin*` says where a cabin is. It does not say who must give it back. We need a pointer that knows it is the owner.</Say>
+
+=== understand | A pointer that owns
+
+`std::unique_ptr<Cabin>` is a class from the header `<memory>`. It holds the address of a cabin on the heap, like a `Cabin*`. The difference: it **owns** the cabin. When the `unique_ptr` is destroyed, its destructor deletes the cabin. This is RAII, as in the last lessons: the constructor takes, the destructor gives back.
+
+You make the cabin and its owner in one step, with `std::make_unique`:
+
+```cpp
+auto c = std::make_unique<Cabin>(7);   // a cabin 7 on the heap, and its owner c
+std::cout << c->number_;               // -> and * work as with a pointer
+```
+
+The values in the brackets go to the constructor of `Cabin`. There is no `new` in your code, and no `delete`: at the closing brace, `c` ends, and cabin 7 with it.
+
+Think of the key of a locker that is welded to your badge. When you hand in your badge at the end of the day, the locker opens and is emptied. You cannot lose the key without handing in the badge.
+
+Here is the old check from the last lesson, with a `unique_ptr`. Look at the windy cabin:
+
+<Code name="check-again" title="The old check, with an owner" edit />
+
+<Ask id="what-unique" />
+
+<Ask id="make-one" />
+
+### Only one owner
+
+"Unique" means: there is never a second owner of the same cabin. So a `unique_ptr` cannot be copied. The compiler refuses:
+
+<Code name="copy" title="A second owner?" edit />
+
+This is exactly the protection that Kofi needed. With two owners, both would delete the cabin.
+
+<Ask id="copy-refused" />
+
+### Handing it over with std::move
+
+Ownership can be **handed over**. `std::move(a)` says: take what `a` owns. After `auto b = std::move(a);`, `b` owns the cabin, and `a` is empty. An empty `unique_ptr` holds `nullptr`. You can test it with `if (a)` or `if (!a)`:
+
+<Code name="example" title="Ordered, owned, handed over" edit />
+
+Read the output slowly. The goodbye of cabin 2 comes at the end of `to_workshop`, because the parameter `c` was its owner by then. When `main` ends, `mine` is empty, and there is nothing to give back.
+
+<Ask id="move-what" />
+
+### Try it
+
+<OwnerLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A `std::unique_ptr` owns one object on the heap and deletes it in its destructor.
+- It cannot be copied, because one object may have only one owner.
+- `std::move` hands the object to a new owner, and the old one is empty afterwards.
+
+</Note>
+
+=== inside | What a unique_ptr really is
+
+Inside, a `unique_ptr` is a class with one member: the address. Its destructor does what Kofi wrote by hand: if the address is not `nullptr`, it calls `delete` on it. In practice it is as small and as fast as a plain pointer. You pay nothing for the safety.
+
+Its copy constructor is written `= delete`, as for the guard in the RAII lesson. That is where the message "use of deleted function" comes from. Instead, it has a **move constructor**: it takes the address from the other `unique_ptr` and sets the other one to `nullptr`. So at every moment, exactly one owner holds the address.
+
+After a move, the old name still exists, but it is empty. Using `->` on it is like using a null pointer:
+
+<Code name="after-move" title="a after the move" edit />
+
+<Ask id="after-move" />
+
+### Looking, and handing over
+
+A function that only **looks** at a cabin should not care who owns it. Give it a reference to the cabin itself, with `*`:
+
+<Code name="look" title="Looking without owning" edit />
+
+Choose the parameter by what the function does with the cabin:
+
+| The function | Parameter | Call |
+|---|---|---|
+| Only reads the cabin | `const Cabin& c` | `show(*mine);` |
+| Changes the cabin | `Cabin& c` | `repair(*mine);` |
+| Takes the cabin over for good | `std::unique_ptr<Cabin> c` | `to_workshop(std::move(mine));` |
+
+A function that **returns** a `unique_ptr` hands the ownership to the caller. There you need no `std::move`: `return c;` moves by itself, because `c` ends anyway.
+
+<Code name="forgot-move" title="Handing over without saying so" edit />
+
+<Ask id="pass-look" />
+
+### Many owned objects
+
+A `std::vector<std::unique_ptr<Cabin>>` owns all of its cabins. When the vector ends, every cabin ends with it:
+
+<Code name="hall" title="A hall of cabins" edit />
+
+<Ask id="vector-push" />
+
+<Deeper title="For the curious: get() and release()">
+
+`c.get()` gives you the plain address, without the ownership: useful for old functions that want a `Cabin*` and only look. `c.release()` gives you the address and lets go of it: from then on, you must delete it yourself again. You will rarely need either. If you are tempted to use `release()`, you probably want `std::move`.
+
+</Deeper>
+
+=== read | Ordered, owned, handed over
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Remove `std::move` from the call of `to_workshop`, and read the first line of the message. Then put it back, and add a line after the `if` that prints `mine->number_`. What happens?
+
+=== predict | Who owns it now?
+
+<Ask id="predict-order" />
+
+<Ask id="predict-reset" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-return" />
+
+=== write | First and second
+
+Type the program yourself:
+
+<Code name="write-it" title="Handing a cabin from first to second" edit />
+
+<Try>
+
+- Before you run it: does the goodbye come before or after "End of main"?
+- Remove `second.reset();`. When does the goodbye come now?
+- Write `second = first;` instead of the line with `std::move`. Read the message.
+- Add `std::cout << (first ? "full" : "empty") << "\n";` after the move. What do you expect?
+- Make a third cabin with `first = std::make_unique<Cabin>(9);` before the end. How many goodbyes are there, and in which order?
+
+</Try>
+
+=== solve | Owners at work
+
+<Exercise id="make-unique" />
+
+<Exercise id="factory" />
+
+<Exercise id="workshop" />
+
+=== judge | Use it well
+
+### When a unique_ptr, and when not?
+
+| You need | Write |
+|---|---|
+| An object for the work of one block | A local variable. No heap at all |
+| A function that makes one object | Return it by value, if you can |
+| An object that must outlive its block, with one owner | `std::unique_ptr`, made with `std::make_unique` |
+| A function that only uses an object | `const Cabin&` or `Cabin&`, not a smart pointer |
+| An object that several parts must keep alive | `std::shared_ptr`, in the next lesson |
+
+A `unique_ptr` is not a goal in itself. A local object or a `std::vector<Cabin>` is still simpler. You will see good reasons for the heap later in the course, when a variable must hold different kinds of cars.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Using the old name after std::move">
+
+<Code name="after-move" title="Empty after the move" edit />
+
+After `std::move(a)`, treat `a` as empty. Give it a new cabin, or do not use it again.
+
+</Trap>
+
+<Trap title="Passing a unique_ptr only to look">
+
+A function `void show(const std::unique_ptr<Cabin>& c)` works, but it can only be used for cabins that are owned by a `unique_ptr`. `void show(const Cabin& c)` works for every cabin, wherever it lives.
+
+</Trap>
+
+<Trap title="Writing new anyway">
+
+`std::unique_ptr<Cabin> c(new Cabin(4));` compiles too. But the `new` is back in your code, and nothing stops you from giving the same address to a second `unique_ptr`. Write `std::make_unique<Cabin>(4)`.
+
+</Trap>
+
+<Trap title="Thinking the copy error is a bug of the compiler">
+
+"use of deleted function" sounds strange. It means: you tried to copy an owner. Decide whether the code should look (a reference) or take over (`std::move`).
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Factory functions** that build an object from a configuration often return a `std::unique_ptr`. The caller becomes the owner.
+- **Trees and lists of objects**, such as the parts of a document or the nodes of a menu, are often held as `unique_ptr` from parent to child.
+- **Code reviews** in modern C++ projects ask about every `new`: "why is this not a `make_unique`?"
+
+### Interview questions
+
+<Interview q="What is std::unique_ptr, and why can it not be copied?">
+A smart pointer that is the single owner of a heap object and deletes it in its destructor. A copy would create a second owner, and both would delete the same object, so the copy constructor and copy assignment are deleted. Ownership can only be transferred with a move.
+</Interview>
+
+<Interview q="What happens to a unique_ptr after it has been moved from?">
+It is empty: it holds nullptr and owns nothing. Its destructor does nothing. It can be given a new object, but dereferencing it is undefined behaviour.
+</Interview>
+
+<Interview q="How should a function take an object that is owned by a unique_ptr?">
+If it only uses the object, by reference (const T& or T&), called with *p. If it takes ownership, by value as a std::unique_ptr, called with std::move(p). Passing the smart pointer by reference is only needed if the function may replace or reset it.
+</Interview>
+
+### What this connects to
+
+**RAII** gave you the idea: a destructor that gives back. **The heap** gave you the reason: some objects must outlive their block. `std::unique_ptr` joins the two. Moving, which you used here with `std::move`, gets its own lesson at the end of this module.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Two screens, one cabin
+
+The workshop works. Every cabin has exactly one owner, and every goodbye comes at the right moment. There is no `delete` anywhere in the program.
+
+Then Rafael has an idea: the screen in the control room and the screen in the workshop should both show the cabin that is being repaired, with its current state.
+
+<Say who="Kofi" role="maintainer at the Northern Peak">Which screen owns it? If the workshop screen closes first, the control room still needs the cabin. And the other way round.</Say>
+
+<Say who="Edda" role="chief engineer">Then neither of them alone can be the owner. The cabin must live as long as somebody still needs it.</Say>
+
+**Next time:** several owners of the same object, `std::shared_ptr`.
+
+<Finish />

@@ -1,0 +1,278 @@
+id: finding-slow-parts
+title: "Finding the slow part"
+tagline: "Measure before you change: count the programs a script starts and the steps of each line."
+minutes: 30
+concepts: [measure-first, builtin-vs-program, count-programs, count-steps]
+requires: [dry-runs]
+goals:
+  - Read the three times that time prints, and say why they change from run to run
+  - Tell a builtin from a program with type -t, and say why programs cost more
+  - Count the programs that a script starts with strace
+  - Find the busiest lines with bash -x, PS4 and uniq -c, and see how a count grows with the input
+example:
+  output: "The busiest lines of report.sh:\n  line 3: 36 steps\n  line 2: 26 steps\n  line 4: 12 steps\nPrograms started: 14"
+  lines:
+    "2": "A comment for people: what the script finds out."
+    "3": "Writes the late report into report.sh, so that it can be watched."
+    "4": "The first line of report.sh."
+    "5": "Line 2 of report.sh: reads each loan, cut at the semicolons."
+    "6": "Line 3: makes the name upper case with tr, a program, once for every loan."
+    "7": "Line 4: more than 14 days?"
+    "8": "Line 5: then the loan is late."
+    "9": "Line 6: end of the if."
+    "10": "Line 7: the loop reads the loans without the header, from tail."
+    "11": "End of report.sh."
+    "13": "Runs report.sh with bash -x. Each step goes to the error stream, starting with its line number from PS4. The steps go into trace.txt, the report itself is thrown away."
+    "14": "A heading."
+    "15": "Takes the line number from each step, sorts the numbers and counts each one with uniq -c. The | at the end goes on in the next line."
+    "16": "Sorts by count (largest first) and then by line number, keeps the top three, and prints them clearly."
+    "18": "Runs report.sh again under strace, which writes down every start of a program into programs.txt."
+    "19": "Counts those lines. The 14 are bash itself, tail, and tr for each of the 12 loans."
+demos:
+  builtin-or-program: { output: "builtin\nbuiltin\nkeyword\nfile\nfile\nfile\n" }
+  count-programs: { output: "one.sh started 2 programs\nloop.sh started 14 programs\n" }
+  trace-lines: { output: "+ line 1: for kind in novel science\n+ line 2: grep -c novel loans.csv\n6\n+ line 1: for kind in novel science\n+ line 2: grep -c science loans.csv\n4\n" }
+  grows: { output: "10 lines: 11 programs\n100 lines: 101 programs\n200 lines: 201 programs\n" }
+  inside: { output: "The busiest lines of report.sh:\n  line 3: 36 steps\n  line 2: 26 steps\n  line 4: 12 steps\nPrograms started: 14\n" }
+  write-it: { output: "Programs started: 10\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: measure-first
+    prompt: "Tariq thinks the sort is slow. What should happen first?"
+    options:
+      - { text: "Replace the sort with a faster one and see if it helps", why: "If the sort was not the problem, a day is lost and nothing is faster.", mistake: fix-before-measuring }
+      - { text: "Measure where the time goes, then change that part", correct: true }
+      - { text: "Buy a faster computer for the report", why: "That costs money and may hide a problem that keeps growing.", mistake: faster-hardware }
+    explain: "Measure first. The slow part is often a small line that runs very many times."
+  - id: time-fields
+    type: choice
+    concept: measure-first
+    prompt: "`time` prints `real 0m40s`, `user 0m6s`, `sys 0m31s`. What does the large `sys` suggest?"
+    options:
+      - { text: "Most time goes to work of the system, such as starting programs", correct: true }
+      - { text: "The disk is full", why: "A full disk gives errors, not a sys time.", mistake: sys-means-disk }
+      - { text: "Another user was working on the machine", why: "That shows in real, not in the time spent for this script.", mistake: sys-means-others }
+    explain: "sys is the time that the system spent for the script. Starting thousands of programs is such work."
+  - id: which-program
+    type: choice
+    concept: builtin-vs-program
+    prompt: "Which of these starts a new program each time it runs?"
+    options:
+      - { text: "`[[ $days -gt 14 ]]`", why: "type -t says keyword: it is part of Bash.", mistake: test-is-program }
+      - { text: "`read -r line`", why: "type -t says builtin.", mistake: read-is-program }
+      - { text: "`cut -d';' -f2`", correct: true }
+    explain: "cut is a file in /usr/bin. Bash must start it as a new process every time."
+  - id: count-loop
+    type: output
+    concept: count-programs
+    prompt: "How many programs does strace count, bash itself included?"
+    code: |
+      printf '%s\n' a b c > three.txt
+      cat > loop.sh <<'END'
+      while IFS= read -r x; do
+        echo "$x" | tr 'a-c' 'A-C' > /dev/null
+      done < three.txt
+      END
+      strace -f -qq -e trace=execve -o p.txt bash loop.sh
+      grep -c 'execve(' p.txt
+    answer: "4"
+    hint: "One bash, and one tr for each line. Is echo a program?"
+    explain: "echo is a builtin. tr runs once for each of the three lines: 1 + 3 = 4."
+  - id: ps4-output
+    type: output
+    concept: count-steps
+    prompt: "What does this print?"
+    code: |
+      printf '%s\n' 'x=1' 'echo "x is $x"' > tiny.sh
+      PS4='+ line ${LINENO}: ' bash -x tiny.sh
+    answer: "+ line 1: x=1\n+ line 2: echo 'x is 1'\nx is 1"
+    hint: "Each step is shown before it runs, with the values already filled in."
+    explain: "bash -x shows each step with its line number from PS4. The value of x is filled in, and the text is shown in single quotes."
+  - id: grows-q
+    type: choice
+    concept: count-steps
+    prompt: "A script starts 21 programs for 10 lines and 41 programs for 20 lines. How many for 10 000 lines?"
+    options:
+      - { text: "About 41", why: "The count grows with every line.", mistake: constant-cost }
+      - { text: "20 001", correct: true }
+      - { text: "10 001", why: "How many programs does each extra line add?", mistake: one-per-line }
+    explain: "Ten more lines add 20 programs: 2 per line, plus 1. For 10 000 lines: 2 times 10 000 plus 1."
+  - id: bisect
+    type: choice
+    concept: measure-first
+    prompt: "A script has 8 parts. You measure parts 1 to 4 together, then 5 to 8. Why is that a good start?"
+    options:
+      - { text: "One measurement tells you which half to look at, so 3 measurements find one part of 8", correct: true }
+      - { text: "Two halves are always equally slow", why: "Then the measurement would tell you nothing.", mistake: halves-equal }
+      - { text: "Bash runs half a script faster than a whole one", why: "It does the same work for each line.", mistake: half-is-faster }
+    explain: "Each measurement halves the search. 8 parts, then 4, then 2, then 1."
+  - id: count-builtins
+    type: output
+    concept: builtin-vs-program
+    prompt: "No program in this loop, only Bash itself. How many programs does strace count?"
+    code: |
+      cat > upper.sh <<'END'
+      while IFS=';' read -r member rest; do
+        echo "${member^^}" > /dev/null
+      done < loans.csv
+      END
+      strace -f -qq -e trace=execve -o p.txt bash upper.sh
+      grep -c 'execve(' p.txt
+    answer: "1"
+    hint: "read, echo and ${member^^} are all part of Bash."
+    explain: "Only bash itself is started. The same work as with tr, without a single new program."
+  - id: order-measure
+    type: order
+    concept: count-programs
+    prompt: "Count the programs that a script starts. One line does not belong."
+    lines:
+      - "echo 'date -u -d 2026-06-01 +%F' > job.sh"
+      - "strace -f -qq -e trace=execve -o p.txt bash job.sh > /dev/null"
+      - "echo \"programs: $(grep -c 'execve(' p.txt)\""
+    extra: ["time bash job.sh"]
+    hint: "Write the script, watch it, count."
+    explain: "It prints programs: 2, bash and date. time would print a duration that changes on every run."
+  - id: fill-execve
+    type: blank
+    concept: count-programs
+    prompt: "Fill the gap so that strace notes only the starts of programs."
+    code: |
+      echo 'ls > /dev/null' > job.sh
+      strace -f -qq -e trace=____ -o p.txt bash job.sh
+      grep -c 'execve(' p.txt
+    accept: ["execve"]
+    hint: "The name of the request is in the grep."
+    explain: "execve is the request that starts a program. It prints 2: bash and ls."
+  - id: uniq-count
+    type: output
+    concept: count-steps
+    prompt: "A trace of four steps. What does this print?"
+    code: |
+      printf '%s\n' '+ line 2: read x' '+ line 3: echo a' '+ line 2: read x' '++ line 3: cut' > trace.txt
+      grep -o 'line [0-9]*' trace.txt | sort | uniq -c | awk '{ print $3 ": " $1 }'
+    answer: "2: 2\n3: 2"
+    hint: "Each line number is counted, whatever the number of + signs."
+    explain: "Line 2 and line 3 each appear twice. uniq -c counts neighbours that are the same, so sort comes first."
+exercises:
+  - id: count-programs
+    title: How many programs?
+    level: warm-up
+    concept: count-programs
+    story: "Ines wants a number, not a feeling."
+    task: "Count the programs that `kinds.sh` starts, with strace, and print `Programs started: N`. Show nothing of the output of kinds.sh."
+    hints:
+      - "Which tool writes down every start of a program?"
+      - "Run bash kinds.sh under strace with -f, -e trace=execve and -o, and count the lines with grep -c."
+      - "`strace -f -qq -e trace=execve -o programs.txt bash kinds.sh > /dev/null`"
+    mustUse: [{ pattern: "\\bstrace\\b", say: "Count with strace." }]
+    tests:
+      - { expect: "Programs started: 14", about: "the kinds of all loans" }
+    solutionNotes: "1 for bash, and 13 for cut: one for each line of loans.csv, the header included."
+  - id: hot-lines
+    title: Steps for each line
+    level: core
+    concept: count-steps
+    story: "The desk checks a list of names against the members. Which line of the check does the work?"
+    task: "`check.sh` reads names from standard input. Run it with `bash -x` and a PS4 that shows the line number, and print the number of steps for each line of check.sh as `line N: S steps`, in the order of the line numbers. Show nothing else."
+    hints:
+      - "Where do the steps of bash -x go, and how can each one carry its line number?"
+      - "Send the steps into a file, take out the line numbers, and count them with sort and uniq -c. Sort by the number at the end."
+      - "`PS4='+ line ${LINENO}: ' bash -x check.sh 2> trace.txt > /dev/null`, then `grep -o '^+* line [0-9]*' trace.txt | sed 's/^+* //' | sort | uniq -c | sort -k3,3n`"
+    mustUse: [{ pattern: "\\bPS4=", say: "Set PS4 so that each step shows its line number." }]
+    tests:
+      - { stdin: "Amara\nZed\nChen\n", expect: "line 1: 8 steps\nline 2: 3 steps\nline 3: 2 steps\nline 5: 1 steps", about: "two members and one stranger" }
+      - { stdin: "Bo\n", expect: "line 1: 4 steps\nline 2: 1 steps\nline 5: 1 steps", about: "one stranger" }
+      - { stdin: "", expect: "line 1: 2 steps", hidden: true, about: "no names at all" }
+    solutionNotes: "check.sh reads its names from the same standard input as your script, so the counts follow the input. Line 1 runs once more than there are names: the last read finds nothing."
+  - id: growth
+    title: What one more line costs
+    level: stretch
+    required: false
+    concept: count-steps
+    story: "Ten lines are fast. The branches have a hundred thousand."
+    task: "Count the programs of `tidy.sh` for the first 10 and for the first 20 lines of `rows.txt`, and print `10 lines: N programs` and `20 lines: M programs`. Then print `per extra line: K`, the extra programs for each extra line."
+    hints:
+      - "strace needs to run bash tidy.sh with the right input. Where can that input come from?"
+      - "Write the first n lines into a file, give it to bash tidy.sh with <, and keep each count in a name."
+      - "`head -n \"$n\" rows.txt > input.txt`, `strace ... bash tidy.sh < input.txt > /dev/null`, and `$(( (twenty - ten) / 10 ))`."
+    mustUse: [{ pattern: "\\bstrace\\b", say: "Count with strace." }]
+    tests:
+      - { expect: "10 lines: 21 programs\n20 lines: 41 programs\nper extra line: 2", about: "two sizes of input" }
+    solutionNotes: "Every line starts cut and tr. Two sizes are enough to see the growth, and the growth is what matters for a big input."
+ownWords:
+  prompt: "Explain to Tariq how you found out where the forty minutes go, without guessing."
+  model: "I measured instead of guessing. strace with -e trace=execve counted how many programs the report starts, and bash -x with PS4 showing the line number counted the steps of each line. The busiest line was a tr inside the loop: one program for every loan. I also measured with two sizes of input, which showed that every extra loan costs three more programs."
+check:
+  - id: c-type
+    type: output
+    concept: builtin-vs-program
+    prompt: "What does this print?"
+    code: |
+      type -t printf
+      type -t wc
+    answer: "builtin\nfile"
+    hint: "Which one is part of Bash?"
+    explain: "printf is a builtin. wc is a program in a file, started anew each time."
+  - id: c-time
+    type: choice
+    concept: measure-first
+    prompt: "Why does this course count programs instead of printing times?"
+    options:
+      - { text: "Times change from run to run, counts stay the same", correct: true }
+      - { text: "time does not work in scripts", why: "It works. What would a test compare?", mistake: time-not-in-scripts }
+      - { text: "Counting is more exact than a clock", why: "Both are exact. One of them changes by itself.", mistake: counts-more-exact }
+    explain: "A test can compare a count. A time differs on every run and on every machine."
+  - id: c-strace
+    type: output
+    concept: count-programs
+    prompt: "How many programs does strace count here?"
+    code: |
+      echo 'sort loans.csv | head -n 2 | wc -l' > job.sh
+      strace -f -qq -e trace=execve -o p.txt bash job.sh > /dev/null
+      grep -c 'execve(' p.txt
+    answer: "4"
+    hint: "bash, and each program in the pipe."
+    explain: "bash, sort, head and wc: four programs, whatever the size of the file."
+  - id: c-loop
+    type: choice
+    concept: builtin-vs-program
+    prompt: "Which line, inside a loop over 50 000 loans, costs the most?"
+    options:
+      - { text: "`total=$((total + days))`", why: "Arithmetic is done by Bash itself.", mistake: arithmetic-is-program }
+      - { text: "`day=$(date -u -d \"$when\" +%u)`", correct: true }
+      - { text: "`[[ $kind == novel ]] && novels=$((novels + 1))`", why: "[[ ]] is a keyword of Bash.", mistake: test-is-program }
+    explain: "date is a program, and $( ) also makes a subshell: 50 000 of each."
+  - id: c-ps4
+    type: blank
+    concept: count-steps
+    prompt: "Fill the gap so that each step of `bash -x` starts with its line number."
+    code: |
+      echo 'echo hi' > one.sh
+      PS4='+ ____: ' bash -x one.sh
+    accept: ["${LINENO}", "$LINENO"]
+    hint: "A Bash variable with the number of the current line."
+    explain: "In single quotes, ${LINENO} is filled in at each step, not once at the start."
+  - id: c-growth
+    type: choice
+    concept: count-steps
+    prompt: "Version A starts 3 programs for any input. Version B starts 1 program for each line. Which is better for 100 000 lines?"
+    options:
+      - { text: "B, because 1 is less than 3", why: "1 for each line, for 100 000 lines?", mistake: ignore-growth }
+      - { text: "A, because its count does not grow with the input", correct: true }
+      - { text: "Both are the same", why: "Count both for 100 000 lines.", mistake: growth-same }
+    explain: "A starts 3 programs. B starts 100 000. What matters is how the count grows."
+  - id: c-order
+    type: order
+    concept: count-steps
+    prompt: "Count the steps of each line of a script. Put the lines in order."
+    lines:
+      - "printf '%s\\n' 'for i in 1 2; do' '  echo \"$i\"' 'done' > two.sh"
+      - "PS4='+ line ${LINENO}: ' bash -x two.sh 2> trace.txt > /dev/null"
+      - "grep -o 'line [0-9]*' trace.txt | sort | uniq -c"
+    hint: "Script, trace, count."
+    explain: "Line 1 runs twice and line 2 twice: the counts come from the trace file."
+references:
+  - { title: "man7.org: strace(1)", url: "https://man7.org/linux/man-pages/man1/strace.1.html" }
+  - { title: "Bash manual: Bash variables (PS4, LINENO)", url: "https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html" }
+  - { title: "Bash manual: time and pipelines", url: "https://www.gnu.org/software/bash/manual/html_node/Pipelines.html" }

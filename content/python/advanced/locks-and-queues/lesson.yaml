@@ -1,0 +1,367 @@
+id: locks-and-queues
+title: "Taking turns: locks and queues"
+tagline: When threads share data, a lock lets one change it at a time, and a queue hands work from one thread to another.
+minutes: 35
+concepts: [race-condition, lock, queue, worker-thread]
+requires: [threads]
+goals:
+  - Explain how two threads can both pass a check and break the data
+  - Protect a check and its change together with one `threading.Lock`
+  - Hand data between threads with `queue.Queue`, and stop a worker with `None`
+  - Build a few worker threads that share a queue of jobs
+example:
+  output: |
+    hired: 1
+    bikes left at Park: 0
+  lines:
+    "1": "Threads, and the `Lock` that lets them take turns."
+    "2": "For a short pause, as a real booking takes a moment."
+    "4": "One bike left at Park. Both desks want it."
+    "5": "Who got a bike."
+    "6": "One lock for the bikes. Every thread that touches `bikes` must use this same lock."
+    "9": "The work of one desk: hire a bike for a partner."
+    "10": "`with lock:` waits until the lock is free, takes it, and gives it back at the end of the block, also after an error."
+    "11": "The check. While this thread holds the lock, no other can be between this line and the change."
+    "12": "The booking takes a moment. The other desk waits at `with lock:` meanwhile."
+    "13": "The change belongs to the same locked block as the check."
+    "14": "Note who hired."
+    "17": "Two desks, one thread each."
+    "18": "Start both."
+    "19": "Each starts its own `hire`."
+    "20": "Wait for both."
+    "21": "`join` waits until this desk has finished."
+    "22": "Exactly one desk hired."
+    "23": "And the station has 0 bikes, never less."
+demos:
+  race: { output: "hired: 2\nbikes left at Park: -1\n" }
+  queue-writer: { output: "Harbour 8\nPark 10\n" }
+  workers: { output: "Harbour 7\nPark 4\nMuseum 6\nSquare 6\nLake 4\nOld Mill 8\n" }
+  write-it: { output: "['Park -> Harbour', 'Park -> Harbour', 'Park is empty']\n{'Park': 0, 'Harbour': 2}\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: race-condition
+    prompt: "Each desk checks `if bikes > 0:` before it hires. How can both hire the one bike?"
+    options:
+      - { text: "Both checked before either one had changed the number", correct: true }
+      - { text: "`>` has a bug when two threads use it", why: "The comparison is right. Look at when each desk reads the number.", mistake: operator-breaks }
+      - { text: "Python ran the `if` once for both threads", why: "Each thread runs its own `if`. What did each one see?", mistake: shared-if }
+    explain: "Desk A sees 1. Before A writes 0, desk B also sees 1. Both go on. The check and the change were separate steps."
+  - id: what-race
+    type: choice
+    concept: race-condition
+    prompt: "What is a **race condition**?"
+    options:
+      - { text: "A result that depends on which thread happens to run first", correct: true }
+      - { text: "A thread that runs faster than the others", why: "Speed is not the problem. What makes the result change?", mistake: race-is-speed }
+      - { text: "Two threads that print at the same time", why: "Mixed prints are a nuisance. The race here breaks data.", mistake: race-is-print }
+    explain: "The threads race each other, and the data is right or wrong depending on who wins. A test may pass a hundred times and fail once."
+  - id: what-lock
+    type: choice
+    concept: lock
+    prompt: "What does `with lock:` guarantee?"
+    options:
+      - { text: "That the block runs faster", why: "It may even run slower, because threads wait. What does it give instead?", mistake: lock-is-speed }
+      - { text: "That only one thread at a time is inside any block guarded by this lock", correct: true }
+      - { text: "That the other threads stop until the program ends", why: "Others go on with their work. Only at this lock do they wait.", mistake: lock-stops-all }
+    explain: "A thread that wants the lock while another holds it waits at `with lock:`, until the lock is free."
+  - id: same-lock
+    type: bug
+    concept: lock
+    prompt: "Each desk has a lock, and still both hire the last bike. Choose the line that is the cause."
+    code: |
+      import threading
+
+      bikes = 1
+
+
+      def hire():
+          global bikes
+          lock = threading.Lock()
+          with lock:
+              if bikes > 0:
+                  bikes -= 1
+    line: 8
+    hint: "How many locks exist when two desks call `hire`?"
+    explain: "Every call makes its own new lock, so nobody ever waits. One lock must be shared: make it once, outside of the function."
+  - id: predict-locked
+    type: output
+    concept: lock
+    prompt: "Five desks, three bikes, one lock. What does this print?"
+    code: |
+      import threading
+
+      bikes = 3
+      hired = 0
+      lock = threading.Lock()
+
+
+      def hire():
+          global bikes, hired
+          with lock:
+              if bikes > 0:
+                  bikes -= 1
+                  hired += 1
+
+
+      desks = [threading.Thread(target=hire) for _ in range(5)]
+      for d in desks:
+          d.start()
+      for d in desks:
+          d.join()
+      print(hired, bikes)
+    answer: "3 0"
+    hint: "With the lock, each desk sees the number that the desk before it left."
+    explain: "The check and the change happen together, one desk at a time. Three desks hire, two find 0."
+  - id: lock-short
+    type: choice
+    concept: lock
+    prompt: "Amara says: never call the weather service while you hold the bike lock. Why?"
+    options:
+      - { text: "`urlopen` cannot run inside a `with` block", why: "It can. What happens to the others while it waits?", mistake: urlopen-in-with }
+      - { text: "Every other desk waits for the lock, so the slow call makes all of them slow", correct: true }
+      - { text: "The weather service would see the lock", why: "The lock exists only inside our program.", mistake: lock-is-visible }
+    explain: "Hold a lock only for the few lines that read and change shared data. Do the slow work before or after."
+  - id: queue-what
+    type: choice
+    concept: queue
+    prompt: "What does `queue.Queue` give two threads?"
+    options:
+      - { text: "A safe line of items: one thread puts in, another takes out, in the same order", correct: true }
+      - { text: "A list that sorts itself", why: "A queue keeps the order of arrival. Does it sort?", mistake: queue-sorts }
+      - { text: "A way to run a function later", why: "That is closer to a timer. A queue only holds items.", mistake: queue-runs }
+    explain: "`put` adds at the end, `get` takes from the front. Both are safe from many threads without any lock of yours."
+  - id: get-waits
+    type: choice
+    concept: queue
+    prompt: "A worker calls `jobs.get()`, and the queue is empty. What happens?"
+    options:
+      - { text: "It returns `None`", why: "`None` comes out only if somebody put `None` in.", mistake: get-none }
+      - { text: "It waits until an item arrives", correct: true }
+      - { text: "It raises an error at once", why: "That is what `get_nowait()` does. The normal `get` is more patient.", mistake: get-raises }
+    explain: "An empty queue makes `get` wait. That is how a worker sleeps until there is work, and why it needs a signal to stop."
+  - id: predict-queue
+    type: output
+    concept: queue
+    prompt: "One thread puts, the main program takes. What does this print?"
+    code: |
+      import queue
+      import threading
+
+      items = queue.Queue()
+
+
+      def station():
+          for trips in [3, 5, 2]:
+              items.put(trips)
+          items.put(None)
+
+
+      threading.Thread(target=station).start()
+      total = 0
+      while True:
+          trips = items.get()
+          if trips is None:
+              break
+          total += trips
+      print(total)
+    answer: "10"
+    hint: "`get` waits for each item. `None` says: no more."
+    explain: "The main program takes the items in the order they were put, until the agreed signal `None`."
+  - id: stop-signal
+    type: blank
+    concept: worker-thread
+    prompt: "Three workers take jobs until a stop signal. Fill in how many `None` must be put."
+    code: |
+      workers = 3
+      stops = ____
+      print(stops == workers)
+    accept: ["3", "workers"]
+    hint: "Each worker stops when it takes one `None`. One `None` can be taken only once."
+    explain: "One `None` per worker. With fewer, some workers wait for ever, and `join` never returns."
+  - id: bug-check-outside
+    type: bug
+    concept: race-condition
+    prompt: "This hire uses a lock, and two desks can still hire the last bike. Choose the line that must move into the locked block."
+    code: |
+      lock = threading.Lock()
+
+
+      def hire():
+          global bikes
+          if bikes > 0:
+              with lock:
+                  bikes -= 1
+    line: 6
+    hint: "Where is the gap between the check and the change?"
+    explain: "Both desks can pass the `if` before either takes the lock. Write `with lock:` first, and the `if` inside it."
+  - id: order-worker
+    type: order
+    concept: worker-thread
+    prompt: "Build a worker loop that takes items from a queue until `None`. It prints `3`, then `4`. One line does not belong."
+    lines: ["import queue", "jobs = queue.Queue()", "for item in [3, 4, None]:", "    jobs.put(item)", "while True:", "    item = jobs.get()", "    if item is None:", "        break", "    print(item)"]
+    extra: ["while not jobs.empty():"]
+    hint: "Stop at the signal, not when the queue looks empty."
+    explain: "`jobs.empty()` would also treat the `None` as a job. And in a real program, the queue may be empty for a moment while more work is on its way."
+exercises:
+  - id: last-bike
+    title: The last bike
+    level: warm-up
+    concept: lock
+    story: "Several partners try to hire at Park at the same moment. Sometimes more bikes are hired than there are."
+    task: "The first word of the input is the number of bikes, the others are partners who each want one bike. Every partner hires in its own thread. Protect the check and the change with one `threading.Lock`, so that never more bikes are hired than there are. Print `hired:`, `refused:` and `left:` as the starter does."
+    hints:
+      - "Run the starter with `2 Hotel Tours School Cafe`. Which two lines must never be split?"
+      - "Make one `lock = threading.Lock()` outside of the function, so that all desks share it."
+      - "Put the `if` and everything below it into `with lock:`."
+    mustUse:
+      - { pattern: "with\\s+\\w*lock\\w*\\s*:", say: "The output is right, but only by luck. Protect the check and the change with `with lock:`." }
+    tests:
+      - { stdin: "2 Hotel Tours School Cafe", expect: "hired: 2\nrefused: 2\nleft: 0", about: "four partners, two bikes" }
+      - { stdin: "5 Hotel Tours", expect: "hired: 2\nrefused: 0\nleft: 3", about: "enough bikes for everybody" }
+      - { stdin: "1 A B C D E F", expect: "hired: 1\nrefused: 5\nleft: 0", hidden: true, about: "six partners and one bike" }
+      - { stdin: "0 Hotel", expect: "hired: 0\nrefused: 1\nleft: 0", hidden: true, about: "no bike at all" }
+    solutionNotes: "The pause is inside the lock, so the desks take turns: about 0.01 seconds each. That is the price of safety. With real data, keep the locked part as short as you can."
+  - id: report-queue
+    title: One writer for all reports
+    level: core
+    concept: queue
+    story: "Every station sends its trip counts as they happen. Only one thread may write the totals, so that nothing is lost and no lock is needed for them."
+    task: "Each input line until `end` is a station and its trip counts, such as `Park 3 5 2`. The starter gives each station a thread that puts `(name, trips)` into the queue `reports`, then puts `None` after all stations have finished. Write `writer`: take reports until `None`, and add them up in `totals`. The starter prints the totals sorted by name. A station without counts does not appear."
+    hints:
+      - "The writer must keep taking items. Which loop runs until a signal arrives?"
+      - "`while True:`, then `report = reports.get()`, and `break` when it is `None`."
+      - "`name, trips = report`, then `totals[name] = totals.get(name, 0) + trips`."
+    mustUse:
+      - { pattern: "reports\\.get\\(", say: "The output is right. Now let the writer take the reports with `reports.get()`." }
+    tests:
+      - { stdin: "Park 3 5 2\nHarbour 4 4\nend", expect: "Harbour 8\nPark 10", about: "two stations" }
+      - { stdin: "Museum 1\nMuseum 2\nPark 7\nend", expect: "Museum 3\nPark 7", about: "the same station on two lines" }
+      - { stdin: "Lake\nSquare 0 0\nend", expect: "Square 0", hidden: true, about: "a station without counts, and one with zeros" }
+      - { stdin: "end", expect: "", hidden: true, about: "no station at all" }
+    solutionNotes: "Only the writer touches `totals`, so it needs no lock: the queue is the only shared thing, and it is safe by itself. The `None` goes in after all stations are joined, so no report can come after it."
+  - id: worker-pool
+    title: Three workers, many trips
+    level: stretch
+    required: false
+    concept: worker-thread
+    story: "The price service is slow. Three worker threads should share the trips of the day, each taking the next one when it is free."
+    task: "Read trip minutes on one line. Start 3 worker threads. Put one job `(position, text)` per trip into `jobs`, and then one `None` per worker. Each worker takes jobs until `None`, and stores `price(minutes)` under the position in `prices`, or `bad trip` when the text is not a whole number of 0 or more. After the joins, the starter's loop prints every trip in the input order."
+    hints:
+      - "Which three steps does the main program need: start, fill the queue, and what then?"
+      - "`for job in enumerate(trips): jobs.put(job)`, then `for _ in helpers: jobs.put(None)`, then join the helpers."
+      - "In `worker`: `position, text = job`, `text.isdigit()` decides, and the write to `prices` goes into `with prices_lock:`."
+    mustUse:
+      - { pattern: "jobs\\.get\\(", say: "The output is right. Now let the workers take jobs from the queue." }
+      - { pattern: "Thread\\(", say: "The output is right. Now start the worker threads." }
+    tests:
+      - { stdin: "30 10 45", expect: "30: 110\n10: 70\n45: 140", about: "three trips" }
+      - { stdin: "30 x 0 -5", expect: "30: 110\nx: bad trip\n0: 50\n-5: bad trip", about: "bad trips and a trip of 0 minutes" }
+      - { stdin: "1 2 3 4 5 6 7 8 30", expect: "1: 52\n2: 54\n3: 56\n4: 58\n5: 60\n6: 62\n7: 64\n8: 66\n30: 110", hidden: true, about: "more trips than workers" }
+    solutionNotes: "Each job carries its position, so the workers may finish in any order and the output still follows the input. The lock around `prices` is a safe habit: a single dictionary write is safe in CPython, but the rule \"shared and changed means locked\" never fails you."
+ownWords:
+  prompt: "Sam asks how two partners could hire the same last bike, and what we changed. Explain the race and the two tools of this lesson."
+  model: "Each desk checks if bikes > 0 and then takes one. Two threads can both check before either one has taken, so both see 1 and both hire. That is a race condition: the result depends on timing. A Lock fixes it: the check and the change stand in one with lock block, so only one desk at a time can be between them, and the other waits. A queue is the other tool: instead of sharing data, threads put items into a Queue and one thread takes them out, so only that thread changes the totals. None in the queue tells a worker to stop."
+check:
+  - id: c-race
+    type: choice
+    concept: race-condition
+    prompt: "Which part of this code is the danger when two threads run it at the same time? `if bikes > 0:` and then `bikes -= 1`."
+    options:
+      - { text: "The gap between the check and the change", correct: true }
+      - { text: "The number 0", why: "Any number would be just as dangerous. Where can another thread get in?", mistake: race-is-zero }
+      - { text: "Only `-=`, because it is two operations", why: "That is a second danger. Even with a single step, where is the first?", mistake: race-only-minus }
+    explain: "Another thread can run between the two lines. The check must still be true when the change happens."
+  - id: c-lock-blank
+    type: blank
+    concept: lock
+    prompt: "Fill in the word that makes the block wait for the lock and give it back at the end."
+    code: |
+      import threading
+
+      lock = threading.Lock()
+      bikes = 1
+      ____ lock:
+          bikes -= 1
+      print(bikes)
+    accept: ["with"]
+    hint: "The same word as for files that close themselves."
+    explain: "`with lock:` calls `acquire` before the block and `release` after it, also after an error."
+  - id: c-queue
+    type: output
+    concept: queue
+    prompt: "What does this print?"
+    code: |
+      import queue
+
+      q = queue.Queue()
+      for name in ["Park", "Harbour", "Lake"]:
+          q.put(name)
+      print(q.get(), q.get(), q.qsize())
+    answer: "Park Harbour 1"
+    hint: "First in, first out."
+    explain: "A `Queue` gives the items in the order of `put`. One item is left."
+  - id: c-no-lock-needed
+    type: choice
+    concept: queue
+    prompt: "Many station threads `put` reports. One writer thread `get`s them and changes `totals`. Which lock does `totals` need?"
+    options:
+      - { text: "None, because only the writer touches it", correct: true }
+      - { text: "One per station", why: "Do the station threads ever touch `totals`?", mistake: lock-everything }
+      - { text: "One around every `put`", why: "`put` is already safe. Which data is changed by more than one thread?", mistake: lock-everything }
+    explain: "Data that only one thread changes needs no lock. The queue is the only shared thing, and it is safe by itself."
+  - id: c-bug
+    type: bug
+    concept: worker-thread
+    prompt: "Three workers, and the program never ends. Choose the line that is the cause."
+    code: |
+      helpers = [threading.Thread(target=worker) for _ in range(3)]
+      for h in helpers:
+          h.start()
+      for job in jobs_of_today:
+          jobs.put(job)
+      jobs.put(None)
+      for h in helpers:
+          h.join()
+    line: 6
+    hint: "How many workers stop for one `None`?"
+    explain: "One `None` stops one worker. The other two wait for ever in `get`, and `join` waits for them. Put one `None` per worker."
+  - id: c-lock-output
+    type: output
+    concept: lock
+    prompt: "Two vans move bikes under one lock. What does this print?"
+    code: |
+      import threading
+
+      bikes = {"Park": 1, "Lake": 0}
+      lock = threading.Lock()
+
+
+      def move():
+          with lock:
+              if bikes["Park"] > 0:
+                  bikes["Park"] -= 1
+                  bikes["Lake"] += 1
+
+
+      vans = [threading.Thread(target=move) for _ in range(2)]
+      for v in vans:
+          v.start()
+      for v in vans:
+          v.join()
+      print(bikes)
+    answer: "{'Park': 0, 'Lake': 1}"
+    hint: "Only one van finds a bike."
+    explain: "Both numbers change together under the lock, so no van moves a bike that is not there, and no bike is lost."
+  - id: c-order
+    type: order
+    concept: lock
+    prompt: "Take the shared lock for one block, and show that it is held only inside. It prints `inside True`, then `outside False`. One line does not belong."
+    lines: ["import threading", "lock = threading.Lock()", "with lock:", "    print(\"inside\", lock.locked())", "print(\"outside\", lock.locked())"]
+    extra: ["    lock = threading.Lock()"]
+    hint: "A lock helps only when all threads use the same one."
+    explain: "`locked()` tells whether somebody holds the lock. A new lock inside the block would be a different, free lock, and it would protect nothing."
+references:
+  - { title: "Python documentation: threading.Lock", url: "https://docs.python.org/3.10/library/threading.html#lock-objects" }
+  - { title: "Python documentation: queue", url: "https://docs.python.org/3.10/library/queue.html" }
+  - { title: "Wikipedia: Race condition", url: "https://en.wikipedia.org/wiki/Race_condition" }

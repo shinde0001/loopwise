@@ -79,4 +79,4 @@ export const codeOnly = (code: string, language: Language = "c") => language ===
   ? bashCode(code)
   : language === "python"
   ? code.replace(PYTHON_NOISE, (m) => (m[0] === "#" ? " " : /^[a-zA-Z]*[fF]/.test(m) ? `""${[...m.matchAll(/\{([^{}]*)\}/g)].map((x) => ` ${x[1]}`).join("")}` : '""'))
-  : code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "/" ? " " : '""'));
+  : code.replace(language === "rust" ? /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g : /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "/" ? " " : '""'));

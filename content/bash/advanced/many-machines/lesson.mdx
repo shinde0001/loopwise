@@ -1,0 +1,201 @@
+=== open | Five lines, and one of them hangs
+
+Every morning Ines types five ssh commands, one for each branch, to see how full the disks are. Today the River branch has no power. The third line prints an error, and the script that Ines wrote last week stopped right there, so nobody saw the numbers of the last two branches.
+
+<Say who="Ines" role="system administrator">One broken branch must not hide the four good ones. And I want to read the names of the missing ones at the end.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A list, a loop, and a report
+
+### The list of machines
+
+Write the names of the machines once, in an array or in a file with one name on each line. Then one loop runs the same command on each of them.
+
+```bash
+hosts=(central harbour hill river park)
+for host in "${hosts[@]}"; do
+  ssh -n "$host" 'cat used.txt'
+done
+```
+
+A new branch is then one more word in the list, not one more block of code. (In this module the machines are folders again, and `ssh` is the pretend one. Each machine keeps its disk use in `used.txt`; a real script would ask `df`.)
+
+<Ask id="loop-array" />
+
+### Keep going, and remember who failed
+
+With five machines, one failure is normal: a power cut, a network repair, a machine that is being restarted. So the loop does **not** stop at the first failure. It writes the name into a list and goes on. At the end it prints the list and ends with status 1, so that a person or an alert sees it.
+
+```bash
+failed=()
+for host in "${hosts[@]}"; do
+  ssh -n "$host" 'cat used.txt' || failed+=("$host")
+done
+```
+
+<Ask id="keep-going" />
+
+### ssh reads your input
+
+Real ssh sends everything that arrives on its standard input to the remote machine, whether the remote command wants it or not. In a `while read` loop, the names of the machines **are** the standard input. So the first ssh swallows all the other names:
+
+<Code name="eaten" title="Only the first one answers" />
+
+The loop asked Harbour, and Harbour's ssh read `hill` and `park` and threw them away. Then `read` found nothing more. The option **`-n`** gives ssh an empty input instead. ShellCheck knows this mistake: it is warning SC2095.
+
+<Code name="fixed" title="With -n" />
+
+<HostLoopLabSh />
+
+<Ask id="eaten-output" />
+
+<Ask id="fill-n" />
+
+### Never wait forever
+
+A machine that is switched on, but stuck, may never answer. A script at night would then hang until the morning. The command **`timeout`** stops another command after a number of seconds, and then gives status 124:
+
+<Code name="timeout" title="A deadline" />
+
+`timeout` starts a program, so it cannot run a Bash function. That is why it waits here for `sleep`, not for the pretend ssh. With the real ssh you write `timeout 60 ssh -n hill 'df -h /'`, together with ssh's own option `-o ConnectTimeout=10`.
+
+<Ask id="timeout-status" />
+
+<Note>
+
+**The idea in three lines**
+
+- One list of machines and one loop run the same job everywhere.
+- Never stop at the first failure: collect the names and report them at the end.
+- Give ssh `-n` in a read loop, and give every remote job a deadline.
+
+</Note>
+
+=== inside | All machines at once
+
+Five machines one after the other take five times as long as one. If each one may take a minute, the morning report waits five minutes. With `&`, every ssh starts at once in the **background**, and `wait` waits for each of them.
+
+Two jobs in the background must never write on the screen at the same time: the lines would mix. So each job writes into its own file, and the script prints the files **after** `wait`, in the order of the list. `wait` with the number of a job (from `$!`) returns that job's status.
+
+<Code name="parallel" title="One file for each machine" />
+
+The numbers in `job` are process ids. They change on every run, so the script keeps them, but never prints them.
+
+<Ask id="wait-status" />
+
+<Ask id="parallel-files" />
+
+<Deeper title="For the curious: why background jobs do not swallow the input">
+
+A script normally runs without **job control**, the part of an interactive shell that lets you move jobs with `fg` and `bg`. Then, when the script starts a command with `&`, Bash gives that command the empty file `/dev/null` as its standard input. So an ssh in the background cannot eat the names of the loop. Bigger teams use tools made for many machines, such as `pssh` or Ansible, which add limits, retries and reports. The ideas are the ones from this lesson.
+
+</Deeper>
+
+=== read | The morning disk report
+
+<Read />
+
+Step through it, and watch `failed` grow:
+
+<Trace name="inside" />
+
+=== predict | Who answers?
+
+<Ask id="order-loop" />
+
+<Ask id="summary-output" />
+
+<Ask id="stop-first" />
+
+=== write | Count the members
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Why is there only one number?
+- Add `-n` and run it again. Which branch prints an error, and why?
+- Hide that error and print `hill: no answer` instead.
+- Add a line `hill` at the end of `hosts.txt` with `echo hill >> hosts.txt`. How often is Hill asked now?
+- Collect the failed names and print them at the end.
+
+</Try>
+
+=== solve | The branches, together
+
+<Exercise id="every-branch" />
+
+<Exercise id="hosts-from-input" />
+
+<Exercise id="all-at-once" />
+
+=== judge | Use it well
+
+A loop over a list of machines is the right start for a handful of machines and short jobs that are safe to run again. Check and report each machine separately, so that one failure tells you exactly where to look.
+
+For dozens of machines, for jobs that change things on them, or when the order and the retries matter, use a tool that is made for it, such as Ansible. It brings limits, a dry run and a report, and it does not depend on one loop that you wrote at night.
+
+<Trap title="while read with a plain ssh">
+
+The first ssh eats the rest of the list. Use `ssh -n` or `< /dev/null`.
+
+</Trap>
+
+<Trap title="set -e in the loop">
+
+The first unreachable machine ends the whole script. Test each ssh with `if` or `||` and keep going.
+
+</Trap>
+
+<Trap title="Background jobs that print">
+
+Their lines mix in any order. Let each one write its own file and print after `wait`.
+
+</Trap>
+
+<Trap title="No deadline">
+
+One stuck machine holds up the whole report. Use `timeout` and ssh's `ConnectTimeout`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web shops** with many servers run the same update on each, a few at a time.
+- **Monitoring tools** ask every machine for disk, memory and services every minute.
+- **Ansible** reads a list of machines (its "inventory") and runs tasks on all of them.
+
+### Interview questions
+
+<Interview q="Why does a while read loop with ssh stop after the first machine?">
+ssh reads its standard input and sends it to the remote machine, so it swallows the remaining names. ssh -n or a redirect from /dev/null fixes it.
+</Interview>
+
+<Interview q="How do you run a command on five machines at once and still get clean output?">
+Start each one in the background with its output in its own file, wait for each, then print the files in a fixed order.
+</Interview>
+
+<Interview q="What should a script do when one of many machines fails?">
+Go on with the others, collect the failed names, report them at the end and exit with a status that is not 0.
+</Interview>
+
+### What this connects to
+
+Arrays, `while read`, background jobs and `wait` come from Bash Intermediate. New is that every item of the list is another machine, and that each one may fail on its own.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | Not every branch is the same
+
+<Say who="Tariq" role="Hill branch">Hill keeps its logs in another folder, and we keep backups for 14 days, not 7. Your loop treats us like everybody else.</Say>
+
+The command is the same everywhere, but some values are not: folders, limits, the time of the night job. Putting `if [[ $host == hill ]]` into the loop works for one branch, and becomes a mess for five.
+
+**Next time:** settings for each machine, kept in files, with defaults for all.
+
+<Finish />

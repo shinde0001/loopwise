@@ -1,0 +1,245 @@
+=== open | Half a trip
+
+A family books a trip: a ride up to the Northern Peak, and a ride down in the evening. The server stores the ride up. Then it stores the ride down, and the database refuses: the evening cabin is full.
+
+<Code name="half" title="A trip without a transaction" edit />
+
+<Say who="Rafael" role="control room">The family has a seat up and no seat down. They will notice it at six in the evening, on top of the mountain.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Leila" role="speed and safety">And it is not only errors. What if the power fails between the two rides? What if two counters sell the last seat at the same moment?</Say>
+
+<Say who="Edda" role="chief engineer">The database has an answer for all three. We must only tell it what belongs together.</Say>
+
+=== understand | One unit of work
+
+A **transaction** is a group of changes that the database treats as one unit: either all of them happen, or none of them. You know this from daily life. When you buy a ticket at a machine, either you pay and get the ticket, or you keep your money. Never the money gone and no ticket.
+
+Three words of SQL control it:
+
+| SQL | What it does |
+|---|---|
+| `BEGIN` | starts a transaction. From now on, changes are a draft |
+| `COMMIT` | makes the whole draft real, at once |
+| `ROLLBACK` | throws the whole draft away, as if it never happened |
+
+<Ask id="what-transaction" />
+
+### A guard that rolls back
+
+Who calls `ROLLBACK` when something goes wrong in the middle? You could write a `try` and a `catch` around every booking. But there are many ways out of a function: a `return`, an exception from deep inside, a new error next year. A destructor runs at every one of them.
+
+So we write a **guard**, the same idea as `std::lock_guard` for a mutex. The constructor says `BEGIN`. `commit` says `COMMIT`. The destructor says `ROLLBACK`, unless `commit` was called:
+
+```cpp
+void book_trip(sqlite3* db, int seats) {
+    Transaction t(db);      // BEGIN
+    take(db, "up", seats);
+    take(db, "down", seats);
+    t.commit();             // only reached if both worked
+}                           // the guard ends here: ROLLBACK if no commit
+```
+
+<Ask id="guard-why" />
+
+### Rules in the table
+
+How does the database know that the cabin is full? We tell it once, when the table is made:
+
+```sql
+CREATE TABLE ride (name TEXT PRIMARY KEY, free INTEGER NOT NULL CHECK (free >= 0))
+```
+
+A **constraint** is a rule that the database checks for every change. `CHECK (free >= 0)` refuses every change that would leave fewer than 0 free seats. `PRIMARY KEY` means that no two rows have the same name. The refusal comes as an error from `sqlite3_step`, and `take` turns it into an exception.
+
+<Ask id="check-constraint" />
+
+### The whole trip
+
+<Code name="example" title="A trip, all or nothing" edit />
+
+### Try it
+
+<AllOrNothingLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A transaction makes several changes one unit: `COMMIT` keeps all of them, `ROLLBACK` none.
+- A guard starts it in the constructor and rolls back in the destructor, unless `commit` was called.
+- Rules such as `CHECK` live in the table, so the database refuses wrong data from any program.
+
+</Note>
+
+=== inside | What the database promises
+
+### Even when the power fails
+
+Before SQLite changes the file, it writes down how to undo the change, in a second file called the **journal**. Only when everything is written does `COMMIT` mark the work as done. If the power fails in the middle, SQLite finds the journal at the next start and undoes the half-done work. So after a crash, the file holds the state before the transaction or after it, never something between.
+
+### Forgetting the commit
+
+A guard that rolls back by default is safe. Forgetting `commit` loses work, but never leaves half a trip:
+
+<Code name="no-commit" title="No error, no booking" edit />
+
+<Ask id="no-commit" />
+
+### Two counters, one last seat
+
+The second danger has nothing to do with errors. Two counters ask for the free seats, both see 1, both sell it. The demo plays the two counters one after the other, in exactly the order that can happen at the same time:
+
+<Code name="lost-update" title="Read, think, write" edit />
+
+This is called a **lost update**. It is the same race that you met with threads: between reading and writing, the world has changed. The cure is also the same: make the check and the change one step that nobody can come between. The database can do that, in one `UPDATE`:
+
+```sql
+UPDATE ride SET free = free - 1 WHERE name = 'up' AND free >= 1
+```
+
+If no seat is free, no row fits the `WHERE`, and nothing changes. `sqlite3_changes(db)` tells you how many rows the last statement changed: 1 means sold, 0 means full.
+
+<Ask id="lost-update" />
+
+<Ask id="one-step" />
+
+### One writer at a time
+
+What does a second connection see while a transaction is open? SQLite lets many connections read at the same time, but only **one** write at a time. A second writer gets an error at once:
+
+<Code name="locked" title="The second counter must wait" edit />
+
+<Ask id="locked" />
+
+<Deeper title="For the curious: ACID">
+
+The promises of a transaction are often called **ACID**. **Atomic**: all or nothing. **Consistent**: every rule, such as `CHECK`, holds after every transaction. **Isolated**: others do not see the draft, and transactions do not mix. **Durable**: after `COMMIT`, the work survives a crash.
+
+Many inserts are much faster inside one transaction than each on its own, because each `COMMIT` waits until the disk has really stored the data. That is a second reason, besides safety, to group work that belongs together.
+
+`BEGIN IMMEDIATE` takes the right to write at the start, instead of at the first change. Then two transactions that both read and then write cannot block each other halfway.
+
+</Deeper>
+
+=== read | A trip, all or nothing
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change the second family to 0 seats. Is a trip for 0 people booked? Where would you refuse it: in `book_trip`, or with a rule in the table?
+
+=== predict | What is left in the table?
+
+<Ask id="predict-trips" />
+
+<Ask id="predict-half" />
+
+<Ask id="predict-bug" />
+
+=== write | The last seat, once
+
+Type this small counter. The database checks and sells in one step.
+
+<Code name="write-it" title="Only one gets it" edit />
+
+<Try>
+
+- Change the 1 free seat in the `INSERT` to 2. What do the counters say now?
+- Remove `AND free >= 1` from the `UPDATE`. What does counter B say, and how many seats are free afterwards?
+- Print `sqlite3_changes(db.get())` after a `SELECT`. Does a `SELECT` change it?
+
+</Try>
+
+=== solve | Nothing half done
+
+<Exercise id="the-guard" />
+
+<Exercise id="group-trip" />
+
+<Exercise id="last-seat" />
+
+=== judge | Use it well
+
+### How large should a transaction be?
+
+| The work | One transaction for |
+|---|---|
+| A trip with a ride up and a ride down | the whole trip |
+| A group tour of three rides | the whole tour |
+| A list of 500 bookings from a file, each one on its own | each booking, or all of them if the file must be complete |
+| A report that only reads | none needed, or one for a picture of one moment |
+
+As large as what belongs together, and not larger. A long transaction blocks every other writer.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Read in C++, decide, write later">
+
+The free seats that you read may be old when you write. Let the database check and change in one statement, and look at `sqlite3_changes`.
+
+</Trap>
+
+<Trap title="A transaction for each part">
+
+A guard inside the loop commits every part alone. Put it around everything that belongs together.
+
+</Trap>
+
+<Trap title="Throwing from the destructor">
+
+A `ROLLBACK` in the destructor must not throw. If an exception is already on its way, a second one ends the program. Use `sqlite3_exec` and ignore its result there.
+
+</Trap>
+
+<Trap title="Rules only in the program">
+
+A check in C++ protects only the data that this program writes. The next tool, a script, a colleague with a quick fix: all of them skip it. Put the rules that must always hold into the table.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Banks** move money between accounts in one transaction: the money leaves one account and arrives in the other, or neither.
+- **Shops** take an item from the stock and create the order together.
+- **Version control** such as git makes a commit all or nothing, too: you never see half of a commit.
+
+### Interview questions
+
+<Interview q="What is a transaction, and what does ACID mean?">
+A group of operations that the database executes as one unit. Atomic: all or nothing. Consistent: constraints hold before and after. Isolated: concurrent transactions do not see each other's intermediate state. Durable: once committed, the changes survive crashes.
+</Interview>
+
+<Interview q="What is a lost update, and how do you avoid it?">
+Two clients read the same value, compute a new value from it and write it back; the second write overwrites the first. Avoid it by doing the read and the write in one atomic statement, such as UPDATE ... SET x = x - 1 WHERE x >= 1, and checking the number of changed rows, or by locking the row inside a transaction.
+</Interview>
+
+<Interview q="How do you make sure a transaction is rolled back on errors in C++?">
+With an RAII guard: the constructor begins the transaction, commit() commits and marks it done, and the destructor rolls back if commit was not called. Exceptions and early returns then always roll back.
+</Interview>
+
+### What this connects to
+
+The guard is **RAII**, as for sockets, files and mutexes. The lost update is the **race** from the module on threads, in a new place. **Error design** made `take` throw, and the guard turns that exception into a clean rollback.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson and the project of this module.
+
+<Check />
+
+=== next | The busiest day
+
+Counters talk to one server. Orders arrive whole and are checked. Bookings survive restarts, trips are all or nothing, and the last seat is sold once. The module is done, and the project waits: you put all of it together into one booking server.
+
+Then Leila comes with the plan for the first day of the winter season.
+
+<Say who="Leila" role="speed and safety">Last year, eight thousand bookings in one morning. Is our server fast enough? And do not tell me "I think so". Show me.</Say>
+
+**Next time:** measuring speed honestly.
+
+<Finish />

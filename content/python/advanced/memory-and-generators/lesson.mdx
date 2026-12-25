@@ -1,0 +1,224 @@
+=== open | Killed at three in the morning
+
+The night report reads the trips of the whole year. A small copy, with 50,000 trips:
+
+<Code name="all-rows" title="Every row in a list" />
+
+It works, and the answer is right. With the real year, the server ran out of memory and stopped the program.
+
+<Say who="Amara" role="servers">We have more trips every month. If every row has to fit into memory at once, this breaks again next spring, whatever server we buy.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Keep only what you need
+
+Memory is the second cost of a program, next to time. Each value you keep takes some of it, and it is given back only when nothing refers to the value any more. The way to use less is almost always the same: do not keep what you no longer need.
+
+### Measuring memory
+
+The module `tracemalloc` counts the memory that Python takes for new values. `tracemalloc.start()` begins counting. `tracemalloc.get_traced_memory()` gives two numbers in bytes: what is taken **now**, and the **peak**, the most that was taken at any moment since the start.
+
+<Code name="measure" title="A list of 100,000 numbers" edit />
+
+The exact numbers depend on the Python version, so the program prints comparisons. The peak is what matters for a server: if the peak does not fit, the program is stopped, even if it would need little memory a moment later.
+
+<Ask id="peak-meaning" />
+
+### Stream instead of store
+
+A file is an iterator: `for line in file` gives one line at a time, and the line before can be forgotten. `file.readlines()` builds a list of all lines first. A generator, from the Intermediate course, works the same way as the file: it makes one value when asked.
+
+If every row is used once and then forgotten, only a row or two exists at any moment. That is called **streaming**.
+
+<MemoryLabPy />
+
+<Ask id="stream-which" />
+
+### Keep a summary, not the rows
+
+Most reports need a summary: a total, a count per station, the last few rides. The summary is small, even when the data is huge. `Counter` keeps one number per station. `deque(maxlen=3)` keeps the last three values: when a fourth comes in, the oldest drops out.
+
+<Code name="keep-little" title="A count and the last three, while streaming" edit />
+
+<Ask id="deque-maxlen" />
+
+### Some jobs need everything
+
+To sort, you need every value: the smallest one may come last. A generator does not help here.
+
+<Code name="sorted-needs-all" title="sorted reads everything first" edit />
+
+For sorting a whole year, the better place is the database: `ORDER BY` in SQL sorts on disk, without loading everything into Python.
+
+<Ask id="must-keep" />
+
+### Many small objects
+
+Each object of a class normally carries a small dictionary for its attributes. With a million objects, those dictionaries add up. `__slots__` names the attributes in advance, and Python then keeps them without a dictionary.
+
+<Code name="slots" title="The same rows, with slots" edit />
+
+The price: an object with `__slots__` cannot get new attributes later. With dataclasses, from Python 3.10, `@dataclass(slots=True)` does the same.
+
+<Ask id="slots-price" />
+
+<Note>
+
+**The idea in three lines**
+
+Measure memory with tracemalloc, and look at the peak.
+
+Stream rows one at a time, and keep a summary instead of the rows.
+
+Keep everything only when the job needs everything, such as sorting.
+
+</Note>
+
+=== inside | When memory is given back
+
+Python counts how many names, lists and other objects refer to each value. When that count falls to zero, the value is freed at once. A class can show the moment with `__del__`, a method that runs when its object is freed:
+
+<Code name="freed" title="The moment a row is freed" edit />
+
+Row 1 is freed when `row` gets a new value, because nothing else refers to it. That is why streaming works: as soon as the loop takes the next line, the last one has no name left, and its memory is reused.
+
+So a list that holds every row keeps every row alive. One forgotten list, one dictionary that grows with every trip, and the memory of a stream is gone.
+
+<Ask id="still-alive" />
+
+### What one value costs
+
+Even a small value has a cost: Python stores its type and its count of references next to it. A whole number takes about 28 bytes, a short text about 50, and a list adds 8 bytes for each item it refers to. A row as a dictionary of two items costs more than 200 bytes. A million rows: hundreds of megabytes.
+
+<Deeper title="For the curious: cycles, the operating system and compact data">
+
+- Two objects that refer to each other never reach a count of zero. Python's **garbage collector** (the module `gc`) looks for such cycles from time to time and frees them.
+- Memory that Python frees is often kept by Python for later values, so the operating system may not see the program shrink.
+- **array** (standard library) and **NumPy** store numbers side by side without one object per number: a million numbers in about 8 megabytes.
+- For data that is bigger than memory, **SQLite** from the module on databases keeps it on disk and reads only what a query needs.
+
+</Deeper>
+
+=== read | List or stream, measured
+
+The program writes a file of trips, then adds up the minutes twice: once from a list of all lines, once as a stream. `tracemalloc` measures the peak of each.
+
+<Read />
+
+Change `50_000` to `100_000`. Before you run it, say which of the two peaks grows, and which one stays about the same.
+
+<Code name="example" title="The peak of a list and of a stream" edit />
+
+=== predict | What stays in memory?
+
+<Ask id="predict-deque" />
+
+<Ask id="predict-freed" />
+
+<Ask id="bug-readlines" />
+
+<Ask id="order-stream" />
+
+=== write | A summary while streaming
+
+A generator reads the rows. The loop keeps only the longest ride and the last five stations.
+
+<Code name="write-it" title="Longest ride and last stations" edit />
+
+<Try>
+
+- Change `maxlen=5` to `maxlen=2`. What is printed now?
+- Add `print(type(read_rows("trips.txt")).__name__)`. What kind of object is it?
+- Replace the `for` loop with `rows = list(read_rows("trips.txt"))` and a loop over `rows`. The result is the same. What did it cost?
+
+</Try>
+
+=== solve | Three reports that fit
+
+<Exercise id="stream-sum" />
+
+<Exercise id="last-lines" />
+
+<Exercise id="daily-top" />
+
+=== judge | Use it well
+
+### Store or stream?
+
+| The job | Memory |
+|---|---|
+| total, count, longest, shortest | stream: one row at a time |
+| count per station, per day | stream, and keep one `Counter` |
+| the last 100 rides | stream, and keep a `deque(maxlen=100)` |
+| sort, find the middle value, compare every row with every other | keep everything, or let the database do it |
+| use the same rows several times | keep them, if they fit, or read the file again |
+
+### Mistakes nearly everyone makes
+
+<Trap title="readlines out of habit">
+
+`file.readlines()` and `file.read()` load the whole file. For a file that grows every day, write `for line in file` from the start.
+
+</Trap>
+
+<Trap title="A list in the middle of a pipeline">
+
+`rows = [parse(line) for line in file]` turns a stream back into a list. Use a generator expression, with round brackets, or a generator function.
+
+</Trap>
+
+<Trap title="A dictionary that only grows">
+
+A cache or a "seen" set that gets one entry per trip grows without end. Give it a limit, such as `lru_cache(maxsize=1000)` or a `deque` with `maxlen`, or clear it after each day.
+
+</Trap>
+
+<Trap title="Using a stream twice">
+
+A generator is used up after one pass. A second `sum` over it gives 0, without an error. Read the file again, or keep the few values you need.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Log tools** read huge log files line by line, and keep only counts and the last lines.
+- **pandas** has an option to read a big CSV file in chunks, so that only a part is in memory.
+- **Web servers** stream large answers piece by piece, instead of building them in memory first.
+
+### Interview questions
+
+<Interview q="How do you process a file that is larger than the memory?">
+Stream it: iterate over the file line by line or with a generator, use each row once, and keep only a summary such as totals, a Counter, or a deque with maxlen. If the task needs all rows at once, such as sorting, use a database or sort in chunks on disk.
+</Interview>
+
+<Interview q="What does __slots__ do?">
+It declares the attribute names of a class, so instances store them in fixed places instead of a per-instance dictionary. That saves memory for many small objects; the cost is that no other attributes can be added.
+</Interview>
+
+<Interview q="When is memory freed in CPython?">
+When the reference count of an object drops to zero, it is freed immediately. Objects in reference cycles are found and freed later by the garbage collector.
+</Interview>
+
+### What this connects to
+
+**Generators** from the Intermediate course are the tool for streaming. **Counter** and **deque** keep a small summary. **tracemalloc** is the memory partner of the **profiler** two lessons ago.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Fast, small, and is it still right?
+
+The report now runs in four minutes and needs little memory. It also looks quite different from last month: sets, a cache, generators, a deque.
+
+<Say who="Priyanka" role="maintains the code">All these changes, and three tests. How do we know the report still gives the same numbers? And on the days nobody thought of?</Say>
+
+Tests that only check the examples you thought of are not enough any more.
+
+**Next time:** tests that find what you did not think of.
+
+<Finish />

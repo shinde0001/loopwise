@@ -1,0 +1,379 @@
+id: sqlite
+title: "Storing data in a database"
+tagline: Keep the bookings in a database that survives every restart, and ask it questions in SQL.
+minutes: 35
+concepts: [database-table, sql-basics, sqlite-raii, prepared-statement, bind-parameter, sql-injection]
+requires: [protocols]
+goals:
+  - Explain what a table, a row and a column are, and write `CREATE TABLE`, `INSERT` and `SELECT`
+  - Filter, sort and add up rows with `WHERE`, `ORDER BY`, `COUNT`, `SUM` and `GROUP BY`
+  - Own the database and every statement with `std::unique_ptr` and a deleter
+  - Give values to SQL with `?` and `bind`, and explain why text pasted into SQL is dangerous
+example:
+  output: |
+    lift 1: 3 seats
+    lift 4: 7 seats
+  lines:
+    "2": "Announces `std::unique_ptr`, which will own the database and the statements."
+    "3": "Announces `std::runtime_error`, for errors of the database."
+    "5": "Announces `std::pair`."
+    "7": "The SQLite library. Its functions all start with `sqlite3_`."
+    "9": "A deleter: what `std::unique_ptr` should do instead of `delete`."
+    "10": "It closes the database."
+    "11": "The end of the first deleter."
+    "12": "A second deleter, for statements."
+    "13": "`sqlite3_finalize` frees a statement."
+    "14": "The end of the second deleter."
+    "15": "`Db` is now the name of an owner of one open database."
+    "16": "`Statement` owns one prepared statement."
+    "18": "Opens a database and gives back its owner."
+    "19": "SQLite writes the handle of the database into this pointer."
+    "20": "Opens the database. `c_str()` gives the text in the form that C functions want."
+    "21": "Hands the handle to the owner at once. Even a failed open must be closed, and now it will be."
+    "22": "`SQLITE_OK` means: it worked."
+    "23": "Otherwise throw, with the message of SQLite."
+    "24": "The end of the check."
+    "25": "Gives the owner to the caller."
+    "28": "Turns a text of SQL into a statement, ready to run."
+    "29": "The new statement is written here."
+    "30": "Prepares the SQL. -1 means: read the text up to its end."
+    "31": "A mistake in the SQL is found here, before anything runs."
+    "32": "The end of the check."
+    "33": "Gives the statement to its owner."
+    "36": "Runs SQL that gives back no rows, such as `CREATE` or `INSERT`."
+    "37": "Prepares it."
+    "38": "`sqlite3_step` runs it. `SQLITE_DONE` means: finished, without a row."
+    "39": "Anything else is an error."
+    "40": "The end of the check."
+    "41": "The end of `run`. The statement is freed here, by its owner."
+    "44": "`:memory:` is a database that lives only in memory. A file name would keep it on disk."
+    "45": "Makes a table with three columns. `id` gets a new number by itself for every row."
+    "47": "One statement for all bookings. Each `?` is a place for a value that comes later."
+    "48": "Three bookings: lift and seats."
+    "49": "One round for each booking. `[lift, seats]` gives the two parts of the pair a name."
+    "50": "Puts the lift into the first `?`."
+    "51": "And the seats into the second."
+    "52": "Runs the statement: one new row."
+    "53": "Makes the statement ready for the next round. The values are replaced in the next round."
+    "54": "The end of the loop."
+    "56": "Asks for the seats of each lift, added up, sorted by lift."
+    "57": "Each `sqlite3_step` gives one row of the answer, until there are no more."
+    "58": "Column 0 of this row: the lift."
+    "59": "Column 1: the sum of its seats."
+    "60": "Prints the row."
+    "61": "The end of the loop."
+demos:
+  restart: { output: "before the restart: 2 bookings\nafter the restart: 2 bookings\n" }
+  injection: { output: "pasted into the SQL: 3 bookings found\ngiven with ?: 0 bookings found\n" }
+  sql-errors: { output: "error: near \"SELEC\": syntax error\nerror: no such table: bookings\n" }
+  write-it: { output: "Northern Peak: 40 seats\nLindenhof: 8 seats\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: database-table
+    prompt: "After the restart, the server says 10 seats are free. Why were the bookings lost?"
+    options:
+      - { text: "The new version has a bug in `answer`", why: "The old version would have lost them as well. Where did they live?", mistake: blame-new-code }
+      - { text: "They lived only in a variable, and the memory of a program is gone when it ends", correct: true }
+      - { text: "The socket closed and deleted them", why: "A socket carries bytes. It never stored the bookings.", mistake: socket-stores }
+      - { text: "The operating system cleans up variables at night", why: "It cleans up when the program ends, at any time of day.", mistake: blame-new-code }
+    explain: "Memory belongs to a running program. Whatever must survive needs a place outside of it: a file, or a database in a file."
+  - id: table-words
+    type: choice
+    concept: database-table
+    prompt: "A table `booking` has the columns `id`, `lift` and `seats`. What is one row?"
+    options:
+      - { text: "All the lifts, one under the other", why: "That would be one column, read from top to bottom.", mistake: row-is-column }
+      - { text: "One booking, with a value for each column", correct: true }
+      - { text: "The names of the three columns", why: "Those are fixed once, when the table is made.", mistake: row-is-header }
+      - { text: "The whole table, saved in a file", why: "A table holds many rows.", mistake: row-is-header }
+    explain: "A table is like a sheet with fixed columns. Every booking is one row, and every row has a value for `id`, `lift` and `seats`."
+  - id: where-means
+    type: choice
+    concept: sql-basics
+    prompt: "What does `SELECT seats FROM booking WHERE lift = 4 ORDER BY seats DESC` give?"
+    options:
+      - { text: "The seats of every booking, the bookings of lift 4 first", why: "`WHERE` does not sort. What does it do with the other rows?", mistake: where-sorts }
+      - { text: "The seats of the bookings of lift 4, the largest first", correct: true }
+      - { text: "The seats of lift 4, added up", why: "Adding up needs a word such as `SUM`.", mistake: select-adds }
+      - { text: "The seats of the bookings of lift 4, the smallest first", why: "What does `DESC` mean?", mistake: desc-is-up }
+    explain: "`WHERE` keeps only the rows that fit. `ORDER BY ... DESC` sorts them from large to small. Without `ORDER BY`, SQL promises no order at all."
+  - id: group-by
+    type: choice
+    concept: sql-basics
+    prompt: "What does `SELECT lift, SUM(seats) FROM booking GROUP BY lift` give?"
+    options:
+      - { text: "One row for every booking, with a running sum", why: "`GROUP BY` puts rows together. How many rows come out for one lift?", mistake: group-keeps-rows }
+      - { text: "One row with the sum of all seats", why: "That is `SUM` without `GROUP BY`.", mistake: group-keeps-rows }
+      - { text: "One row for every lift, with the seats of its bookings added up", correct: true }
+      - { text: "An error, because `lift` is not added up", why: "The column in `GROUP BY` may be shown: it is the same in the whole group.", mistake: group-error }
+    explain: "`GROUP BY lift` makes one group for each lift. `SUM` adds up inside each group. That is the example."
+  - id: why-deleter
+    type: choice
+    concept: sqlite-raii
+    prompt: "Why does the example use `std::unique_ptr<sqlite3, CloseDb>` and not a plain `sqlite3*`?"
+    options:
+      - { text: "SQLite cannot work with plain pointers", why: "Its functions take exactly such a pointer. `.get()` gives it to them.", mistake: library-needs-smart }
+      - { text: "So that `sqlite3_close` runs at every way out, also after an exception", correct: true }
+      - { text: "So that the database can be copied", why: "A `unique_ptr` cannot be copied at all.", mistake: unique-copies }
+      - { text: "A plain pointer would be slower", why: "A `unique_ptr` with an empty deleter costs nothing extra.", mistake: copy-is-slow }
+    explain: "The library is written in C and knows nothing about destructors. The deleter from the module on ownership adds them: the owner closes the database, whatever happens."
+  - id: what-prepare
+    type: choice
+    concept: prepared-statement
+    prompt: "What happens in `sqlite3_prepare_v2`?"
+    options:
+      - { text: "The SQL is checked and turned into a plan, but nothing is run yet", correct: true }
+      - { text: "The SQL is run, and the rows are copied into memory", why: "Which call then gives the rows one by one?", mistake: prepare-runs }
+      - { text: "The values for the `?` are filled in", why: "That is the job of the `bind` functions, after this.", mistake: prepare-binds }
+      - { text: "The database is opened", why: "It was opened before, with `sqlite3_open`.", mistake: prepare-runs }
+    explain: "Prepare, bind, step, reset or finalize: four steps. A statement can be prepared once and run many times with different values."
+  - id: step-row
+    type: choice
+    concept: prepared-statement
+    prompt: "`sqlite3_step` gives back `SQLITE_ROW`. What does that mean?"
+    options:
+      - { text: "The statement has finished", why: "That is another value.", mistake: row-is-done }
+      - { text: "One row of the answer is ready, and you can read its columns now", correct: true }
+      - { text: "One row was inserted", why: "An `INSERT` gives no rows back.", mistake: row-is-done }
+      - { text: "An error happened in one row", why: "Errors have their own values.", mistake: row-is-done }
+    explain: "So the example asks in a loop: as long as `step` gives `SQLITE_ROW`, read the columns. At the end, it gives `SQLITE_DONE`."
+  - id: injection
+    type: choice
+    concept: sql-injection
+    prompt: "In the demo, pasting the name into the SQL found 3 bookings for a name that does not exist. Why?"
+    options:
+      - { text: "SQLite has a bug with quotes", why: "SQLite did exactly what the SQL said. What did the SQL say?", mistake: database-bug }
+      - { text: "The typed text closed the quote and added `OR '1'='1'`, which is true for every row", correct: true }
+      - { text: "COUNT counts all rows, whatever WHERE says", why: "With `?`, the same COUNT gave 0.", mistake: count-ignores-where }
+      - { text: "Names are not allowed in WHERE", why: "They are. The trouble is how the name got into the SQL.", mistake: database-bug }
+    explain: "This is called SQL injection: the input becomes a part of the order. With `?` and `bind`, the input is always only a value, never SQL."
+  - id: predict-count
+    type: output
+    concept: sql-basics
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE booking (lift INTEGER, seats INTEGER)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO booking VALUES (4, 2), (1, 6), (4, 3), (2, 1)", nullptr, nullptr, nullptr);
+          sqlite3_stmt* s = nullptr;
+          sqlite3_prepare_v2(db, "SELECT COUNT(*), SUM(seats) FROM booking WHERE seats > 1", -1, &s, nullptr);
+          sqlite3_step(s);
+          std::cout << sqlite3_column_int(s, 0) << " " << sqlite3_column_int(s, 1) << "\n";
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "3 11"
+    hint: "Which rows have more than 1 seat? Count them, then add their seats."
+    explain: "The row with 1 seat is left out. 3 rows stay, with 2 + 6 + 3 = 11 seats. (Short questions like this one close by hand. Real code uses owners.)"
+  - id: predict-order
+    type: output
+    concept: sql-basics
+    prompt: "Now with groups. What does this print?"
+    code: |
+      #include <iostream>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE booking (lift INTEGER, seats INTEGER)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO booking VALUES (4, 2), (1, 6), (4, 3), (2, 1)", nullptr, nullptr, nullptr);
+          sqlite3_stmt* s = nullptr;
+          sqlite3_prepare_v2(db, "SELECT lift, SUM(seats) FROM booking GROUP BY lift ORDER BY lift DESC", -1, &s, nullptr);
+          while (sqlite3_step(s) == SQLITE_ROW) {
+              std::cout << sqlite3_column_int(s, 0) << ":" << sqlite3_column_int(s, 1) << " ";
+          }
+          std::cout << "\n";
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "4:5 2:1 1:6"
+    hint: "One row for each lift. Which lift comes first with `DESC`?"
+    explain: "Lift 4 has 2 + 3 = 5 seats, lift 2 has 1, lift 1 has 6. `DESC` sorts the lifts from large to small."
+  - id: predict-bug
+    type: bug
+    concept: sql-injection
+    prompt: "This search works for every customer, until somebody called `O'Neil` comes. Choose the line that must change."
+    code: |
+      Statement find(sqlite3* db, const std::string& name) {
+          std::string sql = "SELECT id FROM booking WHERE name = '" + name + "'";
+          return prepare(db, sql);
+      }
+    line: 2
+    hint: "What does the quote in the name do to the SQL?"
+    explain: "The quote in the name ends the text of the SQL too early, and SQLite reports a syntax error. Worse, a stranger could add SQL of their own. Write `WHERE name = ?` and bind the name."
+exercises:
+  - id: count-bookings
+    title: How many bookings?
+    level: warm-up
+    concept: sql-basics
+    story: "Rafael wants one line at the end of the day: how many bookings, and how many seats."
+    task: "The bookings are already in the table `booking`. Ask the database with one `SELECT` for the number of rows and the sum of the seats, and print them. The customer types one booking per line: lift and seats."
+    hints:
+      - "Which two words of SQL count rows and add up a column?"
+      - "Prepare `SELECT COUNT(*), SUM(seats) FROM booking`, and call `sqlite3_step` once: the answer is one row."
+      - "Then `bookings = sqlite3_column_int(total.get(), 0);` and `seats = sqlite3_column_int(total.get(), 1);`"
+    mustUse: [{ pattern: "sqlite3_column_int\\s*\\(", say: "The output is right. Now let the database count and add up, and read its answer with `sqlite3_column_int`." }]
+    tests:
+      - { stdin: "4 2\n1 3\n4 5", expect: "bookings: 3, seats: 10", about: "three bookings" }
+      - { stdin: "2 40", expect: "bookings: 1, seats: 40", about: "one large booking" }
+      - { stdin: "", expect: "bookings: 0, seats: 0", hidden: true, about: "a day without bookings" }
+    solutionNotes: "Without rows, `SUM` gives no number at all, but `NULL`, the value for \"nothing\". `sqlite3_column_int` turns `NULL` into 0, which is what Rafael wants here. In other places, check `sqlite3_column_type` first."
+  - id: find-customer
+    title: Find a customer
+    level: core
+    concept: bind-parameter
+    story: "A customer calls and asks for their bookings. The search works, until the customer is called O'Neil."
+    task: "Repair the search. Give the name to SQL with a `?` and `sqlite3_bind_text`, never inside the text of the SQL. The customer types the name to look for, then one booking per line: name, lift and seats."
+    hints:
+      - "What does a quote inside the name do to the text of the SQL?"
+      - "Write `WHERE name = ?` in the SQL, and after `prepare`, give the name to the first `?`."
+      - "`sqlite3_bind_text(found.get(), 1, wanted.c_str(), -1, SQLITE_TRANSIENT);` `SQLITE_TRANSIENT` tells SQLite to keep its own copy of the text."
+    mustUse: [{ pattern: "sqlite3_bind_text\\s*\\(\\s*found", say: "The output is right. Now give the name with `sqlite3_bind_text`, so that no name can change the SQL." }]
+    tests:
+      - { stdin: "Weber\nWeber 4 2\nLund 1 3\nWeber 2 5", expect: "booking 1: lift 4, seats 2\nbooking 3: lift 2, seats 5\nend", about: "two bookings of one customer" }
+      - { stdin: "Silva\nWeber 4 2", expect: "end", about: "a name without bookings" }
+      - { stdin: "O'Neil\nWeber 1 2\nO'Neil 4 3\nLund 2 2\nO'Neil 1 1", expect: "booking 2: lift 4, seats 3\nbooking 4: lift 1, seats 1\nend", hidden: true, about: "a name with a quote" }
+      - { stdin: "x'OR'1'='1\nWeber 4 2\nLund 1 3", expect: "end", hidden: true, about: "a name that tries to change the SQL" }
+    solutionNotes: "With `?`, SQLite never reads the name as SQL. Quotes, spaces, any byte: it is only a value. This is the one rule for every program with a database: values from outside go through `bind`, always."
+  - id: busy-lifts
+    title: The busy lifts
+    level: stretch
+    required: false
+    concept: sql-basics
+    story: "Leila wants to know which lifts are under pressure: every lift with at least a given number of seats booked, the fullest first."
+    task: "The customer types the least number of seats first, then one booking per line: lift and seats. Print `lift 4: 7 seats` for every lift whose bookings add up to at least that number, the largest sum first, and for the same sum the smaller lift first. Then print `end`. Let SQL do the work, in one `SELECT`."
+    hints:
+      - "Which words make one row per lift and add up its seats? A `WHERE` filters rows before the groups are made. Which word filters the groups?"
+      - "`GROUP BY lift` and `SUM(seats) AS total`. `HAVING total >= ?` keeps only the groups that are large enough."
+      - "`SELECT lift, SUM(seats) AS total FROM booking GROUP BY lift HAVING total >= ? ORDER BY total DESC, lift`, then bind the number to the `?`."
+    mustUse: [{ pattern: "sqlite3_bind_int[^]*sqlite3_bind_int[^]*sqlite3_bind_int", say: "The output is right. Now give the least number to the `SELECT` with a `?` and `sqlite3_bind_int`." }]
+    tests:
+      - { stdin: "5\n4 2\n1 3\n4 5\n2 6\n3 1\n1 2", expect: "lift 4: 7 seats\nlift 2: 6 seats\nlift 1: 5 seats\nend", about: "three lifts are busy" }
+      - { stdin: "10\n4 2\n1 3", expect: "end", about: "no lift is busy" }
+      - { stdin: "3\n2 3\n1 3\n3 2\n3 2", expect: "lift 3: 4 seats\nlift 1: 3 seats\nlift 2: 3 seats\nend", hidden: true, about: "the same sum twice, and exactly the least number" }
+    solutionNotes: "`WHERE` filters rows, `HAVING` filters groups. The second sort key, `lift`, matters: without it, two lifts with the same sum may come in any order, and the output would change from one version of SQLite to the next."
+ownWords:
+  prompt: "Explain to Rafael how the server stores a booking in SQLite and finds it again, and why a name must never be pasted into the text of the SQL."
+  model: "A database keeps data outside of the program, here in a file, so it survives a restart. The data is in tables: each column has a name, and each booking is one row. SQL is the language of the questions: CREATE TABLE makes a table, INSERT adds a row, SELECT asks for rows, with WHERE to filter, ORDER BY to sort, and COUNT, SUM and GROUP BY to add up. In C++, a unique_ptr with a deleter owns the database and each statement, so they are closed at every way out. A statement is prepared once, then values are bound to its question marks, and step runs it, row by row. A name pasted into the SQL can change the SQL itself, with a quote: that is SQL injection. Bound values are always only values."
+check:
+  - id: c-output
+    type: output
+    concept: sql-basics
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE booking (lift INTEGER, seats INTEGER)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO booking VALUES (4, 2), (1, 6), (4, 3)", nullptr, nullptr, nullptr);
+          sqlite3_stmt* s = nullptr;
+          sqlite3_prepare_v2(db, "SELECT seats FROM booking WHERE lift = ? ORDER BY seats", -1, &s, nullptr);
+          sqlite3_bind_int(s, 1, 4);
+          while (sqlite3_step(s) == SQLITE_ROW) {
+              std::cout << sqlite3_column_int(s, 0);
+          }
+          std::cout << "\n";
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "23"
+    hint: "Which value goes into the `?`? Which rows fit, and in which order?"
+    explain: "The `?` gets 4. Lift 4 has the bookings with 2 and 3 seats, sorted from small to large, printed without a space."
+  - id: c-steps
+    type: order
+    concept: prepared-statement
+    prompt: "Put the steps of a statement in the right order. One step does not belong."
+    lines: ["prepare: turn the SQL into a statement", "bind: give a value to each ?", "step: run it, and read each row", "reset: make it ready for new values", "finalize: free it, done by the owner"]
+    extra: ["paste the values into the SQL text"]
+    hint: "Values come after the SQL has been prepared, and never inside its text."
+    explain: "Prepare once, then bind, step and reset as often as needed. The owner finalizes at the end."
+  - id: c-bug
+    type: bug
+    concept: prepared-statement
+    prompt: "This loop should insert three bookings. Three rows arrive, but all of them have the values of the first booking. Choose the line after which something is missing."
+    code: |
+      for (const auto& [lift, seats] : orders) {
+          sqlite3_bind_int(add.get(), 1, lift);
+          sqlite3_bind_int(add.get(), 2, seats);
+          if (sqlite3_step(add.get()) != SQLITE_DONE) {
+              throw std::runtime_error(sqlite3_errmsg(db));
+          }
+      }
+    line: 4
+    hint: "After a statement has run, what must happen before it can run with new values?"
+    explain: "After `step`, the statement has finished, but it is not ready for new values. Without `sqlite3_reset`, the next `bind` fails (it gives back an error code that nobody reads), and `step` runs again with the old values. Add `sqlite3_reset(add.get());` after the check, and check what `bind` gives back, too."
+  - id: c-blank
+    type: blank
+    concept: bind-parameter
+    prompt: "Fill the gap, so that the program prints `1`: one booking of the customer `O'Neil`."
+    code: |
+      #include <iostream>
+      #include <string>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE booking (name TEXT)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO booking VALUES ('O''Neil'), ('Weber')", nullptr, nullptr, nullptr);
+          std::string name = "O'Neil";
+          sqlite3_stmt* s = nullptr;
+          sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM booking WHERE name = ?", -1, &s, nullptr);
+          sqlite3_bind_text(s, ____, name.c_str(), -1, SQLITE_TRANSIENT);
+          sqlite3_step(s);
+          std::cout << sqlite3_column_int(s, 0) << "\n";
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    accept: ["1"]
+    hint: "The places for values are counted. Does the counting start at 0 or at 1?"
+    explain: "The first `?` has the number 1. Careful: the columns of a row are counted from 0. Two counts, two starts."
+  - id: c-file
+    type: choice
+    concept: database-table
+    prompt: "What is the difference between `open_db(\":memory:\")` and `open_db(\"/work/bookings.db\")`?"
+    options:
+      - { text: "The file is faster", why: "Memory is faster than a disk. What does the file give you instead?", mistake: file-faster }
+      - { text: "`:memory:` cannot run SQL", why: "Both are full databases.", mistake: memory-not-sql }
+      - { text: "The file stays when the program ends; the memory database is gone", correct: true }
+      - { text: "Only the file can have more than one table", why: "Both can have many tables.", mistake: memory-not-sql }
+    explain: "`:memory:` is good for tests and for data of one run. Bookings belong into a file."
+  - id: c-injection
+    type: choice
+    concept: sql-injection
+    prompt: "Which way of building a query is safe for a name typed by a customer?"
+    options:
+      - { text: "`\"... WHERE name = '\" + name + \"'\"`, after removing all quotes", why: "And the next trick that you did not think of?", mistake: escape-by-hand }
+      - { text: "`\"... WHERE name = ?\"` and `sqlite3_bind_text` for the name", correct: true }
+      - { text: "Pasting, if the name is shorter than 20 letters", why: "`x' OR '1'='1` has 13 letters.", mistake: escape-by-hand }
+      - { text: "Pasting, because the counter is our own program", why: "Who types into the counter?", mistake: checks-are-cosmetic }
+    explain: "Only binding is safe in every case, because the value never becomes a part of the SQL."
+  - id: c-group
+    type: choice
+    concept: sql-basics
+    prompt: "You want the number of bookings for each lift. Which SQL gives it?"
+    options:
+      - { text: "`SELECT lift, COUNT(*) FROM booking GROUP BY lift`", correct: true }
+      - { text: "`SELECT COUNT(lift) FROM booking`", why: "That is one number for the whole table.", mistake: group-keeps-rows }
+      - { text: "`SELECT lift, COUNT(*) FROM booking ORDER BY lift`", why: "`ORDER BY` sorts. Who makes the groups?", mistake: where-sorts }
+      - { text: "`SELECT lift FROM booking WHERE COUNT(*) > 0`", why: "A count of a group cannot stand in `WHERE`. That would be `HAVING`.", mistake: group-error }
+    explain: "`GROUP BY lift` makes one group per lift, and `COUNT(*)` counts the rows in each group."
+references:
+  - { title: "SQLite: An Introduction to the SQLite C/C++ Interface", url: "https://www.sqlite.org/cintro.html" }
+  - { title: "SQLite: SELECT", url: "https://www.sqlite.org/lang_select.html" }
+  - { title: "OWASP: SQL Injection", url: "https://owasp.org/www-community/attacks/SQL_Injection" }
+  - { title: "cppreference: std::unique_ptr", url: "https://en.cppreference.com/w/cpp/memory/unique_ptr" }

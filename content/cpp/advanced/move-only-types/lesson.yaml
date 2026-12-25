@@ -1,0 +1,402 @@
+id: move-only-types
+title: Types that can only move
+tagline: Build a type for something that exists only once, so that it can change hands but can never be copied.
+minutes: 35
+concepts: [move-only, member-move-only, emplace, noexcept-move]
+requires: [rule-of-five]
+goals:
+  - Make a class move-only with `= delete` on its copies and `noexcept` moves
+  - Explain why a class with a move-only member is move-only by itself
+  - Put move-only objects into a vector with `std::move` or `emplace_back`, and look at them through references
+  - Explain why a vector copies at growth when a move is not `noexcept`
+example:
+  output: |
+    gate 1: key out
+    gate 2: key out
+    gate 3: key out
+    guard holds gate 3
+    gate 3: key back
+    on the board: gate 1
+    on the board: gate 2
+    gate 1: key back
+    gate 2: key back
+  lines:
+    "3": "Announces `std::exchange` and `std::move`."
+    "6": "One key for one gate. It exists only once."
+    "7": "What follows may be used by everybody."
+    "8": "Makes the key for a gate."
+    "9": "The destructor gives the key back,"
+    "10": "with a helper that the move assignment uses too."
+    "12": "No copy constructor: a second key for the same gate makes no sense."
+    "13": "No copy assignment either."
+    "14": "The move constructor takes the gate number and leaves 0 behind: `std::exchange` does both in one step."
+    "15": "The move assignment."
+    "16": "Only if the other key is not this one."
+    "17": "This key may already hold a gate: give it back first."
+    "18": "Then take the other key, and leave 0 in it."
+    "20": "Gives back the object itself."
+    "22": "Lets everybody read the gate number."
+    "23": "Gives it back, or 0 for no key."
+    "26": "What follows belongs to the class alone."
+    "27": "Gives the key back, if this object holds one."
+    "28": "0 means: no key, nothing to give back."
+    "29": "Reports the return of the key."
+    "32": "The gate number, or 0."
+    "33": "The end of the class."
+    "35": "A function that hands out a new key. Its result is moved to the caller."
+    "36": "The new key."
+    "37": "Reports it."
+    "38": "`return k;` moves by itself. No copy is needed, so none is refused."
+    "41": "The parameter is a key by value: the guard becomes the owner for the time of the call."
+    "42": "Uses the key. At the closing brace, `key` ends and gives it back."
+    "46": "The key board: a vector of move-only keys."
+    "47": "The result of `make_key` goes, so `push_back` moves it in."
+    "48": "When the vector grows, it moves key 1 to its new memory. The old place holds 0 and prints nothing."
+    "49": "`spare` owns key 3."
+    "50": "`std::move` hands it to the guard. It comes back at the end of `hand_to_guard`."
+    "51": "A reference looks at each key without copying it."
+    "52": "Prints the gate of each key."
+demos:
+  open: { output: "two guards hold gate 1 and gate 1\ngate 1: key back\ngate 1: key back\n" }
+  refused: { fails: deleted-function }
+  handover: { output: "key holds 0, second holds 1\ngate 1: key back\n" }
+  guard: { output: "Ana holds gate 4\nthe old guard holds gate 0\ngate 4: key back\n" }
+  guard-copy: { fails: deleted-function }
+  in-place: { output: "on the board: gate 7\non the board: gate 8\nkey holds 0\ngate 7: key back\ngate 8: key back\n" }
+  loop-copy: { fails: deleted-function }
+  grow: { output: "add 1\nadd 2\ncopy 1\nadd 3\ncopy 1\ncopy 2\n" }
+  grow-noexcept: { output: "add 1\nadd 2\nmove 1\nadd 3\nmove 1\nmove 2\n" }
+  write-it: { output: "gate 5: key out\ngate 6: key out\n2 keys on the board, mine holds 0\ngate 5: key back\ngate 6: key back\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: move-only
+    prompt: "What is the real problem in Rafael's program?"
+    options:
+      - { text: "The destructor should not print anything", why: "Without the print, the key would still be given back twice. You just would not see it.", mistake: hide-symptom }
+      - { text: "The copy should give the second guard a key for another gate", why: "Would the second guard then open gate 1?", mistake: deep-copy-always }
+      - { text: "A key exists once, so a copy of it should not be possible at all", correct: true }
+      - { text: "`second` should be made before `key`", why: "The order changes which goodbye comes first, not how many there are.", mistake: order-fixes }
+    explain: "For some things, no copy is right. The fix is to forbid it, so that the compiler stops every attempt."
+  - id: what-delete
+    type: choice
+    concept: move-only
+    prompt: "What does `GateKey(const GateKey&) = delete;` do?"
+    options:
+      - { text: "It deletes every key that was copied", why: "It deletes no object. It is about a function.", mistake: delete-object }
+      - { text: "It makes every copy of a `GateKey` a compile error", correct: true }
+      - { text: "It lets the compiler write the copy constructor", why: "That would be `= default`.", mistake: delete-default }
+      - { text: "It turns every copy into a move", why: "A copy must leave the original as it was. A move may empty it.", mistake: copy-is-move }
+    explain: "A deleted function exists only to be refused. Every line that would copy a key now stops the build, with the message \"use of deleted function\"."
+  - id: exchange
+    type: choice
+    concept: move-only
+    prompt: "`int a = 7;` What do `int b = std::exchange(a, 0);` leave in `a` and `b`?"
+    options:
+      - { text: "`a` is 0, `b` is 7", correct: true }
+      - { text: "`a` is 7, `b` is 0", why: "Which variable is given the new value 0?", mistake: exchange-backwards }
+      - { text: "Both are 0", why: "`std::exchange` gives back the old value before it sets the new one.", mistake: exchange-both }
+      - { text: "Both are 7", why: "Then `a` would not have changed. What is the second argument for?", mistake: exchange-copy }
+    explain: "`std::exchange(a, 0)` sets `a` to 0 and gives back what `a` held before."
+  - id: member-move-only
+    type: choice
+    concept: member-move-only
+    prompt: "`Guard` has a `std::string` and a `GateKey`, and writes none of the five. What can it do?"
+    options:
+      - { text: "Be copied and moved, as every struct", why: "How would the compiler copy the key?", mistake: implicit-copy }
+      - { text: "Be moved, but not copied", correct: true }
+      - { text: "Neither: a struct with a move-only member must write all five", why: "The demo moves a guard without writing anything.", mistake: always-five }
+      - { text: "Be copied, but the copy gets no key", why: "The compiler never leaves out a member.", mistake: partial-copy }
+    explain: "The compiler-written moves move each member. The copy would need to copy the key, which is deleted, so the copy of `Guard` is deleted too."
+  - id: emplace
+    type: choice
+    concept: emplace
+    prompt: "What is the difference between `board.push_back(GateKey(8));` and `board.emplace_back(8);`?"
+    options:
+      - { text: "`emplace_back` copies the key, `push_back` moves it", why: "A `GateKey` cannot be copied at all.", mistake: emplace-copies }
+      - { text: "There is none: both build the key in the vector", why: "One of them builds a temporary first.", mistake: emplace-same }
+      - { text: "`push_back` builds a temporary and moves it in, `emplace_back` builds the key right in the vector", correct: true }
+      - { text: "`emplace_back` works only for numbers", why: "It passes its values to any constructor.", mistake: emplace-numbers }
+    explain: "`emplace_back` hands the 8 to the constructor of `GateKey`, which runs in the vector's own memory."
+  - id: loop-ref
+    type: choice
+    concept: move-only
+    prompt: "Which loop over `board` does the compiler accept?"
+    options:
+      - { text: "`for (GateKey k : board)`", why: "What does each round need to make a new `k`?", mistake: loop-copy }
+      - { text: "`for (const GateKey& k : board)`", correct: true }
+      - { text: "`for (GateKey k : std::move(board))`", why: "Each round still makes a new key from an element that stays.", mistake: move-container-loop }
+      - { text: "None: a vector of move-only keys cannot be looped over", why: "The example loops over it.", mistake: loop-refused }
+    explain: "A reference gives a second name to the key in the vector. Nothing is made, so nothing needs a copy."
+  - id: why-noexcept
+    type: choice
+    concept: noexcept-move
+    prompt: "In \"A move without noexcept\", why does the vector copy at growth?"
+    options:
+      - { text: "Because copies are faster than moves for `int`", why: "The vector does not measure. It follows a rule about exceptions.", mistake: noexcept-fast }
+      - { text: "Because `emplace_back` always copies", why: "With `noexcept`, the same `emplace_back` moves.", mistake: emplace-copies }
+      - { text: "Because the move might throw halfway, and a failed copy leaves the old elements as they were", correct: true }
+      - { text: "Because the vector has no room for a move", why: "A move needs no more room than a copy.", mistake: move-room }
+    explain: "A vector promises that a failed growth leaves it unchanged. With a move that may throw, it can keep that promise only by copying."
+  - id: predict-out
+    type: output
+    concept: emplace
+    prompt: "Two keys go onto the board. What does this print?"
+    code: |
+      #include <iostream>
+      #include <utility>
+      #include <vector>
+
+      struct Key {
+          int id_ = 0;
+          explicit Key(int id) : id_(id) {}
+          Key(const Key&) = delete;
+          Key& operator=(const Key&) = delete;
+          Key(Key&& other) noexcept : id_(std::exchange(other.id_, 0)) {}
+      };
+
+      int main() {
+          std::vector<Key> board;
+          Key a(3);
+          board.push_back(std::move(a));
+          board.emplace_back(4);
+          std::cout << a.id_ << board[0].id_ << board[1].id_ << "\n";
+          return 0;
+      }
+    answer: "034"
+    hint: "What does the move constructor leave in `a`?"
+    explain: "Key 3 moved into the board, and `a` holds 0. Key 4 was built in place. So: 0, 3, 4."
+  - id: predict-bug
+    type: bug
+    concept: move-only
+    prompt: "The compiler refuses one line. Choose it."
+    code: |
+      std::vector<GateKey> board;
+      GateKey key(2);
+      board.emplace_back(1);
+      board.push_back(std::move(key));
+      GateKey first = board[0];
+      std::cout << first.gate() << "\n";
+    line: 5
+    hint: "`board[0]` is a key that stays in the vector. What would `first` be made by?"
+    explain: "`GateKey first = board[0];` would copy the key. Write `const GateKey& first = board[0];` to look, or `std::move(board[0])` to take it out."
+  - id: predict-assign
+    type: output
+    concept: move-only
+    prompt: "This key gives back its old number when it is assigned. What does this print?"
+    code: |
+      #include <iostream>
+      #include <utility>
+
+      struct Key {
+          int id_ = 0;
+          explicit Key(int id) : id_(id) {}
+          ~Key() {
+              if (id_ != 0) {
+                  std::cout << "<" << id_ << ">";
+              }
+          }
+          Key(const Key&) = delete;
+          Key& operator=(const Key&) = delete;
+          Key(Key&& other) noexcept : id_(std::exchange(other.id_, 0)) {}
+          Key& operator=(Key&& other) noexcept {
+              if (this != &other) {
+                  if (id_ != 0) {
+                      std::cout << "<" << id_ << ">";
+                  }
+                  id_ = std::exchange(other.id_, 0);
+              }
+              return *this;
+          }
+      };
+
+      int main() {
+          Key a(1);
+          Key b(2);
+          b = std::move(a);
+          std::cout << "x";
+          return 0;
+      }
+    answer: "<2>x<1>"
+    hint: "`b` holds key 2 when the assignment begins. At the end, which object still holds a key?"
+    explain: "The assignment gives back key 2 first, then `b` takes key 1. After `x`, `b` ends and gives back key 1. `a` holds 0 and prints nothing."
+  - id: predict-guard
+    type: choice
+    concept: member-move-only
+    prompt: "`struct Shift { std::string name_; std::unique_ptr<int> badge_; };` What does the compiler do with `Shift b = a;`?"
+    options:
+      - { text: "It copies the name and the badge", why: "Can a `std::unique_ptr` be copied?", mistake: implicit-copy }
+      - { text: "It copies the name and leaves the badge empty", why: "The compiler never leaves out a member.", mistake: partial-copy }
+      - { text: "It moves the badge and copies the name", why: "Without `std::move`, `a` is a value that stays.", mistake: copy-is-move }
+      - { text: "It refuses: the copy of `Shift` is deleted because of the badge", correct: true }
+    explain: "A `unique_ptr` member makes the whole struct move-only. `Shift b = std::move(a);` would work."
+exercises:
+  - id: fix-main
+    title: Three lines that copy
+    level: warm-up
+    concept: move-only
+    story: "Kofi's board program does not compile since the keys became move-only. The class is right. `main` is not."
+    task: "Read gate numbers until the input ends. The key for gate 13 goes straight to a guard, every other key goes onto the board. At the end, print `on the board: gate N` for each key. Fix the lines in `main` that copy a key. Do not change the class."
+    hints:
+      - "Read the messages: which lines does the compiler refuse?"
+      - "`key` is not used after it is handed over. In a range `for`, each round makes a new key unless you use a reference."
+      - "`hand_to_guard(std::move(key));`, `board.push_back(std::move(key));` and `for (const GateKey& k : board)`."
+    tests:
+      - { stdin: "4 13 5", expect: "guard holds gate 13\ngate 13: key back\non the board: gate 4\non the board: gate 5\ngate 4: key back\ngate 5: key back", about: "two keys for the board, one for a guard" }
+      - { stdin: "13", expect: "guard holds gate 13\ngate 13: key back", about: "only gate 13" }
+      - { stdin: "", expect: "", hidden: true, about: "no input" }
+    broken: true
+    solutionNotes: "None of the three lines needed a copy. Two hand a key on for good, so `std::move` says so. The loop only looks, so a reference is enough."
+  - id: move-only
+    title: Seats that only move
+    level: core
+    concept: move-only
+    story: "The online booking holds seats. A seat that is copied is set free twice, and the second time it may already belong to somebody else."
+    task: "Read seat numbers until the input ends, and hold each in the vector. Then print `N seats held`. At the end, each seat is set free exactly once. Make `Seat` move-only: delete its copies, and write a `noexcept` move constructor and move assignment that leave 0 behind. Do not change `main`."
+    hints:
+      - "Run it with two seats. How many times is each one set free, and which function makes the extra seats?"
+      - "Delete the copy constructor and the copy assignment with `= delete`. Then the moves must be written, or nothing can go into the vector."
+      - "`Seat(Seat&& other) noexcept : number_(std::exchange(other.number_, 0)) {}`. The move assignment sets its own seat free first, if it holds one."
+    mustUse:
+      - { pattern: "Seat\\s*\\(\\s*const\\s+Seat\\s*&\\s*\\w*\\s*\\)\\s*=\\s*delete", say: "The output is right. Now delete the copy constructor with `= delete`." }
+      - { pattern: "operator\\s*=\\s*\\(\\s*Seat\\s*&&", say: "The output is right. Now write the move assignment too." }
+    tests:
+      - { stdin: "4 13 5", expect: "3 seats held\nseat 4 is free again\nseat 13 is free again\nseat 5 is free again", about: "three seats" }
+      - { stdin: "8", expect: "1 seats held\nseat 8 is free again", about: "one seat" }
+      - { stdin: "", expect: "0 seats held", hidden: true, about: "no input" }
+    solutionNotes: "Before, every growth of the vector made copies, and each copy set its seat free when it ended. Now the seats only move, and the moved-from places hold 0."
+  - id: take
+    title: Take a key from the board
+    level: stretch
+    required: false
+    concept: move-only
+    story: "A guard has one hand. `out N` puts the key for gate N on the board. `take N` takes it from the board into the hand, and the key the guard held before goes back. `show` prints the board and the hand."
+    task: "Write the order `take N`: find the key for gate N on the board, move it into `hand`, and remove its place from the board with `erase`. If there is no such key, print `no key for gate N`. The move assignment of `GateKey` already gives back the old key."
+    hints:
+      - "How do you find the position of the key? And what must happen first: the move into `hand`, or the `erase`?"
+      - "Walk with a position `i`. When `board[i].gate() == gate`, write `hand = std::move(board[i]);`, then erase that place."
+      - "`board.erase(board.begin() + static_cast<long>(i));`, then `break`. Remember with a `bool` whether you found it."
+    mustUse:
+      - { pattern: "hand\\s*=\\s*std::move\\s*\\(", say: "The output is right. Now move the key into `hand` with `std::move`." }
+      - { pattern: "\\.erase\\s*\\(", say: "The output is right. Now remove the place from the board with `erase`." }
+    tests:
+      - { stdin: "out 1\nout 2\nout 3\nshow\ntake 2\nshow", expect: "board: 1 2 3, hand: 0\nboard: 1 3, hand: 2\ngate 2: key back\ngate 1: key back\ngate 3: key back", about: "take one key" }
+      - { stdin: "out 1\nout 2\ntake 1\ntake 2\nshow", expect: "gate 1: key back\nboard:, hand: 2\ngate 2: key back", about: "take a second key, the first goes back" }
+      - { stdin: "take 4\nout 4\ntake 5\ntake 4\ntake 4\nshow", expect: "no key for gate 4\nno key for gate 5\nno key for gate 4\nboard:, hand: 4\ngate 4: key back", hidden: true, about: "missing keys, and taking the same key twice" }
+    solutionNotes: "The move comes first: after `erase`, the place is gone. `erase` moves the keys behind it one place forward, with the move assignment. Each of those places is empty when it is overwritten, so nothing is given back by mistake."
+ownWords:
+  prompt: "Explain to Rafael why the gate key cannot be copied any more, and how keys still get onto the board."
+  model: "A gate key exists only once, so a copy would mean two owners and two returns. The class deletes its copy constructor and copy assignment, so the compiler refuses every copy. It keeps two noexcept moves that take the gate number and leave 0 behind, so a key can change hands. To put a key on the board I write push_back(std::move(key)) or build it in place with emplace_back. To look at the keys I use a reference in the loop. A struct that has a key as a member is move-only by itself."
+check:
+  - id: c-output
+    type: output
+    concept: emplace
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <utility>
+      #include <vector>
+
+      struct Key {
+          int id_ = 0;
+          explicit Key(int id) : id_(id) {}
+          Key(const Key&) = delete;
+          Key& operator=(const Key&) = delete;
+          Key(Key&& other) noexcept : id_(std::exchange(other.id_, 0)) {}
+      };
+
+      int main() {
+          std::vector<Key> board;
+          board.emplace_back(6);
+          Key mine = std::move(board[0]);
+          std::cout << board.size() << board[0].id_ << mine.id_ << "\n";
+          return 0;
+      }
+    answer: "106"
+    hint: "Moving out of an element does not remove its place."
+    explain: "The board still has 1 place, which holds 0 after the move. `mine` holds 6."
+  - id: c-what
+    type: choice
+    concept: move-only
+    prompt: "Which of these should be a move-only type?"
+    options:
+      - { text: "A price in cents", why: "Is a copy of a price wrong?", mistake: move-only-values }
+      - { text: "A list of station names", why: "Two copies of a list do no harm.", mistake: move-only-values }
+      - { text: "An open connection to the booking server", correct: true }
+      - { text: "A time of day", why: "Copying a time is natural.", mistake: move-only-values }
+    explain: "The connection exists once. Two owners would both close it. Values like prices and names copy happily."
+  - id: c-bug
+    type: bug
+    concept: move-only
+    prompt: "The compiler refuses one line. Choose it."
+    code: |
+      std::vector<GateKey> board;
+      board.emplace_back(1);
+      board.emplace_back(2);
+      for (const GateKey& k : board) {
+          std::cout << k.gate() << "\n";
+      }
+      std::vector<GateKey> copy = board;
+    line: 7
+    hint: "Which line would need a second key for every gate?"
+    explain: "Copying a vector copies every element, and a key cannot be copied. `std::vector<GateKey> other = std::move(board);` would work."
+  - id: c-blank
+    type: blank
+    concept: move-only
+    prompt: "Fill the gap so that the key goes onto the board."
+    code: |
+      #include <iostream>
+      #include <utility>
+      #include <vector>
+
+      struct Key {
+          int id_ = 0;
+          explicit Key(int id) : id_(id) {}
+          Key(const Key&) = delete;
+          Key& operator=(const Key&) = delete;
+          Key(Key&& other) noexcept : id_(std::exchange(other.id_, 0)) {}
+      };
+
+      int main() {
+          std::vector<Key> board;
+          Key key(9);
+          board.push_back(____);
+          std::cout << board[0].id_ << "\n";
+          return 0;
+      }
+    accept: ["std::move(key)", "static_cast<Key&&>(key)"]
+    hint: "A copy is refused. How do you say that you are done with `key`?"
+    explain: "`std::move(key)` lets `push_back` take the key. The program prints 9."
+  - id: c-noexcept
+    type: choice
+    concept: noexcept-move
+    prompt: "A class can be copied and moved, but its move constructor is not `noexcept`. What does a `std::vector` of it do when it grows?"
+    options:
+      - { text: "It moves the elements anyway", why: "What if a move throws halfway?", mistake: noexcept-ignored }
+      - { text: "It copies the elements", correct: true }
+      - { text: "It refuses to grow", why: "It grows. It just chooses the safe way.", mistake: move-refused }
+      - { text: "It ends the program", why: "Nothing has thrown.", mistake: noexcept-ends }
+    explain: "Copying keeps the old elements intact if something fails. Mark a move `noexcept` when it cannot fail, and the vector moves."
+  - id: c-member
+    type: choice
+    concept: member-move-only
+    prompt: "`struct Booking { int seat_ = 0; GateKey key_; };` writes none of the five. Which line works?"
+    options:
+      - { text: "`Booking b = a;`", why: "What would the compiler need to copy?", mistake: implicit-copy }
+      - { text: "`Booking b = std::move(a);`", correct: true }
+      - { text: "`Booking b; b = a;`", why: "This is a copy too, an assignment.", mistake: implicit-copy }
+      - { text: "None, the struct must write its own moves", why: "The compiler writes them, member by member.", mistake: always-five }
+    explain: "The compiler-written move moves `seat_` and `key_`. The copies are deleted because `key_` cannot be copied."
+  - id: c-order
+    type: order
+    concept: move-only
+    prompt: "Build a program that hands a key from `a` to `b` and prints `50`. One line does not belong."
+    lines: ["#include <iostream>", "struct Key { int id_ = 0; Key() = default; Key(const Key&) = delete; Key(Key&& o) noexcept : id_(o.id_) { o.id_ = 0; } };", "int main() {", "    Key a;", "    a.id_ = 5;", "    Key b = std::move(a);", "    std::cout << b.id_ << a.id_ << \"\\n\";", "    return 0;", "}"]
+    extra: ["    Key c = b;"]
+    hint: "Which line would need a copy of a key?"
+    explain: "`b` takes 5 and `a` holds 0, so the program prints 50. `Key c = b;` would not compile: the copy is deleted."
+references:
+  - { title: "cppreference: Deleted functions", url: "https://en.cppreference.com/w/cpp/language/function#Deleted_functions" }
+  - { title: "cppreference: std::exchange", url: "https://en.cppreference.com/w/cpp/utility/exchange" }
+  - { title: "cppreference: std::vector::emplace_back", url: "https://en.cppreference.com/w/cpp/container/vector/emplace_back" }
+  - { title: "C++ Core Guidelines: C.66 Make move operations noexcept", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-move-noexcept" }

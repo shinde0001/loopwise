@@ -1,0 +1,237 @@
+=== open | A thousand waits
+
+Threads made the morning check fast. But every thread costs memory, and the operating system must manage each one. A thousand partners asking at once would need a thousand threads, nearly all of them asleep. This practice computer even allows only about twenty.
+
+Amara shows a program that waits for a thousand answers, in one single thread:
+
+<Code name="thousand" title="One thread, a thousand waits" />
+
+<Say who="Sam" role="hire desk">There are two words in it that I have never seen: `async` and `await`.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Taking turns at every wait
+
+### The idea
+
+A thread that waits does nothing. So why not let **one** thread do all the work, and switch to another job whenever the current job has to wait?
+
+Think of one waiter in a restaurant with ten tables. They take an order, hand it to the kitchen, and do not stand at the kitchen door until the food is ready. They go to the next table. When a plate is ready, they bring it. One person, ten tables, because most of the time is waiting for the kitchen.
+
+In Python this needs two things: functions that can **pause** in the middle, and somebody who **switches** between them.
+
+### Coroutines: functions that can pause
+
+`async def` makes a **coroutine function**. Calling it does not run it. It gives a **coroutine**: an object that can run, pause and go on, much like a generator.
+
+```python
+async def ask(station, seconds):
+    print("asking", station)
+    await asyncio.sleep(seconds)
+    print("answer from", station)
+    return f"{station}: dry"
+```
+
+<Ask id="call-runs" />
+
+<Code name="not-run" title="Made, then run" />
+
+### await: the place to pause
+
+`await` marks a place where the coroutine waits for something. There it **pauses** and gives the thread away. When the thing it waits for is ready, it goes on from the same place, with all its names as they were.
+
+`await asyncio.sleep(0.2)` waits 0.2 seconds in this polite way. Other coroutines run in the meantime.
+
+<Ask id="what-await" />
+
+<Ask id="await-where" />
+
+### The event loop: the one who switches
+
+The **event loop** is the waiter. It keeps a line of coroutines that are ready to run. It takes the first one and runs it until its next `await`. Then it notes what that coroutine waits for, and takes the next one from the line. When a wait is over, that coroutine joins the line again.
+
+`asyncio.run(main())` starts the event loop, runs `main` until it ends, and stops the loop. A program calls it once.
+
+<Ask id="loop-what" />
+
+Step through two coroutines in the event loop:
+
+<LoopLabPy />
+
+### gather: several at once
+
+`await ask("Harbour", 0.3)` waits for this one coroutine before the next line runs. So two awaits, one after the other, still wait one after the other:
+
+<Code name="one-after-another" title="Two awaits in a row" />
+
+<Ask id="predict-sequence" />
+
+To run several coroutines at the same time, give them to `asyncio.gather`. It runs all of them, waits until all are done, and returns their results **in the order of the arguments**:
+
+```python
+answers = await asyncio.gather(ask("Harbour", 0.3), ask("Park", 0.1))
+```
+
+<Ask id="gather-order" />
+
+<Note>
+
+**The idea in three lines**
+
+- `async def` makes a coroutine; it runs only when the event loop drives it, started by `asyncio.run`.
+- At every `await`, a coroutine pauses, and the event loop runs another one in the same thread.
+- `asyncio.gather` runs several coroutines at the same time and gives their results in order.
+
+</Note>
+
+<Deeper title="For the curious: why not just threads?">
+
+With threads, the operating system may switch at **any** moment, even in the middle of `bikes -= 1`. That is why threads need locks. With asyncio, a switch can happen **only** at an `await`. Between two awaits, your code runs alone. Many races simply cannot happen. The price: every slow call must be written with `await`, or it blocks everybody.
+
+</Deeper>
+
+=== inside | One thread, one line of waiting tasks
+
+Two desks, one thread. Each `await asyncio.sleep(0)` waits for no time at all, but it still sends the coroutine to the end of the line:
+
+<Code name="turns" title="Two desks take turns" />
+
+<Ask id="predict-turns" />
+
+Now the same with `time.sleep`, which is not awaited. It holds the one thread, and the event loop cannot switch. The desks run one after the other, and the whole program waits:
+
+<Code name="blocking" title="A sleep that blocks the loop" />
+
+<Ask id="blocking-why" />
+
+### Tasks
+
+`gather` starts coroutines and waits for them. Sometimes you want to start one, do something else, and fetch its result later. `asyncio.create_task(coroutine)` puts the coroutine in the line of the event loop and gives back a **task**. The task runs at the next `await` of the current coroutine. `await task` gives its result.
+
+<Code name="task" title="A task runs meanwhile" />
+
+<Ask id="predict-task" />
+
+<Deeper title="For the curious: what await really waits for">
+
+`asyncio.sleep` does not sleep. It tells the event loop: wake me in 0.2 seconds, and pauses. The loop keeps a list of such wake-up times, and asks the operating system to tell it when any of the network connections it watches has data. If nothing is ready, the loop sleeps until the earliest wake-up time. That one sleep serves all coroutines at once.
+
+</Deeper>
+
+=== read | Read every line
+
+Two questions to the weather service, at the same time, in one thread.
+
+<Read />
+
+Change the times so that Harbour answers first. Which lines change, and which stay? Then replace `gather` by two awaits in a row.
+
+<Code name="example" title="Two questions in one thread" edit />
+
+=== predict | Who runs next?
+
+<Ask id="bug-sleep" />
+
+<Ask id="order-async" />
+
+=== write | Three sensors
+
+Three sensors answer after different times. `gather` collects their counts, and the program prints them in its own order.
+
+<Code name="write-it" title="Sensors in one thread" edit />
+
+<Try>
+
+- Add a print before and after the `await` in `count_bikes`. In which order do the lines come?
+- Replace `await asyncio.sleep(seconds)` by `time.sleep(seconds)` (and `import time`). Is the result different? Is the order of the prints?
+- Write `count_bikes("Lake", 0.1)` without `await` and without `gather`, and print it. What do you see?
+
+</Try>
+
+=== solve | Taking turns in one thread
+
+<Exercise id="together" />
+
+<Exercise id="desks" />
+
+<Exercise id="finish-order" />
+
+=== judge | Use it well
+
+### Threads or asyncio?
+
+| asyncio fits when | threads fit when |
+|---|---|
+| very many waits at once: thousands of connections | a few waits, with ordinary code |
+| the libraries you use have `async` versions | the libraries you use are only ordinary functions |
+| you want switches only at `await` | you cannot change the code to `async def` |
+
+Neither helps with calculations. For those, use processes.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Forgetting await">
+
+`ask("Park")` without `await` makes a coroutine and runs nothing. Python warns at the end: "coroutine 'ask' was never awaited". The answer is simply missing.
+
+</Trap>
+
+<Trap title="time.sleep and other blocking calls">
+
+Any slow call without `await` stops every coroutine: `time.sleep`, `urlopen`, a long calculation. Use `asyncio.sleep`, and for blocking work the tool of the next lesson.
+
+</Trap>
+
+<Trap title="Awaiting one after another">
+
+Two `await` lines in a row wait in a row. For waits at the same time, use `gather` or tasks.
+
+</Trap>
+
+<Trap title="Calling asyncio.run inside a coroutine">
+
+`asyncio.run` starts a new event loop, and only one can run in a thread. Inside a coroutine, use `await`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **FastAPI** and other modern web frameworks let you write handlers as `async def`, so one process serves thousands of connections.
+- **aiohttp** and **httpx** are libraries for web requests with `await`. They need `pip install`, so they do not run here.
+- **Chat servers, game servers and bots** keep thousands of open connections with an event loop.
+
+### Interview questions
+
+<Interview q="What is the difference between a coroutine and a thread?">
+A thread is scheduled by the operating system, which can switch at any moment, so shared data needs locks. Coroutines run in one thread and switch only at await, which is cheaper and avoids most races, but every blocking call stops all of them.
+</Interview>
+
+<Interview q="What does await do?">
+It suspends the current coroutine until the awaited object, such as another coroutine, a task or a future, has a result. Meanwhile the event loop runs other ready coroutines.
+</Interview>
+
+<Interview q="What happens if you call time.sleep inside async code?">
+It blocks the event loop thread, so no other coroutine can run until it returns. Use await asyncio.sleep, or run blocking work in a thread with asyncio.to_thread.
+</Interview>
+
+### What this connects to
+
+**Generators** from Python Intermediate: a coroutine pauses and goes on like a generator at `yield`. **Threads**, which solve the same problem with the help of the operating system. The next lesson uses asyncio for real web requests.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Many requests, safely
+
+One thread can now wait for a thousand things. Amara is pleased, and worried.
+
+<Say who="Amara" role="servers">If our program asks the weather office a thousand times in the same second, they will block us. Some answers will never come. And `urlopen` does not even have an `await`. We need limits, timeouts, and a way to use ordinary functions.</Say>
+
+**Next time:** many requests with asyncio.
+
+<Finish />

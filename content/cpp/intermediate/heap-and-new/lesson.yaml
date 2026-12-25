@@ -1,0 +1,357 @@
+id: heap-and-new
+title: "Stack, heap, and why new is dangerous"
+tagline: See where objects can live, what new and delete do, and why modern code leaves them out.
+minutes: 35
+concepts: [stack-heap, new-delete, memory-leak, use-after-free, double-free]
+requires: [raii]
+goals:
+  - Tell objects on the stack from objects on the heap, and say when each one is destroyed
+  - Explain what `new` and `delete` do, step by step
+  - Recognise a leak, a use after free and a double free, and know which of them the memory check reports
+  - Replace `new` and `delete` with local objects and return values
+example:
+  output: |
+    Cabin 2 ordered
+    Cabin 2 is on the heap
+    Cabin 2: goodbye
+    End of main
+    Cabin 1: goodbye
+  lines:
+    "3": "A small type for this lesson: a cabin with a number."
+    "4": "The number of the cabin. The name ends in `_`, as all members do."
+    "5": "The constructor stores the number. `explicit`, because it takes one value."
+    "6": "The destructor says goodbye. So you can see when a cabin is destroyed."
+    "7": "The end of the type."
+    "9": "This function gives back an address: `Cabin*` is a pointer to a cabin."
+    "10": "`new` makes a cabin on the heap and gives its address. The cabin does not belong to this block."
+    "11": "A message, so that you can follow the order on the screen."
+    "12": "Gives the address back. The pointer `c` ends here, the cabin does not."
+    "13": "The end of the function. No goodbye: the cabin lives on."
+    "16": "A cabin on the stack. It lives until the closing brace of `main`."
+    "17": "The address of the heap cabin, from the function. Now `main` must give it back."
+    "18": "`->` reaches the cabin through the pointer."
+    "19": "`delete` runs the destructor of cabin 2, then gives its memory back."
+    "20": "This comes before the goodbye of cabin 1."
+    "22": "Here cabin 1 is destroyed by itself, as every local object is."
+demos:
+  forgotten: { output: "Cabin 3: checked\nCabin 3: goodbye\nCabin 7: too windy\n" }
+  too-late: { fails: use-after-free }
+  twice: { fails: double-free }
+  lost: { output: "Cabin 2: goodbye\nEnd of main\n" }
+  write-it: { output: "Inspecting 5 and 6\nCabin 6: goodbye\nCabin 5: goodbye\nDone\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: memory-leak
+    prompt: "Cabin 7 never says goodbye. What happened to it?"
+    options:
+      - { text: "It was destroyed at the closing brace, but the message was lost", why: "The destructor prints the goodbye. If it had run, the message would be there.", mistake: heap-auto-delete }
+      - { text: "The `return` jumped past `delete`, so cabin 7 is still in memory", correct: true }
+      - { text: "`new` failed, so there never was a cabin 7", why: "The line \"Cabin 7: too windy\" reads its number through `c`.", mistake: new-failed }
+      - { text: "The memory check removed it and stayed silent", why: "Would the memory check run a destructor?", mistake: leak-reported }
+    explain: "Only `delete` destroys a cabin from `new`. On the windy path, the function ends before it. The pointer `c` disappears at the closing brace, the cabin does not."
+  - id: what-new-gives
+    type: choice
+    concept: new-delete
+    prompt: "What does `new Cabin(7)` give back?"
+    options:
+      - { text: "The cabin itself, as a copy", why: "Then you could write `Cabin c = new Cabin(7);`. Which type is on the left in the lesson?", mistake: new-gives-object }
+      - { text: "The number 7", why: "7 goes to the constructor. What comes out of `new`?", mistake: new-gives-object }
+      - { text: "The address of a new cabin on the heap", correct: true }
+      - { text: "A reference to a cabin on the stack", why: "`new` never uses the stack.", mistake: new-on-stack }
+    explain: "`new` makes the object somewhere on the heap and tells you where: an address, which you keep in a `Cabin*`."
+  - id: who-destroys
+    type: choice
+    concept: stack-heap
+    prompt: "`Cabin a(1);` and `Cabin* b = new Cabin(2);` stand in the same block. What happens at its closing brace?"
+    options:
+      - { text: "Both cabins are destroyed", why: "Which of the two is in the block, and which is only pointed to?", mistake: heap-auto-delete }
+      - { text: "Cabin 1 is destroyed. Cabin 2 stays, only the pointer `b` ends", correct: true }
+      - { text: "Nothing is destroyed until the program ends", why: "Local objects end at their closing brace. You saw it in the lifetime lesson.", mistake: no-lifetime }
+      - { text: "Cabin 2 is destroyed, because it was made last", why: "Reverse order is right for local objects. Is cabin 2 a local object?", mistake: heap-auto-delete }
+    explain: "The pointer `b` is a local variable and ends at the brace. Ending a pointer does nothing to the object it points to."
+  - id: why-new
+    type: choice
+    concept: stack-heap
+    prompt: "What can a heap object do that a local object cannot?"
+    options:
+      - { text: "It is faster to use", why: "Reaching it through a pointer is one step more, not less.", mistake: heap-faster }
+      - { text: "It can live on after the function that made it has ended", correct: true }
+      - { text: "It can be given a value later", why: "Any variable can get a new value.", mistake: heap-faster }
+      - { text: "It does not need a constructor", why: "`new Cabin(7)` runs the constructor too.", mistake: new-gives-object }
+    explain: "That is the only real reason for `new`. And returning the object by value, or a container, often gives you the same without the risk."
+  - id: leak-silent
+    type: choice
+    concept: memory-leak
+    prompt: "A program on Loopwise leaks one cabin. What does the memory check say?"
+    options:
+      - { text: "It stops the program at the line with `new`", why: "At that line, nothing is wrong yet.", mistake: leak-reported }
+      - { text: "It prints a warning at the end", why: "Run the old check again. Is there a warning?", mistake: leak-reported }
+      - { text: "Nothing. Here, leaks are not reported", correct: true }
+      - { text: "It gives the memory back and says so", why: "No tool can know that you will never need it again.", mistake: leak-reported }
+    explain: "The check on Loopwise finds use after free, double free and positions outside a container. It does not report leaks, so the missing goodbye is your sign."
+  - id: name-danger
+    type: choice
+    concept: double-free
+    prompt: "`Cabin* a = new Cabin(1); Cabin* b = a; delete a; delete b;` What is wrong?"
+    options:
+      - { text: "A leak: cabin 1 is never given back", why: "It is given back. How many times?", mistake: delete-twice-ok }
+      - { text: "Nothing, each pointer is deleted once", why: "How many cabins are there?", mistake: delete-twice-ok }
+      - { text: "`b = a` copies the cabin", why: "Which type do `a` and `b` have?", mistake: pointer-copy-object }
+      - { text: "A double free: one cabin is given back twice", correct: true }
+    explain: "Copying a pointer copies the address, not the cabin. One cabin, two deletes."
+  - id: delete-pointer
+    type: choice
+    concept: new-delete
+    prompt: "What does the pointer `c` hold right after `delete c;`?"
+    options:
+      - { text: "`nullptr`, delete clears it", why: "Run the demo \"One line too late\". Did the program know that `c` was empty?", mistake: delete-clears-pointer }
+      - { text: "The old address, where no cabin is any more", correct: true }
+      - { text: "A new cabin made by the destructor", why: "A destructor ends an object. It makes none.", mistake: delete-clears-pointer }
+      - { text: "Nothing, `c` itself is destroyed", why: "`c` lives until the end of its block, as any local variable.", mistake: delete-ends-pointer }
+    explain: "`delete` changes the memory, not the pointer. The pointer is now dangling."
+  - id: lost-count
+    type: choice
+    concept: memory-leak
+    prompt: "In the demo \"The first cabin is lost\", what happens to cabin 1?"
+    options:
+      - { text: "`delete c` destroys both cabins", why: "How many goodbyes are on the screen?", mistake: delete-all }
+      - { text: "The second `new` destroys it, to make room", why: "Does `new` ever run a destructor?", mistake: heap-auto-delete }
+      - { text: "It stays on the heap, and nobody has its address any more", correct: true }
+      - { text: "It is destroyed at the end of `main`", why: "Only local objects end at the brace of `main`. Is cabin 1 one of them?", mistake: heap-auto-delete }
+    explain: "`c = new Cabin(2);` wrote over the only address of cabin 1. Two cabins were made, one says goodbye."
+  - id: predict-order
+    type: output
+    concept: stack-heap
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+
+      struct Lamp {
+          int id_ = 0;
+          explicit Lamp(int id) : id_(id) {}
+          ~Lamp() { std::cout << id_; }
+      };
+
+      int main() {
+          Lamp a(1);
+          Lamp* b = new Lamp(2);
+          {
+              Lamp c(3);
+          }
+          delete b;
+          std::cout << "-";
+          return 0;
+      }
+    answer: "32-1"
+    hint: "Lamp 3 ends at its own brace. Lamp 2 ends at `delete`. Lamp 1 ends with `main`."
+    explain: "The inner block ends first: 3. Then `delete b`: 2. Then the dash. Lamp 1 is destroyed after `return 0;`, at the closing brace of `main`."
+  - id: predict-leak
+    type: output
+    concept: memory-leak
+    prompt: "What does this print? `Lamp` is the same as above."
+    code: |
+      #include <iostream>
+
+      struct Lamp {
+          int id_ = 0;
+          explicit Lamp(int id) : id_(id) {}
+          ~Lamp() { std::cout << id_; }
+      };
+
+      int main() {
+          Lamp* a = new Lamp(1);
+          Lamp* b = new Lamp(2);
+          a = b;
+          delete a;
+          std::cout << "!";
+          return 0;
+      }
+    answer: "2!"
+    hint: "After `a = b`, which lamp does `a` point to?"
+    explain: "Both pointers hold the address of lamp 2, so `delete a` destroys lamp 2. Lamp 1 is lost: nobody has its address, and it never says goodbye."
+  - id: predict-bug
+    type: bug
+    concept: memory-leak
+    prompt: "This check leaks a cabin on windy days. Which line jumps past the `delete`?"
+    code: |
+      void check(int wind) {
+          Cabin* c = new Cabin(4);
+          if (wind > 60) {
+              return;
+          }
+          std::cout << c->number_ << "\n";
+          delete c;
+      }
+    line: 4
+    hint: "Follow the path for a wind of 70."
+    explain: "The `return` ends the function before line 7. With `Cabin c(4);` instead, the cabin would be destroyed on both paths."
+  - id: predict-scope
+    type: choice
+    concept: stack-heap
+    prompt: "Which function gives back an address that still leads to a cabin after the function has ended?"
+    options:
+      - { text: "`Cabin* f() { Cabin c(1); return &c; }`", why: "Where does `c` live, and when does it end?", mistake: local-address-ok }
+      - { text: "`Cabin* f() { Cabin c(1); Cabin* p = &c; return p; }`", why: "The extra pointer changes nothing about the life of `c`.", mistake: local-address-ok }
+      - { text: "`Cabin* f() { Cabin* c = new Cabin(1); return c; }`", correct: true }
+      - { text: "`Cabin* f() { return nullptr; }`", why: "`nullptr` leads to no cabin at all.", mistake: nullptr-object }
+    explain: "Only the heap cabin outlives the function. The others point to a local cabin that ends at the closing brace. But now the caller must give it back."
+exercises:
+  - id: too-late
+    title: One line too late
+    level: warm-up
+    concept: use-after-free
+    story: "Rafael's list of cabins stops after the first one, with a message from the memory check."
+    task: "For each pair of numbers (cabin, guests), the program should print for example `Cabin 4: 12 guests` and then the goodbye of the cabin. Repair it. The best repair needs neither `new` nor `delete`."
+    hints:
+      - "Run it and read the message. Which line uses the cabin, and has it been given back before?"
+      - "You could move the line that prints above `delete`. Or you could make the cabin a local object of the loop."
+      - "`Cabin c(number, guests);` and `c.number_` instead of `c->number_`. At the end of each round, `c` says goodbye by itself."
+    tests:
+      - { stdin: "4 12", expect: "Cabin 4: 12 guests\nCabin 4: goodbye", about: "one cabin" }
+      - { stdin: "4 12\n5 0", expect: "Cabin 4: 12 guests\nCabin 4: goodbye\nCabin 5: 0 guests\nCabin 5: goodbye", about: "two cabins, one of them empty" }
+      - { stdin: "", expect: "", hidden: true, about: "no input" }
+    solutionNotes: "Moving the print above `delete` also works. The local object is better: there is no `delete` that a later change could move to the wrong place."
+  - id: by-value
+    title: The cabin is given back twice
+    level: core
+    concept: double-free
+    story: "Kofi's order program stops after the first cabin: the memory check found a double free."
+    task: "For each number, print `Cabin N is ready` and then the goodbye of the cabin, once. Remove every `new` and `delete`: `make_cabin` gives back a `Cabin`, and `show` only looks at a cabin through a `const` reference."
+    hints:
+      - "Who deletes the cabin now? Count the `delete` lines that each cabin meets."
+      - "Change the type in front of `make_cabin` to `Cabin`, and let it `return Cabin(number);`. Change `show` to take `const Cabin& c`."
+      - "In `main`: `Cabin c = make_cabin(number); show(c);` and no `delete`. If you see two goodbyes, check that `show` takes a reference and not a copy."
+    mustUse: [{ pattern: "^(?![^]*\\b(new|delete)\\b)", say: "The output is right. Now remove every `new` and `delete`: return the cabin by value." }]
+    tests:
+      - { stdin: "3", expect: "Cabin 3 is ready\nCabin 3: goodbye", about: "one cabin" }
+      - { stdin: "3 8 1", expect: "Cabin 3 is ready\nCabin 3: goodbye\nCabin 8 is ready\nCabin 8: goodbye\nCabin 1 is ready\nCabin 1: goodbye", about: "three cabins" }
+      - { stdin: "", expect: "", hidden: true, about: "no input" }
+    solutionNotes: "Returning an object by value is cheap: since C++17, `return Cabin(number);` makes the cabin directly in the variable of the caller, without a copy. And nobody has to decide who deletes."
+  - id: every-exit
+    title: Goodbye on every path
+    level: stretch
+    required: false
+    concept: memory-leak
+    story: "The old check from the start of the lesson, with one more test. On windy days, it still leaks."
+    task: "For each pair (cabin, wind): a number outside 1 to 12 prints `N: no such cabin`, and no cabin is made at all. Otherwise the cabin is made, and it prints `Cabin N: too windy, stays in the hall` for a wind above 60, or `Cabin N: goes out`. Every cabin that was made must say goodbye. Use no `new` and no `delete`."
+    hints:
+      - "Which paths of `inspect` reach `delete` today? Which ones should make a cabin at all?"
+      - "Check the number first, before any cabin exists. Then make the cabin as a local object."
+      - "`if (number < 1 || number > 12) { ...; return; }` first, then `Cabin c(number);`. Every `return` after that line destroys `c` by itself."
+    mustUse: [{ pattern: "^(?![^]*\\b(new|delete)\\b)", say: "The output is right. Now remove `new` and `delete`: a local cabin says goodbye on every path by itself." }]
+    tests:
+      - { stdin: "4 30\n5 80", expect: "Cabin 4: goes out\nCabin 4: goodbye\nCabin 5: too windy, stays in the hall\nCabin 5: goodbye", about: "calm and windy" }
+      - { stdin: "0 10\n13 20", expect: "0: no such cabin\n13: no such cabin", about: "numbers that are no cabins" }
+      - { stdin: "12 60\n1 61\n7 0", expect: "Cabin 12: goes out\nCabin 12: goodbye\nCabin 1: too windy, stays in the hall\nCabin 1: goodbye\nCabin 7: goes out\nCabin 7: goodbye", hidden: true, about: "the edges of both ranges" }
+    solutionNotes: "The function has three exits, and none of them needs to remember anything. That is the point: when cleaning up happens by itself, a new `return` next year cannot break it."
+ownWords:
+  prompt: "Explain to Kofi why the old check filled the computer, and why the memory check never complained."
+  model: "The cabin was made with new, so it lived on the heap and did not belong to the block. Only delete would destroy it. On the windy path, the return came before the delete, so the pointer ended at the closing brace, but the cabin stayed in memory. Every windy check lost one more cabin: a leak. The memory check here finds use after free and double free, but it does not report leaks, and the program still printed the right things. A local object would be destroyed on every path by itself, so modern code does not write new and delete."
+check:
+  - id: c-output
+    type: output
+    concept: stack-heap
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+
+      struct Lamp {
+          int id_ = 0;
+          explicit Lamp(int id) : id_(id) {}
+          ~Lamp() { std::cout << id_; }
+      };
+
+      void light() {
+          Lamp* far = new Lamp(1);
+          Lamp near(2);
+          delete far;
+      }
+
+      int main() {
+          light();
+          Lamp last(3);
+          std::cout << "|";
+          return 0;
+      }
+    answer: "12|3"
+    hint: "`delete far` comes before the closing brace of `light`, where `near` ends."
+    explain: "Lamp 1 at `delete`, lamp 2 at the end of `light`, then the bar, and lamp 3 at the end of `main`."
+  - id: c-who
+    type: choice
+    concept: new-delete
+    prompt: "Who destroys an object that was made with `new`?"
+    options:
+      - { text: "The compiler, at the closing brace of the block", why: "That is true for local objects. Does a heap object belong to a block?", mistake: heap-auto-delete }
+      - { text: "The pointer, when it ends", why: "A plain pointer ending does nothing to the object.", mistake: pointer-deletes }
+      - { text: "Whoever calls `delete` on its address, and it must happen exactly once", correct: true }
+      - { text: "The memory check, if nobody else does", why: "It checks. It never destroys anything.", mistake: leak-reported }
+    explain: "That is the whole difficulty: one `delete`, on every path, never twice, and nobody uses the object afterwards."
+  - id: c-bug
+    type: bug
+    concept: use-after-free
+    prompt: "The memory check stops this program. Choose the line that uses memory that was already given back."
+    code: |
+      Cabin* c = new Cabin(9);
+      int guests = 12;
+      delete c;
+      std::cout << guests << "\n";
+      std::cout << c->number_ << "\n";
+    line: 5
+    hint: "Which lines use the cabin, and which come after `delete`?"
+    explain: "Line 4 only uses `guests`. Line 5 reaches the cabin through `c`, after line 3 gave it back."
+  - id: c-blank
+    type: blank
+    concept: new-delete
+    prompt: "Fill the gap, so that the program prints `3bye` and gives the cabin back."
+    code: |
+      #include <iostream>
+
+      struct Cabin {
+          int number_ = 0;
+          explicit Cabin(int number) : number_(number) {}
+          ~Cabin() { std::cout << "bye"; }
+      };
+
+      int main() {
+          Cabin* c = new Cabin(3);
+          std::cout << c->number_;
+          ____;
+          return 0;
+      }
+    accept: ["delete c"]
+    hint: "Which word runs the destructor and gives the memory back?"
+    explain: "`delete c` runs the destructor, which prints `bye`, and gives the memory back."
+  - id: c-leak
+    type: choice
+    concept: memory-leak
+    prompt: "In the lessons of this course, how can you see that an object from `new` was never given back?"
+    options:
+      - { text: "The memory check stops the program", why: "Which mistakes does the check find, and which not?", mistake: leak-reported }
+      - { text: "The compiler warns about the missing `delete`", why: "Could the compiler know every path a running program takes?", mistake: leak-compiler }
+      - { text: "Its destructor never runs, so its goodbye message is missing", correct: true }
+      - { text: "The program prints a wrong result", why: "The old check printed exactly the right lines.", mistake: leak-wrong-output }
+    explain: "A leak is silent here. A message in the destructor makes it visible."
+  - id: c-twice
+    type: choice
+    concept: double-free
+    prompt: "`p` and `q` hold the address of the same cabin. How many times must `delete` run for it?"
+    options:
+      - { text: "Twice, once for each pointer", why: "Count the cabins, not the pointers.", mistake: delete-twice-ok }
+      - { text: "Once, through either of the two", correct: true }
+      - { text: "Never, two pointers keep each other alive", why: "Plain pointers know nothing of each other.", mistake: pointer-deletes }
+      - { text: "Once for `p`, and `q` must then be deleted too", why: "What is at the address of `q` after the first `delete`?", mistake: delete-twice-ok }
+    explain: "One object, one `delete`. After it, neither pointer may be used. The code itself does not say which of the two is the owner: that is the real problem."
+  - id: c-order
+    type: order
+    concept: stack-heap
+    prompt: "Build a function that makes a cabin without the heap. One line does not belong."
+    lines: ["struct Cabin {", "    int number_ = 0;", "};", "Cabin make_cabin(int number) {", "    Cabin c;", "    c.number_ = number;", "    return c;", "}"]
+    extra: ["    Cabin* p = new Cabin();"]
+    hint: "Which line would bring the heap back, and a `delete` that somebody must write?"
+    explain: "The function gives back the cabin itself. The caller gets a local object that is destroyed by itself."
+references:
+  - { title: "cppreference: new expression", url: "https://en.cppreference.com/w/cpp/language/new" }
+  - { title: "cppreference: delete expression", url: "https://en.cppreference.com/w/cpp/language/delete" }
+  - { title: "C++ Core Guidelines: R.11 Avoid calling new and delete explicitly", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-newdelete" }
+  - { title: "learncpp.com: Dynamic memory allocation with new and delete", url: "https://www.learncpp.com/cpp-tutorial/dynamic-memory-allocation-with-new-and-delete/" }

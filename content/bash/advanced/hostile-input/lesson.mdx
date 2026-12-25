@@ -1,0 +1,212 @@
+=== open | A name that is a command
+
+The desk sends the night job a list of names, and the script counts each one in the member file:
+
+```bash
+count=$(bash -c "grep -c $name members.txt")
+```
+
+One of the names on the list is `x; rm -rf ~`.
+
+<Say who="Tariq" role="Hill branch">Who types a name like that?</Say>
+
+<Say who="Wren" role="auditor">Somebody who wants to know what your script does with it. Once is enough.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Input is data, never code
+
+**Input** is any text that comes from outside the script: a line from a file, a file name, an argument, a form on a web page. **Hostile** input is input made on purpose to make the script do something else. One rule keeps a script in control: input stays data, and never becomes part of a command.
+
+### 1. Names that look like options
+
+Many commands treat every word that starts with `-` as an **option**. A file called `-n` in a folder turns `cat *` into `cat -n a.txt b.txt`:
+
+<Code name="dash-name" title="A file name becomes an option" />
+
+Two ways out. `--` tells the command "no options after this point": `cat -- *`. Or start every name with `./`, so it can never begin with a dash: `cat ./*`.
+
+<Ask id="fill-dashes" />
+
+### 2. Text glued into code
+
+`eval`, `bash -c`, `ssh` and `sh -c` take a **text** and run it as commands. If input is glued into that text, the input can end the command with `;` and start its own:
+
+<Code name="glued" title="Glued into code, or given as an argument" />
+
+The cure: do not build code from input. Give the input to the command as a separate argument in quotes, as in the second line. When a text for another shell cannot be avoided, as with `ssh`, quote the input for that shell with `printf %q`:
+
+<Code name="quote-q" title="printf %q quotes for the next shell" />
+
+<Ask id="glued-q" />
+
+### 3. Check that input looks right
+
+Better than handling every strange input is to accept only the input you expect. An **allow-list** describes what is allowed, here with a **regular expression** (a pattern for text) and `=~`. Everything else is refused:
+
+<Code name="allow" title="Only names that look like names" />
+
+`printf '%q'` in the message shows a refused input safely, even when it holds spaces, semicolons or new lines.
+
+<AttackLabSh />
+
+<Ask id="allow-q" />
+
+<Ask id="regex-q" />
+
+<Note>
+
+**The idea in three lines**
+
+- Input is data: never glue it into a command text.
+- Use `--` or `./` so that a name cannot become an option.
+- Accept only input that matches what you expect, and refuse the rest.
+
+</Note>
+
+=== inside | Three quieter attacks
+
+### A path that climbs out
+
+`../` means "the folder above". A name made of `../` parts climbs out of the folder that the script meant to use:
+
+<Code name="traversal" title="The month ../secret/db" />
+
+An allow-list for months, such as `^[a-z]+$`, has no room for `/` or `.`, and stops it.
+
+<Ask id="traversal-q" />
+
+### Numbers that are not numbers
+
+Inside `(( ))`, a name is looked up, and its value is worked out again as a calculation. A value such as `x[$(command)0]` makes Bash run the command:
+
+<Code name="arith" title="A fine that runs a command" />
+
+So check that a number is a number, for example with `^[0-9]+$`, before any calculation.
+
+<Ask id="arith-q" />
+
+### File names with new lines
+
+A file name may hold any character except `/` and the null character, **even a new line**. A loop over the lines of `ls` then sees two names. `find -print0` ends every name with the null character, and `read -d ''` reads up to it:
+
+<Code name="newlines" title="One file, two lines" />
+
+<Ask id="newline-q" />
+
+### The whole job, done well
+
+<Code name="inside" title="Every name checked, quoted and passed as data" />
+
+<Deeper title="For the curious: xargs, sudo and the shell in other programs">
+
+`xargs -0` reads names that end with the null character, so `find ... -print0 | xargs -0 rm --` is safe. `xargs -I{} sh -c 'echo {}'` is not: the name is glued into code again; use `sh -c 'echo "$1"' _ {}` instead. The same danger lives in every program that runs a shell for you: `system()` in C, `os.system` in Python, a web form that builds a command. A script that runs with more rights than its user, through sudo or as root from cron, must treat everything that user controls as hostile: arguments, environment, files, even the current folder.
+
+</Deeper>
+
+=== read | Every name checked
+
+<Read />
+
+Step through it, and watch which names reach grep:
+
+<Trace name="inside" />
+
+=== predict | What reaches the command?
+
+<Ask id="predict-eval" />
+
+<Ask id="predict-arg" />
+
+<Ask id="order-check" />
+
+=== write | Take the glue away
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Which line printed HACKED?
+- Change the line to `count=$(grep -c -- "$name" members.txt)`. What happens now?
+- Change the name to `-v`, and take the `--` away. What does grep do?
+- Add a check with `name_rule='^[A-Za-z][A-Za-z ]*$'` that refuses the name.
+
+</Try>
+
+=== solve | Keep the input in its place
+
+<Exercise id="dash-files" />
+
+<Exercise id="no-glue" />
+
+<Exercise id="only-cards" />
+
+=== judge | Use it well
+
+Every script that reads something it did not write should get these three habits: names as arguments in quotes, `--` or `./` in front of names, and a check that input looks as expected. They cost a line or two and close whole kinds of attack.
+
+The check needs care: an allow-list ("only letters and spaces") is safer than a deny-list ("no semicolons"), because an attacker only needs the one character you forgot. And refuse loudly: a refused name in the log tells somebody that a person tried.
+
+<Trap title="eval or bash -c with input in it">
+
+The input becomes code. Pass it as an argument: `bash -c 'grep -c -- "$1" members.txt' _ "$name"`.
+
+</Trap>
+
+<Trap title="Quotes, but no --">
+
+Quotes keep a name in one piece, but `-v` is still an option. Add `--`.
+
+</Trap>
+
+<Trap title="A deny-list">
+
+"No ; and no |" forgets `$(`, a new line, `&`. Describe what is allowed instead.
+
+</Trap>
+
+<Trap title="ls | while read">
+
+Breaks on names with new lines and odd characters. Use a glob, or `find -print0` with `read -d ''`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **SQL injection** in web pages is the same mistake: input glued into a database command.
+- **ShellShock** (2014) was code hidden in environment variables, run by Bash itself.
+- **Git** refuses branch names that start with `-`, for the same reason as `--`.
+
+### Interview questions
+
+<Interview q="What is command injection, and how do you prevent it in a shell script?">
+Input that is glued into a command text can end the command and start its own. Never build code from input: pass it as a quoted argument, and check it against an allow-list.
+</Interview>
+
+<Interview q="Why use -- before file names?">
+It ends the options. A file whose name starts with a dash is then treated as a name, not as an option.
+</Interview>
+
+<Interview q="How do you loop safely over file names that may hold any character?">
+With a glob, or with find -print0 and while IFS= read -r -d '' name. Never over the output of ls.
+</Interview>
+
+### What this connects to
+
+Quoting and globs came in the Beginner course, `=~` and `find` in the Intermediate course, the pretend ssh in this one. New is to read each of them as an attacker would.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | The whole script, through new eyes
+
+Each lesson of this module looked at one danger. Next, Wren brings a real script from the library and goes through it line by line, with all of them at once.
+
+<Say who="Wren" role="auditor">I do not ask whether it works. I ask what happens when something goes wrong.</Say>
+
+**Next time:** reviewing a script, from the first line to the last.
+
+<Finish />

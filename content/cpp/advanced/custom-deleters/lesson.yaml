@@ -1,0 +1,385 @@
+id: custom-deleters
+title: Smart pointers for any resource
+tagline: Give a smart pointer the library's own way to give back, so that any resource is released on every path, exactly once.
+minutes: 35
+concepts: [custom-deleter, deleter-type, null-owner, shared-deleter]
+requires: [move-only-types]
+goals:
+  - Explain why `delete` is wrong for a pointer that a library handed out
+  - Write a deleter struct with `operator()` and use it in `std::unique_ptr<T, Deleter>`
+  - Check for an empty owner when a library gives back a null pointer
+  - Give a `std::shared_ptr` a deleter, and say why it is not part of its type
+example:
+  output: |
+    lib: sensor 4 open
+    sensor 4: 40
+    lib: sensor 4 closed
+    lib: sensor 7 open
+    sensor 7: too high
+    lib: sensor 7 closed
+    lib: 0 still open
+  lines:
+    "1": "Announces `std::array`, which the library uses for its fixed list."
+    "3": "Announces `std::unique_ptr`."
+    "5": "The sensor of the library. Its maker wrote everything up to `sensor_report`; we may only call it."
+    "6": "The number of the sensor."
+    "7": "Whether it is in use."
+    "8": "The end of the type."
+    "9": "The library's own list of three places. It is not on the heap."
+    "10": "Gives the address of a free place, set up for this sensor."
+    "11": "Looks at each place."
+    "12": "Is it free?"
+    "13": "Fills it with this sensor, marked as open."
+    "14": "The library reports what it does."
+    "15": "Gives the address of the place in its own list."
+    "18": "All places are taken: the library gives back a null pointer."
+    "20": "Reads a value. It takes the plain address, as C libraries do."
+    "21": "A made-up value: ten times the number."
+    "23": "Gives a sensor back. This is the only right way."
+    "24": "Reports it."
+    "25": "Marks the place as free."
+    "27": "Counts the sensors that are still open."
+    "28": "The count starts at 0."
+    "29": "Looks at each place."
+    "30": "Is it in use?"
+    "31": "Then count it."
+    "34": "Reports the count."
+    "37": "Our deleter: a struct that knows how this library wants its sensors back."
+    "38": "`operator()` lets the struct be called like a function, with the address."
+    "39": "It gives the sensor back to the library."
+    "41": "The end of the struct."
+    "43": "A short name for the owner type: a `unique_ptr` that gives back with `CloseSensor`."
+    "45": "Opens a sensor and hands the owner to the caller."
+    "46": "The owner takes the address. If it is null, the owner is empty."
+    "49": "Checks one sensor."
+    "50": "`s` owns the sensor from now on."
+    "51": "`s.get()` gives the plain address for the library's function. `s` stays the owner."
+    "52": "A value that is too high,"
+    "53": "is reported,"
+    "54": "and the function ends early. `s` ends too, and calls `CloseSensor`."
+    "56": "The normal way out. `s` ends at the next closing brace and closes the sensor."
+    "60": "Sensor 4 takes the normal way."
+    "61": "Sensor 7 takes the early way. It is closed too."
+    "62": "Asks the library how many sensors are still open: none."
+demos:
+  open: { fails: bad-free }
+  raw: { output: "lib: sensor 4 open\nsensor 4: 40\nlib: sensor 4 closed\nlib: sensor 7 open\nsensor 7: too high\nlib: 1 still open\n" }
+  full: { output: "lib: sensor 1 open\nlib: sensor 2 open\nlib: sensor 3 open\nno free sensor for 4\nlib: sensor 3 closed\nlib: sensor 2 closed\nlib: sensor 1 closed\n" }
+  shared: { output: "lib: sensor 6 open\nowners: 2\ncontrol screen closed\nlib: sensor 6 closed\nworkshop screen closed\nlib: 0 still open\n" }
+  lambda: { output: "lib: sensor 5 open\nsensor 5: 50\nlib: sensor 5 closed\n" }
+  write-it: { output: "lib: sensor 2 open\nlib: sensor 3 open\nwind 20, snow 30\nlib: sensor 2 closed\nlib: 1 still open\nlib: sensor 3 closed\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: custom-deleter
+    prompt: "Why does the memory check stop Kofi's program at the end of `check`?"
+    options:
+      - { text: "The sensor is closed twice", why: "Does anybody call `sensor_close` here?", mistake: closed-twice }
+      - { text: "The `unique_ptr` calls `delete` on a sensor that did not come from `new`", correct: true }
+      - { text: "A `unique_ptr` cannot hold the address of a struct", why: "It can hold any address. What does it do with it at the end?", mistake: unique-struct }
+      - { text: "The library forgot to give the sensor an id", why: "`sensor_read` printed 40, so the id is 4.", mistake: library-bug }
+    explain: "The default owner gives back with `delete`. The sensor lives in the library's own list, so `delete` on it is undefined behaviour."
+  - id: what-deleter
+    type: choice
+    concept: custom-deleter
+    prompt: "What does `CloseSensor` do in `std::unique_ptr<Sensor, CloseSensor>`?"
+    options:
+      - { text: "It is called with the address when the owner ends, and calls `sensor_close`", correct: true }
+      - { text: "It opens the sensor when the owner is made", why: "Who opens the sensor in `s(sensor_open(4))`?", mistake: deleter-opens }
+      - { text: "It checks every use of `->`", why: "It is used only once, at the end.", mistake: unique-checks }
+      - { text: "It replaces `delete`, so the sensor is deleted twice", why: "Is `delete` still called anywhere?", mistake: closed-twice }
+    explain: "The deleter is the owner's way to give back. The default one calls `delete`; this one calls the library."
+  - id: using-name
+    type: choice
+    concept: deleter-type
+    prompt: "What does `using SensorPtr = std::unique_ptr<Sensor, CloseSensor>;` do?"
+    options:
+      - { text: "It makes a new owner called `SensorPtr`", why: "Is there a variable in this line?", mistake: using-makes-object }
+      - { text: "It makes a new type that converts to `unique_ptr`", why: "Nothing new is made. It is the same type.", mistake: using-new-type }
+      - { text: "It opens all names of `std` for the program", why: "That is `using namespace std;`. This line is different.", mistake: using-namespace }
+      - { text: "It gives the long type a second, short name", correct: true }
+    explain: "`SensorPtr` and `std::unique_ptr<Sensor, CloseSensor>` are the same type. The short name only saves typing and makes the code easier to read."
+  - id: raw-path
+    type: choice
+    concept: custom-deleter
+    prompt: "In \"The same check with a Sensor*\", why is one sensor still open at the end?"
+    options:
+      - { text: "`sensor_close` failed for sensor 7", why: "Was it called for sensor 7 at all?", mistake: library-bug }
+      - { text: "The library has only three places", why: "Only two sensors were opened.", mistake: library-full }
+      - { text: "Sensor 7 leaves through `return` before the line that closes it", correct: true }
+      - { text: "A `Sensor*` closes the sensor only at the end of `main`", why: "A plain pointer closes nothing at all.", mistake: pointer-deletes }
+    explain: "With a plain pointer, every way out needs its own `sensor_close`. The owner is destroyed on every way out, so it cannot forget."
+  - id: null-deleter
+    type: choice
+    concept: null-owner
+    prompt: "In \"Three places, four sensors\", what happens when `d` ends?"
+    options:
+      - { text: "`CloseSensor` is called with a null pointer, and the program stops", why: "Look at the output: does it stop?", mistake: null-deleter-called }
+      - { text: "Nothing: `d` is empty, so the deleter is not called", correct: true }
+      - { text: "Sensor 4 is closed", why: "Was sensor 4 ever opened?", mistake: null-closes }
+      - { text: "`d` closes sensor 3, the last one opened", why: "Each owner gives back only what it holds.", mistake: null-closes }
+    explain: "`sensor_open(4)` gave back `nullptr`, so `d` owns nothing. A `unique_ptr` calls its deleter only when it holds an address."
+  - id: shared-deleter
+    type: choice
+    concept: shared-deleter
+    prompt: "In \"Two screens, one sensor\", when is sensor 6 closed?"
+    options:
+      - { text: "When `control.reset()` runs", why: "How many owners are left after it?", mistake: first-owner-closes }
+      - { text: "At the end of `main`", why: "The output shows it before \"workshop screen closed\".", mistake: shared-end }
+      - { text: "When `workshop.reset()` runs, because it is the last owner", correct: true }
+      - { text: "Never, because a `shared_ptr` cannot have a deleter", why: "The second value in the brackets is its deleter.", mistake: shared-no-deleter }
+    explain: "The deleter waits with the count. When the count reaches 0, at the second `reset`, it calls `sensor_close`."
+  - id: type-part
+    type: choice
+    concept: deleter-type
+    prompt: "`SensorPtr s(sensor_open(4));` and `std::unique_ptr<Sensor> p;`. What does the compiler say about `p = std::move(s);`?"
+    options:
+      - { text: "It refuses: the two owners have different types, because their deleters differ", correct: true }
+      - { text: "It accepts it, and `p` will close the sensor", why: "How would `p` know about `sensor_close`?", mistake: deleter-copied }
+      - { text: "It accepts it, and `p` will delete the sensor", why: "That would be the bug of the open. The compiler protects you.", mistake: deleter-copied }
+      - { text: "It refuses, because a `unique_ptr` cannot be moved", why: "It can be moved, to an owner of the same type.", mistake: unique-no-move }
+    explain: "The deleter is part of the type of a `unique_ptr`. So a sensor can never land in an owner that would `delete` it."
+  - id: predict-order
+    type: output
+    concept: custom-deleter
+    prompt: "Two lamps with a deleter that prints. What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      struct Lamp {
+          int id = 0;
+      };
+      struct Off {
+          void operator()(Lamp* l) const { std::cout << "[" << l->id << "]"; }
+      };
+
+      int main() {
+          Lamp a{1};
+          Lamp b{2};
+          std::unique_ptr<Lamp, Off> pa(&a);
+          {
+              std::unique_ptr<Lamp, Off> pb(&b);
+              std::cout << "in";
+          }
+          std::cout << "out";
+          return 0;
+      }
+    answer: "in[2]out[1]"
+    hint: "Each owner calls `Off` when it ends. Where does each one end?"
+    explain: "`pb` ends at the inner closing brace: [2]. `pa` ends with `main`, after `out`: [1]. Nothing is deleted, because `Off` only prints."
+  - id: predict-bug
+    type: bug
+    concept: custom-deleter
+    prompt: "The library reports `sensor 4 closed` twice. Choose the line that should not be there."
+    code: |
+      SensorPtr s(sensor_open(4));
+      std::cout << sensor_read(s.get()) << "\n";
+      sensor_close(s.get());
+      std::cout << "done\n";
+    line: 3
+    hint: "Who else calls `sensor_close` for this sensor, and when?"
+    explain: "The owner closes the sensor at its end. Closing it by hand as well makes two. To close early, write `s.reset();`."
+  - id: predict-shared
+    type: output
+    concept: shared-deleter
+    prompt: "Two owners share a lamp. What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      struct Lamp {
+          int id = 0;
+      };
+      void lamp_off(Lamp* l) {
+          std::cout << "[off" << l->id << "]";
+      }
+
+      int main() {
+          Lamp a{7};
+          std::shared_ptr<Lamp> one(&a, lamp_off);
+          std::shared_ptr<Lamp> two = one;
+          one.reset();
+          std::cout << "x";
+          two.reset();
+          std::cout << "y";
+          return 0;
+      }
+    answer: "x[off7]y"
+    hint: "The deleter runs when the count reaches 0."
+    explain: "After `one.reset()`, `two` still owns the lamp: x. `two.reset()` is the last owner: [off7]. Then y."
+  - id: predict-empty
+    type: choice
+    concept: null-owner
+    prompt: "All three places are taken. `SensorPtr s(sensor_open(9));` What is true?"
+    options:
+      - { text: "`s` holds a sensor with id 0", why: "What does `sensor_open` give back when nothing is free?", mistake: null-closes }
+      - { text: "The program stops at once", why: "Making an empty owner is fine. Using it would not be.", mistake: null-stops }
+      - { text: "`s` is empty: `if (!s)` is true, and `sensor_read(s.get())` must not be called", correct: true }
+      - { text: "`s` waits until a place is free", why: "Nothing in this code waits.", mistake: null-waits }
+    explain: "The owner holds `nullptr`. Check it before you use it. At its end, it calls nothing."
+exercises:
+  - id: deleter
+    title: The sensor that stayed open
+    level: warm-up
+    concept: custom-deleter
+    story: "Sensor 13 is never used, so the loop skips it with `continue`. Leila's report says that it stays open."
+    task: "Read sensor numbers until the input ends. For each one, open it, print `sensor N: VALUE`, or `sensor 13 is not used` for 13, and close it on every path. At the end, call `sensor_report()`. Write the deleter `CloseSensor`, and let a `std::unique_ptr<Sensor, CloseSensor>` own each sensor. Do not call `sensor_close` in `main`."
+    hints:
+      - "Run it with 13. Which line is skipped by `continue`?"
+      - "Write `struct CloseSensor` with `void operator()(Sensor* s) const`, which calls `sensor_close(s)`."
+      - "In the loop: `std::unique_ptr<Sensor, CloseSensor> s(sensor_open(id));`, then `sensor_read(s.get())`, and remove the call of `sensor_close`."
+    mustUse:
+      - { pattern: "unique_ptr\\s*<\\s*Sensor\\s*,|using\\s+\\w+\\s*=\\s*std::unique_ptr\\s*<\\s*Sensor\\s*,", say: "The output is right. Now let a `std::unique_ptr<Sensor, CloseSensor>` own each sensor." }
+      - { pattern: "^(?![^]*sensor_close\\s*\\([^]*sensor_close\\s*\\([^]*sensor_close\\s*\\()", say: "The output is right. Now call `sensor_close` only in the deleter, not in `main`." }
+    tests:
+      - { stdin: "4 13 5", expect: "lib: sensor 4 open\nsensor 4: 40\nlib: sensor 4 closed\nlib: sensor 13 open\nsensor 13 is not used\nlib: sensor 13 closed\nlib: sensor 5 open\nsensor 5: 50\nlib: sensor 5 closed\nlib: 0 still open", about: "13 between two others" }
+      - { stdin: "7", expect: "lib: sensor 7 open\nsensor 7: 70\nlib: sensor 7 closed\nlib: 0 still open", about: "one sensor" }
+      - { stdin: "13 13", expect: "lib: sensor 13 open\nsensor 13 is not used\nlib: sensor 13 closed\nlib: sensor 13 open\nsensor 13 is not used\nlib: sensor 13 closed\nlib: 0 still open", hidden: true, about: "13 twice" }
+    solutionNotes: "`continue` ends the round, so the owner of the round ends too. Its deleter closes the sensor. No path needs its own close."
+  - id: shared
+    title: Two screens, one sensor
+    level: core
+    concept: shared-deleter
+    story: "The control room and the workshop both show the sensor that is being watched. `watch N` opens sensor N for both screens. `control` and `workshop` switch one screen off. `show` prints what each screen holds."
+    task: "Today the program is stopped by the memory check as soon as a sensor is given back. Give the `shared_ptr` the library's way to give back, so that each sensor is closed when the last screen lets go of it. Do not change anything else."
+    hints:
+      - "Run it with `watch 4` and `control` and `workshop`. When does it stop, and what does the owner do at that moment?"
+      - "A `shared_ptr` takes the deleter as a second value in the brackets, after the address."
+      - "`std::shared_ptr<Sensor> s(sensor_open(id), sensor_close);`"
+    mustUse:
+      - { pattern: "shared_ptr\\s*<\\s*Sensor\\s*>\\s*\\w+\\s*\\(\\s*sensor_open\\s*\\(\\s*id\\s*\\)\\s*,", say: "The output is right. Now give the `shared_ptr` a deleter as its second value." }
+    tests:
+      - { stdin: "watch 4\nshow\ncontrol\nshow\nworkshop\nshow", expect: "lib: sensor 4 open\ncontrol 4, workshop 4\ncontrol 0, workshop 4\nlib: sensor 4 closed\ncontrol 0, workshop 0\nlib: 0 still open", about: "one sensor, both screens switched off" }
+      - { stdin: "watch 4\nwatch 5\nshow\ncontrol\nwatch 6\nworkshop\nshow", expect: "lib: sensor 4 open\nlib: sensor 5 open\nlib: sensor 4 closed\ncontrol 5, workshop 5\nlib: sensor 6 open\nlib: sensor 5 closed\ncontrol 6, workshop 0\nlib: sensor 6 closed\nlib: 0 still open", about: "a new sensor replaces the old one" }
+      - { stdin: "show\ncontrol\nwatch 2\nwatch 2\ncontrol\nworkshop\nshow", expect: "control 0, workshop 0\nlib: sensor 2 open\nlib: sensor 2 open\nlib: sensor 2 closed\nlib: sensor 2 closed\ncontrol 0, workshop 0\nlib: 0 still open", hidden: true, about: "nothing to switch off, and the same number twice" }
+    solutionNotes: "The deleter does not change the type: both screens are still a `std::shared_ptr<Sensor>`. It waits in the control block until the count reaches 0."
+  - id: pool
+    title: Running sensors
+    level: stretch
+    required: false
+    concept: null-owner
+    story: "The library has three places. Rafael starts and stops sensors: `start N` and `stop N`. At the end, the program prints how many are running, and the rest are closed by their owners."
+    task: "Keep the running sensors in `std::vector<SensorPtr> running`. `start N`: open sensor N and keep it; if the library has no free place, print `no free sensor for N`. `stop N`: remove that sensor from the vector, which closes it; if it is not running, print `sensor N is not running`. At the end, print `K running`."
+    hints:
+      - "How do you know that `sensor_open` had no free place? And how do you get an owner into the vector?"
+      - "`SensorPtr s(sensor_open(id)); if (!s) { ...; continue; } running.push_back(std::move(s));`"
+      - "For `stop`: find the position `i` with `running[i]->id == id`, then `running.erase(running.begin() + static_cast<long>(i));`."
+    mustUse:
+      - { pattern: "\\.erase\\s*\\(", say: "The output is right. Now stop a sensor by removing its owner with `erase`." }
+      - { pattern: "^(?![^]*sensor_close\\s*\\([^]*sensor_close\\s*\\([^]*sensor_close\\s*\\()", say: "The output is right. Now let the owners close the sensors, not `main`." }
+    tests:
+      - { stdin: "start 1\nstart 2\nstop 1", expect: "lib: sensor 1 open\nlib: sensor 2 open\nlib: sensor 1 closed\n1 running\nlib: sensor 2 closed", about: "start two, stop one" }
+      - { stdin: "start 1\nstart 2\nstart 3\nstart 4\nstop 2\nstart 4", expect: "lib: sensor 1 open\nlib: sensor 2 open\nlib: sensor 3 open\nno free sensor for 4\nlib: sensor 2 closed\nlib: sensor 4 open\n3 running\nlib: sensor 1 closed\nlib: sensor 3 closed\nlib: sensor 4 closed", about: "a full library, then a free place" }
+      - { stdin: "stop 5\nstart 6\nstop 6\nstop 6", expect: "sensor 5 is not running\nlib: sensor 6 open\nlib: sensor 6 closed\nsensor 6 is not running\n0 running", hidden: true, about: "stopping what is not running" }
+    solutionNotes: "`erase` destroys the owner in that place, and its deleter closes the sensor. The empty owner from a full library never enters the vector, so every element can be used with `->`."
+ownWords:
+  prompt: "Explain to Kofi why their `unique_ptr` crashed with the sensor, and what a deleter changes."
+  model: "A plain unique_ptr gives back with delete, which is only right for objects made with new. The sensor lives in the library's own list, so delete on it is undefined behaviour. A deleter is a small struct with operator() that calls the library's function, sensor_close. I write it as the second type: std::unique_ptr<Sensor, CloseSensor>. Then the owner calls sensor_close when it ends, on every path, and an empty owner calls nothing. A shared_ptr takes the deleter as a second value and calls it when the last owner ends."
+check:
+  - id: c-output
+    type: output
+    concept: custom-deleter
+    prompt: "An owner with a deleter is moved. What does this print?"
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      struct Lamp {
+          int id = 0;
+      };
+      struct Off {
+          void operator()(Lamp* l) const { std::cout << "[" << l->id << "]"; }
+      };
+
+      int main() {
+          Lamp a{3};
+          std::unique_ptr<Lamp, Off> p(&a);
+          auto q = std::move(p);
+          std::cout << (p ? "p" : "-") << (q ? "q" : "-");
+          return 0;
+      }
+    answer: "-q[3]"
+    hint: "After the move, which owner holds the lamp? Which ones call `Off` at the end?"
+    explain: "`p` is empty after the move, `q` holds the lamp. At the end, `q` calls `Off`: [3]. `p` calls nothing."
+  - id: c-why
+    type: choice
+    concept: custom-deleter
+    prompt: "A library gives you a `Connection*` that must be given back with `close_connection`. Why not a plain `std::unique_ptr<Connection>`?"
+    options:
+      - { text: "Because a `unique_ptr` cannot hold a pointer from a library", why: "It can hold it. The problem is the end.", mistake: unique-struct }
+      - { text: "Because it would copy the connection", why: "A `unique_ptr` never copies its object.", mistake: unique-copies }
+      - { text: "Because it would call `delete`, and the connection did not come from `new`", correct: true }
+      - { text: "Because it would call `close_connection` twice", why: "Would it call `close_connection` at all?", mistake: closed-twice }
+    explain: "The default deleter calls `delete`. Give the owner a deleter that calls `close_connection`."
+  - id: c-type
+    type: choice
+    concept: deleter-type
+    prompt: "Where is the deleter of a `std::shared_ptr` kept?"
+    options:
+      - { text: "In its type, as for `unique_ptr`", why: "`std::shared_ptr<Sensor>` has only one type in its brackets.", mistake: shared-type-deleter }
+      - { text: "In the control block, next to the count", correct: true }
+      - { text: "Nowhere: it is called at once when the owner is made", why: "Then the sensor would be closed before it is used.", mistake: deleter-opens }
+      - { text: "In every copy of the `shared_ptr`, so each copy calls it", why: "Then the sensor would be closed once per copy.", mistake: closed-twice }
+    explain: "The control block lives on the heap anyway. Keeping the deleter there lets every `shared_ptr<Sensor>` have the same type."
+  - id: c-bug
+    type: bug
+    concept: custom-deleter
+    prompt: "This program reads a sensor that was already closed. Choose the line where that happens."
+    code: |
+      Sensor* raw = nullptr;
+      {
+          SensorPtr s(sensor_open(4));
+          raw = s.get();
+          std::cout << sensor_read(raw) << "\n";
+      }
+      std::cout << sensor_read(raw) << "\n";
+    line: 7
+    hint: "When does the owner `s` close the sensor?"
+    explain: "`s` ends at the closing brace in line 6, and closes the sensor. `raw` still holds the address, but the sensor is closed. Use `get()` only while the owner lives."
+  - id: c-blank
+    type: blank
+    concept: deleter-type
+    prompt: "Fill the gap so that the owner switches the lamp off with `Off` when it ends."
+    code: |
+      #include <iostream>
+      #include <memory>
+
+      struct Lamp {
+          int id = 0;
+      };
+      struct Off {
+          void operator()(Lamp* l) const { std::cout << "off " << l->id << "\n"; }
+      };
+
+      int main() {
+          Lamp a{5};
+          std::unique_ptr<Lamp, ____> p(&a);
+          return 0;
+      }
+    accept: ["Off"]
+    hint: "The second type in the angle brackets is the deleter."
+    explain: "`std::unique_ptr<Lamp, Off>` calls `Off` at its end. The program prints `off 5`."
+  - id: c-shared
+    type: choice
+    concept: shared-deleter
+    prompt: "How do you make a `shared_ptr` that closes a sensor with `sensor_close`?"
+    options:
+      - { text: "`std::shared_ptr<Sensor, CloseSensor> s(sensor_open(4));`", why: "How many types does `shared_ptr` take?", mistake: shared-type-deleter }
+      - { text: "`std::shared_ptr<Sensor> s(sensor_open(4), sensor_close);`", correct: true }
+      - { text: "`auto s = std::make_shared<Sensor>(sensor_open(4));`", why: "`make_shared` makes a new sensor on the heap, a copy, which the library does not know.", mistake: make-shared-library }
+      - { text: "`std::shared_ptr<Sensor> s(sensor_open(4)); sensor_close(s.get());`", why: "This closes it at once, and then `delete` comes at the end.", mistake: closed-twice }
+    explain: "The deleter is the second value in the brackets. It is kept in the control block until the last owner ends."
+  - id: c-order
+    type: order
+    concept: custom-deleter
+    prompt: "Build a program in which an owner with the deleter `Off` gives the lamp back early. One line does not belong."
+    lines: ["#include <memory>", "struct Lamp { int id = 0; };", "struct Off { void operator()(Lamp* l) const { l->id = 0; } };", "int main() {", "    Lamp a{1};", "    std::unique_ptr<Lamp, Off> p(&a);", "    p.reset();", "    return 0;", "}"]
+    extra: ["    delete p;"]
+    hint: "Which line would give the lamp back by hand, in the wrong way?"
+    explain: "`p.reset()` calls `Off` at once and leaves `p` empty. `delete p;` does not even compile: `p` is not a plain pointer."
+references:
+  - { title: "cppreference: std::unique_ptr", url: "https://en.cppreference.com/w/cpp/memory/unique_ptr" }
+  - { title: "cppreference: std::shared_ptr constructors", url: "https://en.cppreference.com/w/cpp/memory/shared_ptr/shared_ptr" }
+  - { title: "cppreference: Type alias (using)", url: "https://en.cppreference.com/w/cpp/language/type_alias" }
+  - { title: "C++ Core Guidelines: R.1 Manage resources automatically using resource handles and RAII", url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii" }

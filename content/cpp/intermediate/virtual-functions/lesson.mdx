@@ -1,0 +1,247 @@
+=== open | The wrong label
+
+Rafael's departure board has one function for every kind of car. The goods car has its own `label`, with the load. Here is what the board shows:
+
+<Code name="board" title="One board for all cars" />
+
+<Say who="Rafael" role="control room">When I ask the goods car directly, it tells me its load. When the board asks, it is just "Car 7".</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Kofi" role="maintainer at the Northern Peak">I could write a `show` for goods cars, one for heated cars, one for rescue cars. And every new kind means a new `show`, and new `if`s everywhere.</Say>
+
+<Say who="Edda" role="chief engineer">The board should not need to know the kinds at all. It asks the car, and the car answers for itself.</Say>
+
+=== understand | Ask the object, not the type
+
+A **virtual function** is a function of the base class that each derived class may write in its own way. When you call it through a `Car&`, C++ does not look at the word `Car`. It asks the real object, and runs that object's own version:
+
+```cpp
+class Car {
+public:
+    virtual ~Car() = default;
+    virtual std::string label() const { ... }
+};
+
+class GoodsCar : public Car {
+public:
+    std::string label() const override { ... }
+};
+```
+
+Three words do the work:
+
+| Word | Where | What it says |
+|---|---|---|
+| `virtual` | in the base | This function may be replaced. A call through a `Car` asks the object. |
+| `override` | in the derived class | This replaces a virtual function of the base. Compiler, please check that. |
+| `virtual ~Car()` | in the base | Destroying a car through a `Car` destroys the whole object. |
+
+Think of a radio call from the control room: "All cars, report your load." Rafael says the same sentence to every car. Each driver answers for their own car. Rafael does not need a list of which car carries what.
+
+<Code name="example" title="One board, the right labels" edit />
+
+<Ask id="virtual-what" />
+
+### Try it
+
+<DispatchLabCpp />
+
+### override: let the compiler check
+
+A function replaces a virtual function only if everything is the same: the name, the parameters, and `const`. One forgotten word, and it is a different function. `override` turns that into an error:
+
+<Code name="no-const" title="A const too few" edit />
+
+Without `override`, the same mistake compiles, runs, and is wrong:
+
+<Code name="silent" title="The same mistake, without override" edit />
+
+<Ask id="override-why" />
+
+<Ask id="no-const-which" />
+
+The C++ Core Guidelines are clear: write `virtual` only in the base, and `override` on every function that replaces one.
+
+<Note>
+
+**The idea in three lines**
+
+- `virtual` in the base lets a call through a `Car&` ask the real object which function it has.
+- `override` in the derived class lets the compiler check that the function really replaces one.
+- Give the base `virtual ~Car() = default;`, so that every kind of car is cleaned up completely.
+
+</Note>
+
+=== inside | How the call finds its function
+
+Without `virtual`, the compiler picks the function while it compiles, by the type that it sees. That is fast, and it is final.
+
+With `virtual`, the choice happens while the program runs. The C++ standard does not say how. g++ and the other usual compilers do it like this: each object of a class with virtual functions carries a small hidden pointer. It points to a table of its class: for `Car`, the table holds the `label` of `Car`; for `GoodsCar`, the `label` of `GoodsCar`. A call `c.label()` looks into the table of the object that `c` refers to. The cost is one more step for each call, and one hidden pointer for each object.
+
+### A copy is no goods car
+
+The call can ask the object only if there is one to ask. A reference or a pointer refers to the whole goods car. A copy into a `Car` makes a new, plain car:
+
+<Code name="slicing" title="Reference and copy" edit />
+
+<Ask id="slice-what" />
+
+So keep cars of different kinds in a `std::vector<std::unique_ptr<Car>>`. Each owner points to one whole car, of any kind. You know `std::unique_ptr` from the module on lifetime: it destroys its object at the end, and that brings us to the destructor.
+
+### The virtual destructor
+
+The owner has the type `std::unique_ptr<Car>`, so it destroys a `Car`. With `virtual ~Car()`, that call also reaches the destructor of the real kind:
+
+<Code name="destructors" title="Both destructors run" edit />
+
+Without `virtual` before `~Car()`, destroying a goods car through a `Car` owner is undefined behaviour. When the goods car has members of its own, the memory check here stops such a program and reports `new-delete-type-mismatch`. Do not rely on that: write the line.
+
+```cpp
+virtual ~Car() = default;   // in every base class with virtual functions
+```
+
+<Ask id="dtor-why" />
+
+### Adding to the old answer
+
+A replacing function can call the one of the base, with the name of the class in front. That call is not virtual: it runs exactly `Car::label`.
+
+<Code name="base-call" title="The rescue car adds a word" edit />
+
+<Ask id="base-call-ask" />
+
+<Deeper title="For the curious: final, and virtual calls in constructors">
+
+`std::string label() const final` replaces the function and forbids any further class to replace it again. `class GoodsCar final : public Car` forbids inheriting from `GoodsCar` at all. And one surprise: inside the constructor and the destructor of `Car`, a virtual call runs the function of `Car`, even for a goods car. While the `Car` part is being made, the goods car part does not exist yet.
+
+</Deeper>
+
+=== read | The board, line by line
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a class `NightCar` with its own `label`, and put one night car into the fleet. Which lines outside of `NightCar` did you have to change?
+
+=== predict | Which function answers?
+
+<Ask id="predict-output" />
+
+<Ask id="predict-no-virtual" />
+
+<Ask id="predict-compile" />
+
+<Ask id="predict-slice" />
+
+<Ask id="predict-bug" />
+
+=== write | The rescue fleet
+
+Type the fleet yourself. The loop does not know which kinds of car exist:
+
+<Code name="write-it" title="Seats in the fleet" edit />
+
+<Try>
+
+- Remove `virtual` before `int seats()`. What is the total now, and why?
+- Put `virtual` back, and remove `const` in `RescueCar::seats`. Read the first line of the message.
+- Remove `override` too. Does it compile? What is the total?
+- Repair it, and add a class `BigCar` with 12 seats and its own `kind`. Put one into the fleet.
+- Change the vector into `std::vector<Car>` and push `Car()` and `RescueCar()`. What does the rescue car report?
+
+</Try>
+
+=== solve | One call, many kinds
+
+<Exercise id="night-label" />
+
+<Exercise id="two-kinds" />
+
+<Exercise id="lost-load" />
+
+=== judge | Use it well
+
+### When virtual, and when not?
+
+| The situation | Good choice |
+|---|---|
+| Each kind of car answers a question in its own way: label, seats, price | `virtual` in the base, `override` in each kind |
+| Every kind does it in the same way: the number of the car | A normal function in the base |
+| The kinds of an object are fixed and few, and have no own data: modes | `enum class` and a `switch` |
+| A class that nobody will inherit from | No `virtual` at all |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Forgetting const, and not writing override">
+
+The function compiles, and replaces nothing. The demo "The same mistake, without override" printed `Car`, without a warning. Write `override` on every replacing function, every time.
+
+</Trap>
+
+<Trap title="A base class without a virtual destructor">
+
+Through a `std::unique_ptr<Car>`, only `~Car` would run. It is undefined behaviour, and it is one line to prevent: `virtual ~Car() = default;`.
+
+</Trap>
+
+<Trap title="Copying a goods car into a Car">
+
+A parameter `Car c`, a `std::vector<Car>`, or `Car c = g;` keeps only the `Car` part. No message warns you. Pass by `const Car&`, keep in `std::unique_ptr<Car>`.
+
+</Trap>
+
+<Trap title="Asking for the kind instead of asking the object">
+
+A loop that says "if this is a goods car, then ..." must change for every new kind. Put the answer into the class as a virtual function, and the loop stays the same.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Error messages of the standard library**: every exception has a virtual function `what()`, and each kind of error gives its own text. You will meet it in the module on errors.
+- **Input and output**: behind every `std::ostream` stands a buffer with virtual functions, so that the same `<<` writes to the screen, into a file, or into a text.
+- **Plug-ins** for programs such as image editors: the program knows one base class, and every plug-in brings a derived class.
+
+### Interview questions
+
+<Interview q="What is the difference between a virtual and a non-virtual member function?">
+For a non-virtual function, the compiler chooses the function from the static type of the expression. For a virtual function, a call through a reference or pointer to the base runs the override of the dynamic type, the real object. This is usually done with a hidden pointer to a table of functions in each object.
+</Interview>
+
+<Interview q="Why should you use override?">
+It makes the compiler check that the function really overrides a virtual function of a base class. Without it, a difference in name, parameters or const silently creates a new function that hides the base one.
+</Interview>
+
+<Interview q="What is object slicing, and when does it happen?">
+When a derived object is copied into an object of the base type, only the base part is copied. It happens with parameters by value, assignments and containers of the base type. The copy behaves like a base object, so virtual calls on it run the base version.
+</Interview>
+
+### What this connects to
+
+From **inheritance**, you know that a goods car contains a `Car` part. Now the `Car` part can also say "ask the real object". From **std::unique_ptr**, you know owners: here they own cars of any kind. From **copying and moving**, you know when copies are made: now you know one more reason to avoid them.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | A car that is no car
+
+The board works for every kind. Then Kofi shows Edda a line from the program:
+
+```cpp
+fleet.push_back(std::make_unique<Car>(12));
+```
+
+<Say who="Kofi" role="maintainer at the Northern Peak">This is a "car". Not a goods car, not a rescue car. What kind is it? Its label says "Car 12", and its seats are the 8 of a default that somebody made up.</Say>
+
+<Say who="Edda" role="chief engineer">At the Northern Peak, every car is of some kind. A plain `Car` should not exist. It should only say what every car must be able to do.</Say>
+
+**Next time:** a class that is only a promise, an abstract class.
+
+<Finish />

@@ -1,0 +1,307 @@
+id: tokens-and-sessions
+title: "Who is asking? Tokens and sessions"
+tagline: Check the password once, then recognise the customer by a token that nobody can guess or change.
+minutes: 35
+concepts: [session-token, token-expiry, signed-token, authorization]
+requires: [passwords]
+goals:
+  - Make a session token with `secrets` and look it up in a table
+  - Let a token end, and log out by deleting it
+  - Sign a token with `hmac` and refuse it when its data was changed
+  - Tell authentication from authorization, and check both on every request
+example:
+  output: |
+    user=ana
+    None
+    None
+  lines:
+    "1": "`hashlib` gives `sha256`, the hash that HMAC uses inside."
+    "2": "`hmac` makes tags with a key, and compares them safely."
+    "4": "The key that only the server knows. In real systems it comes from a setting of the server, never from the code."
+    "7": "Turns data into a token: the data, a dot and a tag."
+    "8": "The tag: an HMAC of the data with the key, written as 64 hex digits."
+    "9": "The token. Anybody can read the data part, nobody without the key can make a fitting tag."
+    "12": "Gives back the data if the token is real, or `None`."
+    "13": "`rpartition` splits at the last dot: the part before, the dot itself, the part after. Without a dot, `dot` is empty."
+    "14": "Computes the tag that this data should have."
+    "15": "Accepts the token only if it had a dot and the tag fits. `compare_digest` gives no hint through its timing."
+    "16": "The token is real: here is its data."
+    "17": "Anything else is refused."
+    "20": "The server makes a token for Ana after a good login."
+    "21": "Prints `user=ana`: the token is real."
+    "22": "The data now says noor, but the tag still belongs to ana. Prints `None`."
+    "23": "Data without any tag. Prints `None`."
+demos:
+  every-time: { output: "trips of ana\ntrips of ana\ntrips of ana\n" }
+  session: { output: "token length: 43\nana\nNone\nNone\n" }
+  predictable: { output: "the same token again: True\n" }
+  expiry: { output: "ana\nNone\nNone\n" }
+  readable: { output: "user=ana;role=customer\n" }
+  stored-hash: { output: "ana\nFalse\n" }
+  roles: { output: "True\nFalse\nTrue\nFalse\n" }
+  write-it: { output: "hello ana\nexpired\nrefused\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: session-token
+    prompt: "What would be better than sending the password with every request?"
+    options:
+      - { text: "Send the password only every second time", why: "Then it still travels with half of all requests.", mistake: fewer-passwords }
+      - { text: "Send only the name, the server knows the rest", why: "Can the server tell who typed the name?", mistake: trust-the-name }
+      - { text: "Check the password once, then send something that the server gave out", correct: true }
+      - { text: "Hash the password on the phone and send the hash every time", why: "Then the hash becomes the password: whoever copies it can log in.", mistake: hash-as-password }
+    explain: "A token, given out after one good login, takes the place of the password. It can end, and it can be taken back."
+  - id: guess-token
+    type: choice
+    concept: session-token
+    prompt: "Why can nobody simply guess a token from `secrets.token_urlsafe(32)`?"
+    options:
+      - { text: "It is made from 32 random bytes, so there are far too many possible tokens", correct: true }
+      - { text: "It is encrypted with the password of the user", why: "The program makes it without the password.", mistake: token-from-password }
+      - { text: "The server changes it after every request", why: "In the program, the same token works for many requests.", mistake: token-rotates }
+    explain: "32 random bytes have 2 to the power 256 possible values. Trying them all is not possible."
+  - id: logout
+    type: output
+    concept: session-token
+    prompt: "Ana logs out on their phone. Somebody copied their token earlier. What does this print?"
+    code: |
+      sessions = {"k7Qx": "ana"}
+      copy = "k7Qx"
+      del sessions["k7Qx"]
+      print(sessions.get(copy))
+    answer: "None"
+    hint: "What does the server look the copy up in?"
+    explain: "The token is only worth what the table says. After the row is deleted, every copy is worthless."
+  - id: expiry-check
+    type: output
+    concept: token-expiry
+    prompt: "A token of the `expiry` program, made at minute 0. What does this print?"
+    code: |
+      until = 0 + 60
+      for now in [59, 60, 61]:
+          print(now, now < until)
+    answer: "59 True\n60 False\n61 False"
+    hint: "The token works while `now` is smaller than `until`."
+    explain: "At minute 60 the token has ended. The program refuses it from that moment on."
+  - id: hmac-key
+    type: choice
+    concept: signed-token
+    prompt: "Somebody changes `user=ana` to `user=noor` and computes a new sha256 of the data as the tag. Why does the server still refuse it?"
+    options:
+      - { text: "The server remembers every token it made", why: "A signed token needs no table. What does the server compute?", mistake: server-remembers }
+      - { text: "The right tag needs the key, and the key never leaves the server", correct: true }
+      - { text: "sha256 cannot hash the word noor", why: "sha256 hashes any input.", mistake: hash-refuses }
+    explain: "HMAC mixes the key into the hash. Without the key, nobody can compute a tag that fits."
+  - id: readable-token
+    type: choice
+    concept: signed-token
+    prompt: "What may go into the data of a signed token?"
+    options:
+      - { text: "The customer's password, because the tag protects it", why: "Run `readable` again. Who can see the data?", mistake: tag-hides }
+      - { text: "Facts that may be read but must not be changed, like the user name and the end time", correct: true }
+      - { text: "Nothing at all, or the tag stops working", why: "The tag is made of the data. It needs some.", mistake: empty-token }
+    explain: "The tag protects against changes, not against reading."
+  - id: hash-token
+    type: choice
+    concept: session-token
+    prompt: "In `stored-hash`, why is a fast sha256 good enough for tokens, but not for passwords?"
+    options:
+      - { text: "Tokens are shorter than passwords", why: "43 characters is longer than most passwords.", mistake: token-short }
+      - { text: "A random token cannot be guessed, a password that a person chose can", correct: true }
+      - { text: "Tokens end after an hour, so they need no protection", why: "For that hour, a stolen table would give live tokens.", mistake: expiry-is-enough }
+    explain: "A slow hash protects weak secrets. A token from `secrets` is not weak."
+  - id: predict-split
+    type: output
+    concept: signed-token
+    prompt: "A token without a dot. What does this print?"
+    code: |
+      print("user=ana".rpartition("."))
+    answer: "('', '', 'user=ana')"
+    hint: "Without the separator, `rpartition` puts everything into the last part."
+    explain: "The dot comes back empty. That is why `read` checks `dot` before it trusts anything."
+  - id: predict-role
+    type: output
+    concept: authorization
+    prompt: "The `roles` program, with other questions. What does this print?"
+    code: |
+      ALLOWED = {"customer": {"see trips"}, "staff": {"see trips", "move bikes"}}
+
+
+      def may(role, action):
+          return action in ALLOWED.get(role, set())
+
+
+      print(may("staff", "see trips"), may("Staff", "move bikes"), may("customer", "delete"))
+    answer: "True False False"
+    hint: "Is `Staff` with a capital letter a known role?"
+    explain: "Only the exact roles in the table have rights. Anything unknown gets nothing."
+  - id: bug-expiry
+    type: bug
+    concept: token-expiry
+    prompt: "The token should end at minute 90, but it still works at minute 90. Choose the line to repair."
+    code: |
+      def read(fields, now):
+          until = int(fields["until"])
+          if now > until:
+              return "expired"
+          return "hello " + fields["user"]
+      print(read({"user": "ana", "until": "90"}, 90))
+    line: 3
+    hint: "At minute 90, is `now > until` true?"
+    explain: "`>` lets minute 90 through. Write `now >= until`, so the token ends at minute 90."
+  - id: order-sign
+    type: order
+    concept: signed-token
+    prompt: "Build a program that signs `user=ana` with a key and prints the data part of the token: `user=ana`. `hmac.new` also accepts the name `\"sha256\"` as text. One line does not belong."
+    lines: ["import hmac", "def sign(data, key):", "    tag = hmac.new(key, data.encode(), \"sha256\").hexdigest()", "    return data + \".\" + tag", "token = sign(\"user=ana\", b\"station-key-2026\")", "print(token.split(\".\")[0])"]
+    extra: ["    tag = data.encode().hex()"]
+    hint: "The function first, then the token, then the print."
+    explain: "The tag needs the key. The other line only writes the data as hex digits, which anybody can do."
+exercises:
+  - id: check-tag
+    title: Is this token real?
+    level: warm-up
+    concept: signed-token
+    story: "The station screens send tokens like `user=ana.TAG`. The first version of `read` trusts every token."
+    task: "Each input line is one token, then `end`. Change `read`, so that it returns the data only if the token has a dot and the tag fits, compared with `hmac.compare_digest`. Otherwise it returns `None`, and the program prints `refused`."
+    hints:
+      - "The starter never looks at the tag. What should the server compute, to compare with it?"
+      - "`good = hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()`."
+      - "`if dot and hmac.compare_digest(tag, good): return data`, then `return None`."
+    mustUse:
+      - { pattern: "compare_digest\\s*\\(", say: "The output is right. Now compare the tags with `hmac.compare_digest`." }
+    tests:
+      - { stdin: "user=ana.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb\nend", expect: "hello ana", about: "a real token" }
+      - { stdin: "user=noor.e04e27cc9329495518141201725e41f4bb49c54088841abf515c44bef18efbfb\nuser=ben.421198f8e9887f7e7c50b373fddd3c4a192a69e728f0bc61f3fa4392859e2f2e\nend", expect: "refused\nhello ben", about: "a changed name, and another real token" }
+      - { stdin: "user=ana\n\nuser=ana.\nuser=ana.E04E27CC9329495518141201725E41F4BB49C54088841ABF515C44BEF18EFBFB\nend", expect: "refused\nrefused\nrefused\nrefused", hidden: true, about: "no tag, an empty line, an empty tag and a tag in capitals" }
+    solutionNotes: "Refusing is the default: the function returns the data only on one narrow path. Every other path, also the strange ones, ends in `None`."
+  - id: expiry
+    title: Tokens that end
+    level: core
+    concept: token-expiry
+    story: "A token of the station screens should work for 60 minutes. The current version works forever."
+    task: "Commands until `end`: `make NAME NOW` prints a new token, `use TOKEN NOW` checks one. NOW is a minute as a whole number. A token works while NOW is smaller than its `until`. Answer `hello NAME`, `expired`, or `refused` for a token whose tag does not fit."
+    hints:
+      - "The token already carries its end time. Where in `read` is it never looked at?"
+      - "After the tag is checked, `fields[\"until\"]` holds the end time as text."
+      - "`if now >= int(fields[\"until\"]): return \"expired\"`, before the `hello`."
+    tests:
+      - { stdin: "make ana 30\nuse user=ana;until=90.8a887cf843c504e8c645a74283a3e4f3d60d0b00540ec9bdad2a3d946563eaa9 45\nend", expect: "user=ana;until=90.8a887cf843c504e8c645a74283a3e4f3d60d0b00540ec9bdad2a3d946563eaa9\nhello ana", about: "make a token and use it" }
+      - { stdin: "use user=ana;until=90.8a887cf843c504e8c645a74283a3e4f3d60d0b00540ec9bdad2a3d946563eaa9 89\nuse user=ana;until=90.8a887cf843c504e8c645a74283a3e4f3d60d0b00540ec9bdad2a3d946563eaa9 90\nend", expect: "hello ana\nexpired", about: "the last minute and the first minute after" }
+      - { stdin: "use user=ana;until=91.8a887cf843c504e8c645a74283a3e4f3d60d0b00540ec9bdad2a3d946563eaa9 95\nuse user=ben;until=100.2e61cc157522f69c2ede38db7dfa4398cb6555f25a13b80cdc439a2546130e15 200\nuse user=cy;until=60.7d4fe39ac31b7b8f4fc52424f0e67fc3b2b4fb6779a2c180e2f028067664fb5d 0\nend", expect: "refused\nexpired\nhello cy", hidden: true, about: "a changed end time, a long-ended token and a new one" }
+    solutionNotes: "The tag is checked first. Only data that the server signed is read at all, so a changed end time never gets as far as the time check."
+  - id: roles
+    title: Who may delete?
+    level: stretch
+    required: false
+    concept: authorization
+    story: "Staff may delete wrong trips, customers may only look. The first version reads the role from the token without checking the tag."
+    task: "Requests until `end`: `METHOD TOKEN PATH`, with METHOD `GET` or `DELETE`. Every token holds `user` and `role`. Answer `401 who are you?` when the tag does not fit, `403 not allowed` when `ALLOWED` does not give that role this method (an unknown role has no rights), and `200 ok` otherwise."
+    hints:
+      - "Two questions in this order: is the token real, and may this role do this? Which one does the starter skip?"
+      - "Let `read` return `None` for a bad tag, as in the lesson. Then look the method up in `ALLOWED.get(role, set())`."
+      - "`if fields is None: return \"401 who are you?\"`, then `if method not in ALLOWED.get(fields[\"role\"], set()): return \"403 not allowed\"`."
+    mustUse:
+      - { pattern: "compare_digest\\s*\\(", say: "The output is right. Now check the tag with `hmac.compare_digest`." }
+    tests:
+      - { stdin: "GET user=ana;role=customer.9d4720a65e2967428d9ac027c884254d58a0161f6e504dbcdca608dec9650acd /trips\nDELETE user=ana;role=customer.9d4720a65e2967428d9ac027c884254d58a0161f6e504dbcdca608dec9650acd /trips/5\nend", expect: "200 ok\n403 not allowed", about: "a customer looks, then tries to delete" }
+      - { stdin: "DELETE user=noor;role=staff.a22b062dcd846633edae9f75438eff379b780761f521198e4a72a4289f1d3573 /trips/5\nGET user=noor;role=staff.a22b062dcd846633edae9f75438eff379b780761f521198e4a72a4289f1d3573 /trips\nend", expect: "200 ok\n200 ok", about: "staff may do both" }
+      - { stdin: "DELETE user=ana;role=staff.9d4720a65e2967428d9ac027c884254d58a0161f6e504dbcdca608dec9650acd /trips/5\nGET user=ana;role=customer.0000 /trips\nDELETE user=ana;role=staff.c9fa9f0b34b1613f5f97243f615f743b77c04b7ffd795c7824530951f27436b5 /trips/5\nend", expect: "401 who are you?\n401 who are you?\n200 ok", hidden: true, about: "a customer who wrote staff into the token, and a broken tag" }
+    solutionNotes: "401 means \"I do not know who you are\", 403 means \"I know you, and the answer is no\". HTTP has both, and a client can react to each: log in again, or give up."
+ownWords:
+  prompt: "Amara asks: \"After the login, how does the server know who sends a request, and why can't a customer simply claim to be staff?\" Answer for both kinds of token."
+  model: "After a good login the server gives the app a token, and the app sends it instead of the password. A session token is long and random from secrets, and the server looks it up in its table to find the user; logging out deletes the row. A signed token carries its data, like the user, the role and the end time, plus an HMAC tag made with a key that only the server has. If a customer changes the role to staff, the tag no longer fits and the server refuses it. Then the server still checks, for each request, whether that role may do that action."
+check:
+  - id: c-random
+    type: choice
+    concept: session-token
+    prompt: "Why must a session token come from `secrets` and not from `random`?"
+    options:
+      - { text: "`random` gives only numbers, and tokens need letters", why: "Numbers can be written as letters. That is not the problem.", mistake: random-only-numbers }
+      - { text: "`random` follows a recipe that somebody can work out and repeat", correct: true }
+      - { text: "`secrets` makes longer tokens", why: "You choose the length in both. Is length the point?", mistake: secrets-longer }
+    explain: "A token is only safe if nobody can predict it. `secrets` is made for exactly that."
+  - id: c-tamper
+    type: output
+    concept: signed-token
+    prompt: "The `read` of the example, with a changed token. What does this print?"
+    code: |
+      import hashlib
+      import hmac
+
+      KEY = b"k"
+
+
+      def read(token):
+          data, dot, tag = token.rpartition(".")
+          good = hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+          if dot and hmac.compare_digest(tag, good):
+              return data
+          return None
+
+
+      data = "user=ana;role=customer"
+      token = data + "." + hmac.new(KEY, data.encode(), hashlib.sha256).hexdigest()
+      print(read(token))
+      print(read(token.replace("customer", "staff")))
+    answer: "user=ana;role=customer\nNone"
+    hint: "Which data was the tag made for?"
+    explain: "The real token passes. The changed one has a tag for other data, so it is refused."
+  - id: c-logout
+    type: choice
+    concept: session-token
+    prompt: "A customer loses their phone. Which kind of token can the server stop at once?"
+    options:
+      - { text: "A session token in a table: delete its row", correct: true }
+      - { text: "A signed token: change one letter of its tag on the server", why: "The server does not keep the signed token. What would it change?", mistake: server-remembers }
+      - { text: "Neither. Tokens always work until they end", why: "One of the two lives in a table on the server.", mistake: tokens-cannot-stop }
+    explain: "A session exists only as long as its row. A signed token stays valid until its end time, unless the server keeps a list of blocked tokens."
+  - id: c-blank
+    type: blank
+    concept: session-token
+    prompt: "Fill the gap, so that the token has 32 random bytes and can travel in a web address."
+    code: |
+      import secrets
+
+      token = secrets.____(32)
+      print(len(token))
+    accept: ["token_urlsafe"]
+    hint: "The name says it is safe for a URL."
+    explain: "`token_urlsafe(32)` uses only letters, digits, `-` and `_`. This prints 43."
+  - id: c-authz
+    type: choice
+    concept: authorization
+    prompt: "The token of a customer is real. They send `DELETE /trips/5`. What must the server do?"
+    options:
+      - { text: "Delete the trip, because the token proved who they are", why: "Knowing who asks is the first question. What is the second?", mistake: authn-is-authz }
+      - { text: "Check if the role customer may delete, and refuse", correct: true }
+      - { text: "Ask the app whether the button for delete was shown", why: "The request can come from any program, not only the app.", mistake: trust-the-app }
+    explain: "Authentication says who, authorization says what. The server checks both, every time."
+  - id: c-bug
+    type: bug
+    concept: signed-token
+    prompt: "This server lets a customer delete trips by changing their token. Choose the line that comes too early."
+    code: |
+      def answer(method, token, fields_of, tag_fits):
+          fields = fields_of(token)
+          if fields["role"] == "staff":
+              return "200 ok"
+          if not tag_fits(token):
+              return "401 who are you?"
+          return "200 ok" if method == "GET" else "403 not allowed"
+    line: 3
+    hint: "Which check should every token pass before its data means anything?"
+    explain: "The role is trusted before the tag is checked. Check the tag first, then read the role."
+  - id: c-order
+    type: order
+    concept: session-token
+    prompt: "Build a login that makes a session and prints the length of the token, `43`. One line does not belong."
+    lines: ["import secrets", "def log_in(name, sessions):", "    token = secrets.token_urlsafe(32)", "    sessions[token] = name", "    return token", "print(len(log_in(\"ana\", {})))"]
+    extra: ["    token = name + \"-session\""]
+    hint: "Make the token, store it, give it back."
+    explain: "A token made from the name could be guessed by anybody who knows the name."
+references:
+  - { title: "Python documentation: secrets", url: "https://docs.python.org/3.10/library/secrets.html" }
+  - { title: "Python documentation: hmac", url: "https://docs.python.org/3.10/library/hmac.html" }
+  - { title: "OWASP Session Management Cheat Sheet", url: "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html" }
+  - { title: "Wikipedia: HMAC", url: "https://en.wikipedia.org/wiki/HMAC" }

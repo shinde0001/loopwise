@@ -1,0 +1,296 @@
+id: testable-scripts
+title: "Scripts that can be tested"
+tagline: "Small deciding functions, the outside world through variables, and a guard, so that a test never does the real work."
+minutes: 30
+concepts: [deciding-functions, seams, source-guard, fixed-clock]
+requires: [config-files]
+goals:
+  - Move decisions into small functions that take arguments and only print
+  - Read today's date and the folders from variables with real defaults
+  - Add a guard so that source loads the functions without running the job
+  - Explain how $0 and BASH_SOURCE tell running from loading
+example:
+  output: "8 days, keep 7: yes\n7 days, keep 7: no\nThe night job runs for 2026-06-09."
+  lines:
+    "2": "A comment for people: what this run does."
+    "3": "Writes the night job into the file night.sh. Everything up to END goes into it, as it is."
+    "4": "The first line of night.sh."
+    "5": "A comment that says how to call the function and what it prints."
+    "6": "A function that only decides. It removes nothing."
+    "7": "Two local names."
+    "8": "The first date, as seconds since 1970, in world time (UTC)."
+    "9": "The second date, the same way."
+    "10": "86400 seconds are one day. More days than allowed: yes, else no."
+    "11": "End of the function."
+    "12": "main holds the real job."
+    "13": "Today comes from TODAY if it is set, else from the clock."
+    "14": "Here the real job would start. It only says for which day."
+    "15": "End of main."
+    "16": "The guard: true only when night.sh was started as a program."
+    "17": "Then the job runs, with all the arguments."
+    "18": "End of the guard."
+    "19": "End of the text for night.sh."
+    "21": "Loads the functions. The guard is false, so main does not run."
+    "22": "A test with fixed dates: 8 days are more than 7."
+    "23": "7 days are not more than 7."
+    "24": "Starts night.sh as a program, with a fixed today for this one run. Now main runs."
+demos:
+  seams: { output: "left in the test folder: keep.txt\nthe real old folder still has 4 files\n" }
+  no-guard: { output: "Before the test: 4 files in old\nremoved the temporary files\nThe test only wanted old_names, but now: 2 files in old\n" }
+  run-or-source: { output: "--- bash night.sh\nmain ran: the night job starts\n--- source night.sh\nhello from greet\n" }
+  inside: { output: "8 days, keep 7: yes\n7 days, keep 7: no\nThe night job runs for 2026-06-09.\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: deciding-functions
+    prompt: "What would let the student check the new line without removing any real backup?"
+    options:
+      - { text: "Run the job only on Sundays, when fewer people work", why: "The backups are just as real on a Sunday.", mistake: test-at-quiet-time }
+      - { text: "Call the part that decides with made-up dates, without the part that removes", correct: true }
+      - { text: "Make a copy of all backups first, and test on the real folder", why: "Possible once, but slow, and the test still depends on today.", mistake: copy-then-test }
+    explain: "If the decision lives in its own function, a test can ask it many questions, and nothing is removed."
+  - id: decide-pure
+    type: choice
+    concept: deciding-functions
+    prompt: "Which function is the easiest to test?"
+    options:
+      - { text: "`remove_old` removes every file in /srv/backup that is older than 7 days", why: "To test it, you must have real old files and accept that they go.", mistake: acting-function-testable }
+      - { text: "`too_old DAY TODAY KEEP` prints yes or no", correct: true }
+      - { text: "`report` prints a summary and sends it by email", why: "Every test run sends an email.", mistake: side-effects-fine }
+    explain: "It takes everything as arguments and only prints. Same input, same answer, and nothing changes."
+  - id: seam-value
+    type: output
+    concept: seams
+    prompt: "ROOT is not set at the start. What does this print?"
+    code: |
+      root=${ROOT:-/srv/library}
+      echo "$root"
+      ROOT=/tmp/test
+      root=${ROOT:-/srv/library}
+      echo "$root"
+    answer: "/srv/library\n/tmp/test"
+    hint: "When does :- use the default?"
+    explain: "Without ROOT, the real folder is the default. A test sets ROOT and gets its own folder."
+  - id: which-line
+    type: bug
+    concept: seams
+    prompt: "Ines wants to test this script with a fixed date. Which line makes that impossible?"
+    code: |
+      root=${ROOT:-/srv/library}
+      keep=${KEEP_DAYS:-7}
+      today=$(date -u +%F)
+      echo "cleaning $root for $today, keeping $keep days"
+    line: 3
+    hint: "Which value can a test not choose?"
+    explain: "Today comes straight from the clock. Write today=${TODAY:-$(date -u +%F)}."
+  - id: fill-guard
+    type: blank
+    concept: source-guard
+    prompt: "Fill the gap in the guard so that `main` runs only when the file is started as a program."
+    code: |
+      main() { echo "the job runs"; }
+      if [[ ${BASH_SOURCE[0]} == ____ ]]; then
+        main
+      fi
+    accept: ["\"$0\""]
+    hint: "Which name holds the program that was started?"
+    explain: "$0 is the started program. When a test loads the file, $0 is the test, and the two differ."
+  - id: guard-run
+    type: output
+    concept: source-guard
+    prompt: "The file is started with bash. What does this print?"
+    code: |
+      printf '%s\n' 'main() { echo "job"; }' 'if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main; fi' > night.sh
+      bash night.sh
+      echo "after"
+    answer: "job\nafter"
+    hint: "Is night.sh started as a program here?"
+    explain: "bash night.sh starts it as a program. $0 and BASH_SOURCE are both night.sh, so main runs."
+  - id: guard-source
+    type: output
+    concept: source-guard
+    prompt: "The same file, now loaded. What does this print?"
+    code: |
+      printf '%s\n' 'main() { echo "job"; }' 'if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main; fi' > night.sh
+      source night.sh
+      echo "after"
+    answer: "after"
+    hint: "Who is $0 now?"
+    explain: "$0 is the script that called source. BASH_SOURCE is night.sh. They differ, so main stays silent."
+  - id: order-guard
+    type: order
+    concept: source-guard
+    prompt: "Build a file that a test can load safely, then load it and call one function. One line does not belong."
+    lines:
+      - "cat > fees.sh <<'END'"
+      - "fee() { echo $(( $1 * 5 )); }"
+      - "main() { echo \"sending letters\"; }"
+      - "if [[ ${BASH_SOURCE[0]} == \"$0\" ]]; then main; fi"
+      - "END"
+      - "source fees.sh"
+      - "fee 3"
+    extra: ["main"]
+    hint: "The guard is the last line inside the file. The test calls only fee."
+    explain: "It prints 15, and no letters are sent."
+  - id: seam-test
+    type: output
+    concept: fixed-clock
+    prompt: "Two fixed pairs of dates. What does this print?"
+    code: |
+      days_between() {
+        echo $(( ($(date -u -d "$2" +%s) - $(date -u -d "$1" +%s)) / 86400 ))
+      }
+      days_between 2026-06-01 2026-06-15
+      days_between 2026-02-27 2026-03-01
+    answer: "14\n2"
+    hint: "How many days does February have in 2026?"
+    explain: "From 1 June to 15 June are 14 days. 2026 is not a leap year, so February ends on the 28th: two days to 1 March."
+  - id: side-effect
+    type: choice
+    concept: deciding-functions
+    prompt: "A test calls `check_disk` and suddenly an alert email goes to the whole team. What is the better design?"
+    options:
+      - { text: "A function that prints whether the disk is too full, and one place that sends the email", correct: true }
+      - { text: "Never test check_disk again", why: "Then a broken check is found on the day the disk is full.", mistake: skip-the-test }
+      - { text: "Send the alert email only from Monday to Friday", why: "The tests run on weekdays too.", mistake: time-based-guard }
+    explain: "Decide in one function, act in another. The test calls only the one that decides."
+  - id: why-utc
+    type: choice
+    concept: fixed-clock
+    prompt: "Why does the lesson write `date -u -d ...` with `-u`?"
+    options:
+      - { text: "Without -u, date cannot read a fixed date", why: "date -d works without -u too.", mistake: u-needed-for-d }
+      - { text: "With world time, a change to summer time cannot make a day 23 hours long", correct: true }
+      - { text: "-u makes the output shorter", why: "The output is seconds in both cases.", mistake: u-is-format }
+    explain: "In local time, the night when the clocks change has 23 or 25 hours, and a division by 86400 can be one day off."
+exercises:
+  - id: add-guard
+    title: Load it, do not run it
+    level: warm-up
+    concept: source-guard
+    story: "Every time the fee test runs, the letters are sent again."
+    task: "Change `fees.sh` (inside the heredoc) so that `main` runs only when the file is started as a program. The test lines must then print only the three fees."
+    hints:
+      - "Which line in fees.sh starts the letters?"
+      - "Put that call into an if that compares two names."
+      - "`if [[ ${BASH_SOURCE[0]} == \"$0\" ]]; then main; fi` in place of the plain `main`."
+    mustUse: [{ pattern: "BASH_SOURCE", say: "Compare ${BASH_SOURCE[0]} with $0." }]
+    tests:
+      - { expect: "3 days: 0 cents\n15 days: 5 cents\n30 days: 80 cents", about: "the test of late_fee" }
+    solutionNotes: "With the guard, loading the file defines the functions and stops. The letters go out only when somebody runs fees.sh."
+  - id: fixed-clock
+    title: A clock that the test can set
+    level: core
+    concept: fixed-clock
+    story: "The overdue test passed in June and fails in December, without any change."
+    task: "`overdue DAY TODAY` must use its second argument as today, not the clock. Change only the function in `loans.sh`. A loan of exactly 14 days is still on time."
+    hints:
+      - "Which line asks the clock?"
+      - "Turn the second argument into seconds, the same way as the first."
+      - "`to=$(date -u -d \"$2\" +%s)`"
+    mustUse: [{ pattern: "\\$2|\\$\\{2", say: "Use the second argument as today." }]
+    tests:
+      - { stdin: "2026-06-01 2026-06-09\n2026-05-01 2026-06-09\n", expect: "2026-06-01 on 2026-06-09: on time\n2026-05-01 on 2026-06-09: overdue", about: "one on time, one overdue" }
+      - { stdin: "2026-06-01 2026-06-15\n2026-06-01 2026-06-16\n", expect: "2026-06-01 on 2026-06-15: on time\n2026-06-01 on 2026-06-16: overdue", about: "exactly 14 and 15 days" }
+      - { stdin: "2026-02-20 2026-03-06\n2026-02-20 2026-03-07\n", expect: "2026-02-20 on 2026-03-06: on time\n2026-02-20 on 2026-03-07: overdue", hidden: true, about: "across the end of February" }
+    solutionNotes: "The function now gives the same answer for the same input on every day of the year. main still passes the real date, so the job itself is unchanged."
+  - id: test-folder
+    title: A world of its own
+    level: stretch
+    required: false
+    concept: seams
+    story: "The cleaning test removed the temporary files in the real folder old."
+    task: "Change `clean.sh` so that it works in `$ROOT/old`, with your home folder `$HOME` as the default for ROOT. Then the test cleans only its own folder, and the real `old` keeps its 4 files."
+    hints:
+      - "Which folder does clean.sh use now, whatever the test says?"
+      - "Read ROOT with a default into a name, and put that in front of old."
+      - "`root=${ROOT:-$HOME}` and `rm -f \"$root\"/old/*.tmp`"
+    mustUse: [{ pattern: "ROOT", say: "Read the folder from the variable ROOT." }]
+    tests:
+      - { expect: "cleaned\nleft: report.txt\nreal old folder: 4 files", about: "the test folder and the real one" }
+    solutionNotes: "The variable is a seam: the job uses the real folder, a test uses a folder from mktemp -d. Quoting \"$root\" keeps names with spaces whole, and the * stays outside the quotes so that it still matches."
+ownWords:
+  prompt: "Explain to Wren how the night job can now be tested without removing a single real backup."
+  model: "The decision whether a backup is too old is a function that takes the day, today and the number of days to keep, and only prints yes or no. Today and the folder come from variables with real defaults, so a test sets its own. A guard at the end runs main only when the file is started as a program, so a test can load it with source and call the function alone."
+check:
+  - id: c-guard
+    type: choice
+    concept: source-guard
+    prompt: "A test runs `source backup.sh`, and the backup starts. What is missing in backup.sh?"
+    options:
+      - { text: "A `#!/bin/bash` line at the top", why: "source ignores that line anyway.", mistake: shebang-guards }
+      - { text: "`set -euo pipefail` at the top", why: "That changes how errors are handled, not whether main runs.", mistake: strict-mode-guards }
+      - { text: "A guard around the call of main", correct: true }
+    explain: "source runs every line. The guard makes the call of main depend on how the file was started."
+  - id: c-source-zero
+    type: output
+    concept: source-guard
+    prompt: "The file `lib.sh` is loaded by the script. What does this print?"
+    code: |
+      echo 'if [[ ${BASH_SOURCE[0]} == "$0" ]]; then echo started; else echo loaded; fi' > lib.sh
+      source lib.sh
+      bash lib.sh
+    answer: "loaded\nstarted"
+    hint: "Once loaded, once started as a program."
+    explain: "With source, $0 is the outer script. With bash lib.sh, it is lib.sh itself."
+  - id: c-seam
+    type: blank
+    concept: seams
+    prompt: "Fill the gap so that today comes from TODAY when it is set, and from the clock otherwise."
+    code: |
+      TODAY=2026-06-09
+      today=____
+      echo "$today"
+    accept: ["${TODAY:-$(date -u +%F)}", "${TODAY:-$(date +%F)}"]
+    hint: "A default with :- and a command substitution as the default."
+    explain: "The test sets TODAY, so the clock is never asked here."
+  - id: c-pure
+    type: output
+    concept: deciding-functions
+    prompt: "What does this print?"
+    code: |
+      too_full() {
+        if (( $1 > $2 )); then echo yes; else echo no; fi
+      }
+      for used in 79 80 81; do
+        echo "$used: $(too_full "$used" 80)"
+      done
+    answer: "79: no\n80: no\n81: yes"
+    hint: "Is 80 more than 80?"
+    explain: "A deciding function can be asked at the edge, 80, without any full disk."
+  - id: c-clock
+    type: choice
+    concept: fixed-clock
+    prompt: "A test uses `today=$(date +%F)` and passes. Why might it fail next week without any change?"
+    options:
+      - { text: "Its answer depends on the day it runs", correct: true }
+      - { text: "date becomes slower when the disk fills", why: "Speed is not the issue. What does the test compare?", mistake: date-gets-slow }
+      - { text: "Bash forgets functions after seven days", why: "Nothing in Bash depends on the week.", mistake: bash-expires }
+    explain: "A test must give the same result on every run. Give it a fixed date."
+  - id: c-tmp
+    type: choice
+    concept: seams
+    prompt: "Where should a test of a cleaning script put its files?"
+    options:
+      - { text: "In the real folder, and put them back afterwards", why: "If the test stops in the middle, nobody puts them back.", mistake: restore-after-test }
+      - { text: "In a new folder from `mktemp -d`, passed in through a variable", correct: true }
+      - { text: "In /tmp/test, the same folder for every test", why: "Two tests at the same time share it, and old files stay.", mistake: fixed-test-folder }
+    explain: "A fresh folder for each test run cannot hurt real data or other tests."
+  - id: c-order
+    type: order
+    concept: seams
+    prompt: "Test a cleaning script in a folder of its own. Put the lines in order."
+    lines:
+      - "printf '%s\\n' 'rm -f \"${ROOT:-$HOME}\"/old/*.tmp' > clean.sh"
+      - "t=$(mktemp -d)"
+      - "mkdir \"$t/old\""
+      - "touch \"$t/old/a.tmp\""
+      - "ROOT=$t bash clean.sh"
+      - "ls \"$t/old\" | wc -l"
+    hint: "The folder, then the file in it, then the run, then the look."
+    explain: "It prints 0. The real old folder is never touched."
+references:
+  - { title: "Bash manual: Bash variables (BASH_SOURCE)", url: "https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html" }
+  - { title: "GNU coreutils: date input formats", url: "https://www.gnu.org/software/coreutils/manual/html_node/Date-input-formats.html" }
+  - { title: "bats-core: Bash Automated Testing System", url: "https://bats-core.readthedocs.io/" }

@@ -1,0 +1,209 @@
+=== open | One line, many readers
+
+The backup script starts like this:
+
+```bash
+db_password="Lib-2026-night"
+mysqldump --password="$db_password" library > night.sql
+```
+
+Wren counts the people who can read that password: everybody who can read the script, everybody who has a copy of it, everybody who looks at the history of changes, and, while the backup runs, every account on the machine.
+
+<Say who="Bo" role="library desk">But the script needs the password. Where else should it be?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Keep it out, keep it closed, keep it quiet
+
+A **secret** is anything that lets somebody in: a password, a key, a **token** (a long random text that a service gives you instead of a password). Three rules keep a secret in a script safe.
+
+### 1. Not in the script
+
+The script is shared, copied, sent by email and kept forever in the version history. So the secret lives in a separate file, which only the account of the night job may read (mode `600`), and outside any folder that is shared or kept in a history:
+
+```bash
+IFS= read -r password < /etc/library/db.pass
+```
+
+<Ask id="where-file" />
+
+### 2. Check the file before you trust it
+
+A secret file that others can read is no longer secret, and a careful script refuses to use it. This is the same check that ssh does for its private keys:
+
+<Code name="refuse" title="An open key is refused" />
+
+<Ask id="mode-check" />
+
+### 3. Not on the command line
+
+While a program runs, its whole command line, arguments included, can be read by **every** account on the machine, with `ps` or in the folder `/proc`:
+
+<Code name="in-cmdline" title="The argument is public" />
+
+So never pass a secret as an argument. Most tools that need one can read it from **standard input** (an option such as `--password-stdin`) or from a file (`--password-file`). Standard input travels through a pipe, which nobody else can read.
+
+<LeakLabSh />
+
+<Ask id="argument-leak" />
+
+<Ask id="fill-stdin" />
+
+<Note>
+
+**The idea in three lines**
+
+- A secret lives in its own file with mode 600, never in the script.
+- Refuse a secret file that others may read.
+- Never pass a secret as an argument: give it on standard input.
+
+</Note>
+
+=== inside | More places where secrets leak
+
+### The trace
+
+`set -x` prints every step with its values filled in. A password that is used in a step appears on the screen, or in the log of the night job:
+
+<Code name="trace-leak" title="set -x tells all" />
+
+`read` itself shows no value, but the next step does. Switch the trace off around the secret with `{ set +x; } 2> /dev/null` (the braces and the redirect hide the line `+ set +x` itself), and on again afterwards.
+
+<Ask id="trace-q" />
+
+### The environment
+
+A variable that is **exported** is copied into every program that the script starts, and those programs may write it into their logs or error reports. A variable that is not exported stays inside the script:
+
+<Code name="env-inherit" title="Exported means shared" />
+
+Pass a secret through the environment only to the one program that needs it, and only when it has no other way: `PGPASSWORD="$pw" psql ...` exports it for that single command.
+
+<Ask id="export-q" />
+
+<Ask id="env-one" />
+
+### The whole job, done well
+
+<Code name="inside" title="Read, check, pass on standard input" />
+
+`unset password` at the end removes the value from the script's memory as soon as it is no longer needed.
+
+<Deeper title="For the curious: secret stores and rotation">
+
+Bigger teams keep secrets in a **secret store**, such as HashiCorp Vault or the secret services of cloud providers. A script then asks the store for the password when it starts, and the store records who asked. Secrets should also be **rotated**: changed on a schedule, and at once when somebody leaves the team or a secret has leaked. A secret that was ever in a version history counts as leaked, even after the line was removed, because the history keeps the old versions.
+
+</Deeper>
+
+=== read | A password, handled with care
+
+<Read />
+
+Step through it, and watch when `password` exists:
+
+<Trace name="inside" />
+
+=== predict | Who sees it?
+
+<Ask id="stdin-cmdline" />
+
+<Ask id="order-secret" />
+
+<Ask id="history-q" />
+
+=== write | Refuse the open key
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. Why does it stop?
+- Change the `chmod` to `600`. What happens now?
+- Try `chmod 400`. Should the script accept it?
+- Add `set -x` before the `read`, and `echo "using $password"` after it. What appears on the screen?
+
+</Try>
+
+=== solve | Keep it secret
+
+<Exercise id="check-the-key" />
+
+<Exercise id="no-trace" />
+
+<Exercise id="stdin-not-argument" />
+
+=== judge | Use it well
+
+Every script that logs in somewhere needs these habits from its first day: a separate file with mode 600, a check of that mode, no secret in arguments or traces, and the shortest life for the value in memory. They cost a few lines.
+
+They do not protect against root, or against somebody who already runs code as the night job's account: that account can read the file by design. So give that account nothing else, and give the password itself only the rights it needs, for example "may read the library database", not "may change everything".
+
+<Trap title="A secret in the script">
+
+It spreads with every copy and stays in the history forever. Change the password, and move it into a file.
+
+</Trap>
+
+<Trap title="--password on the command line">
+
+Every account on the machine can read it while the program runs. Use standard input or a file.
+
+</Trap>
+
+<Trap title="set -x left on">
+
+The trace prints the value. Switch it off around the secret.
+
+</Trap>
+
+<Trap title="export for convenience">
+
+Every program after that inherits the secret. Give it only to the one command.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **docker login** has `--password-stdin`, and warns when a password is given as an argument.
+- **Build services** keep secrets apart from the code and hide them in the build logs.
+- **GitHub** scans every pushed change for keys and tokens, and warns the owner.
+
+### Interview questions
+
+<Interview q="Why should a password never be a command line argument?">
+While the program runs, its arguments can be read by every user on the machine with ps or in /proc. Standard input or a file with mode 600 cannot.
+</Interview>
+
+<Interview q="Where should a script keep a database password?">
+In a separate file outside the code and its history, readable only by the account that runs the script, and the script should refuse the file if others can read it.
+</Interview>
+
+<Interview q="A password was committed and removed in the next commit. Is it safe now?">
+No. The history still holds it. Change the password, and treat the old one as known.
+</Interview>
+
+### What this connects to
+
+Permissions and the umask come from the last lesson, `set -x` from debugging, `export` and pipes from earlier courses. New is to look at each of them and ask: who else can see this?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | A name that is a command
+
+The secrets are closed away. Then the desk sends the night job a list of member names to process, and one of the names is:
+
+```text
+x; rm -rf ~
+```
+
+<Say who="Tariq" role="Hill branch">Who types a name like that?</Say>
+
+<Say who="Wren" role="auditor">Somebody who wants to see what your script does with it.</Say>
+
+**Next time:** names and input that attack, and how a script stays in control.
+
+<Finish />

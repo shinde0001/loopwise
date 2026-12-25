@@ -1,0 +1,320 @@
+id: rest-apis
+title: "REST: resources and verbs"
+tagline: Name the things with paths, say what to do with the method, and let the status code tell how it went.
+minutes: 35
+concepts: [resource, http-method, request-body, idempotent]
+requires: [first-server]
+goals:
+  - Lay out a service as resources (paths) and verbs (methods)
+  - Read a JSON body in a handler, and answer 400 when it is bad
+  - Choose the right status code for create, change, delete and conflict
+  - Say which requests may safely be sent twice, and why that matters
+example:
+  output: |
+    201 /bookings/1
+    {1: 'Park'}
+  lines:
+    "1": "`itertools.count` hands out numbers that only grow: 1, 2, 3, and so on."
+    "2": "The body of the request is JSON."
+    "3": "For the helper thread of the server."
+    "4": "The server and the base of our handler."
+    "5": "`Request` describes a request with a method and a body. `urlopen` sends it."
+    "7": "The bookings, kept by the program outside of any handler: number to station."
+    "8": "The numbers for new bookings. A number is never given twice, even after a delete."
+    "11": "Our handler for the resource `/bookings`."
+    "12": "The server calls `do_POST` for every POST request."
+    "13": "The header `Content-Length` says how many bytes the body has."
+    "14": "Read exactly that many bytes from `self.rfile`, the line from the client, and turn the JSON into a dictionary."
+    "15": "The next free number."
+    "16": "Store the new booking."
+    "17": "201 Created: something new exists now."
+    "18": "`Location` tells the client the address of the new resource."
+    "19": "No body is needed: the address says everything."
+    "21": "Keeps the screen free of log lines."
+    "22": "Does nothing."
+    "25": "The server on a free port."
+    "26": "It waits for requests in a helper thread."
+    "27": "The address of the collection of bookings."
+    "28": "The body: a dictionary as JSON, as bytes."
+    "29": "A POST to the collection, with the body. `with` closes the response afterwards."
+    "30": "Prints the status and the address of the new booking."
+    "31": "The server has stored it."
+    "32": "Stops the server."
+demos:
+  twice: { output: "POST /bookings -> 201 {\"number\": 2}\nPOST /bookings -> 201 {\"number\": 3}\nPUT /bookings/1 -> 200 {\"number\": 1}\nPUT /bookings/1 -> 200 {\"number\": 1}\nDELETE /bookings/1 -> 204\nDELETE /bookings/1 -> 404 {\"error\": \"no such booking\"}\n{2: 'Park', 3: 'Park'}\n" }
+  write-it: { output: "POST /bookings -> 201 {\"number\": 2}\nPUT /bookings/1 -> 200 {\"number\": 1}\nDELETE /bookings/2 -> 204\n{1: 'Harbour'}\n" }
+  bad-json: { output: "201 {\"got\": {\"station\": \"Park\"}}\n400 {\"error\": \"bad JSON\"}\n" }
+  read-body: { output: "Content-Length: 31\nContent-Type: application/json\nbytes: b'{\"station\": \"Park\", \"bikes\": 2}'\ndata: {'station': 'Park', 'bikes': 2}\nstatus: 204\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: resource
+    prompt: "A partner has used `GET /getBooking?id=3` and `GET /makeBooking?station=Park`. How would you guess they cancel booking 3?"
+    options:
+      - { text: "`GET /cancelBooking?id=3`", why: "Maybe. Or `/deleteBooking`, or `/booking/cancel`. Can you be sure?", mistake: guess-the-path }
+      - { text: "You cannot know without reading their documentation", correct: true }
+      - { text: "`POST /getBooking?id=3&cancel=1`", why: "Possible too. That is exactly the problem.", mistake: guess-the-path }
+    explain: "When every action invents its own path, nobody can guess. REST gives one simple layout, so the guess is right: `DELETE /bookings/3`."
+  - id: noun-or-verb
+    type: choice
+    concept: resource
+    prompt: "Which of these paths follows the REST idea?"
+    options:
+      - { text: "`/stations/Park/bikes`", correct: true }
+      - { text: "`/getBikesOfStation`", why: "This path holds a verb. Where does the action belong in REST?", mistake: verb-in-path }
+      - { text: "`/doHire`", why: "The path should name a thing. What does this one name?", mistake: verb-in-path }
+    explain: "Paths are nouns: things. The method says what happens to the thing."
+  - id: which-method
+    type: choice
+    concept: http-method
+    prompt: "A guest cancels booking 7. Which request fits?"
+    options:
+      - { text: "`POST /bookings/7/cancel`", why: "That works, but it hides the action in the path again.", mistake: verb-in-path }
+      - { text: "`GET /bookings/7`", why: "GET only reads. It must never change anything.", mistake: get-changes }
+      - { text: "`DELETE /bookings/7`", correct: true }
+      - { text: "`PUT /bookings`", why: "PUT replaces a thing at an address. Which booking would it be?", mistake: put-collection }
+    explain: "DELETE removes the resource at this address."
+  - id: created-code
+    type: blank
+    concept: http-method
+    prompt: "A POST to `/bookings` has created booking 4. Fill in the usual status code."
+    code: |
+      code = ____
+      print(code, "Created")
+    accept: ["201"]
+    hint: "It is a success, and something new exists."
+    explain: "201 Created, often with a `Location` header that gives the address of the new thing."
+  - id: read-length
+    type: choice
+    concept: request-body
+    prompt: "Why does the handler read `Content-Length` before it reads the body?"
+    options:
+      - { text: "`rfile.read()` without a number would wait for more bytes, because the client keeps the line open", correct: true }
+      - { text: "To check that the body is not too long for JSON", why: "JSON has no length limit. What would `read` do without a number?", mistake: length-for-json }
+      - { text: "The header must be read, or the server answers 400", why: "Nothing forces the handler to read any header.", mistake: header-required }
+    explain: "The connection stays open while the client waits for the answer. Only the length tells where the body ends."
+  - id: predict-loads
+    type: output
+    concept: request-body
+    prompt: "The handler received these bytes. What does it print?"
+    code: |
+      import json
+
+      raw = b'{"station": "Harbour", "bikes": 2}'
+      data = json.loads(raw)
+      print(data["station"], data["bikes"] * 2)
+    answer: "Harbour 4"
+    hint: "`json.loads` also accepts bytes."
+    explain: "The body becomes a normal dictionary. Numbers in JSON become numbers in Python."
+  - id: bad-json-code
+    type: choice
+    concept: request-body
+    prompt: "The client sends `{station: Park}`, without quotes. What should the server answer?"
+    options:
+      - { text: "500, because `json.loads` raised an error", why: "The server did nothing wrong. Whose text was broken?", mistake: client-error-500 }
+      - { text: "400 Bad Request, with a short reason", correct: true }
+      - { text: "404, because the station is not found", why: "The station was never even read. What failed first?", mistake: bad-is-404 }
+      - { text: "201, and store whatever arrived", why: "Then the next reader of the booking finds broken data.", mistake: accept-anything }
+    explain: "A body that cannot be read is the client's mistake: 400. Catch `json.JSONDecodeError` and say what was wrong."
+  - id: idempotent-which
+    type: choice
+    concept: idempotent
+    prompt: "The network breaks right after a request, and the app sends it again. For which request is that harmless?"
+    options:
+      - { text: "`POST /bookings` with Park", why: "Look at `twice`: what did the second POST create?", mistake: post-idempotent }
+      - { text: "`PUT /bookings/1` with Harbour", correct: true }
+      - { text: "Both, because the body is the same", why: "The body is the same, but what does each method do with it?", mistake: post-idempotent }
+    explain: "PUT says: booking 1 is now Harbour. Saying it twice ends in the same state. POST says: make a new one, and twice makes two."
+  - id: predict-delete-twice
+    type: output
+    concept: idempotent
+    prompt: "A dictionary plays the server. Booking 1 is deleted twice. What does this print?"
+    code: |
+      bookings = {1: "Park", 2: "Museum"}
+
+
+      def delete(number):
+          if number in bookings:
+              del bookings[number]
+              return 204
+          return 404
+
+
+      print(delete(1), delete(1), len(bookings))
+    answer: "204 404 1"
+    hint: "The second call does not find booking 1."
+    explain: "The codes differ, but the state is the same after one or two deletes. That is what idempotent means."
+  - id: conflict
+    type: choice
+    concept: http-method
+    prompt: "A guest wants to hire at Museum, where 0 bikes stand. The request is correct. Which code fits best?"
+    options:
+      - { text: "404 Not Found", why: "Museum exists. Is anything missing at this address?", mistake: empty-is-404 }
+      - { text: "400 Bad Request", why: "The request is written correctly. The problem is somewhere else.", mistake: conflict-is-400 }
+      - { text: "409 Conflict", correct: true }
+      - { text: "500 Internal Server Error", why: "Nothing broke inside the server.", mistake: client-error-500 }
+    explain: "409 Conflict: the request is fine, but it clashes with the current state. Later, with bikes back, the same request works."
+  - id: bug-number
+    type: bug
+    concept: resource
+    prompt: "After deleting booking 2 of 3, the next POST overwrites booking 3. Choose the line that is the cause."
+    code: |
+      def create(bookings, station):
+          number = len(bookings) + 1
+          bookings[number] = station
+          return number
+
+
+      bookings = {1: "Park", 3: "Museum"}
+      print(create(bookings, "Harbour"))
+    line: 2
+    hint: "How many bookings are left, and which number does the new one get?"
+    explain: "Two bookings are left, so the new number is 3, and it replaces Museum. Use a counter that only grows, such as `itertools.count`."
+  - id: order-post
+    type: order
+    concept: request-body
+    prompt: "Describe a POST with a JSON body, and print its method and its body. One line does not belong."
+    lines: ["from urllib.request import Request", "request = Request(\"http://127.0.0.1:8000/bookings\", data=b'{\"station\": \"Park\"}', method=\"POST\")", "print(request.get_method(), request.data.decode())"]
+    extra: ["request = Request(\"http://127.0.0.1:8000/bookings\", data={\"station\": \"Park\"}, method=\"POST\")"]
+    hint: "The body travels as bytes. Which request gets bytes?"
+    explain: "`Request` only describes the request; it is not sent here. A dictionary cannot be a body: it must become JSON text, and then bytes."
+exercises:
+  - id: delete-booking
+    title: Cancel a booking
+    level: warm-up
+    concept: http-method
+    story: "Guests cancel. The service must forget the booking, and say so clearly when it was already gone."
+    task: "The starter is a small booking service, and a client that reads requests with `input()` until `end`, such as `DELETE /bookings/1`, and prints the code and the body. Add `do_DELETE`: a booking that exists is removed, with 204 and no body. A number that does not exist answers 404 with `{\"error\": \"no such booking\"}`. Use `booking_number`, which is in the starter."
+    hints:
+      - "The server answers 501 for every method that has no `do_` method. Which one is missing?"
+      - "`number = self.booking_number()`, then `if number in bookings:`."
+      - "`del bookings[number]` and `self.answer(204)`, else `self.answer(404, {\"error\": \"no such booking\"})`."
+    mustUse:
+      - { pattern: "def\\s+do_DELETE", say: "The output is right. Now handle the method in `do_DELETE`." }
+    tests:
+      - { stdin: "DELETE /bookings/1\nGET /bookings/1\nend", expect: "204\n404 {\"error\": \"no such booking\"}", about: "delete, then look" }
+      - { stdin: "DELETE /bookings/2\nDELETE /bookings/2\nGET /bookings/1\nend", expect: "204\n404 {\"error\": \"no such booking\"}\n200 {\"number\": 1, \"station\": \"Park\"}", about: "the same delete twice" }
+      - { stdin: "DELETE /bookings/9\nDELETE /bookings/x\nDELETE /stations\nend", expect: "404 {\"error\": \"no such booking\"}\n404 {\"error\": \"no such booking\"}\n404 {\"error\": \"no such booking\"}", hidden: true, about: "a missing number, no number, another path" }
+    solutionNotes: "204 No Content means: done, and there is nothing to say. The second delete gives 404, but the state is the same as after the first, so a repeated DELETE is harmless."
+  - id: create-booking
+    title: A new booking
+    level: core
+    concept: request-body
+    story: "The hotel app creates bookings for its guests. Some of its requests are broken, and the service must not store garbage."
+    task: "Make `do_POST` work for `/bookings` with a body such as `{\"station\": \"Museum\"}`. Store the booking under `next_number`, add one to it, and answer 201 with `{\"number\": 3, \"station\": \"Museum\"}`. A body that is not JSON answers 400 with `{\"error\": \"bad JSON\"}`. JSON without a known station (from `STATIONS`) answers 400 with `{\"error\": \"unknown station\"}`. Another path answers 404 with `{\"error\": \"no such path\"}`."
+    hints:
+      - "The starter always answers number 3. Where is the body, and how many bytes does it have?"
+      - "`length = int(self.headers[\"Content-Length\"])`, then `json.loads(self.rfile.read(length))` inside `try`, with `except json.JSONDecodeError:`."
+      - "`data.get(\"station\") if isinstance(data, dict) else None` handles JSON that is not a dictionary. `global next_number` lets the method change the counter."
+    mustUse:
+      - { pattern: "rfile\\.read", say: "The output is right. Now read the body from `self.rfile`." }
+    tests:
+      - { stdin: "POST /bookings {\"station\": \"Museum\"}\nGET /bookings/3\nend", expect: "201 {\"number\": 3, \"station\": \"Museum\"}\n200 {\"number\": 3, \"station\": \"Museum\"}", about: "a new booking, then read it" }
+      - { stdin: "POST /bookings {\"station\": \"Park\"}\nPOST /bookings {\"station\": \"Park\"}\nend", expect: "201 {\"number\": 3, \"station\": \"Park\"}\n201 {\"number\": 4, \"station\": \"Park\"}", about: "the same POST twice" }
+      - { stdin: "POST /bookings {station: Park}\nPOST /bookings {\"station\": \"Moon\"}\nPOST /bookings {\"place\": \"Park\"}\nend", expect: "400 {\"error\": \"bad JSON\"}\n400 {\"error\": \"unknown station\"}\n400 {\"error\": \"unknown station\"}", hidden: true, about: "broken JSON, an unknown station, a missing station" }
+      - { stdin: "POST /bookings [\"Park\"]\nPOST /trips {\"station\": \"Park\"}\nPOST /bookings {\"station\": \"Harbour\"}\nend", expect: "400 {\"error\": \"unknown station\"}\n404 {\"error\": \"no such path\"}\n201 {\"number\": 3, \"station\": \"Harbour\"}", hidden: true, about: "JSON that is a list, a wrong path, and a good one after them" }
+    solutionNotes: "Every check comes before the change: first the path, then the JSON, then the station, and only then a number is used. A refused request uses no number, so the next good one still gets 3."
+  - id: put-booking
+    title: Change the station
+    level: stretch
+    required: false
+    concept: idempotent
+    story: "Plans change. A guest wants to pick up the bike at another station, under the same booking number."
+    task: "Add `do_PUT` for `/bookings/2` with a body such as `{\"station\": \"Museum\"}`. If the booking exists and the station is known, replace the station and answer 200 with `{\"number\": 2, \"station\": \"Museum\"}`. A missing booking answers 404 with `{\"error\": \"no such booking\"}`. A body that is not JSON, or has no `station`, answers 400 with `{\"error\": \"bad JSON\"}`. An unknown station answers 400 with `{\"error\": \"unknown station\"}`."
+    hints:
+      - "Which check can be done before reading the body at all?"
+      - "First `number = self.booking_number()` and the 404. Then read the body in `try`, and take `[\"station\"]` inside the same `try`."
+      - "Catch `(json.JSONDecodeError, KeyError, TypeError)`: broken text, a missing key, and JSON that is a list."
+    mustUse:
+      - { pattern: "def\\s+do_PUT", say: "The output is right. Now handle the method in `do_PUT`." }
+    tests:
+      - { stdin: "PUT /bookings/2 {\"station\": \"Museum\"}\nGET /bookings/2\nend", expect: "200 {\"number\": 2, \"station\": \"Museum\"}\n200 {\"number\": 2, \"station\": \"Museum\"}", about: "change, then read" }
+      - { stdin: "PUT /bookings/1 {\"station\": \"Harbour\"}\nPUT /bookings/1 {\"station\": \"Harbour\"}\nGET /bookings/1\nend", expect: "200 {\"number\": 1, \"station\": \"Harbour\"}\n200 {\"number\": 1, \"station\": \"Harbour\"}\n200 {\"number\": 1, \"station\": \"Harbour\"}", about: "the same PUT twice" }
+      - { stdin: "PUT /bookings/9 {\"station\": \"Park\"}\nPUT /bookings/2 {\"place\": \"Park\"}\nPUT /bookings/2 [1]\nPUT /bookings/2 {\"station\": \"Moon\"}\nGET /bookings/2\nend", expect: "404 {\"error\": \"no such booking\"}\n400 {\"error\": \"bad JSON\"}\n400 {\"error\": \"bad JSON\"}\n400 {\"error\": \"unknown station\"}\n200 {\"number\": 2, \"station\": \"Harbour\"}", hidden: true, about: "a missing booking, three bad bodies, and nothing changed" }
+    solutionNotes: "Some services let PUT create a resource at a new address. Here the numbers are given by the server, so PUT only changes existing bookings and answers 404 otherwise. Either way, two equal PUTs leave the same state."
+ownWords:
+  prompt: "Sam asks why the service uses `DELETE /bookings/3` and not `/cancelBooking?id=3`. Explain the idea of REST to them, and say why it matters that some requests can be sent twice."
+  model: "In REST, the path names a thing, a resource, like /bookings or /bookings/3, and the method says what to do with it: GET reads, POST creates a new one in a collection, PUT replaces one, DELETE removes one. So anybody can guess the request without reading a manual, and tools understand it too. GET, PUT and DELETE are idempotent: sending them twice leaves the same state, so an app may repeat them after a network error. POST is not: twice makes two bookings, so it must not be repeated blindly."
+check:
+  - id: c-verbs
+    type: choice
+    concept: http-method
+    prompt: "Which method creates a new booking in the collection `/bookings`?"
+    options:
+      - { text: "PUT", why: "PUT needs the address of the thing it replaces. Does the new booking have one yet?", mistake: put-creates }
+      - { text: "POST", correct: true }
+      - { text: "GET", why: "GET only reads.", mistake: get-changes }
+    explain: "POST to a collection creates a new item there, and the server gives it its number."
+  - id: c-code-204
+    type: choice
+    concept: http-method
+    prompt: "What does 204 No Content tell the client?"
+    options:
+      - { text: "The request worked, and there is no body", correct: true }
+      - { text: "The resource is empty", why: "Look at the group of the code: 2 means what?", mistake: no-content-empty }
+      - { text: "The server found no such resource", why: "That would be a code that starts with 4.", mistake: bad-is-404 }
+    explain: "204 is a success without a body, usual after a DELETE."
+  - id: c-body
+    type: output
+    concept: request-body
+    prompt: "The handler reads a body of 19 bytes. What does this print?"
+    code: |
+      import io
+      import json
+
+      rfile = io.BytesIO(b'{"station": "Park"}')
+      length = 19
+      data = json.loads(rfile.read(length))
+      print(sorted(data.items()))
+    answer: "[('station', 'Park')]"
+    hint: "`io.BytesIO` plays the line from the client here."
+    explain: "Read exactly `Content-Length` bytes, then `json.loads` gives the dictionary."
+  - id: c-idempotent
+    type: blank
+    concept: idempotent
+    prompt: "Fill in the method that is NOT safe to repeat: twice makes two bookings."
+    code: |
+      method = "____"
+      print(method in ["GET", "PUT", "DELETE"])
+    accept: ["POST"]
+    hint: "Which method creates something new each time?"
+    explain: "POST is not idempotent. This prints False, because POST is not in the list of the methods that may be repeated."
+  - id: c-bug-status
+    type: bug
+    concept: request-body
+    prompt: "A broken body makes the client see a closed connection instead of a clear answer. Choose the line to change."
+    code: |
+      class Bookings(BaseHTTPRequestHandler):
+          def do_POST(self):
+              length = int(self.headers["Content-Length"])
+              data = json.loads(self.rfile.read(length))
+              bookings.append(data["station"])
+              self.send_response(201)
+              self.end_headers()
+    line: 4
+    hint: "Which line raises the error when the JSON is broken?"
+    explain: "Wrap `json.loads` in `try` and answer 400 in `except json.JSONDecodeError:`. An exception in a handler ends the request without an answer."
+  - id: c-predict-codes
+    type: output
+    concept: resource
+    prompt: "A small table of requests and codes. What does this print?"
+    code: |
+      answers = {("GET", "/bookings/1"): 200, ("DELETE", "/bookings/1"): 204}
+      for request in [("DELETE", "/bookings/1"), ("GET", "/bookings/9")]:
+          print(answers.get(request, 404))
+    answer: "204\n404"
+    hint: "`get` gives the second value when the key is missing."
+    explain: "The pair of method and path decides the answer, as in a real service."
+  - id: c-order
+    type: order
+    concept: request-body
+    prompt: "Inside `do_POST`, read the body and answer 400 when it is not JSON. One line does not belong."
+    lines: ["import json", "try:", "    data = json.loads(b\"{station: Park}\")", "except json.JSONDecodeError:", "    print(400, \"bad JSON\")"]
+    extra: ["except KeyError:"]
+    hint: "Which error does `json.loads` raise for broken text?"
+    explain: "`json.JSONDecodeError` is the error for text that is not JSON. A `KeyError` comes later, when a key is missing in good JSON."
+references:
+  - { title: "MDN: HTTP request methods", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Methods" }
+  - { title: "MDN: Idempotent", url: "https://developer.mozilla.org/en-US/docs/Glossary/Idempotent" }
+  - { title: "Python documentation: http.server", url: "https://docs.python.org/3.10/library/http.server.html" }
+  - { title: "Wikipedia: REST", url: "https://en.wikipedia.org/wiki/REST" }

@@ -1,0 +1,276 @@
+=== open | Seat 12, sold twice
+
+The region has six valley stations now, and each one has a ticket counter. Each counter runs its own copy of the booking program, with its own list of seats.
+
+On Saturday morning, Rafael brings two tickets to the control room.
+
+```text
+Counter Lindenhof:  cabin 4, seat 12, 09:40
+Counter Seebach:    cabin 4, seat 12, 09:40
+```
+
+<Say who="Rafael" role="control room">Two families, one seat. Both counters said it was free. Both were right, from what they knew.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Leila" role="speed and safety">And on the busiest day, there will be thirty counters. How do thirty programs on thirty computers agree about one seat?</Say>
+
+<Say who="Edda" role="chief engineer">One program keeps the bookings. Every counter asks that program. For that, programs must be able to talk to each other.</Say>
+
+=== understand | A telephone line between programs
+
+A **network** connects computers, so that they can send bytes to each other. A program that waits for others to call is a **server**. A program that calls a server is a **client**. Here, the booking program is the server, and every counter is a client.
+
+The end of a line in a program is called a **socket**. A program writes bytes into its socket, and they come out of the socket at the other end.
+
+Think of a telephone. You need a telephone (the socket), a number to call (the address), and somebody who picks up (the server). Then both can speak.
+
+### An address and a port
+
+To call a server, the client needs two things:
+
+| Part | What it finds | Example |
+|---|---|---|
+| **IP address** | the computer | `127.0.0.1` |
+| **port** | the program on that computer | `5050` |
+
+The address is like the street and house. The port is like the flat number: one computer can run many servers, each at its own port. A port is a number from 0 to 65535.
+
+`127.0.0.1` is special. It means "this computer itself", and it is called the **loopback**. Bytes sent there never leave the computer. All programs in this lesson use it: the server and the counter live in one program, in two threads. The sandbox has no way out to other computers.
+
+<Ask id="what-port" />
+
+### Four steps for the server, two for the client
+
+The server prepares a door and waits:
+
+1. `socket` makes the door.
+2. `bind` gives it an address and a port.
+3. `listen` switches it on. Now calls can come.
+4. `accept` waits for one call. It gives back a **new** socket for this one conversation.
+
+The client needs only two steps: `socket` to make its own end, and `connect` to call the address. After that, both sides use `write` to send bytes and `read` to receive them.
+
+<Ask id="server-order" />
+
+These functions are not part of C++. They come from the operating system, which offers them as plain C functions. A socket is just a small `int` for them, called a **descriptor**. The two colons in front, as in `::socket`, say: the function from outside of all namespaces, the one of the system.
+
+<Ask id="no-listen" />
+
+<Ask id="what-accept" />
+
+### A class that closes the line
+
+A socket must be closed with `close` when the talk is over. A socket that stays open blocks a place in the system, and the other side may wait for ever. You know the answer from the module on ownership: a small class that owns the descriptor and closes it in its destructor.
+
+```cpp
+class Socket {
+public:
+    explicit Socket(int fd) : fd_(fd) {}
+    ~Socket() { if (fd_ >= 0) ::close(fd_); }
+    // two move functions, and no copies
+    int fd() const { return fd_; }
+private:
+    int fd_ = -1;
+};
+```
+
+It can move, like `std::unique_ptr`, but it cannot be copied. Two copies would both call `close` with the same number.
+
+<Ask id="why-no-copy" />
+
+### The whole conversation
+
+Here is a server and a counter in one program. The server runs in a thread, so that it can wait while the counter calls.
+
+<Code name="example" title="One order, one answer" edit />
+
+### Try it
+
+<PhoneLineLabCpp />
+
+<Note>
+
+**The idea in three lines**
+
+- A socket is the end of a line between two programs: an address finds the computer, a port finds the program.
+- The server makes a door with `socket`, `bind` and `listen`, and takes each call with `accept`. The client calls with `connect`.
+- A small class closes every socket in its destructor, so no line stays open by mistake.
+
+</Note>
+
+=== inside | Bytes, and no messages
+
+What does `write` really do? It hands the bytes to the operating system and returns. The system sends them in packets, which the system on the other side collects in a buffer. `read` takes whatever is in that buffer right now, at most as many bytes as you have room for.
+
+So the bytes arrive complete and in their order. But **where one `write` ended is lost**. This is called a **byte stream**. Two writes may arrive in one read, and one write may arrive in three reads.
+
+<Ask id="stream-glue" />
+
+Here the server sends a timetable in three writes. The counter reads with room for only 8 bytes, in a loop:
+
+<Code name="read-loop" title="Read until the end" edit />
+
+The loop does not care how the bytes were cut. It collects until `read` gives back 0.
+
+### What read gives back
+
+| `read` gives | It means |
+|---|---|
+| a number above 0 | so many bytes have come |
+| 0 | the other side has closed the line. Nothing more will come |
+| -1 | an error. The reason is in `errno` |
+
+`read` waits when nothing is there yet. So 0 never means "not yet". It means "the end".
+
+<Code name="hung-up" title="A server that hangs up" edit />
+
+<Ask id="zero-means" />
+
+### When the call fails
+
+Every one of these calls can fail. It then gives back -1 and puts a number for the reason into `errno`. `std::strerror(errno)` turns that number into a text. Two messages that you will meet:
+
+<Code name="refused" title="Nobody listens" edit />
+
+<Code name="outside" title="A computer outside" edit />
+
+The first one is normal: the server is not running, or the port is wrong. The second one is a rule of the sandbox. On a real computer, a call to a far computer may also wait a long time before it fails.
+
+<Ask id="where-port" />
+
+<Deeper title="For the curious: TCP, packets and byte order">
+
+`SOCK_STREAM` on an internet address means **TCP**, the protocol that most of the internet uses for web pages and mail. TCP numbers every byte, sends them in packets, waits for a receipt, and sends a packet again if no receipt comes. That is why the bytes arrive complete and in order, even over a bad network.
+
+`htonl` and `htons` exist because computers store numbers in different byte orders. Networks agreed on one order, "big end first". The functions turn a number of this computer into network order. On a computer that already uses that order, they do nothing.
+
+A small `socketpair` makes two sockets that are already connected to each other, inside one computer (`AF_UNIX`). It needs no address and no port. You will see it in questions and in the next lesson, because it is the shortest way to get a line for a test.
+
+</Deeper>
+
+=== read | One order, one answer
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change the order of the counter to `book lift 4 for the Weber family`. It is longer than 11 bytes now, but shorter than 64. Does the server still hear all of it? What would happen if the text had 100 bytes?
+
+=== predict | What arrives?
+
+<Ask id="predict-loop" />
+
+<Ask id="predict-bug" />
+
+<Ask id="predict-error" />
+
+=== write | The first answer
+
+Type a counter that asks for the free seats of lift 4. The function `open_door` holds the four server steps of the example, so that the program stays short.
+
+<Code name="write-it" title="How many seats are free?" edit />
+
+<Try>
+
+- Change the answer of the server. Does the counter need any change?
+- Make the buffer of the counter only 5 bytes long. What does it hear now? Is the rest lost, or still waiting?
+- Remove the line with `::listen` from `open_door`. Read what `connect` gives back by printing it.
+- Let the server thread end without the `::write`. What does `read` give back?
+
+</Try>
+
+=== solve | Counters that ask
+
+<Exercise id="ask-server" />
+
+<Exercise id="read-all" />
+
+<Exercise id="no-server" />
+
+=== judge | Use it well
+
+### When a socket, and when not?
+
+| The need | A good way |
+|---|---|
+| Programs on different computers must share data | sockets, to one server |
+| Two parts of one program must share data | threads and a mutex: no network needed |
+| A program needs data from yesterday | a file or a database |
+| Many programs must store the same data safely | a database server, which itself uses sockets |
+
+### Mistakes nearly everyone makes
+
+<Trap title="One read, one message">
+
+A `read` gives what is there right now. On the loopback, small messages often arrive in one piece, so the mistake stays hidden in tests. On a real network, with long messages, it breaks. Read in a loop, until you have a whole message by an agreed rule.
+
+</Trap>
+
+<Trap title="Copying a socket">
+
+<Code name="copy-socket" title="A second owner" edit />
+
+The compiler refuses the copy, because the class has only move functions. That is good: two owners would close the same number twice.
+
+</Trap>
+
+<Trap title="Both sides read first">
+
+If the server waits for an order and the counter waits for an answer, both wait for ever. Nothing crashes, and nothing happens. Decide in advance who speaks first, and write it down.
+
+</Trap>
+
+<Trap title="Ignoring the result">
+
+`connect`, `read` and `write` can fail at any moment: the other side may crash, the cable may break. A program that does not look at the result goes on with nonsense. Check every call, and read `errno` at once, before the next call can change it.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every web page** comes through a socket: the browser is the client, and it connects to port 443 of a server.
+- **Databases** such as PostgreSQL are servers. Programs connect to them with sockets, often on the loopback.
+- **Games with many players** keep one server that knows the true state of the world, for the same reason as the booking server.
+
+### Interview questions
+
+<Interview q="What are the steps of a TCP server and of a TCP client?">
+The server calls socket, bind, listen and then accept in a loop; accept returns a new socket for each connection while the listening socket stays open. The client calls socket and connect. Then both use read and write (or send and recv) and finally close.
+</Interview>
+
+<Interview q="Why can one read return only part of a message?">
+TCP is a byte stream without message boundaries. The data is split into packets and collected in a buffer, and read returns whatever is available, up to the buffer size. The application must frame its messages, for example with a delimiter or a length prefix, and read in a loop.
+</Interview>
+
+<Interview q="How do you manage a socket in modern C++?">
+Wrap the descriptor in an RAII class whose destructor closes it, delete copying, and allow moving so that exactly one owner closes it. Then early returns and exceptions cannot leak the socket.
+</Interview>
+
+### What this connects to
+
+The **move-only types** of the first module give the socket exactly one owner. **Threads** let one program play server and counter at the same time, and **error design** decides that the low-level call throws and the counter decides what the customer sees.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | book 4book 2
+
+The counters talk to one server now. Seat 12 is sold once. Then Leila sends a counter that writes its orders very fast, one after the other.
+
+```text
+server heard: book 4book 2
+```
+
+<Say who="Leila" role="speed and safety">Two orders came in one piece. The server understood neither. Who decides where an order ends?</Say>
+
+A socket carries bytes. It does not know what an order is. The two programs must agree on rules: how a message ends, which words it may have, and what the answer looks like.
+
+**Next time:** a small protocol of your own.
+
+<Finish />

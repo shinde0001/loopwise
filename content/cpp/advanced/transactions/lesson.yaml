@@ -1,0 +1,427 @@
+id: transactions
+title: "All or nothing: transactions"
+tagline: Make the changes that belong together happen together, or not at all, even when the power fails or two counters sell at once.
+minutes: 35
+concepts: [transaction, commit-rollback, transaction-guard, constraint, atomic-update, one-writer]
+requires: [sqlite]
+goals:
+  - Group changes into a transaction with `BEGIN`, `COMMIT` and `ROLLBACK`, and say what each one does
+  - Write a guard class that rolls back in its destructor unless `commit` was called
+  - Let the database refuse wrong data with `CHECK`, and turn that into a clear answer
+  - Sell the last seat only once, with one `UPDATE` that checks and changes together
+example:
+  output: |
+    trip for 2: booked
+      up: 2 free
+      down: 0 free
+    trip for 1: refused, CHECK constraint failed: free >= 0
+      up: 2 free
+      down: 0 free
+  lines:
+    "2": "Announces `std::unique_ptr`, which will own the database and the statements."
+    "3": "Announces `std::runtime_error`, for errors of the database."
+    "5": "Announces tools such as `std::pair`. The helpers are the same as in the last lesson, so this line stays, although this program needs nothing from it."
+    "7": "The SQLite library. Its functions all start with `sqlite3_`."
+    "9": "A deleter: what `std::unique_ptr` should do instead of `delete`."
+    "10": "It closes the database."
+    "11": "The end of the first deleter."
+    "12": "A second deleter, for statements."
+    "13": "`sqlite3_finalize` frees a statement."
+    "14": "The end of the second deleter."
+    "15": "`Db` is now the name of an owner of one open database."
+    "16": "`Statement` owns one prepared statement."
+    "18": "Opens a database and gives back its owner."
+    "19": "SQLite writes the handle of the database into this pointer."
+    "20": "Opens the database. `c_str()` gives the text in the form that C functions want."
+    "21": "Hands the handle to the owner at once. Even a failed open must be closed, and now it will be."
+    "22": "`SQLITE_OK` means: it worked."
+    "23": "Otherwise throw, with the message of SQLite."
+    "24": "The end of the check."
+    "25": "Gives the owner to the caller."
+    "28": "Turns a text of SQL into a statement, ready to run."
+    "29": "The new statement is written here."
+    "30": "Prepares the SQL. -1 means: read the text up to its end."
+    "31": "A mistake in the SQL is found here, before anything runs."
+    "32": "The end of the check."
+    "33": "Gives the statement to its owner."
+    "36": "Runs SQL that gives back no rows, such as `CREATE` or `INSERT`."
+    "37": "Prepares it."
+    "38": "`sqlite3_step` runs it. `SQLITE_DONE` means: finished, without a row."
+    "39": "Anything else is an error."
+    "40": "The end of the check."
+    "41": "The end of `run`. The statement is freed here, by its owner."
+    "43": "A guard for one transaction, like a `std::lock_guard` for a mutex."
+    "44": "Everything below can be used from outside of the class."
+    "45": "The constructor starts the transaction. From now on, changes are only a draft."
+    "46": "The destructor runs at every way out of the block, also when an exception flies."
+    "47": "Was `commit` not called?"
+    "48": "Then all changes since `BEGIN` are thrown away. No exception here: a destructor must not throw."
+    "49": "The end of the test."
+    "50": "The end of the destructor."
+    "51": "A transaction cannot be copied: two guards would roll back twice."
+    "52": "No copy by assignment either."
+    "53": "Makes the changes last."
+    "54": "`COMMIT` writes all changes at once."
+    "55": "Remembers that the work is done, so the destructor does nothing."
+    "56": "The end of `commit`."
+    "58": "The private part of the class."
+    "59": "The database that the transaction belongs to. The guard does not own it."
+    "60": "Not committed yet."
+    "61": "The end of the class."
+    "63": "A comment about the next function."
+    "64": "Takes seats on one ride."
+    "65": "One `UPDATE` that subtracts the seats from the free seats of this ride."
+    "66": "The seats go into the first `?`."
+    "67": "The name of the ride into the second."
+    "68": "Runs it. If the table refuses, `step` gives back an error."
+    "69": "Throws, with the message of SQLite."
+    "70": "The end of the check."
+    "71": "The end of `take`."
+    "73": "Prints the free seats of every ride."
+    "74": "Asks for all rides. `DESC` puts `up` before `down`."
+    "75": "One round for each ride."
+    "76": "Prints the name and the free seats."
+    "77": "The end of the loop."
+    "78": "The end of `show`."
+    "80": "Books a ride up and a ride down, as one thing."
+    "81": "Starts the transaction."
+    "82": "The ride up."
+    "83": "The ride down. If this throws, the line below is never reached."
+    "84": "Both rides worked: make them last. Without this line, the destructor would undo both."
+    "85": "The end of `book_trip`. Here the guard ends, and rolls back if needed."
+    "87": "The program begins here."
+    "88": "A database in memory for this run."
+    "89": "A table of rides. `CHECK (free >= 0)` makes the database refuse every change that would leave fewer than 0 free seats."
+    "90": "4 seats up, 2 seats down."
+    "91": "Two families: one with 2 people, one with 1."
+    "92": "Tries the trip."
+    "93": "Books it."
+    "94": "Reached only if no exception came."
+    "95": "Catches the error of the database."
+    "96": "Says why the trip was refused."
+    "97": "The end of the `catch`."
+    "98": "Shows what the database holds now."
+    "99": "The end of the loop."
+demos:
+  half: { output: "trip for 3: refused, CHECK constraint failed: free >= 0\n  up: 1 free\n  down: 2 free\n" }
+  no-commit: { output: "no error, and yet:\n  up: 4 free\n  down: 2 free\n" }
+  locked: { output: "second counter: database is locked\nsecond counter, after the commit: done\n" }
+  lost-update: { output: "counter A sold the last seat\ncounter B sold the last seat\nfree now: 0\n" }
+  write-it: { output: "counter A: sold\ncounter B: full\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: transaction
+    prompt: "The ride up was stored, the ride down failed. What would be right for the family?"
+    options:
+      - { text: "Keep the ride up, and tell them to call again for the ride down", why: "Would they buy a ride up without a way down?", mistake: half-is-fine }
+      - { text: "Both rides, or neither of them, and a clear answer which", correct: true }
+      - { text: "Store the ride down again and again until it works", why: "If the cabin is full, it never works. And the ride up is stored already.", mistake: retry-fixes }
+      - { text: "Delete the ride up by hand in the evening", why: "Until the evening, somebody else could not get that seat. And who remembers it?", mistake: fix-by-hand }
+    explain: "Two changes that belong together must succeed together or fail together. That is exactly what a transaction gives."
+  - id: what-transaction
+    type: choice
+    concept: transaction
+    prompt: "What happens to the changes between `BEGIN` and `ROLLBACK`?"
+    options:
+      - { text: "They stay, but are marked as cancelled", why: "Look at the free seats after the refused trip in the example.", mistake: rollback-marks }
+      - { text: "They are thrown away, as if they never happened", correct: true }
+      - { text: "Only the last one is thrown away", why: "A transaction is one unit. What is undone?", mistake: rollback-last }
+      - { text: "They are kept until the next `COMMIT`", why: "After a `ROLLBACK`, there is nothing left to commit.", mistake: rollback-marks }
+    explain: "`BEGIN` opens a draft. `COMMIT` makes the whole draft real, `ROLLBACK` throws the whole draft away."
+  - id: guard-why
+    type: choice
+    concept: transaction-guard
+    prompt: "Why does the example roll back in a destructor and not in a `catch`?"
+    options:
+      - { text: "A `catch` cannot call SQLite", why: "It can. But think of every way out of the function.", mistake: catch-cannot-call }
+      - { text: "The destructor runs at every way out, also a `return` or an exception that nobody expected", correct: true }
+      - { text: "A destructor is faster than a `catch`", why: "Speed is not the point here.", mistake: copy-is-slow }
+      - { text: "A `ROLLBACK` in a `catch` would roll back twice", why: "Only if there were also a destructor that does it.", mistake: catch-cannot-call }
+    explain: "It is the same idea as a socket that closes itself: the guard cleans up, whatever happens. The only thing you must do is call `commit` at the end."
+  - id: check-constraint
+    type: choice
+    concept: constraint
+    prompt: "What does `CHECK (free >= 0)` in `CREATE TABLE` do?"
+    options:
+      - { text: "It sets every negative number to 0", why: "The database does not change your data. It says yes or no.", mistake: check-repairs }
+      - { text: "It refuses every change that would make `free` negative, with an error", correct: true }
+      - { text: "It checks the rows once, when the table is made", why: "It checks every `INSERT` and every `UPDATE`, for ever.", mistake: check-once }
+      - { text: "It prints a warning, but stores the value", why: "Then the rule would not protect anything.", mistake: check-repairs }
+    explain: "A rule in the table protects the data from every program that writes to it, also from a program with a bug."
+  - id: no-commit
+    type: choice
+    concept: transaction-guard
+    prompt: "In the demo, `book_trip` ran without any error, and still nothing was booked. Why?"
+    options:
+      - { text: "The `UPDATE` was wrong", why: "Without a guard, the same `UPDATE` books the seats.", mistake: blame-sql }
+      - { text: "`commit` was never called, so the guard rolled back at the end", correct: true }
+      - { text: "SQLite needs a second connection to commit", why: "One connection can commit its own transaction.", mistake: blame-sql }
+      - { text: "`:memory:` cannot keep changes", why: "In the example, the first trip was kept.", mistake: memory-not-sql }
+    explain: "A guard that rolls back by default is safe: forgetting the commit loses work, but never leaves half a trip. A test that books and then looks finds the missing line at once."
+  - id: lost-update
+    type: choice
+    concept: atomic-update
+    prompt: "In the demo, two counters read 1 free seat, and both sold it. What went wrong?"
+    options:
+      - { text: "The database counted wrongly", why: "It stored exactly what each counter wrote.", mistake: database-bug }
+      - { text: "Each counter read, decided in C++, and wrote later. Between reading and writing, the other one had read the same old value", correct: true }
+      - { text: "The table has no `id`", why: "The ride has a name as its key. That is enough.", mistake: blame-sql }
+      - { text: "One counter should have waited one second", why: "How long is long enough, on the busiest day?", mistake: sleep-fixes-race }
+    explain: "This is the lost update: read, think, write. It is the same race as with threads, now in a database. The cure is to let the database check and change in one step."
+  - id: one-step
+    type: choice
+    concept: atomic-update
+    prompt: "Which statement sells one seat only if one is free, in a single step?"
+    options:
+      - { text: "`SELECT free FROM ride`, then `UPDATE ride SET free = 0` if it was 1", why: "That is read, think, write again.", mistake: read-then-write }
+      - { text: "`UPDATE ride SET free = free - 1 WHERE name = 'up' AND free >= 1`, then check how many rows changed", correct: true }
+      - { text: "`UPDATE ride SET free = free - 1`, and repair it if it becomes negative", why: "Until the repair, a seat is sold that does not exist.", mistake: fix-by-hand }
+      - { text: "`DELETE FROM ride WHERE free = 1`", why: "That removes the whole ride.", mistake: blame-sql }
+    explain: "The database checks `free >= 1` and changes the row in one go. `sqlite3_changes` says whether a row changed: 1 means sold, 0 means full."
+  - id: locked
+    type: choice
+    concept: one-writer
+    prompt: "In the demo, the second connection got `database is locked`. What does that tell you about SQLite?"
+    options:
+      - { text: "The file is broken", why: "After the commit, the second counter could write.", mistake: database-bug }
+      - { text: "Only one connection can write at a time. The others must wait or try again", correct: true }
+      - { text: "Two connections can never use one file", why: "They both did, one after the other.", mistake: one-connection }
+      - { text: "The second connection has no right to write", why: "It wrote after the commit.", mistake: one-connection }
+    explain: "SQLite allows many readers, but one writer at a time. A real server sets a waiting time with `sqlite3_busy_timeout`, and keeps its transactions short."
+  - id: predict-trips
+    type: output
+    concept: transaction
+    prompt: "The example now gets the trips 1, 1 and 1, with 4 seats up and 2 seats down. How many trips are booked? Write the number."
+    code: |
+      #include <iostream>
+
+      // A model of the example: a trip takes a seat up and a seat down, or none.
+      int main() {
+          int up = 4;
+          int down = 2;
+          int booked = 0;
+          for (int seats : {1, 1, 1}) {
+              if (seats <= up && seats <= down) {
+                  up -= seats;
+                  down -= seats;
+                  booked++;
+              }
+          }
+          std::cout << booked << "\n";
+          return 0;
+      }
+    answer: "2"
+    hint: "The ride down has 2 seats. What happens to the third trip, and to its ride up?"
+    explain: "Two trips fit. The third is refused by the ride down, and the guard undoes its ride up: up keeps 2 free seats."
+  - id: predict-half
+    type: output
+    concept: commit-rollback
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ride (free INTEGER CHECK (free >= 0))", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO ride VALUES (3)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "UPDATE ride SET free = free - 2", nullptr, nullptr, nullptr);
+          int r = sqlite3_exec(db, "UPDATE ride SET free = free - 2", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, r == SQLITE_OK ? "COMMIT" : "ROLLBACK", nullptr, nullptr, nullptr);
+          sqlite3_stmt* s = nullptr;
+          sqlite3_prepare_v2(db, "SELECT free FROM ride", -1, &s, nullptr);
+          sqlite3_step(s);
+          std::cout << sqlite3_column_int(s, 0) << "\n";
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "3"
+    hint: "Can the second `UPDATE` work? What happens to the first one then?"
+    explain: "3 - 2 = 1 works, 1 - 2 = -1 is refused by the `CHECK`. So the program rolls back, and the first `UPDATE` is gone too: 3."
+  - id: predict-bug
+    type: bug
+    concept: transaction-guard
+    prompt: "This function sometimes leaves half a group booked. Choose the line with the mistake."
+    code: |
+      void book_group(sqlite3* db, int seats, const std::vector<std::string>& rides) {
+          for (const std::string& ride : rides) {
+              Transaction t(db);
+              take(db, ride, seats);
+              t.commit();
+          }
+      }
+    line: 3
+    hint: "How many rides does one transaction hold here?"
+    explain: "A new transaction for every ride commits each ride alone. If the third ride fails, the first two stay. The guard belongs before the loop, and `commit` after it."
+exercises:
+  - id: the-guard
+    title: The guard
+    level: warm-up
+    concept: transaction-guard
+    story: "Kofi has started the class `Transaction`. The constructor already says `BEGIN`."
+    task: "Write the destructor and `commit`. `commit` runs `COMMIT` and remembers that it is done. The destructor runs `ROLLBACK` with `sqlite3_exec`, but only if `commit` was not called. The customer types the seats of each trip; up has 6 free seats, down 4."
+    hints:
+      - "What must the destructor know, to decide whether it should roll back?"
+      - "`commit` calls `run(db_, \"COMMIT\");` and then sets `done_ = true;`."
+      - "In the destructor: `if (!done_) { sqlite3_exec(db_, \"ROLLBACK\", nullptr, nullptr, nullptr); }` A destructor must not throw, so it does not use `run`."
+    mustUse: [{ pattern: "~\\s*Transaction\\s*\\(\\s*\\)\\s*\\{[^}]*sqlite3_exec", say: "The output is right. Now let the destructor roll back with `sqlite3_exec`." }]
+    tests:
+      - { stdin: "2 1", expect: "trip for 2: booked\ntrip for 1: booked\nup: 3 free\ndown: 1 free", about: "two trips that fit" }
+      - { stdin: "2 3 1", expect: "trip for 2: booked\ntrip for 3: refused\ntrip for 1: booked\nup: 3 free\ndown: 1 free", about: "a refused trip in the middle" }
+      - { stdin: "5 4 2", expect: "trip for 5: refused\ntrip for 4: booked\ntrip for 2: refused\nup: 2 free\ndown: 0 free", hidden: true, about: "refused at once, and refused by the last seats" }
+    solutionNotes: "The destructor does not use `run`, because `run` throws, and an exception from a destructor while another exception flies ends the program. If `ROLLBACK` itself fails, there is nothing better to do than to go on."
+  - id: group-trip
+    title: The group trip
+    level: core
+    concept: transaction
+    story: "A school class books several rides of a tour: up, middle and down. A class that gets only half of the tour cannot use it."
+    task: "Make `book_group` all or nothing: put the whole loop into one transaction. Each line of input is a group: the seats, then the names of the rides. `take` already throws when a ride is full or does not exist."
+    hints:
+      - "Where must the transaction begin, and where must it be committed, so that it holds all rides?"
+      - "Make one `Transaction t(db);` before the loop, and call `t.commit();` after it."
+      - "If `take` throws in the middle, the line with `commit` is never reached, and the guard rolls back when the function ends."
+    mustUse: [{ pattern: "Transaction\\s+\\w+\\s*\\(\\s*db\\s*\\)\\s*;\\s*for\\b", say: "The output is right. Now make one transaction before the loop, so that it holds every ride." }]
+    tests:
+      - { stdin: "2 up middle down\n1 up down", expect: "group of 2: booked\ngroup of 1: booked\nup: 3 free\nmiddle: 1 free\ndown: 1 free", about: "two groups that fit" }
+      - { stdin: "2 up middle down\n2 up middle down", expect: "group of 2: booked\ngroup of 2: refused, CHECK constraint failed: free >= 0\nup: 4 free\nmiddle: 1 free\ndown: 2 free", about: "the second group does not fit in the middle" }
+      - { stdin: "1 up down lift9\n4 up down\n1 down middle up", expect: "group of 1: refused, no such ride: lift9\ngroup of 4: booked\ngroup of 1: refused, CHECK constraint failed: free >= 0\nup: 2 free\nmiddle: 3 free\ndown: 0 free", hidden: true, about: "an unknown ride at the end, and a full ride at the start" }
+    solutionNotes: "The rides of one group are one unit, so they are one transaction. Each group is its own transaction: when one group is refused, the groups before it keep their seats. Choosing the size of a transaction is choosing what belongs together."
+  - id: last-seat
+    title: Only one gets the last seat
+    level: stretch
+    required: false
+    concept: atomic-update
+    story: "Leila has found a table without a `CHECK`. `take` reads the free seats, subtracts in C++ and writes the result back. It sells seats that do not exist."
+    task: "Rewrite `take` with one `UPDATE` that subtracts the seats only `WHERE name = ? AND free >= ?`. Then check with `sqlite3_changes(db)` that exactly one row changed, and otherwise throw a `std::runtime_error` with the text `full`. The customer types the seats of each trip, always at least 1."
+    hints:
+      - "Which part of an `UPDATE` can decide whether a row is changed at all?"
+      - "Put the condition `free >= ?` into the `WHERE`, and bind the seats to it too. Then `sqlite3_changes(db)` gives 1 or 0."
+      - "`UPDATE ride SET free = free - ? WHERE name = ? AND free >= ?`, three binds, then `if (sqlite3_changes(db) != 1) { throw std::runtime_error(\"full\"); }`"
+    mustUse: [{ pattern: "sqlite3_changes\\s*\\(", say: "The output is right. Now ask `sqlite3_changes` whether the `UPDATE` really changed a row." }]
+    tests:
+      - { stdin: "3 2", expect: "trip for 3: booked\ntrip for 2: refused, full\nup: 3 free\ndown: 1 free", about: "the ride down is full" }
+      - { stdin: "1 1 1 1 1", expect: "trip for 1: booked\ntrip for 1: booked\ntrip for 1: booked\ntrip for 1: booked\ntrip for 1: refused, full\nup: 2 free\ndown: 0 free", about: "until the last seat" }
+      - { stdin: "7 4 1", expect: "trip for 7: refused, full\ntrip for 4: booked\ntrip for 1: refused, full\nup: 2 free\ndown: 0 free", hidden: true, about: "refused up, and exactly the last seats" }
+    solutionNotes: "The decision \"is a seat free?\" and the change happen in one statement, inside the database. No other counter can come between them. The transaction still makes the trip all or nothing: a full ride down undoes the ride up."
+ownWords:
+  prompt: "Explain to Leila how the server makes sure that a family never gets half a trip, and that the last seat is sold only once."
+  model: "A transaction groups changes: after BEGIN, they are a draft. COMMIT makes all of them real at once, ROLLBACK throws all of them away. Even after a power failure, SQLite keeps either everything or nothing. A guard class starts the transaction in its constructor and rolls back in its destructor unless commit was called, so an exception in the middle undoes everything. A CHECK in the table refuses wrong data from any program. For the last seat, the counter must not read, decide in C++ and write later, because another counter can read the same old value in between. One UPDATE with the condition free >= seats checks and changes in one step, and sqlite3_changes tells whether it worked. SQLite lets only one connection write at a time."
+check:
+  - id: c-output
+    type: output
+    concept: atomic-update
+    prompt: "What does this print?"
+    code: |
+      #include <iostream>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ride (free INTEGER)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO ride VALUES (2)", nullptr, nullptr, nullptr);
+          int sold = 0;
+          for (int i = 0; i < 4; i++) {
+              sqlite3_exec(db, "UPDATE ride SET free = free - 1 WHERE free >= 1", nullptr, nullptr, nullptr);
+              sold += sqlite3_changes(db);
+          }
+          std::cout << sold << "\n";
+          sqlite3_close(db);
+          return 0;
+      }
+    answer: "2"
+    hint: "After two rounds, does any row still fit the `WHERE`?"
+    explain: "Two seats, two changes. Then `free` is 0, no row fits, and `sqlite3_changes` gives 0 twice."
+  - id: c-order
+    type: order
+    concept: commit-rollback
+    prompt: "Put the life of a transaction that succeeds in order. One line does not belong."
+    lines: ["BEGIN: start a draft", "UPDATE the ride up", "UPDATE the ride down", "COMMIT: make both real"]
+    extra: ["COMMIT after the ride up"]
+    hint: "When may the draft become real?"
+    explain: "One `COMMIT`, at the end, after everything that belongs together. A commit in the middle would make half a trip real."
+  - id: c-guard
+    type: choice
+    concept: transaction-guard
+    prompt: "`book_trip` throws in the second `take`. What does the guard do, and when?"
+    options:
+      - { text: "Nothing, the exception skips the destructor", why: "When an exception leaves a block, what happens to the local objects?", mistake: raii-skipped-on-throw }
+      - { text: "Its destructor rolls back while the exception leaves `book_trip`", correct: true }
+      - { text: "It commits the first `take`, because that one worked", why: "Then the family would have half a trip.", mistake: half-is-fine }
+      - { text: "It rolls back at the end of the program", why: "The guard ends with its block, not with the program.", mistake: raii-skipped-on-throw }
+    explain: "The exception leaves the function, the guard ends with it, and its destructor sees that `commit` never came."
+  - id: c-bug
+    type: bug
+    concept: atomic-update
+    prompt: "Two counters can sell the same last seat with this function. Choose the line where the danger starts."
+    code: |
+      bool sell(sqlite3* db) {
+          int free = read_free(db);
+          if (free < 1) {
+              return false;
+          }
+          write_free(db, free - 1);
+          return true;
+      }
+    line: 2
+    hint: "Between which two moments can the other counter come?"
+    explain: "The value is read, and decided on later. Another counter can read the same value in between. One `UPDATE ... WHERE free >= 1` and `sqlite3_changes` remove the gap."
+  - id: c-blank
+    type: blank
+    concept: commit-rollback
+    prompt: "Fill the gap, so that the program prints `5`: the refused change must leave nothing behind."
+    code: |
+      #include <iostream>
+      #include <sqlite3.h>
+
+      int main() {
+          sqlite3* db = nullptr;
+          sqlite3_open(":memory:", &db);
+          sqlite3_exec(db, "CREATE TABLE ride (free INTEGER CHECK (free >= 0))", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "INSERT INTO ride VALUES (5)", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr);
+          sqlite3_exec(db, "UPDATE ride SET free = free - 4", nullptr, nullptr, nullptr);
+          int r = sqlite3_exec(db, "UPDATE ride SET free = free - 4", nullptr, nullptr, nullptr);
+          if (r != SQLITE_OK) {
+              sqlite3_exec(db, ____, nullptr, nullptr, nullptr);
+          }
+          sqlite3_stmt* s = nullptr;
+          sqlite3_prepare_v2(db, "SELECT free FROM ride", -1, &s, nullptr);
+          sqlite3_step(s);
+          std::cout << sqlite3_column_int(s, 0) << "\n";
+          sqlite3_finalize(s);
+          sqlite3_close(db);
+          return 0;
+      }
+    accept: ["\"ROLLBACK\"", "\"ROLLBACK;\""]
+    hint: "Which word throws the whole draft away?"
+    explain: "`ROLLBACK` undoes the first `UPDATE` too, so 5 seats are free again."
+  - id: c-check
+    type: choice
+    concept: constraint
+    prompt: "Why put `CHECK (free >= 0)` into the table, when `take` could check the number in C++?"
+    options:
+      - { text: "SQLite is faster at comparing numbers", why: "The comparison costs nearly nothing anywhere.", mistake: copy-is-slow }
+      - { text: "A rule in the table protects the data from every program and every bug that writes to it", correct: true }
+      - { text: "C++ cannot compare with 0", why: "Of course it can.", mistake: check-repairs }
+      - { text: "Without it, `UPDATE` does not work", why: "The demo without a guard used `UPDATE` too.", mistake: blame-sql }
+    explain: "The data lives longer than any one program. Rules that must always hold belong next to the data."
+  - id: c-locked
+    type: choice
+    concept: one-writer
+    prompt: "A counter gets `database is locked`. What is the best first reaction of the server?"
+    options:
+      - { text: "Delete the file and start again", why: "The data is fine. Another connection is writing.", mistake: database-bug }
+      - { text: "Wait a moment and try again, with a limit, and keep its own transactions short", correct: true }
+      - { text: "Write anyway, without a transaction", why: "Without a transaction, the write waits for the same lock.", mistake: one-connection }
+      - { text: "Tell the customer that the system is broken", why: "In a moment, the lock is free again.", mistake: database-bug }
+    explain: "`sqlite3_busy_timeout(db, 1000)` makes SQLite wait up to one second by itself. Short transactions keep the waits short."
+references:
+  - { title: "SQLite: Transaction", url: "https://www.sqlite.org/lang_transaction.html" }
+  - { title: "SQLite: Atomic Commit In SQLite", url: "https://www.sqlite.org/atomiccommit.html" }
+  - { title: "SQLite: CREATE TABLE, CHECK constraints", url: "https://www.sqlite.org/lang_createtable.html#ckconst" }
+  - { title: "Wikipedia: ACID", url: "https://en.wikipedia.org/wiki/ACID" }

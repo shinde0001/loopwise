@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { parse } from "yaml";
+import { publicQuestion } from "../../src/lib/content/public";
 import type { LessonData, Question, TaskData } from "../../src/lib/content/schema";
 
 // Several parts of these tests can run at the same time, each with its own server and database (see scripts/e2e.sh).
@@ -12,9 +13,9 @@ const DATA = `data/e2e-${PORT}`;
 const LEVEL_OF = new Map<string, string>();
 /** The course the running test is about. Tests for one lesson or page use C. */
 let LANG = "c";
-const EXT: Record<string, string> = { c: "c", cpp: "cpp", python: "py", bash: "sh" };
+const EXT: Record<string, string> = { c: "c", cpp: "cpp", python: "py", bash: "sh", rust: "rs" };
 /** Every course the robot goes through. */
-const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["bash", "intermediate"]] as const;
+const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
 const courseName = (language: string, level: string) => (language === "c" ? level : `${language} ${level}`);
 test.beforeEach(() => { LANG = "c"; });
 const dirOf = (lesson: string) => `content/${LANG}/${LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner"}/${lesson}`;
@@ -63,12 +64,12 @@ function openLesson(lesson: string, data = DATA, level = LEVEL_OF.get(`${LANG}/$
   d.close();
 }
 async function answer(box: Locator, q: Question) {
-  // Two options can differ only by spaces, which a name does not keep. So the option is taken by its place.
-  if (q.type === "choice") await box.getByRole("radio").nth(q.options.findIndex((o) => o.correct)).click();
+  // Two options can differ only by spaces, which a name does not keep. So the option is taken by its place on the page, which is shuffled.
+  if (q.type === "choice") await box.getByRole("radio").nth(publicQuestion(q).choices!.findIndex((c) => q.options[c.id].correct)).click();
   if (q.type === "output") await box.getByRole("textbox").fill(q.answer);
   if (q.type === "blank") await box.getByRole("textbox").fill(q.accept[0]);
   if (q.type === "bug") await box.getByRole("button", { name: new RegExp(`^Line ${q.line}:`) }).click();
-  if (q.type === "order") for (const l of q.lines) await box.getByRole("group", { name: "Lines to choose from" }).locator("button", { hasText: new RegExp(`^${l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).first().click();
+  if (q.type === "order") for (const l of q.lines) await box.getByRole("group", { name: "Lines to choose from" }).locator("button", { hasText: new RegExp(`^${l.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/"/g, "\\x22").replace(/'/g, "\\x27")}$`) }).first().click();
 }
 const box = (page: Page, prompt: string) => page.locator("section.box", { has: page.getByText(plain(prompt), { exact: true }) }).last();
 async function type(scope: Locator, code: string) {
@@ -104,7 +105,7 @@ async function complete(page: Page, lesson: string) {
   const check = page.getByRole("region", { name: "Lesson check" });
   for (const q of data.check) {
     const part = check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) });
-    if (q.type === "choice") await part.getByRole("radio").nth(q.options.findIndex((o) => !o.correct)).click();
+    if (q.type === "choice") await part.getByRole("radio").nth(publicQuestion(q).choices!.findIndex((c) => !q.options[c.id].correct)).click();
     else if (q.type === "output" || q.type === "blank") await part.getByRole("textbox").fill("no");
     else await answer(part, q);
   }

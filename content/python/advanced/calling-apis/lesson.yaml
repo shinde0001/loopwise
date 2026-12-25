@@ -1,0 +1,321 @@
+id: calling-apis
+title: "Calling a web service"
+tagline: Ask another service, and stay calm when it says no, says nothing, or takes too long.
+minutes: 35
+concepts: [urlopen, query-encoding, request-errors, timeout]
+requires: [rest-apis]
+goals:
+  - Build a URL with a query safely, with `urlencode`
+  - Read a JSON answer with `urlopen`, always with a timeout
+  - Tell apart an error answer, no answer, a slow answer and a broken answer
+  - Try again only when it can help, and only a few times
+example:
+  output: |
+    /forecast?city=Old+Mill&hours=3
+    heavy rain soon: True
+  lines:
+    "1": "The weather service answers in JSON."
+    "2": "For the helper thread of the pretend weather service."
+    "3": "The pretend weather service is a small server, as in the last lessons."
+    "4": "`urlencode` writes a query from a dictionary, safely."
+    "5": "`urlopen` sends the request and gives back the response."
+    "8": "The pretend weather office. Its answer includes the path, so that we can see what arrived."
+    "9": "It answers every GET."
+    "10": "The JSON body: the path that arrived and the rain for the next three hours."
+    "11": "Status 200."
+    "12": "The body is JSON."
+    "13": "End of the headers."
+    "14": "Sends the body."
+    "16": "Keeps the screen free of log lines."
+    "17": "Does nothing."
+    "20": "The pretend service on a free port."
+    "21": "It waits in a helper thread."
+    "22": "The query, from a dictionary. The space in `Old Mill` becomes `+`."
+    "23": "The full address: host, port, path and query."
+    "24": "Sends the GET. After 2 seconds without an answer, `urlopen` gives up."
+    "25": "Reads the body and turns the JSON into a dictionary."
+    "26": "The path as the service saw it."
+    "27": "The decision of our program: will it rain 5 mm or more?"
+    "28": "Stops the pretend service."
+demos:
+  weather: { output: "rain: 5\nthe service said 404\nthe service said 503\nthe answer is not JSON\nno answer: Connection refused\ntoo slow, gave up\n" }
+  no-timeout: { output: "{'rain': [3]}\nwaited at least 0.5 seconds: True\n" }
+  plain-f-string: { output: "URL can't contain control characters. '/forecast?city=Old Mill' (found at least ' ')\n" }
+  encode: { output: "city=Old+Mill&hours=3\nnote=rain+%26+wind\nOld%20Mill\n" }
+  write-it: { output: "201 {'got': 'Park', 'type': 'application/json'}\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: request-errors
+    prompt: "Our program asks the weather office every ten minutes. What can happen?"
+    options:
+      - { text: "It answers, or the program raises one kind of error", why: "Is \"the server is down\" the same as \"the server says 404\"?", mistake: one-kind-of-failure }
+      - { text: "It answers, it answers with an error code, it does not answer, or it answers too late", correct: true }
+      - { text: "It always answers, because it is a big public office", why: "Big services have bad minutes too, and the network between us can fail.", mistake: services-never-fail }
+    explain: "A good client knows all four cases, and has a plan for each."
+  - id: predict-encode
+    type: output
+    concept: query-encoding
+    prompt: "What does this print?"
+    code: |
+      from urllib.parse import urlencode
+
+      print(urlencode({"station": "Ash Bay", "day": 3}))
+    answer: "station=Ash+Bay&day=3"
+    hint: "A space becomes `+`. The pairs are joined with `&`."
+    explain: "`urlencode` writes every character that a URL cannot hold in a safe form. A number becomes text."
+  - id: why-encode
+    type: choice
+    concept: query-encoding
+    prompt: "The city is `Rock & Pool`. What goes wrong with `f\"/forecast?city={city}\"`?"
+    options:
+      - { text: "Nothing, quotes protect the text", why: "The quotes belong to Python. What does the server see?", mistake: quotes-protect }
+      - { text: "The space is refused, and even without it, the `&` would start a new pair", correct: true }
+      - { text: "Only the space is a problem", why: "What does `&` mean in a query?", mistake: only-space }
+    explain: "With `urlencode`, the `&` becomes `%26` and the space `+`, so the service gets the whole name."
+  - id: response-read
+    type: output
+    concept: urlopen
+    prompt: "A body is read twice. `io.BytesIO` plays the response here, and it behaves the same way. What does this print?"
+    code: |
+      import io
+
+      response = io.BytesIO(b'{"rain": [1, 4]}')
+      print(response.read())
+      print(response.read())
+    answer: "b'{\"rain\": [1, 4]}'\nb''"
+    hint: "Reading moves forward. Is anything left the second time?"
+    explain: "A response body can be read once. Keep what `read()` gave you in a name."
+  - id: http-error-is
+    type: choice
+    concept: request-errors
+    prompt: "The service answers 503. What does `urlopen` do?"
+    options:
+      - { text: "It returns the response, and `status` is 503", why: "That is what happens for codes below 400. And from 400 on?", mistake: urlopen-returns-errors }
+      - { text: "It raises `HTTPError`, which holds the code and the body", correct: true }
+      - { text: "It raises `URLError` with the reason `Connection refused`", why: "The service was reached, and it answered.", mistake: error-is-refused }
+    explain: "For 400 and above, `urlopen` raises `HTTPError`. `error.code` is 503, `error.read()` gives the body."
+  - id: catch-order
+    type: bug
+    concept: request-errors
+    prompt: "This client says `no answer` for a 404, although the service did answer. Choose the line that is the cause."
+    code: |
+      def ask(url):
+          try:
+              with urlopen(url, timeout=2) as response:
+                  return response.read().decode()
+          except URLError:
+              return "no answer"
+          except HTTPError as error:
+              return f"the service said {error.code}"
+    line: 5
+    hint: "`HTTPError` is a kind of `URLError`. Which `except` is tried first?"
+    explain: "The first matching `except` wins. Put `except HTTPError` above `except URLError`."
+  - id: which-error-down
+    type: choice
+    concept: request-errors
+    prompt: "Nobody listens at the port. Which error comes?"
+    options:
+      - { text: "`HTTPError` with the code 404", why: "Who would have written a 404?", mistake: refused-is-404 }
+      - { text: "`URLError`, whose `reason` says `Connection refused`", correct: true }
+      - { text: "`TimeoutError`, after the timeout", why: "A refusal comes at once, from this computer. Is there anything to wait for?", mistake: refused-waits }
+    explain: "No server, no HTTP: `URLError` means that no answer could even start."
+  - id: timeout-why
+    type: choice
+    concept: timeout
+    prompt: "In `no-timeout`, `urlopen` has no `timeout`. What would happen if the service never answered?"
+    options:
+      - { text: "`urlopen` gives up after 2 seconds by default", why: "Look at the line: is there any number that it could use?", mistake: default-timeout }
+      - { text: "The program could wait for a very long time, perhaps for ever", correct: true }
+      - { text: "Python raises `HTTPError` 408", why: "408 would be an answer. The service sends nothing at all.", mistake: urlopen-returns-errors }
+    explain: "Without a timeout, `urlopen` waits as long as the connection stays open. Always pass `timeout=`."
+  - id: predict-timeout-kind
+    type: output
+    concept: timeout
+    prompt: "Which kinds of error are these? What does this print?"
+    code: |
+      from urllib.error import HTTPError, URLError
+
+      print(issubclass(HTTPError, URLError))
+      print(issubclass(TimeoutError, URLError))
+      print(issubclass(TimeoutError, OSError))
+    answer: "True\nFalse\nTrue"
+    hint: "A timeout while reading comes from the line itself, not from urllib."
+    explain: "`HTTPError` is a `URLError`. A `TimeoutError` while reading is not, so `except URLError` does not catch it."
+  - id: blank-timeout
+    type: blank
+    concept: timeout
+    prompt: "Give up after half a second. Fill in the name of the argument."
+    code: |
+      def ask(url, urlopen):
+          return urlopen(url, ____=0.5)
+
+
+      print(ask("http://127.0.0.1/", lambda url, timeout: timeout))
+    accept: ["timeout"]
+    hint: "The word is the name of the waiting limit."
+    explain: "`urlopen(url, timeout=0.5)`: seconds to wait for the connection and for each part of the answer."
+  - id: retry-which
+    type: choice
+    concept: request-errors
+    prompt: "Which failure is worth a second try, a little later?"
+    options:
+      - { text: "404 Not Found", why: "Will the path exist in one second?", mistake: retry-everything }
+      - { text: "400 Bad Request", why: "The same request will be just as bad the second time.", mistake: retry-everything }
+      - { text: "503 Service Unavailable", correct: true }
+      - { text: "A body that is not JSON", why: "The service has a bug. Will asking again repair it?", mistake: retry-everything }
+    explain: "503 and timeouts can pass. A mistake of the client stays a mistake. And only repeat requests that are idempotent."
+  - id: order-client
+    type: order
+    concept: urlopen
+    prompt: "Build a query from a dictionary, and print the full path. It prints `/forecast?city=Ash+Bay&hours=2`. One line does not belong."
+    lines: ["from urllib.parse import urlencode", "query = urlencode({\"city\": \"Ash Bay\", \"hours\": 2})", "print(\"/forecast?\" + query)"]
+    extra: ["query = f\"city=Ash Bay&hours=2\""]
+    hint: "Which line writes the space in a safe form?"
+    explain: "The f-string keeps the space, and the address becomes invalid. `urlencode` writes `Ash+Bay`."
+exercises:
+  - id: forecast
+    title: Rain at Rock & Pool
+    level: warm-up
+    concept: query-encoding
+    story: "Noor wants the forecast for any city where we have stations. Some city names have spaces, one even has an `&`."
+    task: "The starter has a pretend weather service, and reads a city with `input()`. It prints `Riverside: at most 5 mm`, or `no forecast for X` for an unknown city. But it builds the query with an f-string, which breaks for `Old Mill` and `Rock & Pool`. Build the query with `urlencode`."
+    hints:
+      - "Which characters in a city name can a URL not hold as they are?"
+      - "`urlencode` takes a dictionary and gives the text after `?`."
+      - "`url = f\"{base}/forecast?\" + urlencode({\"city\": city})`"
+    mustUse:
+      - { pattern: "urlencode\\(", say: "The output is right. Now build the query with `urlencode`." }
+    tests:
+      - { stdin: "Riverside", expect: "Riverside: at most 5 mm", about: "a name without spaces" }
+      - { stdin: "Old Mill", expect: "Old Mill: at most 1 mm", about: "a name with a space" }
+      - { stdin: "Rock & Pool", expect: "Rock & Pool: at most 7 mm", hidden: true, about: "a name with an ampersand" }
+      - { stdin: "Atlantis", expect: "no forecast for Atlantis", hidden: true, about: "an unknown city" }
+    solutionNotes: "`urlencode` turns `Rock & Pool` into `Rock+%26+Pool`. The server's `parse_qs` turns it back. Never glue text from outside into a URL: the same rule as never pasting text into SQL."
+  - id: careful-call
+    title: Four ways to fail
+    level: core
+    concept: request-errors
+    story: "Our program asks the weather office every ten minutes, all day. One bad answer must not stop it."
+    task: "The starter's `ask(url)` works only when everything goes well. Make it return one short line for every case: `rain: 5` for a good answer, `the service said 404` (or any other code) for an error answer, `too slow` after the timeout of 0.2 seconds, `no answer` when nobody listens, and `the answer is not JSON` for a body that is not JSON. The program reads names such as `forecast`, `busy`, `down` or `slow` until `end`."
+    hints:
+      - "Run it with `missing`. Which error stops the program, and which ones could come next?"
+      - "Put the `with urlopen(...)` block into `try`, with one `except` for each kind: `HTTPError`, `TimeoutError`, `URLError`, `json.JSONDecodeError`."
+      - "`HTTPError` must come before `URLError`, because it is a kind of `URLError`."
+    mustUse:
+      - { pattern: "except\\s+HTTPError", say: "The output is right. Now catch `HTTPError` for the error answers." }
+    tests:
+      - { stdin: "forecast\nmissing\nend", expect: "forecast -> rain: 5\nmissing -> the service said 404", about: "a good answer and a 404" }
+      - { stdin: "busy\ndown\nend", expect: "busy -> the service said 503\ndown -> no answer", about: "a busy service and no service" }
+      - { stdin: "broken\nslow\nforecast\nend", expect: "broken -> the answer is not JSON\nslow -> too slow\nforecast -> rain: 5", hidden: true, about: "a broken body, a slow answer, and a good one after them" }
+    solutionNotes: "Each `except` names one situation, so each gets its own message. A bare `except:` would hide bugs of your own too, such as a typo in a name. The timeout turns the worst case, waiting for ever, into a clear answer."
+  - id: retry
+    title: Try again, but not for ever
+    level: stretch
+    required: false
+    concept: timeout
+    story: "The weather office is sometimes busy for a few seconds. Amara wants our program to try again then, but never to hammer a service that is down, or to repeat a request that cannot succeed."
+    task: "Write `ask_with_retries(url, tries=3)` with the finished `ask`. After `the service said 503` or `too slow`, try again, up to 3 tries in all, and wait a little between them with `time.sleep`. Every other result is final at once. Join the failed tries and the end with ` / `, such as `try 1: the service said 503 / rain: 5`, or `try 1: too slow / try 2: too slow / try 3: too slow / gave up after 3 tries`."
+    hints:
+      - "Which two results say that a second try might work?"
+      - "Loop `for attempt in range(1, tries + 1):`, keep a list of failed lines, and `return` as soon as the result is final."
+      - "After the loop, return `\" / \".join(failed + [f\"gave up after {tries} tries\"])`. Sleep `0.05 * attempt` seconds between tries."
+    mustUse:
+      - { pattern: "\\bfor\\b|\\bwhile\\b", say: "The output is right. Now try again in a loop." }
+    tests:
+      - { stdin: "forecast\nflaky\nend", expect: "forecast -> rain: 5\nflaky -> try 1: the service said 503 / try 2: the service said 503 / rain: 5", about: "busy twice, then fine" }
+      - { stdin: "missing\nslow-once\nend", expect: "missing -> the service said 404\nslow-once -> try 1: too slow / rain: 5", about: "no second try for a 404, and slow once" }
+      - { stdin: "busy\ndown\nend", expect: "busy -> try 1: the service said 503 / try 2: the service said 503 / try 3: the service said 503 / gave up after 3 tries\ndown -> no answer", hidden: true, about: "always busy, and a service that is not running" }
+      - { stdin: "broken\nend", expect: "broken -> the answer is not JSON", hidden: true, about: "a broken body is final" }
+    solutionNotes: "The pause grows with each try (0.05, then 0.1 seconds). Real clients wait much longer, double the pause each time, and add a little randomness, so that a thousand clients do not all come back in the same second. This is called **exponential backoff**. And only idempotent requests may be repeated like this."
+ownWords:
+  prompt: "Priyanka asks why the weather call needs so many lines when `urlopen(url).read()` already works. Explain what can go wrong, and what each part of the careful version does."
+  model: "urlopen(url).read() works only on a good day. The service can answer with an error code, then urlopen raises HTTPError, which holds the code. Nobody may answer at all, then it raises URLError, for example Connection refused. The answer can be too slow; without a timeout the program could wait for ever, with timeout= it gets a TimeoutError. And the body can be broken, then json.loads raises JSONDecodeError. The careful version catches each one with its own except, HTTPError before URLError, and builds the query with urlencode so that names with spaces or & arrive whole."
+check:
+  - id: c-encode
+    type: output
+    concept: query-encoding
+    prompt: "What does this print?"
+    code: |
+      from urllib.parse import parse_qs, urlencode
+
+      query = urlencode({"city": "Rock & Pool"})
+      print(query)
+      print(parse_qs(query)["city"][0])
+    answer: "city=Rock+%26+Pool\nRock & Pool"
+    hint: "`&` becomes `%26`. `parse_qs` turns it back."
+    explain: "The client encodes, the server decodes, and the name arrives whole."
+  - id: c-http-error
+    type: choice
+    concept: request-errors
+    prompt: "The service answers 404 with a JSON body. How do you read that body?"
+    options:
+      - { text: "`error.read()` in the `except HTTPError as error:` block", correct: true }
+      - { text: "`response.read()` after the `try`", why: "Was a response ever given back to `response`?", mistake: urlopen-returns-errors }
+      - { text: "It is lost when the error is raised", why: "The error object carries the whole answer.", mistake: error-loses-body }
+    explain: "`HTTPError` is also a response: it has `code`, `headers` and `read()`."
+  - id: c-timeout
+    type: choice
+    concept: timeout
+    prompt: "Why should every call of `urlopen` in a program that runs for a long time have a `timeout`?"
+    options:
+      - { text: "Without it, one service that never answers can stop the program for ever", correct: true }
+      - { text: "Without it, the request is not sent at all", why: "The request is sent. The question is how long we wait.", mistake: timeout-sends }
+      - { text: "It makes the service answer faster", why: "Can the client change the speed of the server?", mistake: timeout-speeds-up }
+    explain: "A timeout turns waiting for ever into a clear `TimeoutError`, which the program can handle."
+  - id: c-order-except
+    type: order
+    concept: request-errors
+    prompt: "Catch the error answer and the missing answer, each with its own message. It prints `no answer`. One line does not belong."
+    lines: ["from urllib.error import HTTPError, URLError", "try:", "    raise URLError(\"refused\")", "except HTTPError as error:", "    print(\"the service said\", error.code)", "except URLError:", "    print(\"no answer\")"]
+    extra: ["except Exception:"]
+    hint: "The more special kind comes first."
+    explain: "`HTTPError` first, because it is a kind of `URLError`. A catch-all `Exception` would hide your own bugs."
+  - id: c-predict
+    type: output
+    concept: request-errors
+    prompt: "This function sorts results into final and worth a retry. What does it print?"
+    code: |
+      def again(result):
+          return result in ["the service said 503", "too slow"]
+
+
+      for r in ["the service said 404", "too slow", "rain: 2"]:
+          print(r, again(r))
+    answer: "the service said 404 False\ntoo slow True\nrain: 2 False"
+    hint: "Only two results are in the list."
+    explain: "A 404 will not go away, a timeout may. A good answer needs no second try."
+  - id: c-blank
+    type: blank
+    concept: urlopen
+    prompt: "Read the JSON answer into a dictionary. Fill in the function."
+    code: |
+      import io
+      import json
+
+      response = io.BytesIO(b'{"rain": [2, 6]}')
+      forecast = json.____(response.read())
+      print(max(forecast["rain"]))
+    accept: ["loads"]
+    hint: "The function that turns JSON text (or bytes) into Python data."
+    explain: "`json.loads` reads text or bytes. `json.load` would read from the file object itself; here the body was already read."
+  - id: c-bug
+    type: bug
+    concept: timeout
+    prompt: "This loop asks every ten minutes, and one day it stops for good without a word. Choose the line to repair."
+    code: |
+      import time
+      from urllib.request import urlopen
+
+      while True:
+          with urlopen("http://127.0.0.1:8000/forecast") as response:
+              print(response.read().decode())
+          time.sleep(600)
+    line: 5
+    hint: "What does `urlopen` do when the service accepts the connection and then says nothing?"
+    explain: "Without `timeout=`, the call can wait for ever. Add `timeout=5`, and handle the errors in `try`."
+references:
+  - { title: "Python documentation: urllib.request", url: "https://docs.python.org/3.10/library/urllib.request.html" }
+  - { title: "Python documentation: urllib.error", url: "https://docs.python.org/3.10/library/urllib.error.html" }
+  - { title: "Python documentation: urllib.parse.urlencode", url: "https://docs.python.org/3.10/library/urllib.parse.html#urllib.parse.urlencode" }
+  - { title: "Wikipedia: Exponential backoff", url: "https://en.wikipedia.org/wiki/Exponential_backoff" }

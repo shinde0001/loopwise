@@ -1,0 +1,247 @@
+=== open | Every partner, their own words
+
+Three partners now use the service. Each one asked for new actions, and each got their own path:
+
+```
+GET /getBooking?id=3
+GET /makeBooking?station=Park
+GET /hotel_cancel?booking=3
+POST /bookingChange
+```
+
+<Say who="Noor" role="data work">Four actions, four styles. Two of them change data with GET. And every new partner asks us for a manual.</Say>
+
+<Say who="Amara" role="servers">If the paths followed one simple rule, nobody would need a manual. They could guess.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Things and what to do with them
+
+### Resources: the nouns
+
+**REST** is a common way to lay out a web service. The name is short for "representational state transfer", from a doctoral thesis by Roy Fielding in the year 2000. You do not need the theory. You need two rules.
+
+**Rule one: a path names a thing.** Such a thing is called a **resource**. A path never says what to do.
+
+| Path | Resource |
+|---|---|
+| `/bookings` | the collection of all bookings |
+| `/bookings/3` | booking number 3 |
+| `/stations/Park` | the station Park |
+| `/stations/Park/bikes` | the bikes at Park |
+
+<Ask id="noun-or-verb" />
+
+### Methods: the verbs
+
+**Rule two: the method says what to do with the thing.** HTTP has a few methods, and each has a fixed meaning:
+
+| Method | Does | Typical answer |
+|---|---|---|
+| GET | reads, changes nothing | 200 OK and the data |
+| POST | creates a new item in a collection | 201 Created and its address |
+| PUT | replaces the item at this address | 200 OK |
+| DELETE | removes the item at this address | 204 No Content |
+
+There is also **PATCH**, which changes only some fields of an item. It works like PUT, so this lesson leaves it out.
+
+With these two rules, a partner can guess: the bookings are at `/bookings`, booking 3 is at `/bookings/3`, and cancelling it is `DELETE /bookings/3`. Think of a library: the shelf labels are the nouns, and "borrow", "return" and "look" are the verbs. Nobody prints a separate label for "borrow book 3".
+
+<Ask id="which-method" />
+
+<Ask id="created-code" />
+
+### Codes for changes
+
+Changes bring new answers. Beside 200 and 404 you need these:
+
+- **201 Created**: a POST made something new. A `Location` header gives its address.
+- **204 No Content**: done, nothing to say. Usual after DELETE.
+- **400 Bad Request**: the client sent something the server cannot read, such as broken JSON.
+- **409 Conflict**: the request is fine, but it clashes with the current state. Example: hiring at a station with no bikes.
+
+<Ask id="conflict" />
+
+### A body that the server reads
+
+POST and PUT bring data in their body, almost always as JSON. In the handler, two lines read it:
+
+```python
+length = int(self.headers["Content-Length"])
+data = json.loads(self.rfile.read(length))
+```
+
+`self.rfile` is the line from the client, as `self.wfile` is the line back. You must say how many bytes to read: `Content-Length` tells you.
+
+<Ask id="read-length" />
+
+If the text is not JSON, `json.loads` raises `json.JSONDecodeError`. That is the client's mistake, so the answer is 400, never a crash.
+
+<Ask id="bad-json-code" />
+
+### Twice is not always the same
+
+Networks break. An app that got no answer often sends the same request again. Is that safe?
+
+A request is **idempotent** when sending it twice leaves the same state as sending it once. GET, PUT and DELETE are idempotent. POST is not: two POSTs make two bookings.
+
+Try it with a small booking service:
+
+<RestLabPy />
+
+<Ask id="idempotent-which" />
+
+<Note>
+
+**The idea in three lines**
+
+- The path names a thing, and the method says what to do with it.
+- The status code tells how it went: 201 created, 204 done, 400 bad request, 404 missing, 409 conflict.
+- GET, PUT and DELETE may be repeated safely; POST may not.
+
+</Note>
+
+<Deeper title="For the curious: making POST safe to repeat">
+
+Payment services face the worst case: a payment sent twice. Many of them let the client send a header such as `Idempotency-Key` with a random value of its own. The server remembers the keys it has seen. A second POST with the same key gets the first answer again, and nothing is paid twice.
+
+</Deeper>
+
+=== inside | What arrives in the handler
+
+Here is a POST, seen from inside `do_POST`. `add_header` puts a header into the request: here the client says that the body is JSON.
+
+<Code name="read-body" title="The body, as the handler sees it" />
+
+The handler gets bytes. They are exactly the JSON text that the client made. The server does not check them: that is your work. Here is what happens with text that is not JSON:
+
+<Code name="bad-json" title="Broken JSON, a clear answer" />
+
+And here are POST, PUT and DELETE, each sent twice:
+
+<Code name="twice" title="Each request twice" />
+
+<Ask id="predict-delete-twice" />
+
+<Deeper title="For the curious: a method that the handler does not know">
+
+Send a PATCH to a handler that has no `do_PATCH`, and `http.server` answers **501 Not Implemented**, with a small HTML page as the body. A framework would answer **405 Method Not Allowed** and list the methods that the path accepts. 405 is the better answer: the path exists, only the verb is wrong.
+
+</Deeper>
+
+=== read | Read every line
+
+A POST creates booking 1. The server answers 201 and the address of the new booking.
+
+<Read />
+
+Send a second POST with Harbour, and print both addresses.
+
+<Code name="example" title="Create a booking" edit />
+
+=== predict | Which code, which state?
+
+<Ask id="bug-number" />
+
+<Ask id="predict-loads" />
+
+<Ask id="order-post" />
+
+=== write | A service with three verbs
+
+POST, PUT and DELETE on bookings, and a helper `send` that plays the client.
+
+<Code name="write-it" title="Bookings with three verbs" edit />
+
+<Try>
+
+- Send `send("DELETE", "/bookings/9")`. Which code comes back?
+- Send a PUT for booking 9 that does not exist. What happens, and is that what you want?
+- Add `do_GET` for `/bookings/2`, with 404 when it is missing.
+
+</Try>
+
+=== solve | Three verbs of your own
+
+<Exercise id="delete-booking" />
+
+<Exercise id="create-booking" />
+
+<Exercise id="put-booking" />
+
+=== judge | Use it well
+
+### When REST fits, and when not
+
+REST fits most services that keep **things**: bookings, stations, customers, trips. It is what partners expect, and tools understand it.
+
+It fits less when the work is an **action** without a thing, such as "send all reports now". Then a POST to a resource for the action is usual: `POST /report-runs`. Services that answer many kinds of questions at once sometimes use **GraphQL** instead, or **gRPC** between their own programs.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Verbs in the path">
+
+`/cancelBooking` forces every partner to read your manual. `DELETE /bookings/3` they can guess.
+
+</Trap>
+
+<Trap title="Numbers from the length">
+
+`len(bookings) + 1` gives a number that already exists after a delete, and the new booking overwrites an old one. Use a counter that only grows.
+
+</Trap>
+
+<Trap title="A crash for broken JSON">
+
+An uncaught `JSONDecodeError` ends the request without any answer. The client sees a closed connection and cannot know why. Catch it and answer 400.
+
+</Trap>
+
+<Trap title="Repeating a POST">
+
+An app that repeats every request after a network error makes double bookings. Repeat GET, PUT and DELETE; repeat POST only with an idempotency key.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Public services** of banks, weather offices, maps and shops describe their REST paths in a document, often in a format called **OpenAPI**. FastAPI writes that document for you from your code.
+- **Admin pages** in a browser send exactly these methods behind every button.
+
+### Interview questions
+
+<Interview q="What is the difference between PUT and POST?">
+POST sends a new item to a collection, and the server chooses its address. PUT replaces the item at an address that the client names. PUT is idempotent, POST is not.
+</Interview>
+
+<Interview q="What does idempotent mean, and why does it matter?">
+Doing it twice leaves the same state as doing it once. It matters because clients repeat requests after timeouts. Idempotent requests can be repeated safely.
+</Interview>
+
+<Interview q="Which status code for a request whose JSON is broken, and which for a booking at an empty station?">
+400 Bad Request for the broken JSON: the client must fix the request. 409 Conflict for the empty station: the request is fine, but the state does not allow it now.
+</Interview>
+
+### What this connects to
+
+**Exceptions** from Python Intermediate turn broken input into a clear 400. **Generators** and `itertools.count` hand out numbers that never repeat. **Transactions** from the module on databases make sure a change happens completely or not at all.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | The other side of the line
+
+The service is tidy now. Then Noor has a request of their own.
+
+<Say who="Noor" role="data work">The weather office has a service too. If rain is coming, we want to move bikes into the covered stations. So this time, our program is the client. And their server will not always be fast, or even up.</Say>
+
+Asking is easy. Asking well, when the other side is slow or broken, is a skill.
+
+**Next time:** calling a web service.
+
+<Finish />

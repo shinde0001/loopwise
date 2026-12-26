@@ -935,6 +935,86 @@ const cppFileRules: Rule[] = [
  * the name of its warning (unused_variables) or "rustc" in `option`; gcc's options all begin with -W.
  */
 const rustRules: Rule[] = [
+  [/^missing lifetime specifier/, () => ({
+    mistake: "missing-lifetime", title: "Rust cannot tell how long this borrow lasts",
+    why: "A function or struct that holds or returns a borrow must say which value the borrow comes from. With two or more places to borrow from, Rust cannot guess.",
+    fix: "Add a lifetime name, such as <'a>, and write &'a on the borrows that belong together.",
+  })],
+  [new RegExp(`^${q}?([^'’\`]+)${q} does not live long enough`), (m) => ({
+    mistake: "does-not-live-long-enough", title: `${m[1]} ends before the borrow of it is finished`,
+    why: `${m[1]} is dropped at the closing brace of its block. A borrow of it that is used after that point would point at nothing.`,
+    fix: "Move the value out to a longer block, or finish with the borrow before the block ends.",
+  })],
+  [/^cannot return (?:reference to|value referencing) (?:local variable|temporary value|function parameter)/, () => ({
+    mistake: "return-local-borrow", title: "A borrow of a local value cannot leave the function",
+    why: "Local values are dropped when the function ends. A borrow of one would point at nothing in the caller.",
+    fix: "Return the value itself (for example a String instead of a &str), or borrow from something the caller owns.",
+  })],
+  [/^type annotations needed/, () => ({
+    mistake: "needs-type", title: "Rust cannot tell which type you want here",
+    why: "Some calls, such as collect() or parse(), can produce many types. Nothing in the line says which one you mean.",
+    fix: "Name the type: let x: Vec<i32> = ..., or write collect::<Vec<i32>>().",
+  })],
+  [new RegExp(`^cannot assign to ${q}?([^'’\`]+)${q}?, which is behind a ${q}?&${q}? reference`), (m) => ({
+    mistake: "assign-behind-ref", title: `${m[1]} is behind a reference that only reads`,
+    why: "A & reference lets you look, not change. To change the value you need a &mut reference.",
+    fix: "Ask for &mut in the signature and pass &mut at the call.",
+  })],
+  [/^non-exhaustive patterns/, () => ({
+    mistake: "non-exhaustive", title: "Your match does not cover every case",
+    why: "Rust makes sure that every possible value has an arm. One or more cases here would have no answer.",
+    fix: "Add the missing arms, or a last arm with _ => ... for all the rest.",
+  })],
+  [new RegExp(`^${q}?([^'’\`]+)${q}? doesn${q}t implement ${q}?(?:std::fmt::)?Debug`), (m) => ({
+    mistake: "no-debug", title: `${m[1]} cannot be printed with {:?} yet`,
+    why: "{:?} needs the type to know how to show itself for debugging. Your own types do not, until you say so.",
+    fix: "Write #[derive(Debug)] above the struct or enum.",
+  })],
+  [/^the `\?` operator can only be used/, () => ({
+    mistake: "question-mark-place", title: "? can only be used where the function can return the error",
+    why: "? hands an error to the caller. A function that returns nothing, such as main without a Result, has nobody to hand it to.",
+    fix: "Change the return type to Result<(), Box<dyn std::error::Error>> (or Option), and end with Ok(()).",
+  })],
+  [/^`\?` couldn.t convert the error/, () => ({
+    mistake: "question-mark-convert", title: "? cannot turn this error into the error type of your function",
+    why: "? converts the error with From. No conversion is written from this error type to yours.",
+    fix: "Implement From<TheOtherError> for your error type, or use .map_err(...) before the ?.",
+  })],
+  [new RegExp(`^binary operation ${q}?([^'’\`]+)${q}? cannot be applied to type`), (m) => ({
+    mistake: "no-operator", title: `${m[1]} does not work on this type yet`,
+    why: "Operators such as == and < are traits. A type that has not got the trait cannot be used with them.",
+    fix: "Add #[derive(PartialEq)] for ==, or #[derive(PartialOrd)] for < and >, or write the impl yourself.",
+  })],
+  [/^(?:function|struct|field|method|constant|module|enum) `[^`]+` (?:of struct `[^`]+` )?is private/, () => ({
+    mistake: "private-item", title: "This item is private",
+    why: "In Rust everything in a module is private unless you write pub. Code outside the module cannot use it.",
+    fix: "Write pub in front of the item (and in front of each field that others must read or set).",
+  })],
+  [/^file not found for module/, () => ({
+    mistake: "module-file-missing", title: "The file for this module is missing",
+    why: "mod name; tells Rust to read name.rs (or name/mod.rs) next to this file. Rust found neither.",
+    fix: "Create the file with that exact name, or write the module body in braces.",
+  })],
+  [/^failed to resolve: (?:use of undeclared (?:crate or )?module|could not find|unresolved import)/, () => ({
+    mistake: "unknown-module", title: "Rust does not know this module or crate",
+    why: "A path such as a::b only works if a is a module you declared with mod, or a crate that is available.",
+    fix: "Check the spelling, declare the module with mod, and add a use line if the path is long.",
+  })],
+  [/^no field `[^`]+` on type/, () => ({
+    mistake: "no-field", title: "This type has no field with that name",
+    why: "A field name must be exactly as written in the struct. A type parameter T has no fields at all.",
+    fix: "Check the spelling, or use a method of a trait that gives you the value.",
+  })],
+  [/^the trait `[^`]+` is not dyn compatible|cannot be made into an object/, () => ({
+    mistake: "not-dyn", title: "This trait cannot be used as dyn Trait",
+    why: "dyn Trait needs every method to work without knowing the real type. Methods that return Self or are generic cannot do that.",
+    fix: "Remove or change those methods, or use generics instead of dyn.",
+  })],
+  [/^(?:the trait bound `[^`]+` is not satisfied|can.t compare `[^`]+` with `[^`]+`|the trait `[^`]+` is not implemented for)/, () => ({
+    mistake: "trait-missing", title: "This type does not have the ability that is asked for here",
+    why: "A function with a bound such as T: Display, or a call such as sort() or ==, only accepts types that have that trait. This one does not.",
+    fix: "Derive or implement the trait for your type. Numbers like f64 have no full ordering: sort them with sort_by and partial_cmp.",
+  })],
   [new RegExp(`^(?:borrow|use) of moved value: ${q}([^'’\`]+)`), (m) => ({
     mistake: "use-after-move", title: `${m[1]} has moved away`,
     why: `A String or a Vec has exactly one owner. When you wrote let other = ${m[1]}, or passed ${m[1]} to a function, the value moved there. The old name is empty now, so Rust does not let you use it.`,
@@ -1193,6 +1273,7 @@ const bashRules: [RegExp, Omit<Explanation, "line" | "severity" | "original">][]
 
 /** Matched against the message of a Rust panic. */
 const rustPanics: [RegExp, Omit<Explanation, "line" | "severity" | "original">][] = [
+  [/^(?:range end index|slice index starts at) /, { mistake: "out-of-bounds", title: "This part of the list does not exist", why: "A slice a..b must stay inside the list: b can be at most the length, and a cannot be after b.", fix: "Check the length first, or use .get(a..b), which gives None instead of stopping." }],
   [/^index out of bounds/, { mistake: "out-of-bounds", title: "This position does not exist", why: "A Vec with 3 items has the positions 0, 1 and 2. Rust checks every position, and stops the program rather than read memory that is not part of the Vec.", fix: "Compare the position with .len() first, or use .get(i), which gives None instead of stopping." }],
   [/^(?:byte index|end byte index|start byte index) .* (?:out of range|is not a char boundary)/, { mistake: "out-of-bounds", title: "This part of the text does not exist", why: "The text is shorter than the part you asked for, or the position falls inside a letter such as é, which takes two bytes.", fix: "Check .len() of the text first, or use .chars() to go letter by letter." }],
   [/^attempt to (?:add|subtract|multiply|negate|shift left|shift right) with overflow/, { mistake: "overflow", title: "A number went past the limit of its type", why: "Each number type has a smallest and a largest value. A u8 holds 0 to 255, a u32 cannot go below 0. The result here did not fit, so Rust stopped the program instead of giving a wrong number.", fix: "Use a bigger type, or a signed one (i32) if it can go below 0. Or check before the calculation." }],

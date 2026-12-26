@@ -1,0 +1,362 @@
+id: closures
+title: "Small functions without a name: closures"
+tagline: Write a rule where you need it, let it use the values around it, and hand it to a function.
+minutes: 35
+concepts: [closure-syntax, capture, closure-types, closure-as-argument, fn-mut, move-closure]
+requires: [trait-bounds, slices]
+goals:
+  - Write a closure with parameters between bars, and call it
+  - Explain how a closure captures the variables around it, and when it needs mut
+  - Hand a closure to a function, such as retain or your own function with impl Fn
+  - Choose between a closure and a fn, and explain what move does
+example:
+  output: |
+    130 busy: true
+    On busy trips: 431
+  lines:
+    "2": "The limit for a busy trip. It is a plain variable, not a parameter of anything."
+    "3": "The passengers of five trips of the season."
+    "4": "A **closure**: the parameter `passengers` stands between the bars, the body after them. The body uses `limit` from around it: the closure **captures** it."
+    "5": "The closure is called like a function. 130 > 100, so it gives `true`."
+    "6": "The sum of the passengers on busy trips. `mut`, because the closure below changes it."
+    "7": "A second closure. Its body **changes** `total`, so it borrows `total` with `&mut`, and the closure itself must be `mut`."
+    "8": "Go through the trips. Each `p` is a `&u32`, a borrow of one number in the list."
+    "9": "Ask the first closure. `*p` reaches the number behind the borrow."
+    "10": "Call the second closure: it adds the passengers to `total`."
+    "13": "After the last call of `add`, its borrow has ended, so `total` may be read again: 120 + 210 + 101."
+demos:
+  keep-loop: { output: "[120, 210, 101]\n" }
+  first-closure: { output: "true false\nThe limit is still 100\n" }
+  one-type: { fails: mismatched-types }
+  retain: { output: "[120, 210, 101]\n" }
+  count-if: { output: "Busy: 2\nNearly empty: 2\n" }
+  counter: { output: "3 tickets, 1600 cents\n" }
+  not-mut: { fails: not-mutable }
+  move-name: { fails: use-after-move }
+  give-once: { output: "Heron\n" }
+  peek-total: { fails: borrow-conflict }
+  write-it: { output: "400\n1750\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: closure-syntax
+    prompt: "Pim wants to write the test for a question right where the question is asked, and the test should know the limit by itself. What would help most?"
+    options:
+      - { text: "A global constant LIMIT that every function can read", why: "And when the limit is 80 for one question and 100 for the next?", mistake: constant-for-everything }
+      - { text: "One big function with a parameter for every possible question", why: "Every new question changes that function and all its calls.", mistake: one-big-function }
+      - { text: "A small function, written in place, that can use the limit next to it", correct: true }
+      - { text: "Copy the loop for every question and change the if", why: "That works today. With ten questions, you have ten loops to keep right.", mistake: copy-the-loop }
+    explain: "That is a **closure**: a small function without a name, written where it is needed, which may use the variables around it."
+  - id: fill-bars
+    type: blank
+    concept: closure-syntax
+    prompt: "Fill the gap, so that `is_small` is a closure with one parameter `p` of type `u32`."
+    code: |
+      fn main() {
+          let is_small = ____ p < 10;
+          println!("{}", is_small(4));
+      }
+    accept: ["|p: u32|", "|p:u32|", "| p: u32 |"]
+    hint: The parameters of a closure stand between two vertical bars.
+    explain: "`|p: u32| p < 10` is a closure: `p` between the bars, and the body after them. The program prints `true`."
+  - id: closure-sees
+    type: choice
+    concept: capture
+    prompt: "`let is_busy = |passengers: u32| passengers > limit;` Where does `limit` come from?"
+    options:
+      - { text: "It must be a second parameter of the closure", why: "Look between the bars. How many parameters are there?", mistake: capture-is-parameter }
+      - { text: "From the variables around the closure, which it captures", correct: true }
+      - { text: "Rust gives every closure a variable called limit", why: "Rust gives closures nothing. Where was limit made?", mistake: capture-is-magic }
+      - { text: "It is copied into the closure each time you call it", why: "Without move, the closure borrows limit. Nothing is copied at each call.", mistake: capture-copies }
+    explain: "A closure may use the variables that exist where it is written. It captures them, here by borrowing `limit` to read it."
+  - id: one-type-why
+    type: choice
+    concept: closure-syntax
+    prompt: "`let double = |x| x * 2;` is called with `2u8`, then with `3u32`. Why does Rust refuse the second call?"
+    options:
+      - { text: "A closure must always have written types", why: "The first call worked without them.", mistake: closure-needs-types }
+      - { text: "Closures may be called only once", why: "Only a closure that gives a captured value away. This one captures nothing.", mistake: closure-once }
+      - { text: "u32 cannot be multiplied by 2", why: "It can. What did the first call decide?", mistake: closure-needs-types }
+      - { text: "The first call fixed x to u8, and a closure has only one set of types", correct: true }
+    explain: "Rust guesses the types of a closure from its first use, and then they are fixed. A closure is not generic. For many types, write a `fn` with a type parameter."
+  - id: predict-count-if
+    type: output
+    concept: closure-as-argument
+    prompt: "One counting function, two rules. What appears?"
+    code: |
+      fn count_if(trips: &[u32], test: impl Fn(u32) -> bool) -> usize {
+          let mut n = 0;
+          for p in trips {
+              if test(*p) {
+                  n += 1;
+              }
+          }
+          n
+      }
+
+      fn main() {
+          let trips = vec![80, 150, 101, 100, 30];
+          let limit = 100;
+          println!("{} {}", count_if(&trips, |p| p > limit), count_if(&trips, |p| p >= limit));
+      }
+    answer: "2 3"
+    hint: Is 100 greater than 100?
+    explain: "The first rule counts 150 and 101. The second also counts 100. `count_if` stays the same, only the rule changes."
+  - id: counter-mut
+    type: choice
+    concept: fn-mut
+    prompt: "Why does `record` in the ticket demo need `let mut record = ...`?"
+    options:
+      - { text: "Because its body changes total and sold, so each call changes what the closure holds", correct: true }
+      - { text: "Because every closure must be mut", why: "is_busy in the example has no mut, and works.", mistake: closure-always-mut }
+      - { text: "Because it is called three times", why: "is_busy is called many times without mut. What does record do that is_busy does not?", mistake: closure-always-mut }
+      - { text: "Because fare is a parameter", why: "Parameters are fine without mut. Look at what the body changes.", mistake: capture-is-parameter }
+    explain: "A closure that changes a captured variable holds a `&mut` borrow of it. Calling it changes something, so the closure itself must be `mut`. Its trait is `FnMut`."
+  - id: move-what
+    type: choice
+    concept: move-closure
+    prompt: "After `let announce = move || println!(\"Now boarding: {}\", name);` with `name` a String, what is true?"
+    options:
+      - { text: "The closure borrows name, so name can still be printed", why: "That is what happens without move.", mistake: move-borrows }
+      - { text: "move copies the String, so both have the text", why: "A String is never copied by itself.", mistake: hidden-copy }
+      - { text: "The String moved into the closure, and the name outside is empty", correct: true }
+      - { text: "The closure may be called only once now", why: "It only prints name. Printing does not give the String away.", mistake: move-means-once }
+    explain: "`move` makes the closure take its captured values. A `String` moves in. The closure can still be called many times, because it only reads its own String."
+  - id: once-why
+    type: choice
+    concept: move-closure
+    prompt: "`let hand_over = || name;` returns the String `name`. Why can it be called only once?"
+    options:
+      - { text: "Because it has no parameters", why: "A closure without parameters can usually be called as often as you like.", mistake: closure-once }
+      - { text: "Because the first call gives the String away, and then there is nothing left to give", correct: true }
+      - { text: "Because it was written without move", why: "move or not, what does the body do with name?", mistake: move-means-once }
+      - { text: "Because closures that return a value are FnOnce", why: "is_busy returns a bool and is called many times.", mistake: closure-once }
+    explain: "The body moves `name` out as its result. That works once. Its trait is `FnOnce`, and a second call is refused with `use of moved value: hand_over`."
+  - id: predict-shadow
+    type: output
+    concept: capture
+    prompt: "A new `limit` after the closure. What appears?"
+    code: |
+      fn main() {
+          let limit = 100;
+          let is_busy = |p: u32| p > limit;
+          let limit = 50;
+          println!("{} {}", is_busy(80), limit);
+      }
+    answer: "false 50"
+    hint: Which limit existed when the closure was written?
+    explain: "The second `let limit` makes a new variable with the same name. The closure still borrows the first one, which holds 100. So 80 is not busy."
+  - id: predict-counter
+    type: output
+    concept: fn-mut
+    prompt: "A closure that counts its calls. What appears?"
+    code: |
+      fn main() {
+          let mut calls = 0;
+          let mut sell = |fare: u32| {
+              calls += 1;
+              fare * 2
+          };
+          let a = sell(250);
+          let b = sell(450);
+          println!("{} {} {}", a, b, calls);
+      }
+    answer: "500 900 2"
+    hint: The last line of the body is its value. What does each call also change?
+    explain: "Each call adds 1 to `calls` and gives back the fare times 2. After the last call, the borrow ends, and `calls` can be printed."
+  - id: predict-retain
+    type: output
+    concept: closure-as-argument
+    prompt: "retain with a rule. What appears?"
+    code: |
+      fn main() {
+          let mut fares = vec![450, 250, 900, 250, 700];
+          let cheap = 300;
+          fares.retain(|f| *f > cheap);
+          println!("{:?}", fares);
+      }
+    answer: "[450, 900, 700]"
+    hint: retain keeps the items for which the rule says true.
+    explain: "The closure gets each fare as a `&i32` and says whether to keep it. The two fares of 250 are removed, the order stays."
+  - id: bug-total
+    type: bug
+    concept: fn-mut
+    prompt: "The compiler refuses this program with `cannot borrow total as immutable because it is also borrowed as mutable`. Choose the line where `total` is used too early."
+    code: |
+      fn main() {
+          let mut total = 0;
+          let mut add = |fare: u32| total += fare;
+          add(450);
+          add(250);
+          println!("{}", total);
+          add(900);
+      }
+    line: 6
+    hint: Until its last call, the closure holds a borrow for changing.
+    explain: "`add` is used again on line 7, so its `&mut` borrow of `total` lasts until then. Line 6 reads `total` in the middle. Move the print below the last call."
+  - id: order-closure
+    type: order
+    concept: closure-syntax
+    prompt: "Build the program that prints the fare for 3 people. One line does not belong."
+    lines: ["let fare = 450;", "let price = |people: u32| people * fare;", "println!(\"{}\", price(3));"]
+    extra: ["let price = fn(people: u32) people * fare;"]
+    hint: Which way of writing a function without a name uses bars?
+    explain: "A closure is written with bars around its parameters. The line with `fn` is not Rust: a `fn` needs a name and braces, and could not see `fare`."
+  - id: which-tool
+    type: choice
+    concept: closure-as-argument
+    prompt: "Which job is better done with a named fn than with a closure?"
+    options:
+      - { text: "The rule for one call of retain: keep the fares above a limit", why: "One short rule, used once, with a value from around it: the classic closure.", mistake: fn-for-everything }
+      - { text: "The rule for sort_by_key: sort the trips by passengers", why: "A short rule, written in the call. Why give it a name?", mistake: fn-for-everything }
+      - { text: "Checking a booking in twenty lines, used in five places of the program", correct: true }
+      - { text: "Counting the calls of a ticket function in a variable next to it", why: "That needs a variable from around it. Which kind can use it?", mistake: fn-for-everything }
+    explain: "Closures are for short rules in place. Long logic that is used in many places deserves a name, a `fn`, and its own tests."
+check:
+  - id: c-what
+    type: choice
+    concept: closure-syntax
+    prompt: "What is a closure?"
+    options:
+      - { text: "A function that closes the program at the end", why: "The name has nothing to do with ending the program.", mistake: capture-is-magic }
+      - { text: "A small function without a name, which may use the variables around it", correct: true }
+      - { text: "A function inside an impl block", why: "That is a method.", mistake: closure-is-method }
+      - { text: "A loop that stops by itself", why: "A closure is not a loop. What do the bars hold?", mistake: capture-is-magic }
+    explain: "A closure is written `|parameters| body`. It captures the variables that it uses from around it."
+  - id: c-output
+    type: output
+    concept: capture
+    prompt: "What appears?"
+    code: |
+      fn main() {
+          let fare = 300;
+          let for_group = |people: u32| people * fare;
+          println!("{} {}", for_group(2), for_group(5));
+      }
+    answer: "600 1500"
+    hint: The closure reads fare each time it is called.
+    explain: "The closure captures `fare` with a borrow, and multiplies it by the parameter."
+  - id: c-mut
+    type: choice
+    concept: fn-mut
+    prompt: "`let add = |f: u32| total += f;` and then `add(450);`. The compiler says `cannot borrow add as mutable`. What is the fix?"
+    options:
+      - { text: "Write move before the bars", why: "Then total would be copied in, and the total outside would stay 0.", mistake: move-borrows }
+      - { text: "Write let mut total", why: "Look at the name in the message. Which variable does it mean?", mistake: closure-always-mut }
+      - { text: "Write let mut add", correct: true }
+      - { text: "Give the closure a second parameter for total", why: "That would change the whole idea. The message names one small fix.", mistake: capture-is-parameter }
+    explain: "A closure that changes what it captured must itself be `mut`, because each call changes it. Here `total` also needs `let mut`, if it does not have it already."
+  - id: c-move
+    type: choice
+    concept: move-closure
+    prompt: "`let limit = 100; let f = move |p: u32| p > limit;` May the program still print `limit` after this line?"
+    options:
+      - { text: "Yes, a number is copied into the closure", correct: true }
+      - { text: "No, limit moved into the closure", why: "What happens to a number when it moves?", mistake: number-moves }
+      - { text: "Only if f is never called", why: "Calling f does not matter here. What kind of value is limit?", mistake: number-moves }
+      - { text: "No, move closures lock all variables around them", why: "move takes only what the body uses, and numbers are copied.", mistake: number-moves }
+    explain: "`move` takes the captured values. A number is a value that is copied, so the closure has its own 100, and `limit` outside still works."
+  - id: c-blank
+    type: blank
+    concept: closure-as-argument
+    prompt: "Fill the gap, so that `check` takes any closure that gets a `u32` and gives a `bool`."
+    code: |
+      fn check(p: u32, rule: impl ____) -> bool {
+          rule(p)
+      }
+
+      fn main() {
+          println!("{}", check(120, |p| p > 100));
+      }
+    accept: ["Fn(u32) -> bool", "Fn(u32)->bool", "FnOnce(u32) -> bool"]
+    hint: The trait for closures that can be called, with the parameter type and the result type.
+    explain: "`impl Fn(u32) -> bool` accepts every closure with that shape. `FnOnce` would also work here, because `check` calls the rule only once. `FnMut` would need `mut rule` as well."
+  - id: c-bug
+    type: bug
+    concept: move-closure
+    prompt: "The compiler refuses this program. Choose the line it complains about."
+    code: |
+      fn main() {
+          let ferry = String::from("Kestrel");
+          let take = move || ferry;
+          let name = take();
+          println!("{}", name);
+          println!("{}", ferry);
+      }
+    line: 6
+    hint: Where is the String now?
+    explain: "`move` took `ferry` into the closure, and the call gave it to `name`. The old name `ferry` is empty, so line 6 is refused."
+  - id: c-fnonce
+    type: choice
+    concept: closure-types
+    prompt: "Which closure can be called only once?"
+    options:
+      - { text: "|p: u32| p > limit", why: "It only reads limit.", mistake: closure-once }
+      - { text: "|f: u32| total += f", why: "It changes total, but keeps nothing for itself. It can be called again.", mistake: closure-once }
+      - { text: "|| println!(\"{}\", name)", why: "Printing only reads name.", mistake: closure-once }
+      - { text: "|| name, where name is a String", correct: true }
+    explain: "A closure that gives a captured value away as its result is `FnOnce`. Reading is `Fn`, changing is `FnMut`, and both can be called many times."
+exercises:
+  - id: busy-trips
+    title: The busy trips
+    level: warm-up
+    concept: capture
+    story: "Halla gives a limit, and wants to know how many trips of the day were above it."
+    task: "The user types the limit on the first line, then the passengers of all trips on the second line, separated by spaces. Write a closure `is_busy` that uses the limit and says whether a trip has **more** passengers than the limit. Count the busy trips with it, and print `Busy: 2`. Remove the line of the starter that prints each trip."
+    hints:
+      - "Which value from around the closure must it use?"
+      - "`let is_busy = |passengers: u32| passengers > limit;`. Then call it in the loop."
+      - "Make `busy` mutable, and in the loop: `if is_busy(passengers) { busy += 1; }`."
+    mustUse:
+      - { pattern: "=\\s*(move\\s*)?\\|[^|]*\\|", say: "The count is right. Please write the test as a closure, such as `let is_busy = |p: u32| ...`." }
+    tests:
+      - { stdin: "100\n120 45 210 98 101\n", expect: "Busy: 3", about: "five trips, limit 100" }
+      - { stdin: "50\n10 20\n", expect: "Busy: 0", about: "no busy trip" }
+      - { stdin: "0\n1 2 3\n", expect: "Busy: 3", about: "limit 0" }
+      - { stdin: "100\n100 101 99\n", expect: "Busy: 1", hidden: true, about: "a trip exactly at the limit" }
+    solutionNotes: "The closure captures `limit` with a borrow and reads it at every call. `100 > 100` is false: a trip exactly at the limit is not busy. Write the rule once, in one place, and the tests tell you if it is right."
+  - id: day-total
+    title: The total of the day
+    level: core
+    concept: fn-mut
+    story: "Pim types the fares of the day, one per line, and the office wants the number of tickets and the money."
+    task: "Read lines until the word `close`. Each line should be a fare, a whole number of cents. Write **one** closure `record` that adds a fare to `total` and counts it in `sold`. A line that is not a number prints `Not a fare: ` and the line, and is not counted. At the end, print `Sold 2 tickets, 700 cents`. Remove the line of the starter that prints each line."
+    hints:
+      - "The closure changes two variables. What do the variables need, and what does the closure need?"
+      - "`let mut record = |fare: u32| { total += fare; sold += 1; };`, with `let mut total` and `let mut sold`."
+      - "`match line.parse::<u32>() { Ok(fare) => record(fare), Err(_) => println!(\"Not a fare: {}\", line), }`, and print the totals after the loop."
+    mustUse:
+      - { pattern: "let\\s+mut\\s+record\\s*=\\s*(move\\s*)?\\|", say: "The totals are right. Please count with one closure, `let mut record = |fare: u32| ...`." }
+    tests:
+      - { stdin: "450\n250\nclose\n", expect: "Sold 2 tickets, 700 cents", about: "two fares" }
+      - { stdin: "close\n", expect: "Sold 0 tickets, 0 cents", about: "a day without sales" }
+      - { stdin: "900\nadult\n450\nclose\n", expect: "Not a fare: adult\nSold 2 tickets, 1350 cents", about: "a word instead of a fare" }
+      - { stdin: "-50\n700\n4.5\nclose\n", expect: "Not a fare: -50\nNot a fare: 4.5\nSold 1 tickets, 700 cents", hidden: true, about: "a negative number and a decimal" }
+    solutionNotes: "`record` holds a `&mut` borrow of both counters until its last call, inside the loop. After the loop, that borrow is over, and the counters can be printed. If you print `total` inside the loop, after a call of record, the compiler refuses: try it."
+  - id: count-if
+    title: One function, many questions
+    level: stretch
+    required: false
+    concept: closure-as-argument
+    story: "Halla wants a function that counts trips by any rule, so that each new question is one line."
+    task: "Change `count_if` so that it takes a rule: `fn count_if(trips: &[u32], test: impl Fn(u32) -> bool) -> usize`. It counts the trips for which the rule gives true. The user types a limit, then the passengers on one line. Print `Busy: ` with the trips above the limit, then `Nearly empty: ` with the trips under 10, each with `count_if` and a closure."
+    hints:
+      - "What must count_if get, besides the trips, to know which ones to count?"
+      - "Add the parameter `test: impl Fn(u32) -> bool`, and call `test(*p)` in the loop."
+      - "`count_if(&trips, |p| p > limit)` and `count_if(&trips, |p| p < 10)`."
+    mustUse:
+      - { pattern: "impl\\s+Fn(Mut)?\\s*\\(\\s*u32\\s*\\)", say: "The counts are right. Please give count_if a parameter `test: impl Fn(u32) -> bool`." }
+    tests:
+      - { stdin: "100\n120 4 210 98 7\n", expect: "Busy: 2\nNearly empty: 2", about: "five trips" }
+      - { stdin: "20\n15 25\n", expect: "Busy: 1\nNearly empty: 0", about: "two trips" }
+      - { stdin: "0\n0 9 10\n", expect: "Busy: 2\nNearly empty: 2", about: "limit 0, and a trip with no one" }
+      - { stdin: "10\n10 10 11\n", expect: "Busy: 1\nNearly empty: 0", hidden: true, about: "trips exactly at the border" }
+    solutionNotes: "`count_if` knows nothing about busy or empty. It only knows how to count. The question lives in the closure, next to the value it needs. In the next lessons you will see that the standard library already has this function: `iter().filter(...).count()`."
+ownWords:
+  prompt: "Pim asks: \"What is a closure, how is it different from a fn, and when does it need mut or move?\" Explain it."
+  model: "A closure is a small function without a name, written with the parameters between bars, like |p: u32| p > limit. Unlike a fn, it may use the variables around it: it captures them. If it only reads them, it borrows them and can be called many times. If its body changes a captured variable, it borrows it for changing, and the closure itself must be let mut. If it gives a captured value away, it can be called only once. move makes the closure take its values instead of borrowing: a String moves in, a number is copied. Rust guesses the types of a closure from its first use and then keeps them. I can hand a closure to a function, such as retain, or to my own function with impl Fn(u32) -> bool."
+references:
+  - { title: "The Rust Programming Language: Closures", url: "https://doc.rust-lang.org/book/ch13-01-closures.html" }
+  - { title: "Rust by Example: Closures", url: "https://doc.rust-lang.org/rust-by-example/fn/closures.html" }
+  - { title: "Rust standard library: the Fn trait", url: "https://doc.rust-lang.org/std/ops/trait.Fn.html" }
+  - { title: "Rust standard library: Vec::retain", url: "https://doc.rust-lang.org/std/vec/struct.Vec.html#method.retain" }

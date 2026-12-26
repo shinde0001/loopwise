@@ -1,0 +1,406 @@
+id: structs-with-references
+title: Structs that hold references
+tagline: A struct that is a view into data that lives elsewhere, with a lifetime that keeps it from ever pointing at nothing.
+minutes: 35
+concepts: [view-struct, struct-lifetime, view-rules, impl-lifetime, view-or-owned]
+requires: [lifetimes]
+goals:
+  - "Write a struct that holds borrows, with a lifetime: struct Departure<'a>"
+  - Make views with a function that returns a struct with '_, and use them while the text exists
+  - Write an impl block for a struct with a lifetime, with methods that give back borrows of the data
+  - Choose between a view and a struct that owns its fields
+example:
+  output: |
+    08:15 Ash Bay
+    09:40 Old Mill
+    2 of 3 lines
+  lines:
+    "1": "`<'a>` says: a `Departure` holds borrows. It is a **view** into text that somebody else owns."
+    "2": "The time is a borrow of a part of the text, for `'a`. No copy is made."
+    "3": "The port too: a borrow, for the same `'a`."
+    "6": "The `impl` needs the lifetime as well: `impl<'a>` introduces the name, `Departure<'a>` is the type."
+    "7": "A method that builds a new `String` for the board. The view itself stays as it is."
+    "8": "`format!` copies the two parts into one new text."
+    "12": "One borrowed input, so the view borrows from `line`. `'_` says: a lifetime is here, filled in by the usual rule."
+    "13": "`split_once` cuts at the first comma. Without a comma it gives `None`, and `?` gives `None` back at once."
+    "14": "`Departure { time, port }` is short for `Departure { time: time, port: port }`. Both fields point into `line`."
+    "18": "The whole timetable as one text. It owns all the letters, and lives until the end of `main`."
+    "19": "A list of views. Each one will be two small borrows into `timetable`."
+    "20": "`lines()` hands out each line of the text, as a borrow into it."
+    "21": "Keep only the lines that are departures. The broken line gives `None`."
+    "22": "Push the view. The `Vec` holds views, the text stays in `timetable`."
+    "25": "Go through the views. `timetable` still exists, so every view is good."
+    "26": "Each view builds its board line."
+    "28": "Two views were made from three lines."
+demos:
+  owned-copy: { output: "08:15 Ash Bay\n" }
+  no-lifetime: { fails: missing-lifetime }
+  view: { output: "Ash Bay leaves at 08:15\n" }
+  text-ends: { fails: does-not-live-long-enough }
+  impl-block: { output: "Ash Bay true\n" }
+  many: { output: "08:15 Ash Bay\n09:40 Old Mill\n22:00 Reed Point\n" }
+  push-while-viewed: { fails: borrow-conflict }
+  local-text: { fails: return-local-borrow }
+  write-it: { output: "Stonehaven at 11:00\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: struct-lifetime
+    prompt: "Why does Rust want the struct to say that it holds borrows?"
+    options:
+      - { text: "So that everybody who uses the struct knows it depends on some data elsewhere, and Rust can check it", correct: true }
+      - { text: "Because structs may only hold owned values", why: "With a lifetime, a struct may hold borrows. What does the lifetime tell the users?", mistake: struct-only-owns }
+      - { text: "So that the struct copies the text after all", why: "A lifetime never copies anything.", mistake: lifetime-extends }
+      - { text: "Because &str is too small to be a field", why: "Size has nothing to do with it.", mistake: lifetime-is-type }
+    explain: "A struct that borrows can only be used while its data exists. The lifetime on the struct puts that fact into the type, so Rust can check every use."
+  - id: fill-struct
+    type: blank
+    concept: struct-lifetime
+    prompt: "Fill the gap, so that the struct may hold a borrowed port name."
+    code: |
+      struct Stop<'a> {
+          port: ____,
+      }
+
+      fn main() {
+          let name = String::from("Old Mill");
+          let s = Stop { port: &name };
+          println!("{}", s.port);
+      }
+    accept: ["&'a str"]
+    hint: A borrowed text, with the lifetime of the struct.
+    explain: "`port: &'a str` is a borrow of a text for `'a`. The program prints `Old Mill`."
+  - id: parse-from
+    type: choice
+    concept: view-struct
+    prompt: "`fn parse(line: &str) -> Option<Departure<'_>>` Where do the borrows inside the Departure point?"
+    options:
+      - { text: "Into new texts that parse makes", why: "parse makes no texts. What is there to borrow from?", mistake: view-copies }
+      - { text: "Into line, the one borrowed input", correct: true }
+      - { text: "Nowhere until the struct is used", why: "They point at the parts of the text from the moment they are made.", mistake: view-copies }
+      - { text: "Into texts that live for the whole program", why: "That would be 'static. Where does the line come from?", mistake: a-is-static }
+    explain: "One borrowed input, so the view can only borrow from it. `'_` says that the usual rule fills in the lifetime."
+  - id: text-ends-why
+    type: choice
+    concept: view-rules
+    prompt: "In the refused demo, `line` is in a block, and `d` is printed after it. Why is that refused?"
+    options:
+      - { text: "Because d was made in the block", why: "d was declared outside. What does it point into?", mistake: borrow-to-block-end }
+      - { text: "Because the fields of d point into line, and line is gone after the block", correct: true }
+      - { text: "Because parse is not allowed inside a block", why: "It is allowed, and the call itself works.", mistake: rust-too-careful }
+      - { text: "Because Departure has no String fields", why: "That is a choice, not a mistake. What happens to line?", mistake: struct-only-owns }
+    explain: "The view is only good while its text exists. `line` ends at the `}`, so `d` may not be used after it."
+  - id: method-returns
+    type: choice
+    concept: impl-lifetime
+    prompt: "`fn port(&self) -> &'a str` in `impl<'a> Departure<'a>`. What does the answer borrow from?"
+    options:
+      - { text: "From the Departure itself, so it ends with it", why: "That is what -> &str would mean. Look at the 'a.", mistake: answer-from-self }
+      - { text: "From the text that the Departure points into", correct: true }
+      - { text: "From a copy of the port", why: "No copy is made anywhere.", mistake: view-copies }
+      - { text: "From self, because methods always borrow from self", why: "Without a written lifetime, yes. Here 'a is written.", mistake: answer-from-self }
+    explain: "`'a` is the lifetime of the text. So the answer is good as long as the text exists, even after the `Departure` is gone."
+  - id: predict-sort
+    type: output
+    concept: view-struct
+    prompt: "Views, sorted by time. What appears?"
+    code: |
+      struct Departure<'a> {
+          time: &'a str,
+          port: &'a str,
+      }
+
+      fn main() {
+          let text = String::from("11:00,Stonehaven;07:30,North Pier;09:15,Ash Bay");
+          let mut board = Vec::new();
+          for part in text.split(';') {
+              let (time, port) = part.split_once(',').unwrap();
+              board.push(Departure { time, port });
+          }
+          board.sort_by_key(|d| d.time);
+          println!("{} {} {}", board[0].port, board[1].port, board[2].port);
+      }
+    answer: "North Pier Ash Bay Stonehaven"
+    hint: The times sorted as text, from the smallest.
+    explain: "07:30, 09:15, 11:00. Only the views are sorted. The text itself stays as it is."
+  - id: local-text-fix
+    type: choice
+    concept: view-or-owned
+    prompt: "A function makes a String and wants to give back a Departure view into it. What is the right fix?"
+    options:
+      - { text: "Write Departure<'static> as the answer", why: "That is the refused demo. Does the String live for the whole program?", mistake: a-is-static }
+      - { text: "Give back a Departure with String fields instead, or give back the String and make the view outside", correct: true }
+      - { text: "Make the String mut", why: "mut lets it change. It still dies at the end of the function.", mistake: mut-fixes-borrow }
+      - { text: "Add a second lifetime 'b", why: "No lifetime can keep the String alive.", mistake: lifetime-extends }
+    explain: "A view cannot outlive its text. Either the answer owns its text, or the caller owns the text and makes the view."
+  - id: predict-view
+    type: output
+    concept: view-struct
+    prompt: "A view into a line. What appears?"
+    code: |
+      struct Departure<'a> {
+          time: &'a str,
+          port: &'a str,
+      }
+
+      fn main() {
+          let line = String::from("06:45,Reed Point");
+          let (time, port) = line.split_once(',').unwrap();
+          let d = Departure { time, port };
+          println!("{} | {} | {}", d.port, d.time, line.len());
+      }
+    answer: "Reed Point | 06:45 | 16"
+    hint: Reading line while the view exists is fine. Count the characters of the whole line.
+    explain: "The view and `line.len()` both only read. Many readers at once are allowed. The line has 16 characters."
+  - id: predict-after
+    type: choice
+    concept: view-rules
+    prompt: "Does Rust accept this program?"
+    code: |
+      struct Departure<'a> {
+          port: &'a str,
+      }
+
+      fn main() {
+          let mut line = String::from("Ash Bay");
+          let d = Departure { port: &line };
+          println!("{}", d.port);
+          line.push_str(" North");
+          println!("{}", line);
+      }
+    options:
+      - { text: "No: line is borrowed by d", why: "When is d used for the last time?", mistake: borrow-to-block-end }
+      - { text: "Yes: d is used for the last time before push_str", correct: true }
+      - { text: "No: a struct with a borrow can never be made from a String", why: "&line gives a &String, which fits a &str field.", mistake: struct-only-owns }
+      - { text: "Yes, and the view now shows Ash Bay North", why: "The view is not used after the change.", mistake: view-copies }
+    explain: "The borrow inside `d` ends at its last use, the first print. Then `line` may change. The program prints `Ash Bay` and `Ash Bay North`."
+  - id: predict-port
+    type: output
+    concept: impl-lifetime
+    prompt: "A borrow of the text survives the view. What appears?"
+    code: |
+      struct Departure<'a> {
+          port: &'a str,
+      }
+
+      impl<'a> Departure<'a> {
+          fn port(&self) -> &'a str {
+              self.port
+          }
+      }
+
+      fn main() {
+          let text = String::from("Old Mill");
+          let port;
+          {
+              let d = Departure { port: &text };
+              port = d.port();
+          }
+          println!("{}", port);
+      }
+    answer: "Old Mill"
+    hint: The answer has the lifetime of text, not of d.
+    explain: "`d` ends in the block, but `port()` gave back a borrow of `text` itself, with `'a`. `text` still exists, so it may be used."
+  - id: bug-view
+    type: bug
+    concept: view-rules
+    prompt: "The compiler refuses this program with `cannot borrow line as mutable because it is also borrowed as immutable`. Choose the line it complains about."
+    code: |
+      struct Departure<'a> {
+          port: &'a str,
+      }
+
+      fn main() {
+          let mut line = String::from("Ash Bay");
+          let d = Departure { port: &line };
+          line.clear();
+          println!("{}", d.port);
+      }
+    line: 8
+    hint: Which line wants to change the text while the view is still used?
+    explain: "`clear` needs `&mut` of `line`, but `d` still borrows it and is used on line 9. Use the view first, or let the struct own a copy."
+  - id: order-impl
+    type: order
+    concept: impl-lifetime
+    prompt: "Build the struct and its impl block. One line does not belong."
+    lines: ["struct Stop<'a> {", "    port: &'a str,", "}", "impl<'a> Stop<'a> {", "    fn port(&self) -> &'a str {", "        self.port", "    }", "}"]
+    extra: ["impl Stop {"]
+    hint: The type is Stop with a lifetime. What must the impl line say?
+    explain: "`impl<'a> Stop<'a>` introduces `'a` and names the type with it. `impl Stop` is refused, because `Stop` alone is not the whole type."
+  - id: which-tool
+    type: choice
+    concept: view-or-owned
+    prompt: "A program reads bookings one line at a time with read_line, and keeps them all in a list for the rest of the day. Which struct fits?"
+    options:
+      - { text: "A view with &'a str fields into each line", why: "Each line lives only for one round of the loop. What would the views point into later?", mistake: view-everywhere }
+      - { text: "A struct with String fields", correct: true }
+      - { text: "A view with &'static str fields", why: "The lines are read while the program runs. They are not texts in quotes.", mistake: a-is-static }
+      - { text: "Either, Rust decides", why: "You decide. Rust only checks.", mistake: rust-too-careful }
+    explain: "The bookings must outlive the lines they come from, so they must own their texts. Views fit when the text stays, as in a timetable read once into one String."
+check:
+  - id: c-what
+    type: choice
+    concept: view-struct
+    prompt: "What is a struct like `Departure<'a>` with `&'a str` fields?"
+    options:
+      - { text: "A struct that owns two texts", why: "&str fields own nothing.", mistake: struct-only-owns }
+      - { text: "A view: it points into text that somebody else owns", correct: true }
+      - { text: "A struct that copies its texts when it is made", why: "Nothing is copied. That is the point.", mistake: view-copies }
+      - { text: "A struct that can live forever", why: "It can live only as long as the text it points into.", mistake: a-is-static }
+    explain: "A view holds borrows. It is small and copies nothing, and it may be used only while its data exists."
+  - id: c-bug
+    type: bug
+    concept: view-rules
+    prompt: "This program is refused with `line does not live long enough`. Choose the line where the view is used too late."
+    code: |
+      struct Departure<'a> {
+          port: &'a str,
+      }
+
+      fn main() {
+          let d;
+          {
+              let line = String::from("Ash Bay");
+              d = Departure { port: &line };
+          }
+          println!("{}", d.port);
+      }
+    line: 11
+    hint: Where does line end, and where is d used?
+    explain: "`line` ends at the `}` on line 10. The view `d` is used on line 11, when its text is gone."
+  - id: c-blank
+    type: blank
+    concept: impl-lifetime
+    prompt: "Fill the gap, so that the impl block fits the struct."
+    code: |
+      struct Stop<'a> {
+          port: &'a str,
+      }
+
+      ____ {
+          fn shout(&self) -> String {
+              self.port.to_uppercase()
+          }
+      }
+
+      fn main() {
+          let name = String::from("Wren Bay");
+          println!("{}", Stop { port: &name }.shout());
+      }
+    accept: ["impl<'a> Stop<'a>", "impl Stop<'_>"]
+    hint: Introduce the lifetime, and name the type with it.
+    explain: "`impl<'a> Stop<'a>` is the usual form. `impl Stop<'_>` works too, when no method needs the name. The program prints `WREN BAY`."
+  - id: c-output
+    type: output
+    concept: view-struct
+    prompt: "Two views into one text. What appears?"
+    code: |
+      struct Departure<'a> {
+          time: &'a str,
+          port: &'a str,
+      }
+
+      fn main() {
+          let text = String::from("08:15,Ash Bay");
+          let (time, port) = text.split_once(',').unwrap();
+          let a = Departure { time, port };
+          let b = Departure { time: "09:00", port: a.port };
+          println!("{} {} / {} {}", a.time, a.port, b.time, b.port);
+      }
+    answer: "08:15 Ash Bay / 09:00 Ash Bay"
+    hint: b borrows its port from the same text, and its time is a text in quotes.
+    explain: "Both views point into `text`, and `\"09:00\"` lives for the whole program. Many readers at once are fine."
+  - id: c-rules
+    type: choice
+    concept: view-rules
+    prompt: "While a view into the String `line` is still used, what may the program do with `line`?"
+    options:
+      - { text: "Read it, for example print it or ask its length", correct: true }
+      - { text: "Change it with push_str", why: "That needs &mut, while a & borrow is alive.", mistake: mut-fixes-borrow }
+      - { text: "Move it into a function", why: "A moved String may end up elsewhere. The view would point at the old place.", mistake: move-keeps-view }
+      - { text: "Anything, because the view only holds &str, not &String", why: "A &str into line is still a borrow of line.", mistake: view-copies }
+    explain: "A view is a reader. Other readers are fine. Changing or moving the text must wait until the view is used for the last time."
+  - id: c-choose
+    type: choice
+    concept: view-or-owned
+    prompt: "When is a struct with String fields better than a view?"
+    options:
+      - { text: "Never: views are always faster", why: "Faster to make, yes. But what if the text goes away?", mistake: view-everywhere }
+      - { text: "When the struct must outlive the text it was made from", correct: true }
+      - { text: "Only when the text is longer than 100 characters", why: "Length does not decide. What decides is how long each lives.", mistake: length-is-lifetime }
+      - { text: "When the struct has more than two fields", why: "The number of fields does not matter.", mistake: view-everywhere }
+    explain: "A view cannot outlive its text. If the struct must stay longer, or the text is short-lived, owned fields are the answer."
+  - id: c-impl
+    type: choice
+    concept: impl-lifetime
+    prompt: "Why is `impl Departure { ... }` refused for `struct Departure<'a>`?"
+    options:
+      - { text: "Because structs with lifetimes cannot have methods", why: "They can. What is missing in the impl line?", mistake: struct-only-owns }
+      - { text: "Because the type is Departure<'a>, and the impl must name its lifetime", correct: true }
+      - { text: "Because every method needs its own 'a", why: "The methods can use the 'a of the impl.", mistake: always-write-a }
+      - { text: "Because impl blocks must be in another file", why: "They are in the same file, as always.", mistake: rust-too-careful }
+    explain: "`Departure` alone is not the whole type. Write `impl<'a> Departure<'a>`, or `impl Departure<'_>`."
+exercises:
+  - id: fix-struct
+    title: The struct that borrows
+    level: warm-up
+    concept: struct-lifetime
+    story: "Pim's struct from this morning, with borrowed fields and no lifetime."
+    task: "The starter does not compile. Add a lifetime to `Departure`, so that its two `&str` fields may borrow from the line. Do not change the fields into `String`. The user types a line like `08:15,Ash Bay`, and the program prints `Ash Bay at 08:15`."
+    hints:
+      - "Read the help of the compiler. Where does the name of the lifetime go first?"
+      - "After the name of the struct, and in front of each `str`."
+      - "`struct Departure<'a> { time: &'a str, port: &'a str }`."
+    broken: true
+    mustUse:
+      - { pattern: "struct\\s+Departure\\s*<\\s*'\\w+\\s*>", say: "The output is right. Please keep the borrowed fields, with a lifetime on the struct." }
+    tests:
+      - { stdin: "08:15,Ash Bay\n", expect: "Ash Bay at 08:15", about: "one departure" }
+      - { stdin: "22:00,Reed Point\n", expect: "Reed Point at 22:00", about: "a late departure" }
+      - { stdin: "06:05,North Pier\n", expect: "North Pier at 06:05", about: "an early departure" }
+      - { stdin: "12:00,Old Mill, east side\n", expect: "Old Mill, east side at 12:00", hidden: true, about: "a second comma in the port" }
+    solutionNotes: "`main` needs no change: `line` lives until its end, so the view is always in time. `split_once` cuts only at the first comma, so a port with a comma in its name stays whole."
+  - id: sorted-board
+    title: The sorted board
+    level: core
+    concept: view-struct
+    story: "The departures of the day arrive in any order. The board must show them sorted by time, without copying a single line."
+    task: "The starter reads lines until `end` into a `Vec<String>`. Write `struct Departure<'a>` with `time` and `port` as `&'a str`, and `fn parse(line: &str) -> Option<Departure<'_>>`, which cuts at the first comma. Make a view for each line; a line without a comma prints `Bad line: ` and the line. Then sort the views by time and print `08:15 Ash Bay` for each. Departures at the same time keep the order of their lines. Remove the loop of the starter that prints."
+    hints:
+      - "The lines must stay alive while the views exist. Where are they kept?"
+      - "`for l in &lines { match parse(l) { Some(d) => board.push(d), None => println!(...) } }`. Then `board.sort_by_key(|d| d.time);`."
+      - "In parse: `let (time, port) = line.split_once(',')?; Some(Departure { time, port })`."
+    mustUse:
+      - { pattern: "struct\\s+Departure\\s*<\\s*'\\w+\\s*>", say: "The board is right. Please make Departure a view, with a lifetime." }
+    tests:
+      - { stdin: "09:40,Old Mill\n08:15,Ash Bay\n22:00,Reed Point\nend\n", expect: "08:15 Ash Bay\n09:40 Old Mill\n22:00 Reed Point", about: "three departures out of order" }
+      - { stdin: "08:15,Ash Bay\nbroken\nend\n", expect: "Bad line: broken\n08:15 Ash Bay", about: "a line without a comma" }
+      - { stdin: "end\n", expect: "", about: "no departures" }
+      - { stdin: "10:00,Stonehaven\n07:00,North Pier\n10:00,Ash Bay\nend\n", expect: "07:00 North Pier\n10:00 Stonehaven\n10:00 Ash Bay", hidden: true, about: "two departures at the same time" }
+    solutionNotes: "The lines are read first and kept in `lines`; only then are the views made. A view into the line of one `read_line` round could not be kept: that line is gone in the next round. `sort_by_key` keeps equal items in their order, so the tie rule needs no extra code."
+  - id: season-view
+    title: A view of the season
+    level: stretch
+    required: false
+    concept: impl-lifetime
+    story: "Halla wants a small type that looks at the trips of the season, and answers questions about them, without copying a trip."
+    task: "The starter reads trips like `Heron,Ash Bay,120` until `end`, then a port. Write `struct Season<'a> { trips: &'a [Trip] }` and `impl<'a> Season<'a>` with `fn busiest(&self) -> Option<&'a Trip>` (with `max_by_key`) and `fn to_port(&self, port: &str) -> Vec<&'a Trip>`. Print `Busiest: Swan to Old Mill, 210` or `Busiest: none`, then `Ash Bay: Heron, Wren` with the ferries of the trips to the port, or `Ash Bay: no trips`. Remove the lines of the starter that print."
+    hints:
+      - "The answers point into the trips, not into the Season. Which lifetime do they get?"
+      - "Both methods give back `'a` borrows: `self.trips.iter().max_by_key(...)` and `self.trips.iter().filter(...).collect()`."
+      - "In main: `let season = Season { trips: &trips };`. For the names: `found.iter().map(|t| t.ferry.as_str()).collect::<Vec<&str>>()`, then `join(\", \")`."
+    mustUse:
+      - { pattern: "impl\\s*<\\s*'\\w+\\s*>\\s*Season", say: "The answers are right. Please write the methods in impl<'a> Season<'a>." }
+    tests:
+      - { stdin: "Heron,Ash Bay,120\nSwan,Old Mill,210\nWren,Ash Bay,45\nend\nAsh Bay\n", expect: "Busiest: Swan to Old Mill, 210\nAsh Bay: Heron, Wren", about: "two trips to the port" }
+      - { stdin: "end\nAsh Bay\n", expect: "Busiest: none\nAsh Bay: no trips", about: "no trips" }
+      - { stdin: "Kestrel,Stonehaven,300\nend\nReed Point\n", expect: "Busiest: Kestrel to Stonehaven, 300\nReed Point: no trips", about: "no trip to the port" }
+      - { stdin: "Heron,Ash Bay,200\nSwan,Old Mill,200\nHeron,Old Mill,5\nend\nOld Mill\n", expect: "Busiest: Swan to Old Mill, 200\nOld Mill: Swan, Heron", hidden: true, about: "a tie, and one ferry twice" }
+    solutionNotes: "`Season` is a view of a whole list. Its methods give back `&'a Trip`, borrows of the trips themselves, so the answers stay good even if the `Season` value is thrown away, as long as `trips` exists. That is the difference between `-> &'a Trip` and a plain `-> &Trip`, which would borrow from the `Season`."
+ownWords:
+  prompt: "Pim asks: \"How can a struct hold a borrow, what does the 'a on it mean, and when should I not do it?\" Explain it."
+  model: "A struct can hold borrows instead of owned values, for example struct Departure<'a> with time and port as &'a str. Then it is a view: it points into text that somebody else owns, and copies nothing. The <'a> puts that fact into the type: a Departure may only be used while the text it points into exists, and while it is used, the text may be read but not changed or moved. A function like parse(line: &str) -> Option<Departure<'_>> makes a view into its input. The impl block needs the lifetime too: impl<'a> Departure<'a>, and a method can give back &'a str, a borrow of the text that survives the view itself. A view cannot leave its text behind in a function. When the struct must outlive its text, for example lines read one by one, or when lifetimes would spread through the whole program, I use String fields instead."
+references:
+  - { title: "The Rust Programming Language: Lifetime annotations in struct definitions", url: "https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html#lifetime-annotations-in-struct-definitions" }
+  - { title: "Rust by Example: Lifetimes in structs", url: "https://doc.rust-lang.org/rust-by-example/scope/lifetime/struct.html" }
+  - { title: "Rust standard library: str::split_once", url: "https://doc.rust-lang.org/std/primitive.str.html#method.split_once" }

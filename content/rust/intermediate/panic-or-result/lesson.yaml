@@ -1,0 +1,361 @@
+id: panic-or-result
+title: "When to panic, and when to return an error"
+tagline: Return a Result for what users and the world can cause, panic for broken promises of your own code, and design types that make bugs impossible.
+minutes: 30
+concepts: [expected-vs-bug, panic-macro, expect-message, assert-invariant, impossible-by-type]
+requires: [option-tools]
+goals:
+  - Tell an expected failure from a bug by asking who can fix it
+  - Explain what a panic does, and which operations panic by themselves
+  - Write expect messages that name the broken assumption, and assert! for promises of your own types
+  - Prefer types that cannot hold a bad value over checks that stop the program
+example:
+  output: |
+    Ash Bay: 450 cents
+    Old Mill: 600 cents
+    Window: no fare for Atlantis
+  lines:
+    "1": "One function for the fare table of the program. It only says whether a fare is there."
+    "2": "The table, as a match."
+    "3": "Ash Bay has a fare."
+    "4": "Old Mill has a fare too."
+    "5": "Every other port: no fare."
+    "9": "For what people type: a missing fare is an expected failure, so it gives a `Result` with a reason."
+    "10": "`ok_or` turns the `None` into an `Err` with a message for the window."
+    "14": "The timetable, written in the program itself."
+    "15": "For each port of our own timetable..."
+    "16": "...a missing fare would be a bug in the program. `expect` names the promise that would be broken."
+    "17": "Both ports have fares, so nothing panics."
+    "19": "A port that someone typed at the window: here, a missing fare is normal."
+    "20": "Found: the fare."
+    "21": "Not found: a message, and the program goes on."
+demos:
+  panic: { fails: panic }
+  expect: { fails: panic }
+  index: { fails: out-of-bounds }
+  assert: { fails: panic }
+  write-it: { output: "120\n40\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: expected-vs-bug
+    prompt: "Should the `expect` on the fare of a timetable port be replaced with a Result?"
+    options:
+      - { text: "Yes: a program should never stop", why: "Even when its own tables disagree? Who would handle that error, and how?", mistake: never-panic }
+      - { text: "It depends on who can fix a missing fare", correct: true }
+      - { text: "No: expect is always fine, because it has a message", why: "Not for what people type. Pim would lose the morning again.", mistake: unwrap-input }
+      - { text: "Yes, with unwrap_or(0), so the fare is 0", why: "Then a broken table sells free tickets, and nobody notices.", mistake: zero-as-error }
+    explain: "A port typed at the window may be wrong, and the user can fix it: Result. A port in the program's own timetable without a fare means the code is wrong: a panic finds that bug at once."
+  - id: two-kinds
+    type: choice
+    concept: expected-vs-bug
+    prompt: "Which failure is a bug, and not an expected failure?"
+    options:
+      - { text: "A partner sends a line with a missing comma", why: "Data from outside can always be wrong.", mistake: input-is-bug }
+      - { text: "The file of yesterday's bookings is missing", why: "Files go missing for reasons outside the program.", mistake: input-is-bug }
+      - { text: "A ferry has more people on board than seats, although every method checks it", correct: true }
+      - { text: "Pim types `twelve`", why: "People mistype every day.", mistake: input-is-bug }
+    explain: "If every method keeps the rule and it is still broken, the code is wrong. No user can fix that."
+  - id: what-panic
+    type: choice
+    concept: panic-macro
+    prompt: "What happens in the program after a line panics?"
+    options:
+      - { text: "The next line runs, with a warning", why: "A panic is an emergency stop.", mistake: panic-continues }
+      - { text: "Nothing more runs: the values are cleaned up and the program ends", correct: true }
+      - { text: "main gets an Err and can handle it", why: "A panic is not a Result.", mistake: panic-is-result }
+      - { text: "The program starts again from the top", why: "It ends. Nothing restarts it.", mistake: panic-continues }
+    explain: "Rust prints the message and the line, unwinds and drops every value that is still owned, and ends with exit code 101."
+  - id: expect-message
+    type: choice
+    concept: expect-message
+    prompt: "Which expect message helps most when it fires one day?"
+    options:
+      - { text: "expect(\"error\")", why: "Which error? The reader learns nothing.", mistake: vague-expect }
+      - { text: "expect(\"fare_of failed\")", why: "The line already says that. What was supposed to be true?", mistake: vague-expect }
+      - { text: "expect(\"every port in the timetable has a fare\")", correct: true }
+      - { text: "expect(\"please try again\")", why: "Nobody can try again: the code is wrong.", mistake: vague-expect }
+    explain: "Write the assumption that broke. The person who finds the panic then knows which promise to look at."
+  - id: assert-what
+    type: choice
+    concept: assert-invariant
+    prompt: "What does `assert!(self.on_board <= self.seats, \"too many\")` do?"
+    options:
+      - { text: "It makes the condition true", why: "It only checks.", mistake: assert-fixes }
+      - { text: "It gives back an Err if the condition is false", why: "assert panics, it gives nothing back.", mistake: panic-is-result }
+      - { text: "Nothing if the condition is true; a panic with the message if it is false", correct: true }
+      - { text: "It prints too many and goes on", why: "It stops the program.", mistake: panic-continues }
+    explain: "assert! checks a promise of your own code. If it is broken, going on would only make things worse."
+  - id: judge-input
+    type: choice
+    concept: impossible-by-type
+    prompt: "A ferry with 0 seats must never exist. Which answer is best?"
+    options:
+      - { text: "An assert in every method that uses the seats", why: "That finds the bad ferry late, and in many places.", mistake: assert-everywhere }
+      - { text: "A checked maker that refuses 0 seats, so that such a ferry is never built", correct: true }
+      - { text: "unwrap_or(1) wherever the seats are read", why: "That hides the bad value behind a wrong number.", mistake: zero-as-error }
+      - { text: "A comment above the struct", why: "Comments are not checked.", mistake: comment-as-rule }
+    explain: "If the only way to make a ferry refuses 0 seats, there is nothing to check later."
+  - id: predict-panic-output
+    type: choice
+    concept: panic-macro
+    prompt: "What appears on the screen before the program stops?"
+    code: |
+      fn main() {
+          let list = vec![3, 2, 1, 0];
+          for n in &list {
+              if *n == 0 {
+                  panic!("a crossing with 0 minutes");
+              }
+              println!("{}", 60 / n);
+          }
+          println!("done");
+      }
+    options:
+      - { text: "20, 30, 60, done", why: "done comes after the panic, and nothing after a panic runs.", mistake: panic-continues }
+      - { text: "20, 30, 60, then the panic message, and done never appears", correct: true }
+      - { text: "Only the panic message: Rust finds the 0 before it starts", why: "Rust does not look ahead. It runs the lines in order.", mistake: panic-continues }
+      - { text: "20, 30, 60, then a division-by-0 error", why: "The panic! comes before the division.", mistake: panic-continues }
+    explain: "60 / 3, 60 / 2 and 60 / 1 are printed. Then the panic stops the program, and done never appears. The message of the panic is shown separately."
+  - id: predict-assert
+    type: output
+    concept: assert-invariant
+    prompt: "A promise that holds. What appears?"
+    code: |
+      struct Ferry {
+          seats: u32,
+          on_board: u32,
+      }
+
+      impl Ferry {
+          fn board(&mut self, people: u32) -> Result<u32, String> {
+              if people > self.seats - self.on_board {
+                  return Err(String::from("full"));
+              }
+              self.on_board += people;
+              assert!(self.on_board <= self.seats);
+              Ok(self.seats - self.on_board)
+          }
+      }
+
+      fn main() {
+          let mut f = Ferry { seats: 10, on_board: 0 };
+          println!("{:?} {:?} {:?}", f.board(6), f.board(5), f.board(4));
+      }
+    answer: "Ok(4) Err(\"full\") Ok(0)"
+    hint: The check before the change makes the assert hold.
+    explain: "6 fit, 5 do not fit into the 4 that are left, 4 fit exactly. The assert never fires, because board refuses first."
+  - id: predict-get
+    type: output
+    concept: expected-vs-bug
+    prompt: "get, unwrap_or and [ ]. What appears?"
+    code: |
+      fn main() {
+          let fares = vec![450, 600];
+          println!("{:?}", fares.get(1));
+          println!("{:?}", fares.get(2));
+          println!("{}", fares.get(9).unwrap_or(&0));
+          println!("{}", fares[1]);
+      }
+    answer: "Some(600)\nNone\n0\n600"
+    hint: Which of these could panic, and does it?
+    explain: "get never panics. `fares[1]` could, but position 1 exists. `unwrap_or(&0)` gives a borrowed 0, because get gives a borrow."
+  - id: bug-panic
+    type: bug
+    concept: expected-vs-bug
+    prompt: "The program stops when a passenger types a wrong number of bags. Choose the line that should not panic."
+    code: |
+      fn main() {
+          let fares = vec![450, 600];
+          let first = fares.first().expect("the fare table is written above and is not empty");
+          let typed = "two";
+          let bags: u32 = typed.parse().expect("bags must be a number");
+          println!("{} {}", first, bags);
+      }
+    line: 5
+    hint: Which of the two expects is about what a person typed?
+    explain: "Line 3 trusts the program's own table: a fine expect. Line 5 trusts a passenger: that needs a Result and a message."
+  - id: order-assert
+    type: order
+    concept: assert-invariant
+    prompt: "Build a method that refuses an expected failure and checks its own promise. One line does not belong."
+    lines: ["struct Ferry {", "    seats: u32,", "    on_board: u32,", "}", "impl Ferry {", "    fn board(&mut self, people: u32) -> Result<(), String> {", "        if people > self.seats - self.on_board {", "            return Err(String::from(\"full\"));", "        }", "        self.on_board += people;", "        assert!(self.on_board <= self.seats);", "        Ok(())", "    }", "}"]
+    extra: ["        assert!(people <= self.seats - self.on_board);"]
+    hint: Which check is about a group that is too big, which is an expected failure?
+    explain: "A group that is too big is handled with an Err, not an assert. The assert after the change checks the promise of the type."
+check:
+  - id: c-rule
+    type: choice
+    concept: expected-vs-bug
+    prompt: "What is the main question when you choose between a panic and a Result?"
+    options:
+      - { text: "Which one is shorter to write", why: "Short code that loses the morning is not short.", mistake: never-panic }
+      - { text: "Who can fix the cause: a user or the world, or only a change of the code", correct: true }
+      - { text: "Whether the function is in main or not", why: "Both answers appear in every part of a program.", mistake: never-panic }
+      - { text: "Whether the value is a number", why: "The type does not decide. The cause does.", mistake: never-panic }
+    explain: "Expected failures get a Result, so the caller can answer. Bugs get a panic, so they are found at once."
+  - id: c-output
+    type: choice
+    concept: panic-macro
+    prompt: "How far does this register get?"
+    code: |
+      fn check(seats: u32) -> u32 {
+          if seats == 0 {
+              panic!("a ferry with 0 seats in the register");
+          }
+          seats
+      }
+
+      fn main() {
+          let register = vec![120, 40, 0, 60];
+          let mut total = 0;
+          for s in &register {
+              total += check(*s);
+              println!("{}", total);
+          }
+      }
+    options:
+      - { text: "120, 160, 220", why: "A panic does not skip one ferry. It stops the program.", mistake: panic-continues }
+      - { text: "120 and 160, then the panic message", correct: true }
+      - { text: "Nothing: main gets an Err", why: "check gives a u32, not a Result. A panic is not an Err.", mistake: panic-is-result }
+      - { text: "120, 160, 160, 220", why: "The panic ends the loop at the third ferry.", mistake: panic-continues }
+    explain: "120, then 160. The third ferry has 0 seats, and the panic ends the program before 60 is added."
+  - id: c-blank
+    type: blank
+    concept: assert-invariant
+    prompt: "Fill the gap with the macro that panics when its condition is false."
+    code: |
+      fn main() {
+          let seats = 40;
+          let on_board = 12;
+          ____(on_board <= seats, "more people than seats");
+          println!("{} free", seats - on_board);
+      }
+    accept: ["assert!"]
+    hint: It checks a promise. It ends with !.
+    explain: "`assert!` does nothing when the condition is true. The program prints `28 free`."
+  - id: c-expect
+    type: choice
+    concept: expect-message
+    prompt: "Where is `expect` the right tool?"
+    options:
+      - { text: "On a number that a partner company sends", why: "Data from outside can be wrong.", mistake: unwrap-input }
+      - { text: "On the first item of a list that the line before checked is not empty", correct: true }
+      - { text: "On a file name that the user typed", why: "The file may not exist.", mistake: unwrap-input }
+      - { text: "On the answer of a booking function for a family", why: "A booking can be refused for normal reasons.", mistake: unwrap-input }
+    explain: "When the code itself makes sure that the value is there, an expect with that reason is honest."
+  - id: c-bug
+    type: bug
+    concept: expected-vs-bug
+    prompt: "A family of 6 asks for a ferry with 4 free seats, and the whole program stops. Choose the line with the wrong tool."
+    code: |
+      fn book(free: u32, people: u32) -> u32 {
+          assert!(people <= free, "not enough seats");
+          free - people
+      }
+
+      fn main() {
+          println!("{}", book(10, 4));
+          println!("{}", book(4, 6));
+      }
+    line: 2
+    hint: Is a family that is too big a bug in the program?
+    explain: "A family that does not fit is an expected failure. book should give a Result and refuse with Err, not assert."
+  - id: c-index
+    type: choice
+    concept: panic-macro
+    prompt: "get in the loop, [ ] at the end. What happens?"
+    code: |
+      fn main() {
+          let stops = vec!["Ash Bay", "Old Mill"];
+          for i in 0..3 {
+              match stops.get(i) {
+                  Some(s) => println!("{}", s),
+                  None => println!("none"),
+              }
+          }
+          println!("{}", stops[2]);
+      }
+    options:
+      - { text: "Ash Bay, Old Mill, none, then the last line prints none too", why: "[ ] has no None. It panics.", mistake: index-is-get }
+      - { text: "Ash Bay, Old Mill, none, then a panic: index out of bounds", correct: true }
+      - { text: "Ash Bay, Old Mill, then a panic in the loop", why: "get never panics.", mistake: index-is-get }
+      - { text: "It does not compile, because position 2 does not exist", why: "The compiler does not know the length of a Vec. It is found while running.", mistake: index-is-get }
+    explain: "The loop uses get, so position 2 gives none. The last line uses `stops[2]`, which panics: index out of bounds."
+  - id: c-types
+    type: choice
+    concept: impossible-by-type
+    prompt: "Why is an enum `Status { OnTime, Delayed(u32), Cancelled(String) }` better than an assert that a crossing is never cancelled and late at once?"
+    options:
+      - { text: "Because enums are faster than asserts", why: "Speed is not the point.", mistake: option-for-speed }
+      - { text: "Because with the enum, that state cannot be built at all, so there is nothing to check", correct: true }
+      - { text: "Because asserts are not allowed in methods", why: "They are allowed.", mistake: assert-everywhere }
+      - { text: "Because the enum panics by itself", why: "An enum never panics.", mistake: panic-is-result }
+    explain: "A check finds a bad value after it exists. A type that cannot hold it prevents it."
+exercises:
+  - id: two-unwraps
+    title: Two unwraps, two answers
+    level: warm-up
+    concept: expected-vs-bug
+    story: "The program has two unwraps. One trusts a constant of the program, the other trusts what Pim types."
+    task: "Each line is a number of people, the last line is `end`. Keep the fare from `FARE_TEXT`, but replace its `unwrap` with `expect` and a message that says why it must work. Replace the `unwrap` on what Pim types with a `match`: print `3 people: 1350 cents`, or `'three' is not a number. Please type digits.`."
+    hints:
+      - "Which of the two can fail when the program is correct?"
+      - "`FARE_TEXT.parse().expect(\"FARE_TEXT is written in the program and must be a number\")`."
+      - "`let parsed: Result<u32, _> = text.parse();` then a match with `Ok(people) => ...` and `Err(_) => ...`."
+    mustUse:
+      - { pattern: "\\.expect\\s*\\(", say: "The output is right. Please use expect for FARE_TEXT, with a message." }
+      - { pattern: "Err\\s*\\(", say: "Please handle the typed text with a match on the Result." }
+      - { pattern: "^(?![\\s\\S]*\\.unwrap\\s*\\(\\s*\\)[\\s\\S]*fn\\s+read_line)", say: "Please replace both unwraps in main." }
+    tests:
+      - { stdin: "3\nend\n", expect: "3 people: 1350 cents", about: "a number" }
+      - { stdin: "three\n2\nend\n", expect: "'three' is not a number. Please type digits.\n2 people: 900 cents", about: "a word, then a number" }
+      - { stdin: "end\n", expect: "", about: "nothing typed" }
+      - { stdin: "0\n\n-1\nend\n", expect: "0 people: 0 cents\n'' is not a number. Please type digits.\n'-1' is not a number. Please type digits.", hidden: true, about: "zero, an empty line and a negative number" }
+    solutionNotes: "Both lines can fail in theory, but for different reasons. If `FARE_TEXT` were broken, the very first run would panic with your message, and the programmer would fix it at once. A typed word is a normal event of every day."
+  - id: safe-board
+    title: Refuse, then promise
+    level: core
+    concept: assert-invariant
+    story: "The Gull has 40 seats. The starter lets any group on, and panics with an overflow when too many board."
+    task: "Each line is a group size, the last line is `end` (the lines are always whole numbers). Let `board` give `Result<u32, String>`: if the group does not fit, return `Err` with `only 10 free`, and change nothing. Otherwise board them, then check the promise of the type with `assert!(self.on_board <= self.seats, ...)`, and give back the free seats. Print `10 free` or `Refused: only 10 free`."
+    hints:
+      - "Which check is an expected failure, and which one is a promise of your own code?"
+      - "First `if people > self.seats - self.on_board { return Err(...); }`, then the change, then the assert."
+      - "In main: `match gull.board(people) { Ok(free) => println!(\"{} free\", free), Err(why) => println!(\"Refused: {}\", why), }`."
+    mustUse:
+      - { pattern: "assert!\\s*\\(", say: "The output is right. Please check the promise of the type with assert!." }
+      - { pattern: "fn\\s+board\\s*\\([^)]*\\)\\s*->\\s*Result", say: "Please let board give back a Result." }
+    tests:
+      - { stdin: "30\n15\nend\n", expect: "10 free\nRefused: only 10 free", about: "a group that does not fit" }
+      - { stdin: "40\n1\nend\n", expect: "0 free\nRefused: only 0 free", about: "a full ferry" }
+      - { stdin: "10\n10\n10\nend\n", expect: "30 free\n20 free\n10 free", about: "three groups" }
+      - { stdin: "0\n41\n40\nend\n", expect: "40 free\nRefused: only 40 free\n0 free", hidden: true, about: "a group of 0, and one too many" }
+    solutionNotes: "The `if` handles what families can cause. The `assert!` can only fire if someone changes `board` and breaks it, which is exactly when you want to know. The order also protects the subtraction: `self.seats - self.on_board` can never go below 0."
+  - id: split-fare
+    title: Sharing the fare
+    level: stretch
+    required: false
+    concept: expected-vs-bug
+    story: "Groups want to share the total fare. The starter panics when the group has 0 people, and also for a word."
+    task: "Each line is a total in cents and a number of people, like `1000 3`; the last line is `end`. Print `Each pays 333, 1 cents left over`. Return errors instead of panics: `Error: a group needs at least one person` for 0 people, `Error: 'x' is not a number`, and `Error: write it as total people` when the line does not have exactly two parts. Write `share(total, people) -> Result<(u32, u32), String>` and use `?`."
+    hints:
+      - "Which three things can go wrong, and which function should notice each one?"
+      - "A helper `number(text) -> Result<u32, String>`, `share` that refuses 0 people, and `split(line)` that uses `?` on all of them."
+      - "`if people == 0 { return Err(String::from(\"a group needs at least one person\")); } Ok((total / people, total % people))`."
+    mustUse:
+      - { pattern: "fn\\s+share\\s*\\([^)]*\\)\\s*->\\s*Result", say: "The output is right. Please let share give back a Result." }
+      - { pattern: "\\?", say: "Please pass the errors on with ?." }
+    tests:
+      - { stdin: "1000 3\nend\n", expect: "Each pays 333, 1 cents left over", about: "a total that does not divide evenly" }
+      - { stdin: "900 0\n900\nend\n", expect: "Error: a group needs at least one person\nError: write it as total people", about: "0 people, and a missing part" }
+      - { stdin: "x 2\n900 3\nend\n", expect: "Error: 'x' is not a number\nEach pays 300, 0 cents left over", about: "a word, then a good line" }
+      - { stdin: "0 5\n7 x\n1 2 3\n5 7\nend\n", expect: "Each pays 0, 0 cents left over\nError: 'x' is not a number\nError: write it as total people\nEach pays 0, 5 cents left over", hidden: true, about: "a total of 0, a word as the group, too many parts, and more people than cents" }
+    solutionNotes: "A division by 0 panics in Rust, and here a 0 comes from outside, so it must be checked before. The tuple `(each, rest)` gives back two numbers in one `Ok`, and the pattern `Ok((each, rest))` takes both out."
+ownWords:
+  prompt: "Pim asks: \"So when may the program stop, and when must it give an error back?\" Explain it."
+  model: "I ask who can fix the cause. If a user or the world can cause it, like a typed word, a missing file or a full ferry, it is an expected failure: I return a Result, and the caller answers and goes on. If only a change of the code can fix it, like two tables of the program that disagree or a broken promise of my own type, it is a bug: I panic with panic!, expect or assert!, with a message that names the assumption that broke. A panic prints the message and the line, cleans up and ends the program with code 101, and nothing after it runs. Some operations panic by themselves, like v[i] outside the Vec or a division by 0, so I check or use get. Best of all, I design types like a checked maker or an enum, so the bad value can never be built."
+references:
+  - { title: "The Rust Programming Language: To panic! or not to panic!", url: "https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html" }
+  - { title: "The Rust Programming Language: Unrecoverable errors with panic!", url: "https://doc.rust-lang.org/book/ch09-01-unrecoverable-errors-with-panic.html" }
+  - { title: "Rust standard library: the assert! macro", url: "https://doc.rust-lang.org/std/macro.assert.html" }

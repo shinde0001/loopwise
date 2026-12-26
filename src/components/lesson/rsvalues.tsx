@@ -134,7 +134,7 @@ export function ErrorLabRs() {
       <div className="pad">
         <div className="row" role="group" aria-label="Choose a message">{MESSAGES_RS.map((x) => <button key={x.id} type="button" className="btn" aria-pressed={x.id === id} onClick={() => { setId(x.id); setPart("head"); setSeen(new Set([...seen, `m:${x.id}`])); }}>{x.name}</button>)}</div>
         <div className="row" role="group" aria-label="Choose a part">{(Object.keys(PART_SAY_RS) as Exclude<Part, "gap">[]).filter((p) => has.has(p)).map((p) => <button key={p} type="button" className="btn" aria-pressed={p === part} onClick={() => pick(p)}>{PART_SAY_RS[p][0]}</button>)}</div>
-        <pre tabIndex={0} className="out" style={{ whiteSpace: "pre", overflowX: "auto" }} aria-label="The message">{m.lines.map(([t, p], i) => <span key={i} style={p === part ? { background: "var(--good-wash)", fontWeight: 700 } : { opacity: 0.6 }}>{t}{"\n"}</span>)}</pre>
+        <pre tabIndex={0} className="out" style={{ whiteSpace: "pre", overflowX: "auto" }} aria-label="The message">{m.lines.map(([t, p], i) => <span key={i} style={p === part ? { background: "var(--good-wash)", color: "var(--ink)", fontWeight: 700 } : { opacity: 0.6 }}>{t}{"\n"}</span>)}</pre>
         <p className="lab-says" aria-live="polite"><b>{PART_SAY_RS[part][0]}:</b> {PART_SAY_RS[part][1]}</p>
         <Goals items={ERR_GOALS} won={won} />
       </div>

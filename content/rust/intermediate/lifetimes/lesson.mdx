@@ -1,0 +1,264 @@
+=== open | Give back the name itself
+
+Halla asked for a function that gives back the longer of two port names. Not a copy: the name itself, borrowed. Pim writes it, and the compiler refuses before it even looks at `main`:
+
+<Code name="no-lifetime" title="longer, without lifetimes" edit />
+
+The message is "missing lifetime specifier", and the help suggests something strange: `<'a>` and `&'a str`, three times.
+
+<Say who="Pim" role="ticket window">Rust always knows how long my values live. It told me so in every error of the last lesson. Why does it suddenly ask me?</Say>
+
+<Say who="Halla" role="harbour master">It knows about the values in `main`. But it checks `longer` alone, by its first line. And that line does not say where the answer comes from.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Where does the answer come from?
+
+### A borrow that comes out of a function
+
+A function that gives back a borrow, such as `&str`, must point into something. It cannot point into its own variables: they end when the function ends. So it points into **one of its inputs**.
+
+`longer` has two borrowed inputs, `a` and `b`. The answer is one of them. But which one? That depends on the lengths, so it changes from call to call. From the first line alone, Rust cannot tell. And the caller must know, because the answer may only be used while the input it points into still exists.
+
+### Think of the coat room
+
+You hand in your coat and get a ticket. The ticket is good only while that coat room is open. Now a colleague gives you a ticket from one of **two** coat rooms, the one in the harbour hall or the one at the pier. If you do not know which, you do not know until when the ticket is good. So you play safe: you use it only while **both** rooms are open.
+
+A **lifetime** is that information on the ticket: which room it is from, and so how long it is good.
+
+### Writing it down
+
+```rust
+fn longer<'a>(a: &'a str, b: &'a str) -> &'a str {
+```
+
+`'a` is a name for a lifetime. It starts with an apostrophe, and is usually just one letter. `<'a>` after the function name introduces the name, like a type parameter. Read the line aloud:
+
+"`a` and `b` are both borrowed for at least `'a`. The answer is borrowed for `'a` too."
+
+In plain words: **the answer may be used as long as both inputs still exist.** That is the coat-room rule.
+
+<Code name="with-lifetime" title="longer, with a lifetime" edit />
+
+<Ask id="read-aloud" />
+
+### Rust checks the promise at each call
+
+Now Rust can check every call by itself. In this program, `evening` ends at the `}` of its block, but `port` is used after it:
+
+<Code name="used-too-late" title="The answer is used too late" edit />
+
+The answer could have been `evening`. So `port` may only be used while `evening` exists, and Rust refuses. It refuses even though, this time, the longer name was `morning`. Rust checks the **promise of the first line**, not what happens in one run.
+
+<Ask id="too-late-why" />
+
+Use the answer inside the block, while both inputs exist, and all is well:
+
+<Code name="used-in-time" title="The answer is used in time" edit />
+
+### Say only what is true
+
+A lifetime describes where the answer comes from. If it comes only from `a`, say so: give `b` no `'a`. Then `b` may end as early as it likes:
+
+<Code name="only-first" title="The answer is always a" edit />
+
+<Ask id="only-first-why" />
+
+### Try it
+
+<LifetimeLabRsi />
+
+<Note>
+
+**The idea in three lines**
+
+- A function that gives back a borrow must say which input the borrow comes from.
+- `'a` is a name for that link: `-> &'a str` means "as long as the inputs marked `'a` still exist".
+- Lifetimes never make anything live longer. They are promises, and Rust checks them at every call.
+
+</Note>
+
+=== inside | When Rust does not ask
+
+### Most functions need no 'a
+
+You have written many functions that take a borrow and give one back, without any `'a`. Rust fills in the lifetime by itself when the answer can only come from one place:
+
+| The function has | Rust decides | Example |
+|---|---|---|
+| exactly one borrowed input | the answer comes from it | `fn port_of(line: &str) -> &str` |
+| `&self` or `&mut self` (a method) | the answer comes from `self` | `fn label(&self, style: &str) -> &str` |
+| two or more borrowed inputs, and no `self` | nothing: you must write it | `fn longer(a: &str, b: &str) -> &str` |
+
+These rules are called **lifetime elision**: leaving out what is clear anyway.
+
+<Code name="one-input" title="One input, no 'a" edit />
+
+<Code name="method" title="A method gives back a borrow of self" edit />
+
+<Ask id="needs-a" />
+
+### A borrow of something that dies
+
+No lifetime can let you give back a borrow of a variable inside the function. That variable is thrown away at the end of the function, and the borrow would point at nothing:
+
+<Code name="local" title="A borrow of a local String" edit />
+
+The fix is to give back the value itself, the owner. Or, for a fixed text in quotes, `&'static str`: `'static` is the lifetime of the whole program, and texts in quotes are stored in the program itself.
+
+<Code name="give-owned" title="An owned String, and a static text" edit />
+
+<Ask id="local-fix" />
+
+### Your search functions
+
+The example of this lesson searches a list of trips for the first one to a port. The answer is a borrow of a trip in the list. It does **not** come from the port name that you searched for. The lifetime says exactly that:
+
+```rust
+fn first_to<'a>(trips: &'a [Trip], port: &str) -> Option<&'a Trip> {
+```
+
+So the searched name may be a short-lived String, and the answer is still good as long as the list exists.
+
+<Deeper title="For the curious: what 'a really stands for">
+
+`'a` is a **lifetime parameter**, a little like the type parameter `T` of a generic function. For each call, Rust picks a region of the program for `'a`. Every input marked `'a` must exist during that whole region, and the answer may be used only inside it. When the inputs live for different times, the region is the shorter one: that is the coat-room rule.
+
+You will meet the short form `'_` too. `Option<&'_ Trip>` or `Departure<'_>` means: a lifetime is here, and the usual rules decide which. And `'static` is the one lifetime with a fixed name: the whole run of the program.
+
+Lifetimes exist only while Rust checks the program. The finished program has no trace of them, and they cost nothing when it runs.
+
+</Deeper>
+
+=== read | Read the search
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change `wanted` to `"Reed Point"` and predict. Then change the first line of `first_to` so that `port` also has `'a`, `port: &'a str`, and read the error. Why?
+
+=== predict | Accepted or refused?
+
+<Ask id="predict-longer" />
+
+<Ask id="predict-block" />
+
+<Ask id="predict-first-to" />
+
+<Ask id="bug-lifetime" />
+
+=== write | Your own lifetime
+
+<Say who="Halla" role="harbour master">The longer name of Old Mill and Stonehaven. Then try it with one of them in a block.</Say>
+
+<Code name="write-it" title="longer, for you" edit />
+
+<Try>
+
+- Remove all three `'a` and read the message and its help.
+- Put `let b` and the call in a block `{ }`, and print the result inside the block. Then outside.
+- Write `fn first_of<'a>(a: &'a str, b: &str) -> &'a str` that always gives `a`. Does the block version work now?
+- Write `fn port_of(line: &str) -> &str` that gives the part after the first space, without any `'a`.
+- Make `longer` give back a `String` with `to_string()`. Which lifetimes do you still need?
+
+</Try>
+
+<Ask id="order-lifetime" />
+
+=== solve | Lifetimes at work
+
+<Exercise id="longer-name" />
+
+<Exercise id="first-to" />
+
+<Exercise id="hour-ports" />
+
+=== judge | Use it well
+
+### Give back a borrow, or an owned value?
+
+| Situation | Better |
+|---|---|
+| the answer is a part of one of the inputs, and the caller uses it soon | a borrow, with a lifetime if Rust asks |
+| a search in a list: give back the item found | a borrow: `Option<&'a Trip>` |
+| the answer is made new in the function | an owned value: `String`, `Vec` |
+| the answer must live longer than the inputs | an owned value, maybe a `clone()` |
+
+A borrow saves a copy. An owned value is free of all lifetime questions. When in doubt in a small program, owned values are fine.
+
+<Ask id="which-return" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Thinking 'a makes a value live longer">
+
+A lifetime only describes. If a value ends too early, no `'a` can save it. Move the value out of the block, or give back an owned value.
+
+</Trap>
+
+<Trap title="Putting 'a on every input">
+
+`fn first_to<'a>(trips: &'a [Trip], port: &'a str)` is accepted, but promises too much: now the answer is tied to the searched name too, and a short-lived name is refused at the call. Mark only the inputs the answer can come from.
+
+</Trap>
+
+<Trap title="Trying to give back a borrow of a local">
+
+"cannot return reference to local variable" means: the value dies at the end of the function. Return the value itself.
+
+</Trap>
+
+<Trap title="Reading the error at the wrong place">
+
+"does not live long enough" names the value that ends too early, and points at the later line where the answer is still used. Look at both lines.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Search functions** that give back an item of a list, a value of a `HashMap`, or a part of a text.
+- **Parsing:** a function that cuts a line into parts gives back borrows of the line, so nothing is copied. The next lesson puts such parts into a struct.
+- **Error messages:** "missing lifetime specifier", "does not live long enough", "borrowed value does not live long enough": you can read them now.
+
+### Interview questions
+
+<Interview q="What is a lifetime annotation in Rust?">
+A lifetime parameter like 'a names the region during which a reference is valid. In a function signature it links outputs to inputs, for example fn longer with 'a on both inputs and the output means the result is valid only as long as both inputs are. It does not change how long any value lives; it lets the compiler check borrows across function boundaries.
+</Interview>
+
+<Interview q="What are the lifetime elision rules?">
+Each elided input reference gets its own lifetime. If there is exactly one input lifetime, it is used for all elided output lifetimes. If there is a &self or &mut self, its lifetime is used for the outputs. Otherwise output lifetimes must be written explicitly.
+</Interview>
+
+<Interview q="Why can't a function return a reference to a local variable?">
+The local is dropped when the function returns, so the reference would dangle. The compiler rejects it with "cannot return reference to local variable". The fix is to return an owned value, or a reference derived from an input, or a 'static value such as a string literal.
+</Interview>
+
+### What this connects to
+
+A function can now give back a borrow. In the next lesson, a **struct** holds borrows: a departure that points into a line of the timetable, without copying it. The same `'a` appears on the struct.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">`'a` is the ticket that says which coat room. The answer is good while both rooms are open. And when I only need one room, I say so.</Say>
+
+You can now write a function that gives back a borrow, say which input it comes from, read the lifetime errors, and decide when an owned value is the better answer.
+
+<Say who="Halla" role="harbour master">Good. Now the timetable comes as lines like `08:15,Ash Bay`, thousands of them. I want a struct `Departure` with a time and a port. But I do not want every line copied twice.</Say>
+
+Pim writes `struct Departure { time: &str, port: &str }`. The compiler says: missing lifetime specifier. Again.
+
+**Next time:** structs that hold references, and the `'a` on a struct.
+
+<Finish />

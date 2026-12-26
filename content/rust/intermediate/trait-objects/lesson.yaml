@@ -1,0 +1,494 @@
+id: trait-objects
+title: "Different types in one list: dyn Trait"
+tagline: Box<dyn Report> holds any type that keeps the promise, and the right method is found while the program runs.
+minutes: 35
+concepts: [box, dyn-trait, vec-of-boxes, dynamic-dispatch, only-trait-methods, enum-generic-dyn]
+requires: [trait-bounds, generics, traits]
+goals:
+  - Put values of different types into one `Vec<Box<dyn Report>>`, and call the trait methods on each
+  - Explain what a `Box` is, and why a list of different types needs one
+  - Explain the difference between a generic function and `&dyn Report`, and what each costs
+  - Choose between an enum, generics and `dyn Trait` for a job
+example:
+  output: |
+    15 minutes late
+    Wind 22 km/h
+    5 minutes late
+  lines:
+    "1": "The trait Report, as in the lesson about traits."
+    "2": "Its one method: a summary as text."
+    "5": "A delay with only its minutes, to keep the example short."
+    "6": "The minutes of the delay."
+    "9": "The weather, a second type of a different size."
+    "10": "The wind in km/h."
+    "13": "Delay keeps the promise of Report."
+    "14": "The first line, exactly as in the trait."
+    "15": "The text of a delay."
+    "19": "Weather keeps the same promise."
+    "20": "The same first line again."
+    "21": "The text of the weather."
+    "26": "`Vec<Box<dyn Report>>`: a list of boxes, each holding **some** type that implements Report. Which type it is, the list does not know."
+    "27": "`Box::new` puts the Delay into a box. The box owns it, and the box goes into the list."
+    "28": "A Weather in the same list. This works because every item is a `Box<dyn Report>`."
+    "29": "A second delay. The list keeps the order in which the items arrived."
+    "30": "`item` is a borrow of one box. Its real type is decided by what is in it."
+    "31": "`summary` runs the method of the real type: Delay, Weather, Delay."
+demos:
+  mixed-refused: { fails: mismatched-types }
+  box-basics: { output: "500\n15 minutes\n" }
+  dyn-ref: { output: "Board: 15 minutes late\nBoard: Wind 22 km/h\n" }
+  no-fields: { fails: no-field }
+  static-dynamic: { output: "static: 15 minutes late\nstatic: Wind 22 km/h\ndynamic: 15 minutes late\ndynamic: Wind 22 km/h\n" }
+  factory: { output: "15 minutes late\nWind 22 km/h\nSkipped: fog\nSkipped: delay,soon\n" }
+  not-dyn: { fails: not-dyn }
+  write-it: { output: "* 10 minutes late\n* Wind 30 km/h\n* Old Mill is closed\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: dyn-trait
+    prompt: "`vec![late, wind]` is refused: expected `Delay`, found `Weather`. Both implement Report. What would you want?"
+    options:
+      - { text: "A Vec<T> with T: Report", why: "T is filled in once, for the whole list. Which type would it be?", mistake: generic-mixes }
+      - { text: "Turn every report into its summary text, and keep a Vec<String>", why: "Then the board can never ask a report anything else, such as whether it is urgent.", mistake: text-for-everything }
+      - { text: "A list whose items are \"something that is a Report\", whatever its type", correct: true }
+      - { text: "Two lists, one for each type", why: "Then the order in which they arrived is lost.", mistake: one-list-per-type }
+    explain: "The list should not care which type an item is, only that it keeps the promise. That is what `dyn Report` says."
+  - id: what-box
+    type: choice
+    concept: box
+    prompt: "What does `Box::new(Delay { minutes: 15 })` give you?"
+    options:
+      - { text: "A copy of the delay that cannot be changed", why: "Nothing is copied. The delay moves into the box.", mistake: box-copies }
+      - { text: "A Box that owns the delay, stored in another part of memory", correct: true }
+      - { text: "A borrow of the delay", why: "A borrow needs an owner somewhere else. Who owns the delay here?", mistake: box-is-borrow }
+      - { text: "The delay as a text", why: "The fields are still there: try `.minutes` on the box.", mistake: text-for-everything }
+    explain: "A Box owns one value, kept on the **heap**, a part of memory for values of any size. The box itself is small and always the same size. When the box ends, so does the value."
+  - id: why-box
+    type: choice
+    concept: vec-of-boxes
+    prompt: "Why does the board need `Box<dyn Report>`, and not just `dyn Report`, in the Vec?"
+    options:
+      - { text: "Because a Vec keeps its items side by side, each of the same size, and a Delay and a Weather have different sizes", correct: true }
+      - { text: "Because Box makes the program faster", why: "A Box costs a little. What does it solve?", mistake: box-is-faster }
+      - { text: "Because dyn may only be written after Box", why: "`&dyn Report` works too, as a parameter.", mistake: dyn-only-in-box }
+      - { text: "Because traits cannot be stored at all", why: "Values of types with traits are stored all the time.", mistake: dyn-only-in-box }
+    explain: "Every place in a Vec has one fixed size. A Box is always the same size, whatever it holds, so boxes of different types fit side by side."
+  - id: fill-dyn
+    type: blank
+    concept: dyn-trait
+    prompt: "Fill the gap, so that the list can hold both kinds of report."
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+      }
+
+      struct Closed {
+          port: String,
+      }
+
+      struct Weather {
+          wind: u32,
+      }
+
+      impl Report for Closed {
+          fn summary(&self) -> String {
+              format!("{} closed", self.port)
+          }
+      }
+
+      impl Report for Weather {
+          fn summary(&self) -> String {
+              format!("wind {}", self.wind)
+          }
+      }
+
+      fn main() {
+          let board: Vec<Box<____>> = vec![Box::new(Weather { wind: 9 }), Box::new(Closed { port: String::from("Ash Bay") })];
+          println!("{}", board[1].summary());
+      }
+    accept: ["dyn Report"]
+    hint: Some type that implements Report, decided while the program runs.
+    explain: "`Box<dyn Report>` holds any type with impl Report. The program prints `Ash Bay closed`."
+  - id: predict-board
+    type: output
+    concept: vec-of-boxes
+    prompt: "A board of mixed reports. What appears?"
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+      }
+
+      struct Delay {
+          minutes: u32,
+      }
+
+      struct Closed {
+          port: String,
+      }
+
+      impl Report for Delay {
+          fn summary(&self) -> String {
+              format!("late {}", self.minutes)
+          }
+      }
+
+      impl Report for Closed {
+          fn summary(&self) -> String {
+              format!("{} closed", self.port)
+          }
+      }
+
+      fn main() {
+          let mut board: Vec<Box<dyn Report>> = Vec::new();
+          board.push(Box::new(Closed { port: String::from("Reed Point") }));
+          board.push(Box::new(Delay { minutes: 20 }));
+          board.push(Box::new(Delay { minutes: 3 }));
+          println!("{} items", board.len());
+          for item in &board {
+              println!("{}", item.summary());
+          }
+      }
+    answer: "3 items\nReed Point closed\nlate 20\nlate 3"
+    hint: The list keeps the order of push.
+    explain: "Each box runs the summary of the type inside it, in the order of the list."
+  - id: dispatch
+    type: choice
+    concept: dynamic-dispatch
+    prompt: "In `for item in &board { item.summary() }`, how does Rust know which summary to run?"
+    options:
+      - { text: "The compiler wrote one copy of the loop for each type", why: "There is one loop, over boxes of unknown types. A copy for which type?", mistake: dyn-is-generic }
+      - { text: "It tries the summary of every type until one fits", why: "Nothing is tried. The answer is stored with the value.", mistake: dyn-tries-all }
+      - { text: "Each box carries a small table of the methods of its type, and the call looks it up while running", correct: true }
+      - { text: "It always runs the summary of the first type that was pushed", why: "Then the weather would print as a delay.", mistake: dyn-is-generic }
+    explain: "This is called **dynamic dispatch**. With the value, the box keeps a table of the methods of its real type. A call reads the table while the program runs."
+  - id: no-field
+    type: choice
+    concept: only-trait-methods
+    prompt: "`for item in &board { println!(\"{}\", item.minutes); }` with a `Vec<Box<dyn Report>>`. What happens?"
+    options:
+      - { text: "It prints the minutes of each delay, and 0 for the weather", why: "Where would 0 come from? Rust looks before the program runs.", mistake: dyn-sees-fields }
+      - { text: "Rust refuses: no field minutes on type `&Box<dyn Report>`", correct: true }
+      - { text: "It panics when it reaches the weather", why: "This is found before the program runs.", mistake: trait-checked-late }
+      - { text: "It works only if every item is a Delay", why: "Rust does not know what the items are.", mistake: dyn-sees-fields }
+    explain: "Through `dyn Report`, Rust knows only the promise. The only things you can do are the methods of the trait. Fields and methods of Delay itself are hidden."
+  - id: predict-dyn-ref
+    type: output
+    concept: dyn-trait
+    prompt: "`&dyn Report` as a parameter. What appears?"
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+
+          fn tag(&self) -> String {
+              String::from("info")
+          }
+      }
+
+      struct Delay {
+          minutes: u32,
+      }
+
+      struct Closed {
+          port: String,
+      }
+
+      impl Report for Delay {
+          fn summary(&self) -> String {
+              format!("{} min", self.minutes)
+          }
+      }
+
+      impl Report for Closed {
+          fn summary(&self) -> String {
+              format!("{} closed", self.port)
+          }
+
+          fn tag(&self) -> String {
+              String::from("alert")
+          }
+      }
+
+      fn line(item: &dyn Report) -> String {
+          format!("[{}] {}", item.tag(), item.summary())
+      }
+
+      fn main() {
+          let d = Delay { minutes: 8 };
+          let c = Closed { port: String::from("Ash Bay") };
+          println!("{}", line(&c));
+          println!("{}", line(&d));
+      }
+    answer: "[alert] Ash Bay closed\n[info] 8 min"
+    hint: Default methods are in the table too.
+    explain: "line is not generic: there is one copy, and each call looks up tag and summary in the table of the real type. Closed overrides tag, Delay keeps the default."
+  - id: generic-or-dyn
+    type: choice
+    concept: dynamic-dispatch
+    prompt: "`fn a<T: Report>(item: &T)` and `fn b(item: &dyn Report)` both print a summary. What is the difference?"
+    options:
+      - { text: "None; dyn is an older spelling", why: "One is built once per type, the other once in total.", mistake: dyn-is-generic }
+      - { text: "b works only with boxes", why: "`&dyn Report` takes a borrow of any Report, boxed or not.", mistake: dyn-only-in-box }
+      - { text: "a is checked while running, b when building", why: "Both are checked when building. What differs is how the method is found.", mistake: trait-checked-late }
+      - { text: "a gets one copy per type, with the method fixed when building; b is one function that looks the method up while running", correct: true }
+    explain: "Generics are **static** dispatch: the compiler knows the type and calls its method directly. dyn is **dynamic** dispatch: one function, a lookup at each call. Only dyn can mix types in one list."
+  - id: bug-mixed
+    type: bug
+    concept: vec-of-boxes
+    prompt: "Rust refuses at the second push: mismatched types, expected `Weather`, found `Closed`. Choose the line to change."
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+      }
+
+      struct Weather {
+          wind: u32,
+      }
+
+      struct Closed {
+          port: String,
+      }
+
+      impl Report for Weather {
+          fn summary(&self) -> String {
+              format!("wind {}", self.wind)
+          }
+      }
+
+      impl Report for Closed {
+          fn summary(&self) -> String {
+              format!("{} closed", self.port)
+          }
+      }
+
+      fn main() {
+          let mut board = Vec::new();
+          board.push(Box::new(Weather { wind: 9 }));
+          board.push(Box::new(Closed { port: String::from("Ash Bay") }));
+          println!("{}", board.len());
+      }
+    line: 26
+    hint: Without a written type, what does Rust decide the list holds after the first push?
+    explain: "Write `let mut board: Vec<Box<dyn Report>> = Vec::new();`. Without it, the first push decides: a list of `Box<Weather>`."
+  - id: order-board
+    type: order
+    concept: vec-of-boxes
+    prompt: "dyn works with the traits of the standard library too. Build a list of things that can be printed. One line does not belong."
+    lines: ["let mut board: Vec<Box<dyn std::fmt::Display>> = Vec::new();", "board.push(Box::new(15));", "board.push(Box::new(\"Heron\"));", "for item in &board {", "    println!(\"{}\", item);", "}"]
+    extra: ["let mut board: Vec<dyn std::fmt::Display> = Vec::new();"]
+    hint: Every place in a Vec must have the same size.
+    explain: "A number and a text in one list, because both implement Display. The items must be boxes: `Vec<dyn Display>` is refused, because the size of a dyn value is not known."
+  - id: which-tool
+    type: choice
+    concept: enum-generic-dyn
+    prompt: "The office has exactly four kinds of report, all written by the team, and they change rarely. The board must show them mixed. What fits best?"
+    options:
+      - { text: "An enum with one variant per kind, and a match", correct: true }
+      - { text: "Box<dyn Report>, because it is the newest tool", why: "It works. But is anything about the list of kinds open?", mistake: dyn-for-everything }
+      - { text: "A generic function with T: Report", why: "A generic list holds one type. The board needs them mixed.", mistake: generic-mixes }
+      - { text: "Four lists, one per kind", why: "The order of arrival is lost.", mistake: one-list-per-type }
+    explain: "A closed list of kinds that you own is an enum's job: no Box, no lookup, and Rust tells you when a match misses a kind. dyn fits when the kinds are open, for example added by other teams."
+check:
+  - id: c-what
+    type: choice
+    concept: dyn-trait
+    prompt: "What does `Box<dyn Report>` mean?"
+    options:
+      - { text: "A box that owns a value of some type that implements Report", correct: true }
+      - { text: "A box that owns a Report struct", why: "Report is a trait. Can a trait be a struct?", mistake: trait-is-struct }
+      - { text: "A borrow of a value that implements Report", why: "A Box owns. A borrow would be `&dyn Report`.", mistake: box-is-borrow }
+      - { text: "A list of all types that implement Report", why: "One box holds one value.", mistake: generic-mixes }
+    explain: "`dyn Report` is \"some type with impl Report\". The Box owns one such value, and remembers the methods of its real type."
+  - id: c-output
+    type: output
+    concept: vec-of-boxes
+    prompt: What appears?
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+      }
+
+      struct Sales {
+          tickets: u32,
+      }
+
+      struct Weather {
+          wind: u32,
+      }
+
+      impl Report for Sales {
+          fn summary(&self) -> String {
+              format!("{} sold", self.tickets)
+          }
+      }
+
+      impl Report for Weather {
+          fn summary(&self) -> String {
+              format!("wind {}", self.wind)
+          }
+      }
+
+      fn main() {
+          let board: Vec<Box<dyn Report>> = vec![
+              Box::new(Weather { wind: 14 }),
+              Box::new(Sales { tickets: 31 }),
+              Box::new(Weather { wind: 2 }),
+          ];
+          for i in 0..board.len() {
+              println!("{}: {}", i, board[i].summary());
+          }
+      }
+    answer: "0: wind 14\n1: 31 sold\n2: wind 2"
+    hint: Positions start at 0.
+    explain: "Each box runs the summary of its real type, in the order of the list."
+  - id: c-box
+    type: choice
+    concept: box
+    prompt: "Why can a `Vec<Box<dyn Report>>` hold a Delay and a Weather side by side?"
+    options:
+      - { text: "Every Box has the same size, and the values themselves live on the heap", correct: true }
+      - { text: "A Box turns every value into the same type", why: "The Delay stays a Delay inside its box.", mistake: box-copies }
+      - { text: "A Vec can hold items of any size", why: "Then `Vec<dyn Report>` would work.", mistake: dyn-only-in-box }
+      - { text: "Delay and Weather are the same size by chance", why: "Add a field to one of them. Does the board break?", mistake: box-is-faster }
+    explain: "The Vec stores boxes, all of one size. Each box owns its value somewhere else in memory, whatever its size."
+  - id: c-blank
+    type: blank
+    concept: dyn-trait
+    prompt: "Fill the gap, so that `show` takes a borrow of any Report, with one copy of the function for all types."
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+      }
+
+      struct Closed {
+          port: String,
+      }
+
+      impl Report for Closed {
+          fn summary(&self) -> String {
+              format!("{} closed", self.port)
+          }
+      }
+
+      fn show(item: ____) {
+          println!("{}", item.summary());
+      }
+
+      fn main() {
+          show(&Closed { port: String::from("Old Mill") });
+      }
+    accept: ["&dyn Report"]
+    hint: A borrow, of some type that keeps the promise, decided while running.
+    explain: "`&dyn Report` borrows any Report and finds its method while running. `&impl Report` would also work, but would make one copy per type."
+  - id: c-cost
+    type: choice
+    concept: dynamic-dispatch
+    prompt: "What does dynamic dispatch cost, compared with a generic function?"
+    options:
+      - { text: "Nothing at all", why: "Something must find the method while the program runs.", mistake: dyn-is-generic }
+      - { text: "A lookup in the table at each call, and usually a Box for each value", correct: true }
+      - { text: "A copy of every value", why: "Nothing is copied. The values move into boxes.", mistake: box-copies }
+      - { text: "The program checks the types while it runs, and may panic", why: "The types are checked when building. Nothing can be the wrong type.", mistake: trait-checked-late }
+    explain: "The lookup is small, but the compiler cannot build the method into the call. In return, one function and one list handle every type."
+  - id: c-fields
+    type: choice
+    concept: only-trait-methods
+    prompt: "Through a `&dyn Report`, what may you use?"
+    options:
+      - { text: "Every field of the real type", why: "Rust does not know the real type.", mistake: dyn-sees-fields }
+      - { text: "Only the methods of the trait Report, including its default methods", correct: true }
+      - { text: "Every method of every type that implements Report", why: "Which of them would fit this value?", mistake: dyn-tries-all }
+      - { text: "Nothing, until you turn it back into a Delay", why: "summary works directly.", mistake: dyn-sees-fields }
+    explain: "dyn Report is only the promise. What the trait lists, you may call. Everything else of the real type is hidden."
+  - id: c-bug
+    type: bug
+    concept: only-trait-methods
+    prompt: "Rust refuses: no field `wind` on type `&Box<dyn Report>`. Choose the line with the mistake."
+    code: |
+      trait Report {
+          fn summary(&self) -> String;
+      }
+
+      struct Weather {
+          wind: u32,
+      }
+
+      impl Report for Weather {
+          fn summary(&self) -> String {
+              format!("wind {}", self.wind)
+          }
+      }
+
+      fn main() {
+          let board: Vec<Box<dyn Report>> = vec![Box::new(Weather { wind: 9 })];
+          for item in &board {
+              println!("{}", item.summary());
+              println!("{}", item.wind);
+          }
+      }
+    line: 19
+    hint: Which line asks for something that the trait does not promise?
+    explain: "Through dyn Report, only summary is known. If the board needs the wind, add a method to the trait, or keep the Weather values in their own list."
+exercises:
+  - id: arrival-order
+    title: In the order they arrived
+    level: warm-up
+    concept: vec-of-boxes
+    story: "The board shows all delays first, then all weather. Passengers want to see the reports in the order they arrived."
+    task: "The user types the number of reports, then lines like `delay,Heron,15` or `weather,22` (ignore other lines). Replace the two lists of the starter with one `Vec<Box<dyn Report>>`, and print the reports in the order they arrived, numbered: `1. Wind 22 km/h`."
+    hints:
+      - "Which type can one list have, if it must hold both a Delay and a Weather?"
+      - "`let mut board: Vec<Box<dyn Report>> = Vec::new();` and `board.push(Box::new(Delay { ... }));`."
+      - "At the end: `for i in 0..board.len() { println!(\"{}. {}\", i + 1, board[i].summary()); }`."
+    mustUse:
+      - { pattern: "Box\\s*<\\s*dyn\\s+Report\\s*>", say: "The output is right. Please keep the reports in one Vec<Box<dyn Report>>." }
+    tests:
+      - { stdin: "3\nweather,22\ndelay,Heron,15\nweather,8\n", expect: "1. Wind 22 km/h\n2. Heron is 15 minutes late\n3. Wind 8 km/h", about: "mixed reports" }
+      - { stdin: "2\ndelay,Swan,5\ndelay,Wren,40\n", expect: "1. Swan is 5 minutes late\n2. Wren is 40 minutes late", about: "only delays" }
+      - { stdin: "3\nfog\nweather,30\nclosed,Ash Bay\n", expect: "1. Wind 30 km/h", about: "lines to ignore" }
+      - { stdin: "4\nweather,1\ndelay,Kestrel,90\nweather,2\ndelay,Egret,0\n", expect: "1. Wind 1 km/h\n2. Kestrel is 90 minutes late\n3. Wind 2 km/h\n4. Egret is 0 minutes late", hidden: true, about: "the order changes at every line" }
+    solutionNotes: "The types did not change, and neither did their impls. Only the list changed: from two lists of one type each, to one list of boxes. The numbering comes from the position in that one list."
+  - id: report-factory
+    title: Reports from text
+    level: core
+    concept: dyn-trait
+    story: "The reports arrive as lines of text from the piers. One function must turn any line into the right kind of report, or say that it cannot."
+    task: "The user types the number of lines, then one report per line: `delay,Heron,15`, `weather,22` or `closed,Old Mill`. Complete `fn parse(line: &str) -> Option<Box<dyn Report>>` for all three kinds. A line with an unknown kind, the wrong number of parts, or a number that is not a number gives `None` (no unwrap on input). main prints `Skipped: <line>` for each None at once, then `Board: <summary>` for each report, then `3 reports, 1 skipped`."
+    hints:
+      - "parse may give back a different type in each branch. What do all branches have in common?"
+      - "Each branch returns `Some(Box::new(...))` or `None`. For the numbers, `match parts[2].parse() { Ok(minutes) => ..., Err(_) => None }`."
+      - "In main: `match parse(&line) { Some(report) => board.push(report), None => { println!(\"Skipped: {}\", line); skipped += 1; } }`."
+    mustUse:
+      - { pattern: "fn\\s+parse\\s*\\([^)]*\\)\\s*->\\s*Option\\s*<\\s*Box\\s*<\\s*dyn\\s+Report\\s*>\\s*>", say: "The output is right. Please keep parse(line: &str) -> Option<Box<dyn Report>>." }
+    tests:
+      - { stdin: "4\nweather,22\nclosed,Old Mill\nfog\ndelay,Heron,15\n", expect: "Skipped: fog\nBoard: Wind 22 km/h\nBoard: Old Mill is closed\nBoard: Heron is 15 minutes late\n3 reports, 1 skipped", about: "all three kinds and one unknown line" }
+      - { stdin: "2\ndelay,Swan,soon\nweather,strong\n", expect: "Skipped: delay,Swan,soon\nSkipped: weather,strong\n0 reports, 2 skipped", about: "numbers that are not numbers" }
+      - { stdin: "1\nclosed,Reed Point\n", expect: "Board: Reed Point is closed\n1 reports, 0 skipped", about: "one closed port" }
+      - { stdin: "5\ndelay,Wren\nclosed\nweather,5,6\nclosed,Stonehaven\ndelay,Egret,-3\n", expect: "Skipped: delay,Wren\nSkipped: closed\nSkipped: weather,5,6\nSkipped: delay,Egret,-3\nBoard: Stonehaven is closed\n1 reports, 4 skipped", hidden: true, about: "wrong numbers of parts, and a negative delay" }
+    solutionNotes: "parse is a small **factory**: the only place that knows the kinds. Everything after it works with `Box<dyn Report>` and never asks which type it got. A new kind of report means one struct, one impl and one branch here, and nothing else changes. `-3` does not parse as a u32, so it is skipped too."
+  - id: urgent-on-top
+    title: Urgent on top
+    level: stretch
+    required: false
+    concept: dynamic-dispatch
+    story: "Closed ports and long delays must stand at the top of the board."
+    task: "Start from the core solution (the starter). Give the trait a default method `fn urgent(&self) -> bool` that returns `false`. A delay of 30 minutes or more is urgent, a closed port always is. After the Skipped lines, print every urgent report as `URGENT: <summary>`, in the order they arrived, then every other one as `Board: <summary>`. The last line becomes `3 reports, 1 urgent, 1 skipped`."
+    hints:
+      - "Which types override urgent, and which keep the default? Does the board need to know the type?"
+      - "Two loops over the same board: the first prints only items with `item.urgent()`, the second only the others."
+      - "In impl Report for Closed: `fn urgent(&self) -> bool { true }`. Count the urgent ones in the first loop."
+    mustUse:
+      - { pattern: "fn\\s+urgent\\s*\\(\\s*&\\s*self\\s*\\)\\s*->\\s*bool\\s*\\{\\s*false\\s*\\}", say: "The output is right. Please give the trait a default urgent that returns false." }
+      - { pattern: "\\.urgent\\s*\\(", say: "Please let the board ask each item whether it is urgent." }
+    tests:
+      - { stdin: "4\nweather,22\nclosed,Old Mill\ndelay,Swan,45\ndelay,Heron,15\n", expect: "URGENT: Old Mill is closed\nURGENT: Swan is 45 minutes late\nBoard: Wind 22 km/h\nBoard: Heron is 15 minutes late\n4 reports, 2 urgent, 0 skipped", about: "two urgent reports" }
+      - { stdin: "2\nweather,90\nfog\n", expect: "Skipped: fog\nBoard: Wind 90 km/h\n1 reports, 0 urgent, 1 skipped", about: "nothing urgent" }
+      - { stdin: "2\nclosed,Ash Bay\nclosed,Reed Point\n", expect: "URGENT: Ash Bay is closed\nURGENT: Reed Point is closed\n2 reports, 2 urgent, 0 skipped", about: "only urgent reports" }
+      - { stdin: "4\ndelay,Wren,29\ndelay,Egret,30\nweather,x\ndelay,Kestrel,31\n", expect: "Skipped: weather,x\nURGENT: Egret is 30 minutes late\nURGENT: Kestrel is 31 minutes late\nBoard: Wren is 29 minutes late\n3 reports, 2 urgent, 1 skipped", hidden: true, about: "the border at 30 minutes" }
+    solutionNotes: "Default methods are in the table of each box too, so `item.urgent()` runs the right one for each type. The board never learned what a Closed is. Two passes over a short list are simple and keep the order of arrival inside each group; sorting by a rule, in a later lesson, is another way."
+ownWords:
+  prompt: "Pim asks: \"Why can't a Vec hold a Delay and a Weather, and how does Box<dyn Report> fix it?\" Explain it."
+  model: "A Vec keeps its items side by side, all of one type and one size, and a Delay and a Weather are different types. A Box owns one value that lives on the heap, and the box itself is always the same size. dyn Report means some type that implements Report, decided while the program runs. So a Vec<Box<dyn Report>> holds boxes of different types in one list, in any order. Each box carries a table of the methods of its real type, and a call like item.summary() looks it up while the program runs: dynamic dispatch. Through dyn Report I may use only the methods of the trait. A generic function instead gets one copy per type, with no lookup, but cannot mix types in one list. For a fixed set of kinds that I own, an enum is often simpler."
+references:
+  - { title: "The Rust Programming Language: Using trait objects that allow for values of different types", url: "https://doc.rust-lang.org/book/ch18-02-trait-objects.html" }
+  - { title: "The Rust Programming Language: Using Box to point to data on the heap", url: "https://doc.rust-lang.org/book/ch15-01-box.html" }
+  - { title: "The Rust Reference: Trait objects", url: "https://doc.rust-lang.org/reference/types/trait-object.html" }

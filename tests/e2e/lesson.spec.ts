@@ -15,7 +15,7 @@ const LEVEL_OF = new Map<string, string>();
 let LANG = "c";
 const EXT: Record<string, string> = { c: "c", cpp: "cpp", python: "py", bash: "sh", rust: "rs" };
 /** Every course the robot goes through. */
-const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
+const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["rust", "beginner"], ["rust", "intermediate"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
 const courseName = (language: string, level: string) => (language === "c" ? level : `${language} ${level}`);
 test.beforeEach(() => { LANG = "c"; });
 const dirOf = (lesson: string) => `content/${LANG}/${LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner"}/${lesson}`;
@@ -155,7 +155,10 @@ for (const [language, level] of COURSES) test(`a student can go through every ${
     await page.waitForURL(`**/${lesson}`);
     const html = await (await page.request.get(page.url())).text();
     const d = dataOf(lesson);
-    expect(html).toContain(d.exercises[0].title);
+    // React writes & < > " ' as entities in the HTML, and as \u0026 and friends in the page data.
+    const t = d.exercises[0].title;
+    const forms = [t, t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;"), t.replace(/&/g, "\\u0026").replace(/</g, "\\u003c").replace(/>/g, "\\u003e")];
+    expect(forms.some((f) => html.includes(f)), t).toBe(true);
     // The lesson may teach a fact in the same words. Only words that stand nowhere in its text would be a leak.
     const text = readFileSync(`${dirOf(lesson)}/lesson.mdx`, "utf8") + JSON.stringify((d as { example?: unknown }).example ?? "") + JSON.stringify([...d.asks, ...d.check].map((q) => (q.type === "choice" ? q.options.map((o) => o.text) : "")));
     const secret = (words: string, id: string) => { if (!text.includes(words)) expect(html, id).not.toContain(words); };

@@ -1,0 +1,349 @@
+id: writing-files
+title: Writing files
+tagline: "fs::write and File::create replace a file, OpenOptions appends to it, and every write can fail."
+minutes: 30
+concepts: [fs-write, file-create, write-macro, append, write-errors, safe-save]
+requires: [reading-files]
+goals:
+  - Write a text into a file with `fs::write`, and line by line with `File::create` and `writeln!`
+  - Say which ways of writing replace a file and which add to it, and append with `OpenOptions`
+  - Handle the `io::Result` of every write, and never ignore it
+  - Save a report so that a failure in the middle cannot leave a half-written file behind
+example:
+  output: |
+    Report of the day
+    Ash Bay: 9 seats
+    Old Mill: 8 seats
+  lines:
+    "1": "Brings in the module `fs` itself (that is the `self`) and the type `File`, in one line."
+    "2": "`io` for `io::Result`, and the trait `Write`, which gives a file its writing methods. Without it, `writeln!` into a file does not work."
+    "4": "A function that writes the report. It returns `io::Result<()>`: nothing on success, or the error."
+    "5": "`File::create` makes the file, or **empties** it if it exists. `?` passes on any failure, for example a missing folder."
+    "6": "`writeln!` works like `println!`, but its first argument is where to write. It gives a `Result` too, because a full disk can stop any write."
+    "7": "One line for each port. `ports` is a slice of pairs, and the pattern takes each pair apart."
+    "8": "Writes the line into the file, with a new line at the end."
+    "10": "Everything was written. The file is closed by itself when `file` ends, at the closing brace below."
+    "14": "The data of the day, as pairs of a port and its seats."
+    "15": "main decides what a failure means: here, a message for people."
+    "16": "The report was written. To show it on Loopwise, read it back and print it."
+    "17": "Printed only if the file could not be written."
+demos:
+  first-write: { output: "Ash Bay: 9 seats\nOld Mill: 8 seats\n" }
+  replace: { output: "Before: \"Monday\\nTuesday\\n\"\nAfter: \"Wednesday\\n\"\n" }
+  append: { output: "Monday\nTuesday\nWednesday\n" }
+  append-missing: { output: "append alone: NotFound\nappend and create: opened\n" }
+  no-folder: { output: "First try: No such file or directory (os error 2)\nSecond try: written\n" }
+  ignored-result: { output: "Report written, we hope\n", warns: true }
+  write-it: { output: "Halla\nPim\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: fs-write
+    prompt: "Halla says: when you write, you can destroy what was there before. What could she mean?"
+    options:
+      - { text: "Writing a file can damage the disk", why: "Disks are made for writing. The danger is in the content.", mistake: write-breaks-disk }
+      - { text: "Writing to a file that exists can replace its whole content", correct: true }
+      - { text: "A file can only be written once", why: "Files can be written again and again.", mistake: write-once }
+      - { text: "Writing a file deletes the other files in the folder", why: "Only the file you name is touched.", mistake: write-breaks-disk }
+    explain: "The simple ways of writing start the file from empty. If yesterday's log was in that file, it is gone. Adding at the end is a different way, and you must choose it on purpose."
+  - id: write-replaces
+    type: choice
+    concept: fs-write
+    prompt: "log.txt holds Monday and Tuesday. Then `fs::write(\"log.txt\", \"Wednesday\\n\")` runs. What is in the file?"
+    options:
+      - { text: "Monday, Tuesday, Wednesday", why: "Look at the After line of the demo.", mistake: write-appends }
+      - { text: "Wednesday, Monday, Tuesday", why: "Nothing is put in front.", mistake: write-appends }
+      - { text: "Only Wednesday", correct: true }
+      - { text: "Nothing, because the file already existed", why: "fs::write happily writes over a file.", mistake: write-once }
+    explain: "`fs::write` creates the file if it is missing, and replaces all of its content if it exists. The same is true for `File::create`."
+  - id: fill-write
+    type: blank
+    concept: write-macro
+    prompt: "Fill the gap with one macro name, so that each port is written as its own line into the file."
+    code: |
+      use std::fs::{self, File};
+      use std::io::Write;
+
+      fn main() {
+          let mut file = File::create("ports.txt").unwrap();
+          for port in ["Ash Bay", "Old Mill"] {
+              ____(file, "{}", port).unwrap();
+          }
+          print!("{}", fs::read_to_string("ports.txt").unwrap());
+      }
+    accept: ["writeln!"]
+    hint: Like println!, with a place to write as its first argument.
+    explain: "`writeln!(file, ...)` writes the text and a new line into the file. The program prints both ports, one per line."
+  - id: why-trait
+    type: choice
+    concept: write-macro
+    prompt: "Why does a program that uses `writeln!` with a file need `use std::io::Write;`?"
+    options:
+      - { text: "Because writeln! is defined in that module", why: "The macro is always there. What does it call on the file?", mistake: macro-needs-use }
+      - { text: "Because the writing methods come from the trait Write, and a trait's methods work only when it is in scope", correct: true }
+      - { text: "Because files are read-only without it", why: "File::create already opened it for writing.", mistake: write-once }
+      - { text: "It is not needed, it only makes it faster", why: "Take the line out of the demo and read the error.", mistake: macro-needs-use }
+    explain: "`writeln!` calls the method `write_fmt`, which the trait `Write` gives to `File`, `Vec<u8>` and others. You met this rule in the lesson about traits: bring the trait in, and its methods appear."
+  - id: predict-append
+    type: output
+    concept: append
+    prompt: "log.txt holds one line, `06:10 Swan left`. What appears?"
+    code: |
+      // file: main.rs
+      use std::fs::{self, OpenOptions};
+      use std::io::Write;
+
+      fn main() {
+          let mut log = OpenOptions::new().append(true).open("log.txt").unwrap();
+          writeln!(log, "06:40 Swan arrived").unwrap();
+          writeln!(log, "07:00 Heron left").unwrap();
+          println!("{}", fs::read_to_string("log.txt").unwrap().lines().count());
+      }
+      # file: log.txt
+      06:10 Swan left
+    answer: "3"
+    hint: Append adds at the end, and keeps what was there.
+    explain: "The old line stays, and two new ones are added: 3 lines."
+  - id: append-missing
+    type: choice
+    concept: append
+    prompt: "In the demo, `OpenOptions::new().append(true).open(\"log.txt\")` failed with NotFound. Why?"
+    options:
+      - { text: "Appending only adds to a file that exists. Add .create(true) to make it when it is missing", correct: true }
+      - { text: "Appending is not allowed on Loopwise", why: "The append demo worked with an existing file.", mistake: append-not-allowed }
+      - { text: "The file was opened for reading", why: "append(true) opens it for writing at the end.", mistake: append-not-allowed }
+      - { text: "open needs the full path of the file", why: "A plain name works, as in the append demo.", mistake: append-not-allowed }
+    explain: "`OpenOptions` lets you say exactly what you want: append, create, or both. With only `append(true)`, a missing file is an error, which can be what you want: a typo in the name does not quietly start a new log."
+  - id: bug-folder
+    type: bug
+    concept: write-errors
+    prompt: "The report fails with *No such file or directory*, although the program writes a new file. Which line is the real problem?"
+    code: |
+      use std::fs;
+
+      fn main() {
+          let text = String::from("Ash Bay: 9 seats\n");
+          match fs::write("reports/today.txt", &text) {
+              Ok(()) => println!("written"),
+              Err(e) => println!("{}", e),
+          }
+      }
+    line: 5
+    hint: What must exist before a file can be made inside it?
+    explain: "The folder `reports` does not exist, and writing never makes folders. Call `fs::create_dir_all(\"reports\")` first. It does nothing if the folder is already there."
+  - id: ignored
+    type: choice
+    concept: write-errors
+    prompt: "The compiler warns *unused `Result` that must be used* on `writeln!(file, \"Ash Bay: 9 seats\");`. What is the risk?"
+    options:
+      - { text: "None, it is only about style", why: "What if the disk is full?", mistake: ignore-write-result }
+      - { text: "If the write fails, nobody will ever know, and the report is silently incomplete", correct: true }
+      - { text: "The line is not written at all without ?", why: "It is written, when it can be. The problem is when it cannot.", mistake: ignore-write-result }
+      - { text: "The program does not build", why: "It is a warning. The program builds and runs.", mistake: ignore-write-result }
+    explain: "A `Result` is marked as one that must be used. Use `?`, `match`, or at least `expect(\"...\")`. Never let a failed write disappear."
+  - id: predict-create
+    type: output
+    concept: file-create
+    prompt: "File::create on a file that already has content. What appears?"
+    code: |
+      // file: main.rs
+      use std::fs::{self, File};
+      use std::io::Write;
+
+      fn main() {
+          let mut file = File::create("seats.txt").unwrap();
+          writeln!(file, "9").unwrap();
+          let text = fs::read_to_string("seats.txt").unwrap();
+          println!("{} line: {}", text.lines().count(), text.trim());
+      }
+      # file: seats.txt
+      120
+      80
+      45
+    answer: "1 line: 9"
+    hint: What does File::create do to a file that exists?
+    explain: "File::create empties the file first. Only the new line is in it."
+  - id: tmp-why
+    type: choice
+    concept: safe-save
+    prompt: "The stretch exercise writes `day.tmp` first and then renames it to `day.txt`. Why not write `day.txt` directly?"
+    options:
+      - { text: "Because .txt files cannot be written", why: "The other exercises write .txt files.", mistake: write-once }
+      - { text: "If the program stops in the middle, the old day.txt stays whole, and nobody reads half a report", correct: true }
+      - { text: "Because renaming is faster than writing", why: "It is fast, but speed is not the reason.", mistake: tmp-is-speed }
+      - { text: "Because the tmp file is a backup that stays", why: "After the rename, no tmp file is left.", mistake: tmp-is-speed }
+    explain: "Writing takes time, and a power cut can come at any moment. A rename within one folder happens in one step: readers see the old complete file or the new complete file, never half of one."
+  - id: which-write
+    type: choice
+    concept: append
+    prompt: "Every booking must be added to the year's log, which holds all bookings since January. Which way of opening fits?"
+    options:
+      - { text: "`fs::write`", why: "Then the log holds only the last booking.", mistake: write-appends }
+      - { text: "`File::create`", why: "It empties the log first.", mistake: write-appends }
+      - { text: "`OpenOptions::new().append(true).create(true)`", correct: true }
+      - { text: "`fs::read_to_string`, then add the line, then `fs::write` the whole year again", why: "It works, but it rewrites the whole year for every booking, and a crash in the middle loses it.", mistake: rewrite-to-append }
+    explain: "Append writes only at the end and never touches what is there. With create(true), the first booking of a new year starts the file."
+check:
+  - id: c-replace
+    type: choice
+    concept: fs-write
+    prompt: "Which two calls replace the content of an existing file?"
+    options:
+      - { text: "`fs::write` and `File::create`", correct: true }
+      - { text: "`fs::write` and `OpenOptions` with append", why: "Append keeps the content.", mistake: write-appends }
+      - { text: "Only `File::create`", why: "fs::write does too.", mistake: write-appends }
+      - { text: "None, Rust always appends", why: "Look at the replace demo.", mistake: write-appends }
+    explain: "Both start from an empty file. Only append keeps what was there."
+  - id: c-output
+    type: output
+    concept: write-macro
+    prompt: What appears?
+    code: |
+      use std::fs::{self, File};
+      use std::io::Write;
+
+      fn main() {
+          let mut file = File::create("t.txt").unwrap();
+          write!(file, "Ash").unwrap();
+          write!(file, " Bay").unwrap();
+          writeln!(file, "!").unwrap();
+          let text = fs::read_to_string("t.txt").unwrap();
+          println!("{:?}", text);
+      }
+    answer: "\"Ash Bay!\\n\""
+    hint: write! adds no new line, writeln! does.
+    explain: "write! is like print!: no new line. Only the last call ends the line."
+  - id: c-blank
+    type: blank
+    concept: append
+    prompt: "Fill the gap with one word, so that the file is made when it does not exist yet."
+    code: |
+      use std::fs::{self, OpenOptions};
+      use std::io::Write;
+
+      fn main() {
+          let mut log = OpenOptions::new().append(true).____(true).open("new.txt").unwrap();
+          writeln!(log, "first").unwrap();
+          print!("{}", fs::read_to_string("new.txt").unwrap());
+      }
+    accept: ["create"]
+    hint: The option that makes a missing file.
+    explain: "`create(true)` makes the file if it is missing. The program prints `first`."
+  - id: c-bug
+    type: bug
+    concept: write-errors
+    prompt: "A write can fail here without anybody ever knowing. Which line?"
+    code: |
+      use std::fs::File;
+      use std::io::{self, Write};
+
+      fn save(total: u32) -> io::Result<()> {
+          let mut file = File::create("total.txt")?;
+          let _ = writeln!(file, "{}", total);
+          Ok(())
+      }
+
+      fn main() {
+          save(1150).expect("could not save the total");
+          println!("saved");
+      }
+    line: 6
+    hint: Which Result is thrown away?
+    explain: "`let _ =` throws the Result away on purpose, so even the warning is gone. Write `writeln!(file, \"{}\", total)?;`."
+  - id: c-folder
+    type: choice
+    concept: write-errors
+    prompt: "`fs::write(\"out/report.txt\", text)` fails with NotFound. The folder out does not exist. What is the fix?"
+    options:
+      - { text: "`fs::create_dir_all(\"out\")` before writing", correct: true }
+      - { text: "Use File::create instead, it makes folders", why: "No way of writing makes folders.", mistake: write-makes-folders }
+      - { text: "Write `\"/out/report.txt\"` with a slash in front", why: "That points to a different place, at the top of the disk.", mistake: write-makes-folders }
+      - { text: "Retry the write", why: "The folder still will not exist.", mistake: write-makes-folders }
+    explain: "`create_dir_all` makes the folder, and the folders above it, and is fine if they exist already."
+  - id: c-close
+    type: choice
+    concept: file-create
+    prompt: "When is a File that was opened in a function closed?"
+    options:
+      - { text: "When its owner ends, at the end of its block, by itself", correct: true }
+      - { text: "Only when you call close()", why: "There is no close() method in Rust's File.", mistake: needs-close }
+      - { text: "When the program ends", why: "It is closed much earlier, when its owner goes away.", mistake: needs-close }
+      - { text: "Never, the operating system keeps it open", why: "The owner of the File closes it.", mistake: needs-close }
+    explain: "Ownership again: when the owner of the File ends, Rust closes the file. No file can be forgotten open."
+  - id: c-safe
+    type: choice
+    concept: safe-save
+    prompt: "The report writer writes `day.tmp`, then renames it to `day.txt`. A power cut happens while day.tmp is being written. What do the accountants find in day.txt?"
+    options:
+      - { text: "Yesterday's complete report", correct: true }
+      - { text: "Half of today's report", why: "Today's half went into day.tmp.", mistake: tmp-is-speed }
+      - { text: "An empty file", why: "day.txt was never opened today.", mistake: tmp-is-speed }
+      - { text: "An error, day.txt is locked", why: "Nothing is locked.", mistake: tmp-is-speed }
+    explain: "day.txt is only replaced by the rename, in one step, after day.tmp is complete. Until then, the old file stays as it was."
+exercises:
+  - id: save-ports
+    title: Save the list of ports
+    level: warm-up
+    concept: fs-write
+    story: "Pim types the ports of a new route. They should be in a file, so that the board in the hall can show them."
+    task: "The user types a number, then that many port names. Write them into `ports.txt`, one per line, with `fs::write`. Then read the file back and print `ports.txt has 2 lines:` and its content."
+    hints:
+      - "Build the whole text first. What goes after each port?"
+      - "A String, push_str(&port) and push('\\n') in the loop. Then fs::write(\"ports.txt\", &text)."
+      - "`fs::write(\"ports.txt\", &text).expect(\"could not write ports.txt\");` then `let back = fs::read_to_string(\"ports.txt\")...` and `print!(\"{}\", back);`."
+    mustUse:
+      - { pattern: "fs\\s*::\\s*write", say: "Please write the file with fs::write." }
+      - { pattern: "read_to_string", say: "Please read the file back, so the screen shows what is really in it." }
+    tests:
+      - { stdin: "2\nAsh Bay\nOld Mill\n", expect: "ports.txt has 2 lines:\nAsh Bay\nOld Mill", about: "two ports" }
+      - { stdin: "1\nReed Point\n", expect: "ports.txt has 1 lines:\nReed Point", about: "one port" }
+      - { stdin: "3\nNorth Pier\nAsh Bay\nStonehaven\n", expect: "ports.txt has 3 lines:\nNorth Pier\nAsh Bay\nStonehaven", about: "three ports" }
+      - { stdin: "0\n", expect: "ports.txt has 0 lines:", hidden: true, about: "no ports at all" }
+    solutionNotes: "With 0 ports, fs::write makes an empty file, which is a real answer. Reading the file back, instead of printing the text you built, proves what is on the disk."
+  - id: append-log
+    title: Add to the log, do not replace it
+    level: core
+    concept: append
+    story: "The log of the day already has two lines from the morning. The starter loses them, and every event but the last."
+    task: "The user types a number, then that many events. Add each event as a line at the end of `log.txt` with `OpenOptions` and `append(true)`, inside `fn add_to_log(event: &str) -> io::Result<()>`. If adding fails, print `Not logged:` and the error. At the end, print the whole log."
+    hints:
+      - "Which way of opening keeps the two morning lines?"
+      - "`OpenOptions::new().append(true).open(\"log.txt\")?` then `writeln!(log, \"{}\", event)?;` and `Ok(())`. You need `use std::io::Write;`."
+      - "In main: `if let Err(e) = add_to_log(&event) { println!(\"Not logged: {}\", e); }`."
+    mustUse:
+      - { pattern: "append\\s*\\(\\s*true\\s*\\)", say: "Please open the log with OpenOptions and append(true)." }
+      - { pattern: "fn\\s+add_to_log", say: "Please add the line in a function add_to_log." }
+    tests:
+      - { stdin: "1\n07:05 Heron left Old Mill\n", expect: "06:10 Swan left North Pier\n06:40 Swan reached Ash Bay\n07:05 Heron left Old Mill", about: "one event" }
+      - { stdin: "2\n07:05 Heron left Old Mill\n07:30 Heron reached Reed Point\n", expect: "06:10 Swan left North Pier\n06:40 Swan reached Ash Bay\n07:05 Heron left Old Mill\n07:30 Heron reached Reed Point", about: "two events" }
+      - { stdin: "1\n\n", expect: "06:10 Swan left North Pier\n06:40 Swan reached Ash Bay", about: "an empty event" }
+      - { stdin: "0\n", expect: "06:10 Swan left North Pier\n06:40 Swan reached Ash Bay", hidden: true, about: "no events" }
+    solutionNotes: "The log is opened again for each event. A real program could keep it open, but opening for each line means that every event is in the file as soon as it happens, even if the program stops a minute later."
+  - id: safe-report
+    title: A report that is never half written
+    level: stretch
+    required: false
+    concept: safe-save
+    story: "Last winter, the power went off at 18:00, and the accountants found half a report. Halla wants a report that is either the old one or the new one, complete."
+    task: "The user types a number, then that many report lines. Write `fn save_report(text: &str) -> io::Result<()>`: make the folder `reports` with `fs::create_dir_all`, write `reports/day.tmp`, then `fs::rename` it to `reports/day.txt`. Then print `Saved. Half-written file left behind: false` (check with `Path::new(\"reports/day.tmp\").exists()`) and the content of `reports/day.txt`."
+    hints:
+      - "Three steps, each of which can fail. Which operator passes each failure on?"
+      - "`fs::create_dir_all(\"reports\")?;`, `fs::write(\"reports/day.tmp\", text)?;`, `fs::rename(\"reports/day.tmp\", \"reports/day.txt\")?;`, `Ok(())`."
+      - "`use std::path::Path;` and `Path::new(\"reports/day.tmp\").exists()` gives a bool."
+    mustUse:
+      - { pattern: "create_dir_all", say: "Please make the folder with fs::create_dir_all." }
+      - { pattern: "fs\\s*::\\s*rename", say: "Please write a tmp file first and rename it with fs::rename." }
+    tests:
+      - { stdin: "2\nAsh Bay: 9 seats\nOld Mill: 8 seats\n", expect: "Saved. Half-written file left behind: false\nAsh Bay: 9 seats\nOld Mill: 8 seats", about: "a report of two lines" }
+      - { stdin: "1\nNo crossings: storm\n", expect: "Saved. Half-written file left behind: false\nNo crossings: storm", about: "one line" }
+      - { stdin: "3\nNorth Pier: 2\nAsh Bay: 9\nReed Point: 1\n", expect: "Saved. Half-written file left behind: false\nNorth Pier: 2\nAsh Bay: 9\nReed Point: 1", about: "three lines" }
+      - { stdin: "0\n", expect: "Saved. Half-written file left behind: false", hidden: true, about: "an empty report" }
+    solutionNotes: "On Linux and macOS, a rename inside one folder replaces the old file in a single step, so a reader never sees half a file. Databases and editors save this way. Loopwise cannot cut the power for you, so the tests only check the result; the protection is in the order of the three steps."
+ownWords:
+  prompt: "Pim asks: \"How do I write a file in Rust, and how do I keep from destroying what was in it?\" Explain it."
+  model: "fs::write(name, text) writes a whole text at once. File::create(name) opens a file for writing, and writeln!(file, ...) writes line by line; it needs use std::io::Write, because the methods come from the Write trait. Both fs::write and File::create make the file if it is missing and empty it if it exists, so old content is lost. To add at the end, I open it with OpenOptions::new().append(true), with create(true) if it may not exist yet. Every write returns an io::Result: a missing folder, a full disk or a missing permission can make it fail, so I pass it on with ? or handle it, and never ignore it. Writing never makes folders; fs::create_dir_all does. The file is closed when its owner ends. For an important file, I write a temporary file first and rename it, so nobody ever reads half of it."
+references:
+  - { title: "Rust standard library: fs::write", url: "https://doc.rust-lang.org/std/fs/fn.write.html" }
+  - { title: "Rust standard library: File", url: "https://doc.rust-lang.org/std/fs/struct.File.html" }
+  - { title: "Rust standard library: OpenOptions", url: "https://doc.rust-lang.org/std/fs/struct.OpenOptions.html" }
+  - { title: "Rust standard library: fs::rename", url: "https://doc.rust-lang.org/std/fs/fn.rename.html" }

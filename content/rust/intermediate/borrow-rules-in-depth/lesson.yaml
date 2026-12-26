@@ -1,0 +1,361 @@
+id: borrow-rules-in-depth
+title: The borrowing rules in depth
+tagline: When a borrow starts and ends, what it covers, and how to fix the refusals that everybody meets.
+minutes: 35
+concepts: [two-rules, last-use, push-moves, copy-out, field-borrows, loop-borrow]
+requires: [own-iterators, methods-and-self]
+goals:
+  - State the two borrowing rules exactly, and say why push needs the whole Vec
+  - Find where a borrow ends, at its last use, and fix a refusal by moving a line
+  - Explain why two fields can be borrowed at once, but not a field and a &mut self method
+  - Fix the usual refusals by copying out, cloning, collecting first, or working by position
+example:
+  output: |
+    First: 120
+    [120, 45, 210, 98, 108, 20, 110, 8]
+  lines:
+    "2": "The passengers of three trips. `mut`, because trips will be added."
+    "3": "`first` borrows item 0 of `trips`, to read it. The borrow starts here."
+    "4": "The **last use** of `first`. Its borrow ends on this line, not at the end of `main`."
+    "5": "`push` needs `&mut` of the whole Vec, because it may move all items. No other borrow is alive now, so it is allowed."
+    "6": "Without `&`, `last` is a **copy** of the number, not a borrow. `trips.len()` is read first, then the item."
+    "7": "Push again. `last` is our own number, so nothing points into the Vec."
+    "8": "A second list for the trips that will be added."
+    "9": "The loop borrows `trips` from the first round to the last."
+    "10": "A busy trip gets an extra ferry for the passengers over 100."
+    "11": "Push into `extra`, not into `trips`: `trips` is borrowed by the loop."
+    "14": "After the loop, its borrow is over. `extend` pushes all items of `extra` into `trips`."
+    "15": "Three trips were over 100: 120, 210 and 108. So three extra trips stand at the end: 20, 110 and 8."
+demos:
+  first-then-push: { fails: borrow-conflict }
+  last-use: { output: "First: 120\n[120, 45, 210, 98]\n" }
+  readers: { output: "2 08:15 Ash Bay 09:40 Old Mill\n" }
+  copy-out: { output: "First: 120, now 4 trips\nHome: Ash Bay, now 3 ports\n" }
+  two-fields: { output: "Swan has 90 seats left\n" }
+  method-borrows-all: { fails: borrow-conflict }
+  loop-push: { fails: borrow-conflict }
+  two-elements: { fails: two-mutable-borrows }
+  by-position: { output: "[45, 100, 230]\n" }
+  split: { output: "[100, 45, 230]\n" }
+  write-it: { output: "Home port: Ash Bay\n[\"Ash Bay\", \"Old Mill\", \"Reed Point\"]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: push-moves
+    prompt: "Pim only adds a trip at the end, and still looks at the first one. Why might that be dangerous?"
+    options:
+      - { text: "It is not dangerous, Rust is just being careful", why: "Rust refuses only what could really go wrong. What can push do to the items?", mistake: rust-too-careful }
+      - { text: "push might change the number of the first trip", why: "push does not change any item. But where are the items afterwards?", mistake: push-changes-items }
+      - { text: "push might move all items to a new place, and the borrow would point at the old one", correct: true }
+      - { text: "The first trip is removed when a trip is added", why: "push only adds. Nothing is removed.", mistake: push-changes-items }
+    explain: "When the room of a Vec is full, `push` moves all items to a bigger place. A borrow of the first item would then point at nothing. So no borrow may be alive during a push."
+  - id: last-use-why
+    type: choice
+    concept: last-use
+    prompt: "Why is the program accepted when the print comes before the push?"
+    options:
+      - { text: "Because the borrow ends at its last use, before the push", correct: true }
+      - { text: "Because printing makes a copy of the Vec", why: "println! only borrows. What matters is when the borrow is used for the last time.", mistake: print-copies }
+      - { text: "Because push is allowed when the Vec has only three items", why: "The number of items does not matter to the compiler.", mistake: rust-too-careful }
+      - { text: "Because first is a number, and numbers are never borrowed", why: "first is a &i32, a borrow. Look at the &.", mistake: number-never-borrowed }
+    explain: "A borrow lasts from where it is made to its last use. After the print, `first` is never used again, so the push meets no borrow."
+  - id: why-push
+    type: choice
+    concept: two-rules
+    prompt: "Which rule does `push` break while `first = &trips[0]` is still in use?"
+    options:
+      - { text: "A value may have only one & borrow", why: "Any number of & borrows are allowed at once.", mistake: one-reader-only }
+      - { text: "A & borrow and a &mut borrow may not exist at the same moment", correct: true }
+      - { text: "A Vec may not be changed after it was made", why: "With let mut, a Vec may change. When may it not?", mistake: vec-never-changes }
+      - { text: "A borrow must end before the next line", why: "Borrows may last many lines. What happens in this line?", mistake: borrow-one-line }
+    explain: "`push` takes `&mut self`, a borrow for changing of the whole Vec. While `first`, a `&` borrow, is still needed, that is not allowed."
+  - id: fill-copy
+    type: blank
+    concept: copy-out
+    prompt: "Fill the gap, so that `home` is your own copy, and the push is allowed."
+    code: |
+      fn main() {
+          let mut ports = vec![String::from("Ash Bay"), String::from("Old Mill")];
+          let home = ports[0].____();
+          ports.push(String::from("Reed Point"));
+          println!("{} {}", home, ports.len());
+      }
+    accept: ["clone"]
+    hint: The method that makes a second, own String.
+    explain: "`clone()` makes a new String with the same text. `home` owns it, so it does not borrow `ports`. The program prints `Ash Bay 3`."
+  - id: method-why
+    type: choice
+    concept: field-borrows
+    prompt: "`let name = &swan.name;` then `swan.board(30);` then a print of `name`. Why is it refused, while `swan.seats -= 30;` was accepted?"
+    options:
+      - { text: "Because board changes name", why: "board only changes seats. But what does Rust know about board?", mistake: rust-reads-methods }
+      - { text: "Because a method with &mut self borrows the whole struct, and Rust does not look inside it", correct: true }
+      - { text: "Because methods are always slower than fields", why: "Speed has nothing to do with it.", mistake: rust-too-careful }
+      - { text: "Because seats is a number and name is a String", why: "The types do not matter. What does &mut self cover?", mistake: number-never-borrowed }
+    explain: "Rust tracks two fields separately inside one function. A call with `&mut self` lends the whole struct, and Rust checks it by the first line of the method only."
+  - id: loop-fix
+    type: choice
+    concept: loop-borrow
+    prompt: "You want to add a trip for each busy trip, while you go through the trips. What works?"
+    options:
+      - { text: "Push into trips inside the loop, with let mut", why: "The loop borrows trips for its whole run. Is mut enough?", mistake: mut-fixes-borrow }
+      - { text: "Collect the new trips in a second Vec, and extend trips after the loop", correct: true }
+      - { text: "Use for p in &mut trips, then push", why: "Then the loop holds a &mut, and push wants a second one.", mistake: mut-fixes-borrow }
+      - { text: "It cannot be done in Rust", why: "It can, in two steps. What could hold the new trips for a moment?", mistake: rust-too-careful }
+    explain: "First collect what to add, then add it, when the loop has finished and its borrow is over. `extend` pushes a whole list at once."
+  - id: predict-position
+    type: output
+    concept: copy-out
+    prompt: "Changes by position. What appears?"
+    code: |
+      fn main() {
+          let mut seats = vec![100, 80, 60];
+          seats[0] -= 10;
+          seats[2] += 10;
+          let first = seats[0];
+          seats.push(first);
+          println!("{:?}", seats);
+      }
+    answer: "[90, 80, 70, 90]"
+    hint: Each line changes one item. first is a copy.
+    explain: "Each statement borrows `seats` only for itself. `first` is a copy of 90, so the push is allowed."
+  - id: predict-accepted
+    type: choice
+    concept: last-use
+    prompt: "Which of these programs does Rust accept?"
+    code: |
+      // A
+      let mut v = vec![1, 2];
+      let a = &v[0];
+      v.push(3);
+      println!("{}", a);
+
+      // B
+      let mut v = vec![1, 2];
+      let a = &v[0];
+      println!("{}", a);
+      v.push(3);
+    options:
+      - { text: "Only A", why: "In A, a is used after the push. Is its borrow over then?", mistake: borrow-to-block-end }
+      - { text: "Only B", correct: true }
+      - { text: "Both", why: "One of them uses the borrow after the push.", mistake: rust-too-careful }
+      - { text: "Neither", why: "In one of them, the borrow ends before the push.", mistake: borrow-to-block-end }
+    explain: "In B, the last use of `a` comes before the push. In A, `a` is still needed after it, so the push meets a living borrow."
+  - id: predict-clone
+    type: output
+    concept: copy-out
+    prompt: "A clone, then a change. What appears?"
+    code: |
+      fn main() {
+          let mut ports = vec![String::from("Ash Bay")];
+          let copy = ports[0].clone();
+          ports[0].push_str(" North");
+          ports.push(String::from("Old Mill"));
+          println!("{} | {:?}", copy, ports);
+      }
+    answer: "Ash Bay | [\"Ash Bay North\", \"Old Mill\"]"
+    hint: The clone is a separate String. Changes to the list do not reach it.
+    explain: "`copy` owns its own text. Changing `ports[0]` and pushing do not touch it."
+  - id: predict-extend
+    type: output
+    concept: loop-borrow
+    prompt: "Collect first, then extend. What appears?"
+    code: |
+      fn main() {
+          let mut trips = vec![150, 30, 220];
+          let mut extra = Vec::new();
+          for p in &trips {
+              if *p > 100 {
+                  extra.push(*p / 2);
+              }
+          }
+          trips.extend(extra);
+          println!("{:?}", trips);
+      }
+    answer: "[150, 30, 220, 75, 110]"
+    hint: Two trips are over 100.
+    explain: "The loop only reads `trips` and pushes into `extra`. After the loop, `extend` adds 75 and 110 at the end."
+  - id: bug-loop
+    type: bug
+    concept: loop-borrow
+    prompt: "The compiler refuses this program with `cannot borrow ports as mutable because it is also borrowed as immutable`. Choose the line it complains about."
+    code: |
+      fn main() {
+          let mut ports = vec![String::from("Ash Bay"), String::from("Old Mill")];
+          for p in &ports {
+              if p.starts_with("Ash") {
+                  ports.push(String::from("Ash Bay North"));
+              }
+          }
+          println!("{}", ports.len());
+      }
+    line: 5
+    hint: Which line wants to change ports while the loop reads it?
+    explain: "The loop on line 3 borrows `ports` for its whole run. The `push` on line 5 needs `&mut`. Collect into a second Vec, and extend after the loop."
+  - id: order-fix
+    type: order
+    concept: last-use
+    prompt: "Put the lines in an order that Rust accepts and that prints the first port, then the number of ports. One line does not belong."
+    lines: ["let mut ports = vec![\"Ash Bay\", \"Old Mill\"];", "let first = &ports[0];", "println!(\"{}\", first);", "ports.push(\"Reed Point\");", "println!(\"{}\", ports.len());"]
+    extra: ["println!(\"{} {}\", first, ports.len());"]
+    hint: The borrow must be used for the last time before the push.
+    explain: "Print `first` before the push. The extra line uses `first` after the push, and would be refused."
+  - id: which-fix
+    type: choice
+    concept: copy-out
+    prompt: "You need the passengers of the first trip after a push. The trips are numbers. What is the simplest fix?"
+    options:
+      - { text: "let first = trips[0]; a copy, before the push", correct: true }
+      - { text: "let first = trips.clone(); and read first[0]", why: "That copies the whole list, only for one number.", mistake: clone-everything }
+      - { text: "Make trips a HashMap", why: "The same rules hold for a HashMap.", mistake: rust-too-careful }
+      - { text: "Call push before you make the Vec", why: "A Vec must exist before you push into it.", mistake: vec-never-changes }
+    explain: "A number is copied without `&`. Your own copy does not borrow the Vec, and survives every push."
+check:
+  - id: c-rules
+    type: choice
+    concept: two-rules
+    prompt: "Which statement is one of the borrowing rules?"
+    options:
+      - { text: "A value may have only one borrow at a time", why: "Many & borrows at once are fine.", mistake: one-reader-only }
+      - { text: "At any moment: any number of & borrows, or exactly one &mut borrow", correct: true }
+      - { text: "A &mut borrow lasts until the end of the block", why: "It lasts until its last use.", mistake: borrow-to-block-end }
+      - { text: "A borrowed value may never change again", why: "It may change after the borrow has ended.", mistake: vec-never-changes }
+    explain: "Readers together, or one writer alone. And every borrow ends before its value is gone."
+  - id: c-output
+    type: output
+    concept: last-use
+    prompt: "Accepted, because the borrow ends in time. What appears?"
+    code: |
+      fn main() {
+          let mut trips = vec![120, 45];
+          let first = &trips[0];
+          let text = format!("First: {}", first);
+          trips.push(210);
+          println!("{} of {}", text, trips.len());
+      }
+    answer: "First: 120 of 3"
+    hint: text is a new String, made before the push.
+    explain: "The last use of `first` is on line 4. `text` owns its own String, so the push is allowed."
+  - id: c-bug
+    type: bug
+    concept: last-use
+    prompt: "This program is refused. Choose the line where the borrow is used too late."
+    code: |
+      fn main() {
+          let mut fares = vec![450, 250];
+          let cheapest = fares.iter().min().unwrap();
+          fares.push(900);
+          println!("{}", cheapest);
+      }
+    line: 5
+    hint: min gives a borrow into the Vec.
+    explain: "`min()` gives a `&i32` into `fares`. Using it on line 5, after the push, keeps the borrow alive during the push. Print first, or copy it out with `*`."
+  - id: c-field
+    type: choice
+    concept: field-borrows
+    prompt: "`let n = &ferry.name;` and then `ferry.seats += 1;` and then a print of `n`. What happens?"
+    options:
+      - { text: "Refused: ferry is borrowed", why: "Which part of ferry is borrowed, and which part changes?", mistake: struct-borrowed-whole }
+      - { text: "Accepted: name and seats are different fields", correct: true }
+      - { text: "Accepted, but only because seats is a number", why: "The type does not matter. What matters is which field.", mistake: number-never-borrowed }
+      - { text: "Refused: a struct can never be changed while borrowed", why: "Rust tracks fields one by one inside a function.", mistake: struct-borrowed-whole }
+    explain: "Inside one function, Rust sees that `name` and `seats` are separate places. A method with `&mut self` would borrow the whole struct."
+  - id: c-two-mut
+    type: choice
+    concept: field-borrows
+    prompt: "`let a = &mut v[0]; let b = &mut v[1];` and both are used. Why is it refused?"
+    options:
+      - { text: "Because &mut v[0] borrows the whole v, so b is a second &mut of v", correct: true }
+      - { text: "Because v[0] and v[1] are the same item", why: "They are different items. But what does Rust look at?", mistake: rust-reads-indexes }
+      - { text: "Because &mut is not allowed on items of a Vec", why: "One &mut v[0] alone is fine.", mistake: rust-too-careful }
+      - { text: "Because v was not declared mut", why: "Assume it was. The message is about two borrows.", mistake: mut-fixes-borrow }
+    explain: "Rust does not reason about the numbers in the brackets. Change by position one statement at a time, use `swap`, or `split_at_mut`."
+  - id: c-blank
+    type: blank
+    concept: loop-borrow
+    prompt: "Fill the gap with the method that adds all items of `extra` to `trips`."
+    code: |
+      fn main() {
+          let mut trips = vec![150, 30];
+          let mut extra = Vec::new();
+          for p in &trips {
+              if *p > 100 {
+                  extra.push(*p - 100);
+              }
+          }
+          trips.____(extra);
+          println!("{:?}", trips);
+      }
+    accept: ["extend"]
+    hint: It pushes every item of another list.
+    explain: "`extend` adds all items of `extra` at the end. The program prints `[150, 30, 50]`."
+  - id: c-clone
+    type: choice
+    concept: copy-out
+    prompt: "When is `clone()` the right fix for a borrow problem?"
+    options:
+      - { text: "Always: it makes every error go away", why: "It works, but what does it cost?", mistake: clone-everything }
+      - { text: "Never: clone is a bad habit", why: "Sometimes you really need two owners.", mistake: never-clone }
+      - { text: "When you really need the value after a change, and moving a line cannot help", correct: true }
+      - { text: "Only for numbers", why: "Numbers are copied without clone. clone matters for String and Vec.", mistake: number-never-borrowed }
+    explain: "First try to end the borrow earlier by moving a line, which is free. If you really need the old value later, a copy or a `clone()` is honest and fine."
+exercises:
+  - id: late-ferry
+    title: The late ferry
+    level: warm-up
+    concept: last-use
+    story: "Pim's program from this morning. It should show the first trip, and then add the late ferry."
+    task: "The starter does not compile. The user types the passengers of the trips on one line (at least one), then the passengers of the late ferry. Print `First: 120`, then `Trips: [120, 45, 98]` with the late ferry at the end. Fix the program by changing the order of its lines, or by copying the number out. Do not remove any output."
+    hints:
+      - "Read the error: which borrow is still alive at the push?"
+      - "The borrow first is used on the line after the push. Could it be used before?"
+      - "Move `println!(\"First: {}\", first);` above `trips.push(late);`, or write `let first = trips[0];`."
+    broken: true
+    tests:
+      - { stdin: "120 45\n98\n", expect: "First: 120\nTrips: [120, 45, 98]", about: "two trips and the late ferry" }
+      - { stdin: "7\n0\n", expect: "First: 7\nTrips: [7, 0]", about: "one trip, and an empty late ferry" }
+      - { stdin: "300 200 100\n50\n", expect: "First: 300\nTrips: [300, 200, 100, 50]", about: "three trips" }
+      - { stdin: "45 120 45\n45\n", expect: "First: 45\nTrips: [45, 120, 45, 45]", hidden: true, about: "the same number several times" }
+    solutionNotes: "One moved line, and the borrow ends before the push. Copying with `let first = trips[0];` works as well, because a number is copied. Both are free. Notice that the compiler's message names both lines: where the borrow was made, and where it is used too late."
+  - id: extra-ferries
+    title: Extra ferries for busy trips
+    level: core
+    concept: loop-borrow
+    story: "When a trip has more passengers than the limit, a second ferry takes the rest. Halla wants the list of the day with the extra trips at the end."
+    task: "The user types the limit, then the passengers of the trips on one line. For each trip with **more** passengers than the limit, add a trip at the end with the passengers over the limit, in the order of the busy trips. Print the whole Vec with `{:?}`, like `[120, 45, 210, 20, 110]`. Do not push into the Vec while you go through it."
+    hints:
+      - "Can you push into trips inside a loop over &trips? Where else could the new trips wait?"
+      - "Collect the extra trips into a second Vec during the loop. After the loop, add them."
+      - "`extra.push(*p - limit);` in the loop, then `trips.extend(extra);`. Or one chain: `let extra: Vec<u32> = trips.iter().filter(...).map(...).collect();`. Remember `let mut trips`."
+    tests:
+      - { stdin: "100\n120 45 210\n", expect: "[120, 45, 210, 20, 110]", about: "two busy trips" }
+      - { stdin: "100\n10 20\n", expect: "[10, 20]", about: "no busy trip" }
+      - { stdin: "50\n51 100\n", expect: "[51, 100, 1, 50]", about: "just over the limit" }
+      - { stdin: "100\n100 300 101\n", expect: "[100, 300, 101, 200, 1]", hidden: true, about: "a trip exactly at the limit" }
+    solutionNotes: "The loop reads, `extra` collects, and `extend` writes after the loop. A chain does the same: `trips.iter().filter(|p| **p > limit).map(|p| p - limit).collect()` makes `extra` in one line. Both keep reading and writing apart, which is what the rule asks for."
+  - id: even-out
+    title: Evening out two trips
+    level: stretch
+    required: false
+    concept: copy-out
+    story: "The busiest trip and the quietest trip of the day should have been closer. Halla wants to move half of the difference from one to the other."
+    task: "The user types the passengers of the trips on one line (at least one). Find the first trip with the most passengers and the first trip with the fewest. Move half of the difference (rounded down) from the busiest to the quietest. Print `Moved 82: [120, 127, 128, 45]`. Hint: two `&mut` into the Vec at once will be refused. Find the two positions first, then change by position."
+    hints:
+      - "You need to change two items of one Vec. What does Rust say about two &mut into it?"
+      - "Find the numbers with max and min, copied out with `*`. Find their positions with `position`. Then change `trips[i]` and `trips[j]`."
+      - "`let i = trips.iter().position(|p| *p == most).unwrap();`, the same for `least`, then `let moved = (most - least) / 2; trips[i] -= moved; trips[j] += moved;`. Remember `let mut trips`."
+    mustUse:
+      - { pattern: "\\.position\\s*\\(", say: "The result is right. Please find the two trips with position." }
+    tests:
+      - { stdin: "120 45 210 45\n", expect: "Moved 82: [120, 127, 128, 45]", about: "four trips" }
+      - { stdin: "100 100\n", expect: "Moved 0: [100, 100]", about: "two equal trips" }
+      - { stdin: "10 31\n", expect: "Moved 10: [20, 21]", about: "an odd difference" }
+      - { stdin: "7\n", expect: "Moved 0: [7]", hidden: true, about: "only one trip" }
+    solutionNotes: "Positions are plain numbers: they borrow nothing, and survive every change. With one trip, both positions are 0 and nothing moves. `most` and `least` are copies made with `*`, so the changes to the Vec do not disturb them."
+ownWords:
+  prompt: "Pim asks: \"What exactly are the borrowing rules, when does a borrow end, and what do I do when Rust refuses?\" Explain it."
+  model: "At any moment, a value may have any number of & borrows or exactly one &mut borrow, never both, and a borrow may not be used after its value is gone. A borrow lasts from where it is made to its last use, not to the end of the block, so moving one line often fixes a refusal. push needs &mut of the whole Vec, because it may move all items to a new place, and then a borrow into the old place would point at nothing. Inside a function, Rust tracks two fields separately, but a method with &mut self borrows the whole struct. A for loop over &v borrows v for the whole loop, so I collect new items in a second Vec and extend after the loop. &mut v[0] borrows all of v, so I change by position instead. If I need the value after a change, I copy it out, or clone a String."
+references:
+  - { title: "The Rust Programming Language: References and borrowing", url: "https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html" }
+  - { title: "The Rust Programming Language: Storing lists of values with vectors", url: "https://doc.rust-lang.org/book/ch08-01-vectors.html" }
+  - { title: "Rust standard library: slice::split_at_mut", url: "https://doc.rust-lang.org/std/primitive.slice.html#method.split_at_mut" }

@@ -64,6 +64,10 @@ import { PartsLabRs } from "@/components/lesson/rsbegin";
 import { AsLabRs, CharTestLabRs, DivideLabRs, ErrorLabRs, EvalLabRs, FormatLabRs, LimitLabRs, LineLabRs, MixLabRs, MutLabRs, NamesLabRs, OrderLabRs, ParseLabRs, RouteLabRs, ShadowLabRs, StagesLabRs } from "@/components/lesson/rsvalues";
 import { BreakLabRs, ChainLabRs, CompareLabRs, GridLabRs, IfValueLabRs, LogicLabRs, MatchLabRs, RangeLabRs, StepLabRs } from "@/components/lesson/rsdeciding";
 import { BorrowLabRs, CallsLabRs, IndexLabRs, LoopLabRs, MapLabRs, MutBorrowLabRs, OwnerLabRs, ScopeLabRs, TextLabRs } from "@/components/lesson/rsowning";
+import { DeriveLabRsi, ErrorLabRsi, JudgeLabRsi, NewLabRsi, ParseLabRsi, PatternLabRsi, QuestionLabRsi, SelfLabRsi, StatusLabRsi, ToolLabRsi } from "@/components/lesson/rsitypes";
+import { BorrowTimeLabRsi, CaptureLabRsi, ConsumeLabRsi, DepartLabRsi, LifetimeLabRsi, NextLabRsi, PipeLabRsi, ViewLabRsi } from "@/components/lesson/rsiiter";
+import { AssertLabRsi, FileReadLabRsi, FileWriteLabRsi, PathLabRsi, RecordLabRsi, VersionLabRsi } from "@/components/lesson/rsifiles";
+import { BoundLabRsi, DispatchLabRsi, GroupLabRsi, ImplLabRsi, MonoLabRsi, OrderLabRsi, QueueLabRsi, SetLabRsi, SliceLabRsi, SortLabRsi } from "@/components/lesson/rsitraits";
 import { DoorLabCpp, LetterLabCpp, PatternLabCpp, StepSheetCpp, StopLabCpp } from "@/components/lesson/cpprepeating";
 import { HalveLabPy, HintLabPy, MutantLabPy, RefactorLabPy } from "@/components/lesson/pyilasting";
 import { DoorLabPy, HashLabPy, LayerLabPy, LookupLabPy, MemoryLabPy, PropertyLabPy, ReviewLabPy, SemverLabPy, SpeedupLabPy, TokenLabPy } from "@/components/lesson/pyalasting";
@@ -141,6 +145,10 @@ const components = {
   AsLabRs, CharTestLabRs, DivideLabRs, ErrorLabRs, EvalLabRs, FormatLabRs, LimitLabRs, LineLabRs, MixLabRs, MutLabRs, NamesLabRs, OrderLabRs, ParseLabRs, RouteLabRs, ShadowLabRs, StagesLabRs,
   BreakLabRs, ChainLabRs, CompareLabRs, GridLabRs, IfValueLabRs, LogicLabRs, MatchLabRs, RangeLabRs, StepLabRs,
   BorrowLabRs, CallsLabRs, IndexLabRs, LoopLabRs, MapLabRs, MutBorrowLabRs, OwnerLabRs, ScopeLabRs, TextLabRs,
+  DeriveLabRsi, ErrorLabRsi, JudgeLabRsi, NewLabRsi, ParseLabRsi, PatternLabRsi, QuestionLabRsi, SelfLabRsi, StatusLabRsi, ToolLabRsi,
+  BorrowTimeLabRsi, CaptureLabRsi, ConsumeLabRsi, DepartLabRsi, LifetimeLabRsi, NextLabRsi, PipeLabRsi, ViewLabRsi,
+  AssertLabRsi, FileReadLabRsi, FileWriteLabRsi, PathLabRsi, RecordLabRsi, VersionLabRsi,
+  BoundLabRsi, DispatchLabRsi, GroupLabRsi, ImplLabRsi, MonoLabRsi, OrderLabRsi, QueueLabRsi, SetLabRsi, SliceLabRsi, SortLabRsi,
   CharLabCpp, DeduceCpp, FitLabCpp, JoinLabCpp, NumberLabCpp,
   BoardLabCpp, InputLabCpp, LineLabCpp,
   GetoptsLabSh, SettingLabSh, SourceLabSh, StreamLabSh,

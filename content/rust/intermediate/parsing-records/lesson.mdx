@@ -1,0 +1,234 @@
+=== open | One bad line, no report
+
+On Thursday, the booking machine at Old Mill had a fault. Its file looks almost right:
+
+<Code name="panic-line" title="The report program meets Thursday" edit />
+
+The program panics at line 2, where the seats say `two`. The good bookings before and after it are lost too, and the accountants get no report at all.
+
+<Say who="Pim" role="ticket window">One letter was wrong, in one line of three. Why does that cost the whole report?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Halla" role="harbour master">A line from a file is a stranger. Check everything about it before you believe any of it. Then turn it into something with names.</Say>
+
+=== understand | From a line to a record
+
+### What a record is
+
+A **record** is one entry of data with named parts: one booking with its ferry, port and seats. In the file it is text. In the program it should be a struct:
+
+```rust
+struct Booking {
+    ferry: String,
+    port: String,
+    seats: u32,
+}
+```
+
+Turning text into such a struct is called **parsing**. A parser is a function that takes the line and gives `Result<Booking, ...>`: a booking, or the reason why the line is not one.
+
+### Step 1: cut, and look at what you got
+
+`split(',')` cuts exactly at each comma and keeps everything else:
+
+<Code name="split-steps" title="What split really gives" edit />
+
+Notice three surprises. A line without enough commas gives fewer parts. An empty line gives **one** empty part, not zero. And the spaces stay in the parts. So the parser trims each part, and then counts them.
+
+<Ask id="split-parts" />
+
+<Ask id="predict-split" />
+
+### Step 2: check before you use
+
+`parts[2]` on a line with two parts panics, like any position outside of a Vec. So check the number of parts first, and leave the function with an `Err` if it is wrong. After that check, every position is safe.
+
+<Ask id="why-check-len" />
+
+### Step 3: the numbers, with your own message
+
+`parse` is strict. Look at what it refuses:
+
+<Code name="parse-errors" title="What parse accepts for a u32" edit />
+
+Its error is a `ParseIntError`, which says *invalid digit* but not which part, nor which line. `map_err` turns it into a message of your own, and `?` passes that on:
+
+```rust
+let seats: u32 = parts[2].parse().map_err(|_| format!("seats must be a number, got {:?}", parts[2]))?;
+```
+
+`map_err` is the twin of `map` for the error side: it changes an `Err`, and leaves an `Ok` as it is.
+
+<Ask id="fill-map-err" />
+
+<Note>
+
+**The idea in three lines**
+
+- A parser turns a line into a struct and returns a `Result`: a valid record, or the reason why not.
+- Cut with `split`, `trim` every part, and check the number of parts before you use any of them.
+- `parse` the numbers, turn its error into your own with `map_err`, and pass it on with `?`.
+
+</Note>
+
+=== inside | Errors that a program can act on
+
+### An enum for the kinds of bad lines
+
+A String error can only be shown. An enum error, as you built in the lesson about your own error types, can also be decided on. Its `Display` holds the messages, in one place:
+
+<Code name="own-error" title="LineError, with its three kinds" edit />
+
+`parts.iter().any(|p| p.is_empty())` asks: is any part empty after trimming? The checks run in the order in which a line can go wrong: first its shape, then its parts.
+
+<Ask id="own-error-why" />
+
+### Try it
+
+Choose a line, as a booking machine might write it. Follow the parser step by step, and see where it stops.
+
+<RecordLabRsi />
+
+### A whole file: use the good, report the bad
+
+`enumerate()` gives each line its position, from 0. People count lines from 1, as every editor shows them, so the message says `i + 1`. The good records go into the totals, the bad lines into a list of problems:
+
+<Code name="skip-and-count" title="Thursday, handled" edit />
+
+<Ask id="predict-numbers" />
+
+<Deeper title="For the curious: FromStr, and real CSV files">
+
+The standard library has a trait for parsing, `FromStr`. Implement it for `Booking`, and `line.parse::<Booking>()` works, exactly like `"3".parse::<u32>()`. It needs an associated type for the error (`type Err = LineError;`), a feature of traits that comes in Rust Advanced.
+
+Files with parts separated by commas are called **CSV** (comma-separated values). Real CSV has more rules: a part in quotes may contain a comma, as in `"Pier 3, east"`, and a quote inside is doubled. `split(',')` cannot handle that. For real CSV files from other systems, use the well-known crate `csv`, which knows all the rules, together with `serde` to fill your structs.
+
+</Deeper>
+
+=== read | Read the parser
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add the lines `"Wren, Old Mill , 4 "`, `""` and `"Swan,Ash Bay,3,"` to the list, and predict each answer before you run it.
+
+=== predict | Which lines survive?
+
+<Ask id="predict-parse" />
+
+<Ask id="bug-silent" />
+
+<Ask id="bad-input-list" />
+
+=== write | Your own parser
+
+<Say who="Halla" role="harbour master">The crossing times come as `Swan; 35`. Semicolons, and spaces. Make them into records.</Say>
+
+<Code name="write-it" title="A parser for crossing times" edit />
+
+<Try>
+
+- Add the line `"Kestrel;"`. What does the parser say? Is the message good?
+- Add a check for empty parts, with its own message.
+- Add a third part, the port, and a field `port` to the struct.
+- Refuse crossings of 0 minutes with a message.
+- Go through the lines with `enumerate`, and print the line number with each error.
+
+</Try>
+
+<Ask id="order-parse" />
+
+=== solve | Parsing at work
+
+<Exercise id="ferry-line" />
+
+<Exercise id="booking-errors" />
+
+<Exercise id="day-totals" />
+
+=== judge | Use it well
+
+### What to check in every line
+
+| Check | Catches |
+|---|---|
+| number of parts | a missing or an extra comma, an empty line |
+| empty parts after trim | `Swan,,3`, a forgotten field |
+| numbers with `parse` | `two`, `3x`, `-1` for a u32, a number too large |
+| rules of your business | 0 seats, a port that does not exist |
+
+The first three are about the form of the text. The last one is about meaning, and the parser is a good place for it too, so that a `Booking` can only exist if it makes sense.
+
+### Mistakes nearly everyone makes
+
+<Trap title="unwrap on every part">
+
+One bad line stops the whole run. Return a `Result` from the parser, and let the loop decide.
+
+</Trap>
+
+<Trap title="unwrap_or(0) for a bad number">
+
+The total looks fine and is wrong, and nobody knows. A bad line must be visible.
+
+</Trap>
+
+<Trap title="Forgetting trim">
+
+`" 4"` is not a number for `parse`. Data from machines and people often has spaces around the parts.
+
+</Trap>
+
+<Trap title="Line numbers that start at 0">
+
+`enumerate` counts from 0. The person who opens the file counts from 1. Print `i + 1`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Imports**: every system that takes files from other systems has a parser like this, and a list of rejected lines with reasons.
+- **Logs and settings**: lines like `level=warn` or `port: 8080` are parsed the same way: cut, trim, check, convert.
+- **Compilers**: the error messages you read every day, with line numbers and reasons, come from a parser that does exactly this, only for a bigger language.
+
+### Interview questions
+
+<Interview q="How would you parse a line of comma-separated values into a struct in Rust?">
+Write a function that returns Result of the struct and an error type. Split on the comma, trim each part, check the number of parts and empty parts, parse the numeric fields with str::parse and convert their errors with map_err, propagate with ?, and only then construct the struct. For real CSV with quoting, use the csv crate.
+</Interview>
+
+<Interview q="What does map_err do?">
+It transforms the error value of a Result with a function and leaves an Ok value unchanged. It is typically used to convert a library error such as ParseIntError into your own error type before propagating it with ?.
+</Interview>
+
+<Interview q="How should a batch import handle invalid records?">
+It should not abort on the first bad record or silently drop it. Process the valid records, collect each invalid one with its line number and a reason, and report them, so a person can fix the source data. Whether partial imports are acceptable is a business decision to make explicit.
+</Interview>
+
+### What this connects to
+
+All your programs so far read their input with a count first: "the user types a number, then that many lines". Real input does not announce how long it is. The next lesson reads line by line until the input ends.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | How many lines are coming?
+
+<Say who="Pim" role="ticket window">Ash Bay 4, Old Mill 8, and two lines for the harbour to repair. Nobody had to retype anything.</Say>
+
+The report survives a faulty day. But every program in this course so far has asked: how many lines will you type? The booking machines cannot answer that. They send their lines one after another, through the standard input, and simply stop when the day is over.
+
+<Say who="Halla" role="harbour master">Read until there is nothing more. And do not keep the whole day in memory if you do not have to.</Say>
+
+**Next time:** reading input line by line.
+
+<Finish />

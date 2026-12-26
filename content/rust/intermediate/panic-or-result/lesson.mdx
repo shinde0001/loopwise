@@ -1,0 +1,218 @@
+=== open | One unwrap that stays
+
+The booking code handles every error now. Then Pim finds this line, written by Halla:
+
+```rust
+let fare = fare_of(port).expect("every port in the timetable has a fare");
+```
+
+If a port has no fare, the program stops. After a whole module about never stopping, this looks like a mistake.
+
+<Ask id="open-guess" />
+
+<Say who="Halla" role="harbour master">Ask who can fix the problem. If Pim typed a wrong port, Pim can fix it, so the program should explain and go on. If the timetable in our own code names a port that our own fare table forgot, nobody at the window can fix that. The program is broken, and the sooner it says so, the better.</Say>
+
+=== understand | Two kinds of failure
+
+Every failure belongs to one of two kinds:
+
+| | Expected failure | A bug |
+|---|---|---|
+| examples | a word instead of a number, a missing file, a full ferry, an unknown ticket | two tables of the program that disagree, more people on board than seats, a list that the line before checked is not empty |
+| who can fix it | the user, or the world outside | only a programmer, by changing the code |
+| the answer | return a `Result`, and let the caller decide | **panic**: stop at once, with a message that names the broken assumption |
+
+A **panic** is Rust's emergency stop. The program prints the message and the line, cleans up the values it owns, and ends with exit code 101. Nothing after the panic runs.
+
+Think of a train. A passenger with the wrong ticket gets a polite word from the conductor, and the train goes on: that is a `Result`. A crack in the brakes stops the train at once, even if everyone is late: that is a panic. Stopping a train for a wrong ticket would be absurd, and driving on with broken brakes would be worse.
+
+<Ask id="two-kinds" />
+
+### Ways to panic
+
+`panic!` stops with your message:
+
+<Code name="panic" title="Two tables that disagree" edit />
+
+`expect` and `unwrap` panic on `None` or `Err`. With `expect`, the message should say what you were sure of, so that the reader learns which assumption broke:
+
+<Code name="expect" title="A port without a fare" edit />
+
+And some operations panic by themselves: a position outside a `Vec`, an overflow, a division by zero. For positions, `get` is the version that gives an `Option` instead:
+
+<Code name="index" title="get or [ ]" edit />
+
+<Ask id="what-panic" />
+
+<Ask id="expect-message" />
+
+### assert!: check your own promise
+
+`assert!(condition, "message")` panics if the condition is false. Use it for rules of your own type that must always be true, right after the code that could break them:
+
+<Code name="assert" title="A promise of the Ferry type" edit />
+
+Here, the program itself let 45 people onto 40 seats. That is a bug in `board`, not a user mistake, and the assert finds it at the first wrong step instead of three reports later.
+
+<Ask id="assert-what" />
+
+### Better than both: make it impossible
+
+The best answer to a bug is a type that cannot hold it. A `checked` maker that refuses 0 seats, an enum where *cancelled and late* cannot be written, a `board` that refuses a group that does not fit: then the assert never fires, because the bad value never exists.
+
+<Ask id="judge-input" />
+
+<Note>
+
+**The idea in three lines**
+
+- If the user or the world can cause the failure, return a `Result` and let the caller answer.
+- If only a mistake in the program can cause it, panic, with a message that names the broken assumption.
+- Better still, design the types so that the bad value can never be built.
+
+</Note>
+
+=== inside | What a panic does
+
+When a panic starts, Rust prints `thread 'main' panicked at` with the file, the line and your message. Then it **unwinds**: it goes back through every function that is still running, and drops the values they own, as if each function had ended normally. When it reaches the top, the program ends with exit code 101. On Loopwise, you see this as *The program panicked:* with the message.
+
+A panic is not a way to report errors to a caller. There is no `match` for it in ordinary code. That is the whole point: a panic says *this should never have happened*, and the only sensible reaction is to fix the code.
+
+Decide for each situation of the office:
+
+<JudgeLabRsi />
+
+<Deeper title="For the curious: panic = abort, and catch_unwind">
+
+A program can be built so that a panic stops it at once, without unwinding (`panic = "abort"` in the file `Cargo.toml`). That makes the program a little smaller and faster, and is common on small devices. And `std::panic::catch_unwind` can catch a panic, for example in a web server that should not stop because one request found a bug. It is a safety net for the whole program, not a way to handle errors, and you will rarely need it.
+
+</Deeper>
+
+=== read | Read every line
+
+The example uses both answers in one program. Find the line that trusts the program's own tables, and the line that does not trust what was typed.
+
+<Read />
+
+<Code name="example" title="expect for our tables, Result for the window" edit />
+
+Add `"Stonehaven"` to the timetable and run it. Then change `typed_fare("Atlantis")` to `typed_fare("Old Mill")`.
+
+=== predict | Be the computer
+
+For each program, find the first line that panics, if there is one. Everything before it is printed, nothing after it.
+
+<Ask id="predict-panic-output" />
+
+<Ask id="predict-assert" />
+
+<Ask id="predict-get" />
+
+<Ask id="bug-panic" />
+
+=== write | A ferry that is not in the register
+
+<Say who="Pim" role="ticket window">`seats_of` panics for a name that it does not know. That is fine for the names in our own code. But now the names come from the window too.</Say>
+
+<Code name="write-it" title="panic! or Result?" edit />
+
+<Try>
+
+- Call `seats_of("Kestrel")`, and read the panic.
+- Change `seats_of` to give `Result<u32, String>`, with `Err(format!("unknown ferry {}", name))`, and handle it in `main`.
+- Write `fn seats_in_code(name: &str) -> u32` that calls `seats_of(name).expect("...")` for names that are written in the program. Choose a good message.
+- Add `assert!(seats > 0, "a ferry with 0 seats")` before the end of `seats_of`.
+
+</Try>
+
+<Ask id="order-assert" />
+
+=== solve | The right answer at work
+
+<Exercise id="two-unwraps" />
+
+<Exercise id="safe-board" />
+
+<Exercise id="split-fare" />
+
+=== judge | Use it well
+
+### Panic or Result?
+
+| The failure comes from | Answer |
+|---|---|
+| what a person types | `Result`, a message, and a new try |
+| a file, the network, a partner company | `Result`, and a report |
+| a function that others will call with their data | `Result`: let the caller decide |
+| a promise of your own code that broke | `panic!`, `expect` or `assert!` |
+| a quick experiment that you will throw away | `unwrap` is fine, until the code stays |
+
+### Mistakes nearly everyone makes
+
+<Trap title="unwrap on what people type">
+
+This is the mistake of the start of this module. A typing mistake is not a bug. Return a `Result`, and let `main` ask again.
+
+</Trap>
+
+<Trap title="A Result for a bug">
+
+`fn fare_of_timetable(...) -> Result<u32, String>` for a value that is always there makes every caller handle an error that can only mean the code is wrong. Often they handle it with `unwrap` anyway. Say what you know: `expect("every port in the timetable has a fare")`.
+
+</Trap>
+
+<Trap title="expect with a useless message">
+
+`expect("error")` or `expect("failed")` tells the reader nothing. Write what you were sure of: `expect("checked above: the list is not empty")`. The message is a note to the person who finds the bug.
+
+</Trap>
+
+<Trap title="Catching user mistakes with assert!">
+
+`assert!(people <= free)` for a booking stops the program when a family is too big. That is an expected failure. Check it with an `if` and return an `Err`. Keep `assert!` for things that are wrong only when the code is wrong.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The standard library** follows this rule: `v[i]` panics because a wrong position is a bug in the code; `v.get(i)` gives an Option for code that expects it might be missing.
+- **Tests** in module 7 use `assert!` and `assert_eq!`: a test that fails is a panic, on purpose.
+- **The Rust Book** has a whole chapter on this question, with the same answer: Result for what can be expected, panic for broken assumptions.
+
+### Interview questions
+
+<Interview q="When should Rust code panic instead of returning a Result?">
+When continuing would be wrong because an assumption of the program itself is broken: an invariant of a type, an impossible state, a bug that only a code change can fix. Failures that can happen in a correct program, such as bad input, missing files or network errors, should be Results so that the caller can decide how to recover.
+</Interview>
+
+<Interview q="What is the difference between unwrap and expect?">
+Both return the value inside Some or Ok and panic otherwise. expect takes a message that is shown in the panic, which should state the assumption that was broken. That makes the panic much easier to understand later.
+</Interview>
+
+<Interview q="What happens when a Rust program panics?">
+It prints the panic message with its location, then by default unwinds the stack, dropping the values owned by every active function, and the process exits with status 101. The program can be configured to abort immediately instead of unwinding.
+</Interview>
+
+### What this connects to
+
+This module made the booking system calm: wrong input becomes a message, errors travel up with `?`, every kind of failure has a variant, and real bugs stop the program loudly. The next module is about something you have written again and again: a `board_text`, a `message`, a `status_text`. Every type prints itself in its own way. Traits give all of them one shared name.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Every report in its own way
+
+The module is done. The booking system never stops for a wrong word any more. Then Halla opens the reports.
+
+<Say who="Halla" role="harbour master">Ferries have `status_text`, errors have `message`, tickets have `text`. Three names for the same job: turn yourself into a line for people. And a function that prints a report cannot take all three.</Say>
+
+<Say who="Pim" role="ticket window">Could we say once: everything that can be shown on the board has a method with the same name?</Say>
+
+**Next time:** the next module, Traits and generics, begins with shared behaviour: traits.
+
+<Finish />

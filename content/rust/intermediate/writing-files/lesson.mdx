@@ -1,0 +1,232 @@
+=== open | The accountants want a file
+
+Every evening, the accountants copy the totals of the day from the screen of the office computer onto paper. They would much rather open a file, `report.txt`, on their own computers. Your program has the numbers. It only cannot put them anywhere that lasts: when it ends, everything it printed is gone.
+
+<Say who="Pim" role="ticket window">Reading worked so well. Writing is the same, only the other way round, surely?</Say>
+
+<Say who="Halla" role="harbour master">Nearly. But when you read, the worst that can happen is that you learn nothing. When you write, you can destroy what was there before.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Replace, or add at the end
+
+### fs::write
+
+The simplest way writes a whole text into a file in one call:
+
+<Code name="first-write" title="The report, written and read back" edit />
+
+`fs::write(name, text)` creates the file if it is missing. If it exists, it **replaces** everything in it:
+
+<Code name="replace" title="Monday and Tuesday are gone" edit />
+
+**On Loopwise:** the program may write files in the folder where it runs. You cannot see the folder, so read the file back and print it to see what is really on the disk. Every run starts again with fresh files: what one run writes, the next run does not see.
+
+<Ask id="write-replaces" />
+
+### File::create and writeln!
+
+To write line by line, open the file with `File::create` (it too replaces an existing file), and write with `writeln!`, which works like `println!` with one extra first argument: where to write.
+
+```rust
+let mut file = File::create("report.txt")?;
+writeln!(file, "{}: {} seats", port, seats)?;
+```
+
+`writeln!` needs `use std::io::Write;`. The writing methods come from the **trait** `Write`, and as you learned with traits, a trait's methods work only when the trait is in scope. `write!` is the same without the new line, like `print!`.
+
+<Ask id="fill-write" />
+
+<Ask id="why-trait" />
+
+### Adding at the end
+
+A log must keep what it has. `OpenOptions` lets you say exactly how to open a file. `append(true)` means: write only at the end, never touch what is there:
+
+<Code name="append" title="Wednesday is added" edit />
+
+With `append(true)` alone, the file must already exist. Add `create(true)` to make it when it is missing:
+
+<Code name="append-missing" title="append, and append with create" edit />
+
+| You call | A missing file | An existing file |
+|---|---|---|
+| `fs::write(name, text)` | is made | is replaced |
+| `File::create(name)` | is made | is emptied |
+| `OpenOptions::new().append(true).open(name)` | `Err`, NotFound | gets new lines at the end |
+| the same with `.create(true)` | is made | gets new lines at the end |
+
+<Ask id="append-missing" />
+
+<Note>
+
+**The idea in three lines**
+
+- `fs::write` and `File::create` make a file, or replace everything in it. `writeln!` writes a line, with `use std::io::Write`.
+- `OpenOptions::new().append(true)` adds at the end and keeps what was there.
+- Every write gives an `io::Result`. Handle it, or pass it on with `?`.
+
+</Note>
+
+=== inside | What can go wrong while writing
+
+### Every write can fail
+
+The operating system can refuse at every step. Opening fails when the folder does not exist or you may not write there. A write in the middle fails when the disk is full. Writing never makes folders:
+
+<Code name="no-folder" title="A folder that is not there yet" edit />
+
+`fs::create_dir_all` makes a folder and every folder above it, and does nothing if they exist already.
+
+<Ask id="bug-folder" />
+
+That is why `writeln!` gives a `Result` too. Throw it away, and the compiler warns:
+
+<Code name="ignored-result" title="A write that nobody checks" edit />
+
+<Ask id="ignored" />
+
+### Try it
+
+Each button runs one line on the file `log.txt`. Watch which lines keep what was there.
+
+<FileWriteLabRsi />
+
+### Closing, and the buffer
+
+You never close a file in Rust. When the owner of a `File` ends, at the end of its block, Rust closes it, exactly as it frees a `String`. No file can be forgotten open.
+
+Each `writeln!` into a `File` is one request to the operating system. For thousands of lines, wrap the file in a `BufWriter`: it collects the lines in memory and sends them in large pieces, which is much faster.
+
+<Deeper title="For the curious: BufWriter, flush, and why rename is safe">
+
+`let mut out = BufWriter::new(File::create("big.txt")?);` and then `writeln!(out, ...)?` as before. The lines wait in the buffer until it is full, or until `out` ends. When it ends, the last lines are written, but an error at that moment cannot be returned to you any more. So for important files, call `out.flush()?` at the end: then every error has a `Result` that you see.
+
+A file that is being written is half written for a while. If the program stops then, through a crash or a power cut, the file stays half written. The safe way: write everything into a temporary file next to it, then `fs::rename` it to the real name. On Linux and macOS, a rename inside one folder replaces the old file in one single step. Readers see the old complete file or the new complete file, never half of one. Editors and databases save their files this way.
+
+</Deeper>
+
+=== read | Read the report writer
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change the file name to `"reports/report.txt"` and read the error. Then add `fs::create_dir_all("reports")?;` at the start of `write_report`.
+
+=== predict | What is in the file now?
+
+<Ask id="predict-append" />
+
+<Ask id="predict-create" />
+
+<Ask id="tmp-why" />
+
+=== write | Your own file
+
+<Say who="Halla" role="harbour master">The crew list, saved. Tomorrow it should be read by the reader you wrote yesterday.</Say>
+
+<Code name="write-it" title="The crew, saved to a file" edit />
+
+<Try>
+
+- Add a third name.
+- Write a first line `Crew of the day` before the names.
+- Call `save_crew` twice with different names. Which names are in the file?
+- Change `File::create` to `OpenOptions::new().append(true).create(true).open("crew.txt")`, and call it twice again.
+- Write into `"crew/today.txt"`, and add the line that makes the folder.
+
+</Try>
+
+=== solve | Writing at work
+
+<Exercise id="save-ports" />
+
+<Exercise id="append-log" />
+
+<Exercise id="safe-report" />
+
+=== judge | Use it well
+
+### Which way of writing?
+
+| You want | Use |
+|---|---|
+| a whole small file, at once | `fs::write` |
+| many lines, built one by one | `File::create` and `writeln!` (with `BufWriter` for many thousands) |
+| to add to a log | `OpenOptions` with `append(true)`, often with `create(true)` |
+| a file that must never be half written | a temporary file, then `fs::rename` |
+
+<Ask id="which-write" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="File::create on the log">
+
+It empties the file before the first line is written. A log needs `append(true)`.
+
+</Trap>
+
+<Trap title="Ignoring the Result of a write">
+
+`writeln!(file, ...);` without `?` compiles with a warning, and `let _ = writeln!(...)` even hides the warning. A full disk then gives a short report, and nobody knows. Use `?`.
+
+</Trap>
+
+<Trap title="Expecting the folder to appear">
+
+No way of writing makes folders. Call `fs::create_dir_all` first.
+
+</Trap>
+
+<Trap title="Reading a file while it is being written">
+
+Another program that reads `report.txt` while yours is still writing sees half a report. Write a temporary file, and rename it when it is complete.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Logs**: every server program adds lines to log files, and never empties them by accident.
+- **Exports**: reports, invoices and lists for other programs are written as files of lines.
+- **Saving documents**: editors use a temporary file and a rename, so that a crash never destroys your work.
+
+### Interview questions
+
+<Interview q="What is the difference between File::create and opening with append?">
+File::create opens the file for writing and truncates it, or creates it if it is missing. OpenOptions::new().append(true).open(path) opens it so that every write goes to the end, keeping the existing content; it fails if the file is missing unless create(true) is added.
+</Interview>
+
+<Interview q="Why does writeln! into a file return a Result?">
+Writing goes through the operating system and can fail at any point: the disk may be full, the device may be gone, permissions may change. The Result is marked must_use, so ignoring it gives a warning. Use ? or handle it.
+</Interview>
+
+<Interview q="How do you write a file so that readers never see a partial version?">
+Write the complete content to a temporary file in the same directory, flush it, then rename it over the target. On POSIX systems a rename within one filesystem atomically replaces the old file, so readers see either the old or the new version.
+</Interview>
+
+### What this connects to
+
+You can read lines, and write them. But a line like `Swan,Ash Bay,3` is still only text. The next lesson turns each line into a struct, and handles the lines that are wrong.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Text is not yet data
+
+<Say who="Pim" role="ticket window">report.txt, every evening, and the log keeps everything since the morning. The accountants sent us cake.</Say>
+
+The program reads and writes files. Then, on Thursday, the machine at Old Mill had a fault. Its file has a line `Heron,Old Mill,two`, and another one with only `Swan,Ash Bay`. The report program panics at the first of them, and the accountants get nothing at all.
+
+<Say who="Halla" role="harbour master">One bad line in a thousand should cost us one line, not the whole report. And we should know exactly which line it was.</Say>
+
+**Next time:** turning lines into records, and handling the lines that are wrong.
+
+<Finish />

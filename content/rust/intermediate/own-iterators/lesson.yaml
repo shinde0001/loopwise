@@ -1,0 +1,477 @@
+id: own-iterators
+title: Writing your own iterator
+tagline: A struct that remembers where it is, one next() method, and every iterator tool for free.
+minutes: 35
+concepts: [own-iterator, item-type, next-state, free-methods, endless-iterator]
+requires: [collecting, constructors]
+goals:
+  - Make a struct into an iterator with impl Iterator, type Item and next
+  - Write next so that it gives the current item and moves on, and gives None at the end
+  - Use map, filter, count and collect on your own iterator
+  - Explain when an iterator may have no end, and how to use it safely
+example:
+  output: |
+    08:00
+    08:45
+    09:30
+    3 departures
+  lines:
+    "1": "The struct remembers where the iterator is. It holds no list of times, only three numbers."
+    "2": "`at`: the next departure, in minutes after midnight. 480 is 08:00."
+    "3": "`last`: the latest time a ferry may leave."
+    "4": "`every`: the minutes between two departures."
+    "7": "This makes `Departures` an iterator: it gets the trait `Iterator`."
+    "8": "`type Item` says what kind of item it hands out: a `u32`, a time in minutes."
+    "10": "The one method you must write. `&mut self`, because each call moves the iterator on."
+    "11": "Past the latest time? Then there is nothing more to give."
+    "12": "`None` ends the iterator. A `for` loop stops here."
+    "14": "Save the current time, before moving on."
+    "15": "Move on to the next departure."
+    "16": "Give the saved time. The struct now stands at the next one."
+    "21": "A morning from 08:00 to 10:00 with a ferry every 45 minutes."
+    "22": "A `for` loop calls `next()` until `None`. It owns `times`, so no `mut` is needed."
+    "23": "Hours and minutes, each with two digits: 525 minutes is 08:45."
+    "25": "The loop used up `times`. For a second question, make a new one."
+    "26": "`count()` is one of the methods that every iterator gets for free. 600 + 45 is past 10:00, so 3."
+demos:
+  times-by-hand: { output: "[480, 525, 570]\n[570]\n" }
+  departures: { output: "Some(480)\nSome(525)\nSome(570)\nNone\nNone\n" }
+  for-free: { output: "[\"08:00\", \"09:00\", \"10:00\", \"11:00\", \"12:00\"]\nAfter ten: 3\nSome(\"09:00\")\n" }
+  not-mut: { fails: not-mutable }
+  endless: { output: "[1001, 1002, 1003]\n" }
+  returns-impl: { output: "[480, 525, 570]\n" }
+  write-it: { output: "Boarding closes in 3\nBoarding closes in 2\nBoarding closes in 1\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: own-iterator
+    prompt: "Halla wants something that knows the next departure when somebody asks, without a list made beforehand. What fits?"
+    options:
+      - { text: "A bigger Vec, filled once for the whole season", why: "That is the list Halla does not want, only longer.", mistake: collect-everything }
+      - { text: "A function that returns the next time, and a global variable for where it is", why: "Close. Where should the place be kept, so that two timetables do not mix?", mistake: global-state }
+      - { text: "A struct that remembers the next time, with its own next() method", correct: true }
+      - { text: "A range 480..600", why: "A range counts by one minute. The gap is 45.", mistake: range-for-everything }
+    explain: "A struct that remembers where it is, and a `next()` that gives the current time and moves on. With `impl Iterator`, it becomes a real iterator."
+  - id: next-steps
+    type: choice
+    concept: next-state
+    prompt: "`Departures { at: 480, last: 600, every: 45 }` What does the first call of `next()` do?"
+    options:
+      - { text: "It gives Some(525) and sets at to 525", why: "Which value is saved before at moves on?", mistake: move-before-save }
+      - { text: "It gives Some(480) and sets at to 525", correct: true }
+      - { text: "It gives Some(480) and changes nothing", why: "Then the second call would give 480 again.", mistake: next-no-state }
+      - { text: "It gives None, because 480 is not 600", why: "None only comes when at is past last.", mistake: end-with-equals }
+    explain: "`next` saves 480, moves `at` on to 525, and gives the saved 480. The struct now stands at the next departure."
+  - id: fill-item
+    type: blank
+    concept: item-type
+    prompt: "Fill the gap, so that the iterator hands out `u32` values."
+    code: |
+      struct Count {
+          n: u32,
+      }
+
+      impl Iterator for Count {
+          type ____ = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              self.n += 1;
+              if self.n > 2 { None } else { Some(self.n) }
+          }
+      }
+
+      fn main() {
+          let c = Count { n: 0 };
+          let all: Vec<u32> = c.collect();
+          println!("{:?}", all);
+      }
+    accept: ["Item"]
+    hint: The name of the type that the trait Iterator asks for.
+    explain: "`type Item = u32;` says what `next` gives inside `Some`. The program prints `[1, 2]`."
+  - id: what-free
+    type: choice
+    concept: free-methods
+    prompt: "You wrote only `next` for Departures. Why does `.filter(...).count()` work on it?"
+    options:
+      - { text: "Because Rust copies the departures into a Vec first", why: "No Vec is made. Where do filter and count come from?", mistake: collect-everything }
+      - { text: "It does not: you must write filter and count yourself", why: "Run the demo.", mistake: write-every-method }
+      - { text: "Because filter and count are default methods of the trait Iterator, built on next", correct: true }
+      - { text: "Because Departures is a struct, and all structs have them", why: "A plain struct has none of them. What changed with impl Iterator?", mistake: vec-is-iterator }
+    explain: "The trait `Iterator` brings more than fifty default methods. Each one is built on `next`, so your type gets them all by writing that one method."
+  - id: for-no-mut
+    type: choice
+    concept: next-state
+    prompt: "`let times = Departures { ... };` without mut, then `for t in times { ... }`. Does Rust accept it?"
+    options:
+      - { text: "No, next changes the struct, so it must be mut", why: "Who calls next here, and who owns times at that moment?", mistake: closure-always-mut }
+      - { text: "Yes, the for loop takes the iterator, and as its new owner it may change it", correct: true }
+      - { text: "Yes, because a for loop never calls next", why: "A for loop does nothing but call next.", mistake: for-uses-index }
+      - { text: "Only if Departures has a method new", why: "A new function makes the struct. It does not decide about mut.", mistake: next-no-state }
+    explain: "The `for` loop moves `times` into itself. An owner may decide to change its value. You need `mut` only when you call `next()` yourself on a variable you keep."
+  - id: predict-order
+    type: output
+    concept: next-state
+    prompt: "In this next, the order of two lines is swapped. What appears?"
+    code: |
+      struct Departures {
+          at: u32,
+          last: u32,
+          every: u32,
+      }
+
+      impl Iterator for Departures {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.at > self.last {
+                  return None;
+              }
+              self.at += self.every;
+              Some(self.at)
+          }
+      }
+
+      fn main() {
+          let all: Vec<u32> = Departures { at: 480, last: 600, every: 60 }.collect();
+          println!("{:?}", all);
+      }
+    answer: "[540, 600, 660]"
+    hint: The value is given after moving on. And the check comes before.
+    explain: "The first time given is 540, so 08:00 is lost. And 600 passes the check, moves to 660, and 660 is given, after 10:00. Save the value first, then move on."
+  - id: endless-safe
+    type: choice
+    concept: endless-iterator
+    prompt: "TicketNumbers never gives None. Which line finishes?"
+    options:
+      - { text: "numbers.count()", why: "count must see every item. How many are there?", mistake: endless-count }
+      - { text: "numbers.find(|n| *n % 7 == 0)", correct: true }
+      - { text: "numbers.collect::<Vec<u32>>()", why: "A Vec of all ticket numbers that will ever exist?", mistake: endless-count }
+      - { text: "numbers.max()", why: "max must see every item to be sure.", mistake: endless-count }
+    explain: "`find` stops at the first number that fits, here at most seven numbers later. `count`, `collect` and `max` need every item, and there is no last one."
+  - id: predict-next
+    type: output
+    concept: next-state
+    prompt: "A morning with a gap of 50 minutes. What appears?"
+    code: |
+      struct Departures {
+          at: u32,
+          last: u32,
+          every: u32,
+      }
+
+      impl Iterator for Departures {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.at > self.last {
+                  return None;
+              }
+              let now = self.at;
+              self.at += self.every;
+              Some(now)
+          }
+      }
+
+      fn main() {
+          let mut t = Departures { at: 500, last: 600, every: 50 };
+          println!("{:?} {:?} {:?} {:?}", t.next(), t.next(), t.next(), t.next());
+      }
+    answer: "Some(500) Some(550) Some(600) None"
+    hint: Is 600 past the latest time of 600?
+    explain: "600 is not greater than 600, so it is still given. Then `at` is 650, past `last`, and the fourth call gives `None`."
+  - id: predict-chain
+    type: output
+    concept: free-methods
+    prompt: "A countdown, with map and collect. What appears?"
+    code: |
+      struct Countdown {
+          left: u32,
+      }
+
+      impl Iterator for Countdown {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.left == 0 {
+                  return None;
+              }
+              self.left -= 1;
+              Some(self.left + 1)
+          }
+      }
+
+      fn main() {
+          let calls: Vec<u32> = Countdown { left: 4 }.filter(|n| n % 2 == 0).map(|n| n * 10).collect();
+          println!("{:?}", calls);
+      }
+    answer: "[40, 20]"
+    hint: The countdown gives 4, 3, 2, 1.
+    explain: "Of 4, 3, 2 and 1, the filter keeps 4 and 2, and the map makes them 40 and 20. Your own iterator works with every adapter."
+  - id: predict-sum
+    type: output
+    concept: endless-iterator
+    prompt: "Endless ticket numbers, made finite. What appears?"
+    code: |
+      struct TicketNumbers {
+          next: u32,
+      }
+
+      impl Iterator for TicketNumbers {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              let n = self.next;
+              self.next += 1;
+              Some(n)
+          }
+      }
+
+      fn main() {
+          let total: u32 = TicketNumbers { next: 10 }.take(3).sum();
+          let first_big = TicketNumbers { next: 10 }.find(|n| *n > 12);
+          println!("{} {:?}", total, first_big);
+      }
+    answer: "33 Some(13)"
+    hint: take(3) lets 10, 11 and 12 through.
+    explain: "10 + 11 + 12 is 33. `find` stops at 13. Both stop asking, so both finish."
+  - id: bug-next
+    type: bug
+    concept: next-state
+    prompt: "This program never stops: the shuttle counter runs on and on. Choose the line with the mistake."
+    code: |
+      struct Stops {
+          at: u32,
+          last: u32,
+      }
+
+      impl Iterator for Stops {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.at > self.last {
+                  return None;
+              }
+              let now = self.at;
+              Some(now)
+          }
+      }
+
+      fn main() {
+          let n = Stops { at: 1, last: 3 }.count();
+          println!("{}", n);
+      }
+    line: 14
+    hint: What changes in the struct between two calls?
+    explain: "`next` never moves `at` on, so it gives 1 forever, and `count` never finishes. Add `self.at += 1;` before line 14."
+  - id: order-impl
+    type: choice
+    concept: next-state
+    prompt: "Which first line is right for the next of a countdown that changes its field `left`?"
+    options:
+      - { text: "fn next(&self) -> Option<u32> {", why: "With a borrow to look, can next change left?", mistake: next-no-state }
+      - { text: "fn next(self) -> Option<u32> {", why: "Then the first call would use the countdown up. How would the second call work?", mistake: next-takes-self }
+      - { text: "fn next(&mut self) -> Option<u32> {", correct: true }
+      - { text: "fn next(&mut self) -> u32 {", why: "How would the countdown say that it is finished?", mistake: item-not-option }
+    explain: "`next` changes the struct, so `&mut self`. It returns an `Option`, so that `None` can say: there is nothing left."
+  - id: which-tool
+    type: choice
+    concept: own-iterator
+    prompt: "Which job needs your own iterator, and not v.iter() or a range?"
+    options:
+      - { text: "Going through the trips of a Vec", why: "The Vec already has iter().", mistake: own-for-everything }
+      - { text: "The numbers from 1 to 31 for the days of a month", why: "1..=31 already does it.", mistake: own-for-everything }
+      - { text: "The stops of a shuttle that goes to the end of the lake and back, again and again", correct: true }
+      - { text: "Every second fare of a list", why: "A Vec, an iterator, and a step: no new type needed.", mistake: own-for-everything }
+    explain: "A route that turns around at the end needs state: where it is, and in which direction. That is a struct with its own `next`, as in the stretch exercise."
+check:
+  - id: c-what
+    type: choice
+    concept: own-iterator
+    prompt: "What must you write to make your own struct an iterator?"
+    options:
+      - { text: "impl Iterator for it, with type Item and fn next", correct: true }
+      - { text: "A method iter() inside the struct", why: "That would give some other iterator. What makes the struct one itself?", mistake: write-every-method }
+      - { text: "next, map, filter and count", why: "Only one of them. The others come for free.", mistake: write-every-method }
+      - { text: "#[derive(Iterator)] above the struct", why: "There is no such derive. Rust cannot guess what next should be.", mistake: derive-iterator }
+    explain: "The trait needs `type Item` and `fn next(&mut self) -> Option<Self::Item>`. All other methods are built on it."
+  - id: c-output
+    type: output
+    concept: next-state
+    prompt: "Ticket numbers by hand. What appears?"
+    code: |
+      struct Numbers {
+          next: u32,
+      }
+
+      impl Iterator for Numbers {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.next > 3 {
+                  return None;
+              }
+              let n = self.next;
+              self.next += 1;
+              Some(n)
+          }
+      }
+
+      fn main() {
+          let mut n = Numbers { next: 2 };
+          println!("{:?} {:?} {:?}", n.next(), n.next(), n.next());
+      }
+    answer: "Some(2) Some(3) None"
+    hint: After 3, the field is 4.
+    explain: "2 and 3 are given. Then `next` is 4, which is greater than 3, so `None`."
+  - id: c-mut
+    type: bug
+    concept: next-state
+    prompt: "The compiler refuses this program with `cannot borrow c as mutable`. Choose the line to fix."
+    code: |
+      struct Countdown {
+          left: u32,
+      }
+
+      impl Iterator for Countdown {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.left == 0 {
+                  return None;
+              }
+              self.left -= 1;
+              Some(self.left + 1)
+          }
+      }
+
+      fn main() {
+          let c = Countdown { left: 3 };
+          println!("{:?}", c.next());
+      }
+    line: 18
+    hint: next takes &mut self. Who must allow that?
+    explain: "To call `next()` yourself, the variable must be `mut`: `let mut c = Countdown { left: 3 };` on line 18."
+  - id: c-free
+    type: choice
+    concept: free-methods
+    prompt: "Your own iterator has only `next`. Which of these can you call on it, without writing anything more?"
+    options:
+      - { text: "Only next and count", why: "Count the methods of the trait Iterator. How many are built on next?", mistake: write-every-method }
+      - { text: "map, filter, sum, collect and all the other iterator methods", correct: true }
+      - { text: "None of them until you write them for your type", why: "That is the point of default methods.", mistake: write-every-method }
+      - { text: "Only the ones that do not need a closure", why: "map and filter take closures, and they work.", mistake: write-every-method }
+    explain: "Every default method of `Iterator` works on your type, because they all only call `next`."
+  - id: c-blank
+    type: blank
+    concept: next-state
+    prompt: "Fill the gap, so that the iterator ends after the time `last`."
+    code: |
+      struct Departures {
+          at: u32,
+          last: u32,
+          every: u32,
+      }
+
+      impl Iterator for Departures {
+          type Item = u32;
+
+          fn next(&mut self) -> Option<u32> {
+              if self.at > self.last {
+                  return ____;
+              }
+              let now = self.at;
+              self.at += self.every;
+              Some(now)
+          }
+      }
+
+      fn main() {
+          println!("{}", Departures { at: 480, last: 540, every: 30 }.count());
+      }
+    accept: ["None"]
+    hint: What does next give when there are no more items?
+    explain: "`return None;` ends the iterator. 480, 510 and 540 are given, so the count is 3."
+  - id: c-endless
+    type: choice
+    concept: endless-iterator
+    prompt: "An iterator never gives None. Which statement is true?"
+    options:
+      - { text: "Rust refuses to compile it", why: "Rust has endless iterators of its own, like 0.., and accepts yours too.", mistake: endless-refused }
+      - { text: "It is fine with take or find, but count or collect never finish", correct: true }
+      - { text: "It stops by itself after 1000 items", why: "Nothing stops it except the code that asks.", mistake: endless-refused }
+      - { text: "It is always a bug", why: "Ticket numbers or the days after today have no end. That can be right.", mistake: endless-refused }
+    explain: "An endless iterator is useful, as long as the consumer stops asking: `take`, `find`, `any`, `position`."
+  - id: c-item
+    type: choice
+    concept: item-type
+    prompt: "What does `type Item = String;` in an `impl Iterator for Shuttle` mean?"
+    options:
+      - { text: "The Shuttle struct holds a String", why: "It may, but that is said by its fields. What does Item describe?", mistake: item-is-field }
+      - { text: "next must return a String, not an Option", why: "next still returns an Option. What is inside the Some?", mistake: item-not-option }
+      - { text: "next gives Some(String) for each item, or None", correct: true }
+      - { text: "The iterator can only be used on Strings", why: "It is used on a Shuttle. It hands out Strings.", mistake: item-is-field }
+    explain: "`Item` is the type of each item that the iterator hands out. `next` returns `Option<Self::Item>`, here `Option<String>`."
+exercises:
+  - id: ticket-numbers
+    title: Ticket numbers
+    level: warm-up
+    concept: next-state
+    story: "Every ticket of the day gets a number, counting up from the first number of the morning."
+    task: "The starter has the struct `TicketNumbers` and an `impl Iterator` whose `next` always gives `None`. Write `next` so that it gives the current number and then counts up by one, forever. The user types the first number and how many tickets to print. `main` already prints them with `take`. Remove the line of the starter that prints `Starting at`."
+    hints:
+      - "Which two things must next do each time, and in which order?"
+      - "Save `self.next` in a variable, add 1 to the field, give the saved number in Some."
+      - "`let n = self.next; self.next += 1; Some(n)`."
+    mustUse:
+      - { pattern: "impl\\s+Iterator\\s+for\\s+TicketNumbers", say: "The numbers are right. Please keep the impl Iterator for TicketNumbers." }
+    tests:
+      - { stdin: "1001\n3\n", expect: "Ticket 1001\nTicket 1002\nTicket 1003", about: "three tickets" }
+      - { stdin: "1\n1\n", expect: "Ticket 1", about: "one ticket" }
+      - { stdin: "500\n0\n", expect: "", about: "no tickets" }
+      - { stdin: "99\n4\n", expect: "Ticket 99\nTicket 100\nTicket 101\nTicket 102", hidden: true, about: "from two digits to three" }
+    solutionNotes: "This iterator never ends, and that is fine: `take(count)` stops asking. The field `next` and the method `next` have the same name; Rust keeps fields and methods apart, but a name like `current` would be clearer."
+  - id: timetable
+    title: The timetable makes itself
+    level: core
+    concept: own-iterator
+    story: "Halla types the first and the last departure and the gap, and the board appears."
+    task: "The user types the first departure like `08:00`, the latest one like `10:00`, and the gap in minutes (at least 1). The starter has the struct and two helpers: `minutes` turns `08:45` into 525, and `clock` turns 525 into `08:45`. Write `impl Iterator for Departures`. Print each departure with `clock`, one per line, then `3 departures`. Remove the line of the starter that prints."
+    hints:
+      - "What must next check first, and what does it give back?"
+      - "`if self.at > self.last { return None; }`, then save `self.at`, add `self.every`, give the saved time."
+      - "In main: `let board: Vec<String> = times.map(clock).collect();`, a for loop over `&board`, and `board.len()`."
+    mustUse:
+      - { pattern: "impl\\s+Iterator\\s+for\\s+Departures", say: "The board is right. Please make Departures an iterator with impl Iterator for Departures." }
+    tests:
+      - { stdin: "08:00\n10:00\n45\n", expect: "08:00\n08:45\n09:30\n3 departures", about: "every 45 minutes" }
+      - { stdin: "06:30\n07:30\n30\n", expect: "06:30\n07:00\n07:30\n3 departures", about: "the last time is a departure" }
+      - { stdin: "22:00\n22:00\n60\n", expect: "22:00\n1 departures", about: "first and last are the same" }
+      - { stdin: "09:00\n08:00\n15\n", expect: "0 departures", hidden: true, about: "the latest time is before the first" }
+    solutionNotes: "The rule lives in `next` and nowhere else: past the end, `None`; otherwise give and move on. A first time after the last one gives nothing at all, without a special case, because the very first `next` already says `None`. A gap of 0 would never move on, which is why the rules say at least 1."
+  - id: shuttle
+    title: The shuttle
+    level: stretch
+    required: false
+    concept: own-iterator
+    story: "A small shuttle runs along the ports, to the last one and back, all day long."
+    task: "The user types the ports on one line, separated by commas, then the number of stops. Write `impl Iterator for Shuttle` with `type Item = String`: it gives the port where it stands, then moves one port on, and turns around at either end, forever. With one port, it stays there. Print the first stops joined by ` > `, like `North Pier > Ash Bay > Old Mill > Ash Bay`. Remove the line of the starter that prints."
+    hints:
+      - "The struct has `at` and `forward`. When must forward change?"
+      - "Give `self.ports[self.at].clone()`. Before moving, turn around: forward at the last port, or backward at port 0."
+      - "In main: `let route: Vec<String> = shuttle.take(stops).collect(); println!(\"{}\", route.join(\" > \"));`."
+    mustUse:
+      - { pattern: "impl\\s+Iterator\\s+for\\s+Shuttle", say: "The route is right. Please make Shuttle an iterator with impl Iterator for Shuttle." }
+      - { pattern: "\\.take\\s*\\(", say: "The route is right. Please stop the endless shuttle with take." }
+    tests:
+      - { stdin: "North Pier,Ash Bay,Old Mill\n7\n", expect: "North Pier > Ash Bay > Old Mill > Ash Bay > North Pier > Ash Bay > Old Mill", about: "three ports, there and back" }
+      - { stdin: "Ash Bay,Old Mill\n5\n", expect: "Ash Bay > Old Mill > Ash Bay > Old Mill > Ash Bay", about: "two ports" }
+      - { stdin: "North Pier,Ash Bay,Old Mill,Stonehaven,Reed Point\n2\n", expect: "North Pier > Ash Bay", about: "only two stops" }
+      - { stdin: "Reed Point\n3\n", expect: "Reed Point > Reed Point > Reed Point", hidden: true, about: "one port only" }
+    solutionNotes: "The state is two fields: where the shuttle is, and which way it goes. `next` gives first and moves after, as always. One port is the trap: `at - 1` on 0 would panic, so the shuttle only moves when there are at least two ports. Each item is a `clone()` of the port name, because the shuttle keeps its list for the next round."
+ownWords:
+  prompt: "Pim asks: \"How do I make my own struct into an iterator, and what do I get for it?\" Explain it."
+  model: "I write a struct that remembers where the iterator is, for example the next departure time, the latest time and the gap. Then I write impl Iterator for the struct, with type Item for the kind of item, and one method next(&mut self) -> Option<Item>. next checks whether it is past the end and gives None then; otherwise it saves the current item, moves the struct on, and gives the saved item in Some. The order matters: moving on first would skip the first item. To call next by hand the variable must be mut; a for loop or count takes the iterator and needs no mut. In return, my type gets map, filter, sum, collect and every other iterator method for free. An iterator may have no end, like ticket numbers, if something like take or find stops asking."
+references:
+  - { title: "The Rust Programming Language: The Iterator trait and the next method", url: "https://doc.rust-lang.org/book/ch13-02-iterators.html#the-iterator-trait-and-the-next-method" }
+  - { title: "Rust by Example: Iterators", url: "https://doc.rust-lang.org/rust-by-example/trait/iter.html" }
+  - { title: "Rust standard library: Implementing Iterator", url: "https://doc.rust-lang.org/std/iter/index.html#implementing-iterator" }

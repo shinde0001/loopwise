@@ -1,0 +1,359 @@
+id: slices
+title: "Slices: a view into a Vec or a String"
+tagline: "&v[1..3] lends a part of a list without copying it, and &[T] and &str let one function take any such part."
+minutes: 35
+concepts: [slice-range, slice-param, str-slice, slice-panics, windows-chunks, slice-borrows]
+requires: [sorting-by-key, generics]
+goals:
+  - Take a part of a Vec with `&v[a..b]`, and say which positions it holds
+  - Write functions that take `&[T]` or `&str`, so they accept a whole Vec, a part of it, a String or a text in quotes
+  - Explain when a slice panics, also inside a text with letters like Å
+  - Go through a list in overlapping windows and in pages with `windows` and `chunks`
+example:
+  output: |
+    [450, 600] [250, 900, 700]
+    1050 1850 2900
+  lines:
+    "1": "`&[u32]` is a **slice**: a borrowed view of some u32 values that stand side by side. The function does not care whether they are a whole Vec or a part of one."
+    "2": "The sum starts at 0."
+    "3": "A slice can be gone through with `for`, like a Vec."
+    "4": "Add each fare."
+    "6": "The total is the result of the function."
+    "10": "Five fares of the day, in one Vec."
+    "11": "`&fares[..2]` is a view of positions 0 and 1: the morning. Nothing is copied."
+    "12": "`&fares[2..]` is a view from position 2 to the end."
+    "13": "Debug prints a slice like a Vec."
+    "14": "The same function takes both views, and `&fares`, a borrow of the whole Vec, which Rust turns into a slice by itself."
+demos:
+  copy-first: { output: "1050 2900\n" }
+  ranges: { output: "[\"Ash Bay\", \"Old Mill\"]\n[\"North Pier\", \"Ash Bay\"]\n[\"Stonehaven\", \"Reed Point\"]\n4\nSome(\"Old Mill\") Some(\"Ash Bay\")\n" }
+  out-of-range: { fails: out-of-bounds }
+  str-slice: { output: "Reed\nPoint\nReed Stonehaven\n" }
+  char-boundary: { fails: out-of-bounds }
+  windows-chunks: { output: "[\"up\", \"down\", \"down\", \"up\", \"down\", \"down\"]\n[12, 30, 25]\n[8, 40, 33]\n[5]\n" }
+  mut-slice: { output: "[250, 450, 600, 950, 750]\n" }
+  slice-borrow: { fails: borrow-conflict }
+  write-it: { output: "11\n5\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: slice-range
+    prompt: "To total the morning fares, the program copies the first two fares into a new Vec. What would you want instead?"
+    options:
+      - { text: "Lend the function just the first two fares, where they already are", correct: true }
+      - { text: "Give the function the whole Vec and a number of items", why: "That works, but every function must then know about the number, and check it.", mistake: pass-length }
+      - { text: "Move the first two fares out of the Vec", why: "Then they are gone from the list of the day.", mistake: move-part }
+      - { text: "Copying is fine, it is only two numbers", why: "And for the first ten thousand bookings of a season?", mistake: copy-part }
+    explain: "The fares stand side by side in the Vec. A view of the first two, borrowed for the call, needs no copy and no extra number. That view is a slice."
+  - id: range-which
+    type: output
+    concept: slice-range
+    prompt: "Which positions does each slice hold? What appears?"
+    code: |
+      fn main() {
+          let minutes = vec![5, 12, 0, 30, 8];
+          println!("{:?}", &minutes[1..3]);
+          println!("{:?}", &minutes[3..]);
+          println!("{:?}", &minutes[..1]);
+          println!("{}", minutes[2..].len());
+      }
+    answer: "[12, 0]\n[30, 8]\n[5]\n3"
+    hint: a..b starts at position a and stops before b.
+    explain: "`[1..3]` holds positions 1 and 2. `[3..]` goes to the end. `[..1]` is only position 0. From 2 to the end are 3 items."
+  - id: what-slice
+    type: choice
+    concept: slice-range
+    prompt: "What is `&fares[1..3]`?"
+    options:
+      - { text: "A new Vec with two fares", why: "Nothing new is made. Where are the fares?", mistake: copy-part }
+      - { text: "A borrowed view of positions 1 and 2 of fares", correct: true }
+      - { text: "The fares at positions 1, 2 and 3", why: "The end of a range is not included.", mistake: range-includes-end }
+      - { text: "Two fares moved out of the Vec", why: "With &, nothing moves. fares keeps them.", mistake: move-part }
+    explain: "A slice is a borrow of a part: where it starts and how many items. The Vec still owns every fare."
+  - id: fill-param
+    type: blank
+    concept: slice-param
+    prompt: "Fill the gap, so that `largest` takes any slice of numbers: a Vec, a part, or an array."
+    code: |
+      fn largest(items: ____) -> u32 {
+          let mut best = 0;
+          for x in items {
+              if *x > best {
+                  best = *x;
+              }
+          }
+          best
+      }
+
+      fn main() {
+          let v = vec![3, 9, 4];
+          println!("{} {} {}", largest(&v), largest(&v[..1]), largest(&[7, 2]));
+      }
+    accept: ["&[u32]"]
+    hint: A borrow of some u32 values side by side, without saying how many.
+    explain: "`&[u32]` takes all three. The program prints `9 3 7`."
+  - id: why-slice-param
+    type: choice
+    concept: slice-param
+    prompt: "Why do experienced Rust programmers write `fn total(fares: &[u32])` instead of `fn total(fares: &Vec<u32>)`?"
+    options:
+      - { text: "`&[u32]` is faster to type", why: "It is about what the function accepts.", mistake: slice-param-style }
+      - { text: "`&[u32]` accepts a whole Vec, a part of one, or an array, and `&Vec<u32>` only a whole Vec", correct: true }
+      - { text: "`&Vec<u32>` copies the Vec", why: "A borrow copies nothing in either case.", mistake: copy-part }
+      - { text: "`&[u32]` lets the function add fares", why: "A shared borrow cannot change anything.", mistake: slice-param-style }
+    explain: "`&Vec<u32>` asks for more than the function needs. A slice asks only for values side by side, so the callers are free."
+  - id: str-predict
+    type: output
+    concept: str-slice
+    prompt: "A text is a slice too. What appears?"
+    code: |
+      fn initials(text: &str) -> &str {
+          &text[..2]
+      }
+
+      fn main() {
+          let port = String::from("Stonehaven");
+          let part = &port[5..];
+          println!("{} {}", part, part.len());
+          println!("{} {}", initials(&port), initials("Old Mill"));
+      }
+    answer: "haven 5\nSt Ol"
+    hint: Count the positions of Stonehaven from 0. Each of these letters is one byte.
+    explain: "`&port[5..]` is a view of `haven`. initials takes a `&str`, so it accepts a String and a text in quotes."
+  - id: str-bytes
+    type: choice
+    concept: slice-panics
+    prompt: "`&name[..1]` panics for the name `Åsgard`, with: byte index 1 is not a char boundary. Why?"
+    options:
+      - { text: "Å is not allowed in a String", why: "It is stored fine. The problem is where the slice ends.", mistake: str-ascii-only }
+      - { text: "The positions of a text count bytes, and Å takes two bytes, so position 1 is inside the letter", correct: true }
+      - { text: "Slices of a String must be longer than 1", why: "`&name[..1]` works for `Ash Bay`.", mistake: str-ascii-only }
+      - { text: "A String starts at position 1", why: "Like a Vec, it starts at 0.", mistake: str-ascii-only }
+    explain: "A String stores its letters in UTF-8, where A takes one byte but Å takes two. A slice must start and end between letters, and Rust checks it."
+  - id: windows-predict
+    type: output
+    concept: windows-chunks
+    prompt: "Windows overlap, chunks do not. What appears?"
+    code: |
+      fn main() {
+          let v = vec![1, 2, 3, 4, 5];
+          let mut sums = Vec::new();
+          for w in v.windows(2) {
+              sums.push(w[0] + w[1]);
+          }
+          println!("{:?}", sums);
+          for c in v.chunks(2) {
+              println!("{:?}", c);
+          }
+      }
+    answer: "[3, 5, 7, 9]\n[1, 2]\n[3, 4]\n[5]"
+    hint: windows(2) moves one step at a time. The last chunk may be shorter.
+    explain: "windows gives every run of 2 neighbours: 1+2, 2+3, 3+4, 4+5. chunks cuts into pieces of 2, and the last piece holds what is left."
+  - id: mut-slice
+    type: output
+    concept: slice-borrows
+    prompt: "A slice for changing. What appears?"
+    code: |
+      fn add_to_all(fares: &mut [u32], extra: u32) {
+          for f in fares {
+              *f += extra;
+          }
+      }
+
+      fn main() {
+          let mut fares = vec![400, 500, 600, 700];
+          add_to_all(&mut fares[2..], 50);
+          fares[..2].sort();
+          println!("{:?}", fares);
+      }
+    answer: "[400, 500, 650, 750]"
+    hint: Only the last two get more.
+    explain: "`&mut fares[2..]` lends positions 2 and 3 for changing. Sorting the first two changes nothing, as they are in order already."
+  - id: bug-range
+    type: bug
+    concept: slice-panics
+    prompt: "The program panics: range end index 5 out of range for slice of length 4. Choose the line that causes it."
+    code: |
+      fn main() {
+          let fares = vec![450, 600, 250, 900];
+          let first = &fares[..2];
+          let count: usize = "5".parse().unwrap();
+          let rest = &fares[2..count];
+          println!("{:?} {:?}", first, rest);
+      }
+    line: 5
+    hint: Which range ends after the last position?
+    explain: "A Vec of 4 has positions 0 to 3, so a range may end at 4 at most. Check with `count.min(fares.len())`, or use `fares.get(2..count)`, which gives None."
+  - id: order-slice
+    type: order
+    concept: slice-param
+    prompt: "Build a function that counts the long delays in any slice. One line does not belong."
+    lines: ["fn long_ones(minutes: &[u32]) -> usize {", "    let mut n = 0;", "    for m in minutes {", "        if *m >= 30 {", "            n += 1;", "        }", "    }", "    n", "}"]
+    extra: ["fn long_ones(minutes: [u32]) -> usize {"]
+    hint: A slice is always behind a borrow.
+    explain: "`[u32]` alone has no known size, so a parameter cannot be one. `&[u32]` is a borrow of it, of one fixed size."
+  - id: borrow-while
+    type: choice
+    concept: slice-borrows
+    prompt: "`let first_two = &fares[..2];` then `fares.push(900);` then printing first_two. What does Rust say?"
+    options:
+      - { text: "Nothing; the slice only looks at positions 0 and 1", why: "push may move all the fares to a bigger place in memory. Where would the slice point then?", mistake: slice-independent }
+      - { text: "Cannot borrow fares as mutable because it is also borrowed as immutable", correct: true }
+      - { text: "The slice now holds three fares", why: "A slice never grows.", mistake: slice-independent }
+      - { text: "It panics while running", why: "This is found before the program runs.", mistake: trait-checked-late }
+    explain: "A slice is a borrow, with the same rules as every borrow: while it is used, the Vec may not change. Use the slice first, then push."
+check:
+  - id: c-what
+    type: choice
+    concept: slice-range
+    prompt: "What is a slice?"
+    options:
+      - { text: "A borrowed view of values that stand side by side, such as a part of a Vec", correct: true }
+      - { text: "A smaller copy of a Vec", why: "Nothing is copied.", mistake: copy-part }
+      - { text: "A Vec that cannot grow", why: "That would still own its values. A slice owns nothing.", mistake: move-part }
+      - { text: "Another word for a range like 1..3", why: "The range says which positions. The slice is the view of them.", mistake: range-includes-end }
+    explain: "A slice knows where its values start and how many there are. It borrows them from their owner."
+  - id: c-output
+    type: output
+    concept: slice-range
+    prompt: What appears?
+    code: |
+      fn main() {
+          let ports = vec!["North Pier", "Ash Bay", "Old Mill", "Stonehaven"];
+          let middle = &ports[1..3];
+          println!("{} {:?}", middle.len(), middle.last());
+          println!("{:?}", &ports[..0]);
+      }
+    answer: "2 Some(\"Old Mill\")\n[]"
+    hint: 1..3 holds two positions. ..0 holds none.
+    explain: "middle holds Ash Bay and Old Mill. An empty range gives an empty slice, which is allowed."
+  - id: c-blank
+    type: blank
+    concept: str-slice
+    prompt: "Fill the gap, so that `shout` takes a String and a text in quotes."
+    code: |
+      fn shout(text: ____) -> String {
+          text.to_uppercase()
+      }
+
+      fn main() {
+          let port = String::from("Ash Bay");
+          println!("{} {}", shout(&port), shout("Reed Point"));
+      }
+    accept: ["&str"]
+    hint: A borrowed view of text.
+    explain: "`&str` is a slice of text. `&port` is turned into one by itself, and a text in quotes is one already."
+  - id: c-windows
+    type: output
+    concept: windows-chunks
+    prompt: "Pages of a list. What appears?"
+    code: |
+      fn main() {
+          let names = vec!["Lena", "Omar", "Yuki", "Sven", "Ade"];
+          let mut n = 0;
+          for page in names.chunks(2) {
+              n += 1;
+              println!("{} {}", n, page.join("+"));
+          }
+      }
+    answer: "1 Lena+Omar\n2 Yuki+Sven\n3 Ade"
+    hint: The last page holds what is left.
+    explain: "chunks(2) cuts into pages of two. Each page is a slice, and join works on a slice of texts."
+  - id: c-panic
+    type: choice
+    concept: slice-panics
+    prompt: "When does `&v[a..b]` panic?"
+    options:
+      - { text: "When b is larger than the length of v, or a is larger than b", correct: true }
+      - { text: "When the range is empty", why: "`&v[2..2]` is an empty slice, and fine.", mistake: range-includes-end }
+      - { text: "Never; it gives None for a wrong range", why: "That is `v.get(a..b)`.", mistake: slice-independent }
+      - { text: "When b is equal to the length", why: "`&v[..v.len()]` is the whole Vec.", mistake: range-includes-end }
+    explain: "The end may be at most the length, and the start at most the end. For a text, both must also be between letters."
+  - id: c-param
+    type: choice
+    concept: slice-param
+    prompt: "A function takes `items: &[String]`. Which call is refused?"
+    options:
+      - { text: "`f(&names)` with names a `Vec<String>`", why: "A borrow of a Vec becomes a slice by itself.", mistake: slice-param-style }
+      - { text: "`f(&names[1..])`", why: "That is a slice already.", mistake: slice-param-style }
+      - { text: "`f(names)` with names a `Vec<String>`", correct: true }
+      - { text: "`f(&names[..0])`", why: "An empty slice is still a slice.", mistake: range-includes-end }
+    explain: "Without &, the Vec itself would be passed, which is not a borrow and not a slice. Rust refuses with mismatched types."
+  - id: c-bug
+    type: bug
+    concept: slice-borrows
+    prompt: "Rust refuses: cannot borrow `delays` as mutable because it is also borrowed as immutable. Choose the line that should move to the end."
+    code: |
+      fn main() {
+          let mut delays = vec![5, 12, 30];
+          let worst = &delays[2..];
+          delays.push(40);
+          println!("{:?}", worst);
+      }
+    line: 4
+    hint: While worst is in use, delays may not change.
+    explain: "Move the push after the println. Then the slice is no longer used when the Vec changes."
+exercises:
+  - id: first-hours
+    title: The first hours
+    level: warm-up
+    concept: slice-param
+    story: "Halla wants the tickets of the first few hours of the day, and of the rest of the day, from the same list."
+    task: "The user types a line of tickets per hour, like `12,30,25,8` (parts that are not numbers are skipped), then a number of hours. Change `total` to take `&[u32]`. Print `First 2 hours: 42` and `Rest of the day: 33`, using slices of the list. If the number of hours is larger than the list, use the whole list for the first part."
+    hints:
+      - "Which two parts of the list do you need, and where is the border?"
+      - "`fn total(tickets: &[u32]) -> u32`. The border is `let n = hours.min(tickets.len());`."
+      - "`total(&tickets[..n])` and `total(&tickets[n..])`. Print n, not hours, in the first line."
+    mustUse:
+      - { pattern: "&\\s*\\[\\s*u32\\s*\\]", say: "The output is right. Please let total take a slice, &[u32]." }
+      - { pattern: "\\[\\s*\\.\\.\\s*\\w+\\s*\\]", say: "Please pass a slice of the first hours, like &tickets[..n]." }
+    tests:
+      - { stdin: "12,30,25,8\n2\n", expect: "First 2 hours: 42\nRest of the day: 33", about: "two hours" }
+      - { stdin: "12,30\n9\n", expect: "First 2 hours: 42\nRest of the day: 0", about: "more hours than the list" }
+      - { stdin: "5,5,5\n0\n", expect: "First 0 hours: 0\nRest of the day: 15", about: "no hours" }
+      - { stdin: "10,x,20,30\n3\n", expect: "First 3 hours: 60\nRest of the day: 0", hidden: true, about: "a part that is not a number" }
+    solutionNotes: "`min` keeps the border inside the list, so no slice can panic. An empty slice is fine: its total is 0. The function never learns whether it got the morning, the evening or the whole day."
+  - id: busiest-stretch
+    title: The busiest stretch
+    level: core
+    concept: windows-chunks
+    story: "The office wants to know when to open a second ticket window: the busiest run of a few hours in a row."
+    task: "The user types the tickets per hour, like `12,30,25,8,40,33,5`, and the length of the stretch. With `windows`, find the stretch with the most tickets; for a tie, the earliest. Print `Busiest 3 hours start at hour 4: [8, 40, 33], 81 tickets` (hours count from 1), with the stretch as a slice of the list. If the length is 0 or longer than the list, print `Not enough hours`."
+    hints:
+      - "Each window is one possible stretch. What must you remember about the best one?"
+      - "Loop over `tickets.windows(size)`, sum each window, and count which window you are at. Keep the start and the sum of the best."
+      - "Replace the best only `if start == 0 || sum > best_sum`, so a tie keeps the earlier one. Print `&tickets[best_start..best_start + size]`."
+    mustUse:
+      - { pattern: "\\.windows\\s*\\(", say: "The output is right. Please look at every stretch with windows." }
+    tests:
+      - { stdin: "12,30,25,8,40,33,5\n3\n", expect: "Busiest 3 hours start at hour 4: [8, 40, 33], 81 tickets", about: "a stretch in the middle" }
+      - { stdin: "5,9\n2\n", expect: "Busiest 2 hours start at hour 1: [5, 9], 14 tickets", about: "the whole list" }
+      - { stdin: "4,4\n3\n", expect: "Not enough hours", about: "too long a stretch" }
+      - { stdin: "0,7,1,0,8\n2\n", expect: "Busiest 2 hours start at hour 2: [7, 1], 8 tickets", hidden: true, about: "a tie keeps the earliest" }
+    solutionNotes: "windows never copies: each window is a slice of the same list. A list of n hours has n - size + 1 windows. Checking the size before the loop matters: `windows(0)` panics, and a size larger than the list gives no windows at all."
+  - id: pages
+    title: Pages of the passenger list
+    level: stretch
+    required: false
+    concept: windows-chunks
+    story: "The passenger list goes to the small printer at the pier, which fits only a few names per page."
+    task: "The user types the number of names, then the number of names per page, then one name per line. Print each page as `Page 1: Lena, Omar`, using `chunks`. If there are no names, or the page size is 0, print `Nothing to print`."
+    hints:
+      - "Which method cuts a list into pieces of a fixed size, with a shorter last piece?"
+      - "`for page in names.chunks(per_page)`, with a counter for the page number."
+      - "Each page is a `&[String]`, and `page.join(\", \")` joins it. Check for 0 first: chunks(0) panics."
+    mustUse:
+      - { pattern: "\\.chunks\\s*\\(", say: "The output is right. Please cut the list with chunks." }
+    tests:
+      - { stdin: "5\n2\nLena\nOmar\nYuki\nSven\nAde\n", expect: "Page 1: Lena, Omar\nPage 2: Yuki, Sven\nPage 3: Ade", about: "a short last page" }
+      - { stdin: "2\n5\nLena\nOmar\n", expect: "Page 1: Lena, Omar", about: "one page" }
+      - { stdin: "0\n3\n", expect: "Nothing to print", about: "no names" }
+      - { stdin: "3\n0\nLena\nOmar\nYuki\n", expect: "Nothing to print", hidden: true, about: "a page size of 0" }
+    solutionNotes: "Each page is a slice of the list, so join works on it as on a Vec. chunks with 0 would panic, because pieces of size 0 never end: the check before it is not decoration. The method `chunks_exact` would drop the short last page, which a passenger list must never do."
+ownWords:
+  prompt: "Pim asks: \"What is a slice, and why should my functions take &[u32] and &str?\" Explain it."
+  model: "A slice is a borrowed view of values that stand side by side, like a part of a Vec: &v[1..3] holds positions 1 and 2, &v[..2] the start, &v[2..] the rest. Nothing is copied, and the Vec stays the owner. A function that takes &[u32] accepts a whole Vec, a part of it or an array, so it is more useful than one that takes &Vec<u32>; in the same way, &str accepts a String, a part of one, or a text in quotes. A slice panics if its range is outside the list, and in a text, if it ends inside a letter like Å, because text positions count bytes. windows gives overlapping runs and chunks gives pages. A slice is a borrow, so while it is used the Vec cannot change, and &mut [T] lends a part for changing."
+references:
+  - { title: "The Rust Programming Language: The slice type", url: "https://doc.rust-lang.org/book/ch04-03-slices.html" }
+  - { title: "Rust standard library: primitive slice", url: "https://doc.rust-lang.org/std/primitive.slice.html" }
+  - { title: "Rust standard library: primitive str", url: "https://doc.rust-lang.org/std/primitive.str.html" }

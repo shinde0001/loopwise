@@ -1,0 +1,367 @@
+id: lifetimes
+title: "Lifetimes: how long a borrow lasts"
+tagline: A function that gives back a borrow says which input it comes from, and Rust checks that promise at every call.
+minutes: 35
+concepts: [why-lifetimes, lifetime-syntax, checked-at-call, only-what-is-true, elision, no-local-borrow]
+requires: [borrow-rules-in-depth]
+goals:
+  - Explain why a function that gives back a borrow must say which input it comes from
+  - "Write and read a lifetime like fn longer<'a>(a: &'a str, b: &'a str) -> &'a str"
+  - Say when Rust fills in the lifetime by itself, and when you must write it
+  - Fix the usual lifetime errors, and choose between giving back a borrow and an owned value
+example:
+  output: |
+    Swan goes to Old Mill
+  lines:
+    "1": "A trip: which ferry goes to which port."
+    "2": "The name of the ferry, an owned `String`."
+    "3": "The port it goes to."
+    "6": "The answer, `&'a Trip`, borrows from `trips`, which is marked `'a` too. `port` has no `'a`: the answer never comes from it."
+    "7": "Search the list. `find` gives a borrow of the first trip that fits, in an `Option`."
+    "11": "The list of trips. It lives until the end of `main`."
+    "12": "The first trip: Heron to Ash Bay."
+    "13": "The second trip: Swan to Old Mill."
+    "14": "The end of the list."
+    "15": "`found` will hold the answer. It gets its value inside the block below."
+    "16": "A block: everything made inside it ends at its `}`."
+    "17": "The name we search for. It lives only inside the block."
+    "18": "The answer borrows from `trips`, not from `wanted`. The first line of `first_to` says so."
+    "20": "`wanted` is gone now, but `found` is still good: `trips` still exists."
+    "21": "Some: print the ferry and the port of the trip found."
+    "22": "None: no trip goes to that port."
+demos:
+  no-lifetime: { fails: missing-lifetime }
+  with-lifetime: { output: "North Pier\n" }
+  used-too-late: { fails: does-not-live-long-enough }
+  used-in-time: { output: "North Pier\n" }
+  only-first: { output: "(ignoring Ash Bay)\nNorth Pier\n" }
+  one-input: { output: "Ash Bay\n" }
+  method: { output: "Heron from Ash Bay\n" }
+  local: { fails: return-local-borrow }
+  give-owned: { output: "Reed Point North Pier\n" }
+  write-it: { output: "Stonehaven\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: why-lifetimes
+    prompt: "Rust checks `longer` alone, by its first line `fn longer(a: &str, b: &str) -> &str`. What does it not know?"
+    options:
+      - { text: "Whether a and b are texts", why: "The types say &str. What else could be missing?", mistake: lifetime-is-type }
+      - { text: "Whether the answer is borrowed from a, or from b", correct: true }
+      - { text: "How long the function takes to run", why: "Lifetimes are not about time on the clock.", mistake: lifetime-is-clock }
+      - { text: "Whether the function will be called at all", why: "Rust checks functions also when they are never called.", mistake: lifetime-is-clock }
+    explain: "The answer points into one of the inputs. The caller must know which, to know how long the answer may be used. The first line must say it."
+  - id: read-aloud
+    type: choice
+    concept: lifetime-syntax
+    prompt: "What does `fn longer<'a>(a: &'a str, b: &'a str) -> &'a str` promise?"
+    options:
+      - { text: "a and b live exactly as long as each other", why: "They may live for different times. What does 'a say about the answer?", mistake: same-lifetime-exactly }
+      - { text: "The answer lives forever", why: "Only 'static means the whole program.", mistake: a-is-static }
+      - { text: "The answer may be used as long as both a and b still exist", correct: true }
+      - { text: "The function makes a and b live longer", why: "Nothing in Rust makes a value live longer than its owner.", mistake: lifetime-extends }
+    explain: "The answer is marked `'a`, like both inputs. So it is good while both are still alive: the shorter of the two lifetimes."
+  - id: too-late-why
+    type: choice
+    concept: checked-at-call
+    prompt: "In the refused program, the longer name was morning. Why does Rust still refuse to use the answer after evening is gone?"
+    options:
+      - { text: "Because Rust looks at the first line of longer, which says the answer may come from evening", correct: true }
+      - { text: "Because Rust ran the program and saw a crash", why: "Rust refuses before the program runs at all.", mistake: rust-runs-to-check }
+      - { text: "Because evening is shorter than morning", why: "The length of the text does not matter to the borrow checker.", mistake: length-is-lifetime }
+      - { text: "Because port is a String", why: "port is a &str, a borrow. Which input could it borrow from?", mistake: lifetime-is-type }
+    explain: "Rust checks the promise, not one run. The promise says: the answer may be either input. So it must be treated as if it came from the one that ends first."
+  - id: only-first-why
+    type: choice
+    concept: only-what-is-true
+    prompt: "`fn first_of<'a>(a: &'a str, b: &str) -> &'a str` Why may b end early?"
+    options:
+      - { text: "Because b is not used in the function", why: "It is printed. What matters is where the answer comes from.", mistake: unused-means-free }
+      - { text: "Because the answer is marked only with a's lifetime, so it never borrows from b", correct: true }
+      - { text: "Because the second input never needs a lifetime", why: "In longer, b needs it. What is different here?", mistake: second-never-needs }
+      - { text: "It may not: Rust refuses it", why: "Run the demo.", mistake: rust-too-careful }
+    explain: "A lifetime describes the link between the answer and the inputs. Give `'a` only to the inputs the answer can come from."
+  - id: needs-a
+    type: choice
+    concept: elision
+    prompt: "Which of these first lines does Rust refuse without a written lifetime?"
+    options:
+      - { text: "fn port_of(line: &str) -> &str", why: "One borrowed input: the answer can only come from it.", mistake: always-write-a }
+      - { text: "fn label(&self, style: &str) -> &str", why: "A method: Rust takes the answer from self.", mistake: always-write-a }
+      - { text: "fn pick(first: &str, second: &str) -> &str", correct: true }
+      - { text: "fn count(text: &str) -> usize", why: "The answer is not a borrow at all.", mistake: always-write-a }
+    explain: "Two borrowed inputs, no `self`, and a borrow comes out: Rust cannot tell which, and asks you."
+  - id: local-fix
+    type: choice
+    concept: no-local-borrow
+    prompt: "`fn make_port() -> &str` should give back a String that it makes itself. What is the right fix?"
+    options:
+      - { text: "Write -> &'a str with <'a>", why: "'a must come from an input. There is none, and the String dies at the end.", mistake: lifetime-extends }
+      - { text: "Write -> &'static str", why: "Then Rust says: cannot return reference to local variable.", mistake: a-is-static }
+      - { text: "Give back the String itself: -> String", correct: true }
+      - { text: "Make the String mut", why: "mut lets it change. It still dies at the end of the function.", mistake: mut-fixes-borrow }
+    explain: "A value made inside the function ends with it. Give the owner itself back, and the caller owns it."
+  - id: predict-longer
+    type: output
+    concept: lifetime-syntax
+    prompt: "Both inputs live long enough. What appears?"
+    code: |
+      fn longer<'a>(a: &'a str, b: &'a str) -> &'a str {
+          if a.len() >= b.len() {
+              a
+          } else {
+              b
+          }
+      }
+
+      fn main() {
+          let x = String::from("Ash Bay");
+          let y = String::from("Old Mill");
+          let z = String::from("Reed Point");
+          println!("{} {}", longer(&x, &y), longer(&y, &z));
+      }
+    answer: "Old Mill Reed Point"
+    hint: Count the letters, with the space.
+    explain: "Old Mill has 8 characters, Ash Bay 7. Reed Point has 10. All three Strings live to the end of main."
+  - id: predict-block
+    type: choice
+    concept: checked-at-call
+    prompt: "Does Rust accept this program?"
+    code: |
+      fn longer<'a>(a: &'a str, b: &'a str) -> &'a str {
+          if a.len() >= b.len() { a } else { b }
+      }
+
+      fn main() {
+          let long_one = String::from("Stonehaven");
+          let answer;
+          {
+              let short_one = String::from("Wren");
+              answer = longer(&long_one, &short_one);
+          }
+          println!("{}", answer);
+      }
+    options:
+      - { text: "Yes, because the answer is Stonehaven, which lives long enough", why: "Does Rust look at the run, or at the promise?", mistake: rust-runs-to-check }
+      - { text: "No: short_one does not live long enough", correct: true }
+      - { text: "Yes, because answer was declared outside the block", why: "Where answer lives is fine. Where may it point?", mistake: lifetime-extends }
+      - { text: "No: longer needs three lifetimes", why: "One name is enough here. The problem is at the call.", mistake: always-write-a }
+    explain: "The promise says the answer may come from `short_one`. It ends at the `}`, and the answer is used after it. Rust refuses: `short_one` does not live long enough."
+  - id: predict-first-to
+    type: output
+    concept: only-what-is-true
+    prompt: "The searched name ends early, the list does not. What appears?"
+    code: |
+      fn first_long<'a>(ports: &'a [String], min: &str) -> Option<&'a String> {
+          ports.iter().find(|p| p.len() > min.len())
+      }
+
+      fn main() {
+          let ports = vec![String::from("Ash Bay"), String::from("Stonehaven"), String::from("Reed Point")];
+          let found;
+          {
+              let sample = String::from("Old Mill");
+              found = first_long(&ports, &sample);
+          }
+          println!("{:?}", found);
+      }
+    answer: "Some(\"Stonehaven\")"
+    hint: The answer borrows from ports only. Which port is longer than 8?
+    explain: "`min` has no `'a`, so `sample` may end early. Stonehaven is the first port with more than 8 characters."
+  - id: bug-lifetime
+    type: bug
+    concept: no-local-borrow
+    prompt: "The compiler refuses this program with `cannot return reference to local variable`. Choose the line it complains about."
+    code: |
+      fn board_text() -> &'static str {
+          let text = format!("{} at {}", "Heron", "08:15");
+          &text
+      }
+
+      fn main() {
+          println!("{}", board_text());
+      }
+    line: 3
+    hint: Which line hands out a borrow of something that ends with the function?
+    explain: "`text` is made inside the function and dies at its end. Line 3 tries to give back a borrow of it. Return the `String` itself: `-> String` and `text`."
+  - id: order-lifetime
+    type: order
+    concept: lifetime-syntax
+    prompt: "Build a function that gives back the first of two ports, borrowed from the first one only. One line does not belong."
+    lines: ["fn first_of<'a>(a: &'a str, b: &str) -> &'a str {", "    println!(\"(not {})\", b);", "    a", "}"]
+    extra: ["fn first_of(a: &str, b: &str) -> &str {"]
+    hint: Two borrowed inputs, one borrowed answer. What must the first line say?
+    explain: "With two borrowed inputs, Rust needs to know where the answer comes from. `'a` on `a` and on the answer says: from `a` only."
+  - id: which-return
+    type: choice
+    concept: no-local-borrow
+    prompt: "A function builds the text for the departure board from a ferry, a time and a port. What should it give back?"
+    options:
+      - { text: "A &str with a lifetime 'a on all three inputs", why: "The text is new. It is not a part of any input.", mistake: lifetime-extends }
+      - { text: "A String", correct: true }
+      - { text: "A &'static str", why: "The text is made while the program runs. It is not a fixed text in quotes.", mistake: a-is-static }
+      - { text: "A &str without lifetimes", why: "Three borrowed inputs: Rust would ask. And the text is new anyway.", mistake: always-write-a }
+    explain: "A new text is made inside the function, so the function owns it, and gives the owner back. Borrows are for answers that are parts of the inputs."
+check:
+  - id: c-why
+    type: choice
+    concept: why-lifetimes
+    prompt: "Why must some functions have lifetimes in their first line?"
+    options:
+      - { text: "To make the borrowed values live longer", why: "Nothing makes a value live longer than its owner.", mistake: lifetime-extends }
+      - { text: "So that the program runs faster", why: "Lifetimes cost nothing and do nothing when the program runs.", mistake: lifetime-is-clock }
+      - { text: "To say which input a returned borrow comes from, so that Rust can check every call", correct: true }
+      - { text: "Because every borrow needs a written lifetime", why: "Most borrows need none. When does Rust ask?", mistake: always-write-a }
+    explain: "Rust checks each function by its first line. A returned borrow must say which inputs it may point into."
+  - id: c-read
+    type: choice
+    concept: lifetime-syntax
+    prompt: "`fn pick<'a>(x: &'a str, y: &'a str) -> &'a str` How long may the answer be used?"
+    options:
+      - { text: "As long as x exists", why: "And if the answer was y?", mistake: second-never-needs }
+      - { text: "As long as both x and y still exist", correct: true }
+      - { text: "As long as the function runs", why: "The answer is given back. It is used after the call.", mistake: lifetime-is-clock }
+      - { text: "Until the end of the program", why: "That would be 'static.", mistake: a-is-static }
+    explain: "Both inputs and the answer have `'a`. The answer is good while both are alive: the shorter of the two."
+  - id: c-elision
+    type: choice
+    concept: elision
+    prompt: "`fn port_of(line: &str) -> &str` has no lifetime. Why is it accepted?"
+    options:
+      - { text: "Because &str never needs a lifetime", why: "longer has &str too, and needs one.", mistake: lifetime-is-type }
+      - { text: "Because there is only one borrowed input, so the answer must come from it", correct: true }
+      - { text: "Because the answer is a copy", why: "&str is a borrow, not a copy.", mistake: hidden-copy }
+      - { text: "Because Rust adds 'static", why: "It ties the answer to line, not to the whole program.", mistake: a-is-static }
+    explain: "With one borrowed input, Rust fills in the lifetime itself. This is called lifetime elision."
+  - id: c-output
+    type: output
+    concept: only-what-is-true
+    prompt: "The second input may end early here. What appears?"
+    code: |
+      fn keep<'a>(a: &'a str, b: &str) -> &'a str {
+          if b.is_empty() { "" } else { a }
+      }
+
+      fn main() {
+          let kept;
+          let home = String::from("North Pier");
+          {
+              let flag = String::from("yes");
+              kept = keep(&home, &flag);
+          }
+          println!("[{}]", kept);
+      }
+    answer: "[North Pier]"
+    hint: Is flag empty?
+    explain: "`flag` is not empty, so `keep` gives `a`. The answer borrows only from `home`, so `flag` may end in the block. A text in quotes like `\"\"` lives for the whole program, so it fits `'a` too."
+  - id: c-bug
+    type: bug
+    concept: checked-at-call
+    prompt: "This program is refused with `today does not live long enough`. Choose the line where the answer is used too late."
+    code: |
+      fn longer<'a>(a: &'a str, b: &'a str) -> &'a str {
+          if a.len() >= b.len() { a } else { b }
+      }
+
+      fn main() {
+          let yesterday = String::from("Old Mill");
+          let best;
+          {
+              let today = String::from("Ash Bay");
+              best = longer(&yesterday, &today);
+          }
+          println!("{}", best);
+      }
+    line: 12
+    hint: Where is best used, and does today still exist there?
+    explain: "`best` may borrow from `today`, which ends at the `}` on line 11. Using `best` on line 12 is too late. Print inside the block, or move `today` out of it."
+  - id: c-blank
+    type: blank
+    concept: lifetime-syntax
+    prompt: "Fill the gap, so that the answer borrows from `trips` only."
+    code: |
+      fn busiest<'a>(trips: &'a [u32], _note: &str) -> Option<____ u32> {
+          trips.iter().max()
+      }
+
+      fn main() {
+          let trips = vec![120, 210, 45];
+          println!("{:?}", busiest(&trips, "today"));
+      }
+    accept: ["&'a"]
+    hint: A borrow, with the lifetime of trips.
+    explain: "`Option<&'a u32>`: the answer is a borrow into `trips`. The program prints `Some(210)`."
+  - id: c-static
+    type: choice
+    concept: no-local-borrow
+    prompt: "What does `&'static str` mean?"
+    options:
+      - { text: "A text that can never be changed", why: "&str can never change anyway. What is special about 'static?", mistake: static-means-fixed }
+      - { text: "A borrow that is good for the whole run of the program, such as a text in quotes", correct: true }
+      - { text: "A text that lives as long as the function", why: "That would end too early to give back.", mistake: lifetime-is-clock }
+      - { text: "A borrow of a local variable that is kept alive", why: "No lifetime keeps a local alive.", mistake: lifetime-extends }
+    explain: "`'static` is the lifetime of the whole program. Texts in quotes are stored in the program itself, so they have it."
+exercises:
+  - id: longer-name
+    title: The longer name
+    level: warm-up
+    concept: lifetime-syntax
+    story: "Halla's function, as Pim wrote it this morning. The compiler refuses it."
+    task: "The starter does not compile: `longer` gives back a borrow, and Rust does not know which input it comes from. Add a lifetime, so that the answer may come from either input. Do not change what the function does: the user types two port names, and the program prints `Longer: Reed Point`. If both have the same length, the first one counts."
+    hints:
+      - "Read the help of the compiler. Which three places need the same name?"
+      - "Introduce `'a` after the function name, and put it on both inputs and the answer."
+      - "`fn longer<'a>(a: &'a str, b: &'a str) -> &'a str {`."
+    broken: true
+    mustUse:
+      - { pattern: "fn\\s+longer\\s*<\\s*'\\w+\\s*>", say: "The output is right. Please keep the function longer, with a lifetime." }
+    tests:
+      - { stdin: "Ash Bay\nReed Point\n", expect: "Longer: Reed Point", about: "the second is longer" }
+      - { stdin: "Stonehaven\nOld Mill\n", expect: "Longer: Stonehaven", about: "the first is longer" }
+      - { stdin: "Wren\nSwan\n", expect: "Longer: Wren", about: "the same length" }
+      - { stdin: "North Pier\nStonehaven\n", expect: "Longer: North Pier", hidden: true, about: "two names of ten characters" }
+    solutionNotes: "One name, three places. The function body does not change at all: lifetimes only describe it. Notice that `main` needs nothing new either: both Strings live until its end, so every use of the answer is in time."
+  - id: first-to
+    title: The first ferry to a port
+    level: core
+    concept: only-what-is-true
+    story: "Pim types a port, and the board shows the first ferry that goes there, without copying the trip."
+    task: "The starter reads trips like `Heron,Ash Bay` until `end`, then the wanted port. Write `fn first_to<'a>(trips: &'a [Trip], port: &str) -> Option<&'a Trip>`, which gives a borrow of the first trip to that port. Print `Swan goes to Old Mill`, or `No ferry to Stonehaven`. Remove the lines of the starter that print."
+    hints:
+      - "Which input can the answer come from? Which input never?"
+      - "Put `'a` on trips and on the answer, not on port. Inside, one chain: iter, then find."
+      - "`trips.iter().find(|t| t.port == port)`, and in main `match first_to(&trips, &wanted) { Some(t) => ..., None => ... }`."
+    mustUse:
+      - { pattern: "fn\\s+first_to\\s*<", say: "The output is right. Please search in a function first_to with a lifetime." }
+    tests:
+      - { stdin: "Heron,Ash Bay\nSwan,Old Mill\nWren,Old Mill\nend\nOld Mill\n", expect: "Swan goes to Old Mill", about: "two trips to the port, the first counts" }
+      - { stdin: "Heron,Ash Bay\nend\nStonehaven\n", expect: "No ferry to Stonehaven", about: "no trip to the port" }
+      - { stdin: "end\nAsh Bay\n", expect: "No ferry to Ash Bay", about: "no trips at all" }
+      - { stdin: "Kestrel,Reed Point\nHeron,reed point\nend\nreed point\n", expect: "Heron goes to reed point", hidden: true, about: "small letters" }
+    solutionNotes: "`port` has no `'a`, because the answer never comes from it. That is not only tidy, it is useful: the caller may search with a short-lived name. With `'a` on `port` too, the program here still works, because `wanted` lives until the end of `main`; but in the example of the lesson, it would be refused."
+  - id: hour-ports
+    title: The departures of one hour
+    level: stretch
+    required: false
+    concept: elision
+    story: "The timetable comes as lines like `08:15 Ash Bay`. Halla types an hour and wants the ports of that hour, without copying them."
+    task: "The starter reads lines until `end`, then an hour like `08`. Write `fn ports_in_hour<'a>(lines: &'a [String], hour: &str) -> Vec<&'a str>`. It gives the port part (everything after the first space) of each line that starts with the hour and a colon, in their order. Print them joined by `, `, or `No departures`. Remove the line of the starter that prints."
+    hints:
+      - "The answer is a Vec of borrows. Which input do they all point into?"
+      - "Build the start text with `format!(\"{}:\", hour)`. Then filter the lines that start with it, and map each line to its part after the space."
+      - "`.map(|l| match l.split_once(' ') { Some((_, port)) => port, None => \"\" })`, then `collect()`. In main, `ports.join(\", \")`."
+    mustUse:
+      - { pattern: "fn\\s+ports_in_hour\\s*<", say: "The output is right. Please write the function ports_in_hour with a lifetime." }
+    tests:
+      - { stdin: "08:15 Ash Bay\n08:40 Old Mill\n09:05 Reed Point\nend\n08\n", expect: "Ash Bay, Old Mill", about: "two departures in the hour" }
+      - { stdin: "08:15 Ash Bay\nend\n10\n", expect: "No departures", about: "no departure in the hour" }
+      - { stdin: "22:00 Stonehaven\nend\n22\n", expect: "Stonehaven", about: "one departure" }
+      - { stdin: "18:00 North Pier\n08:30 Ash Bay\nend\n8\n", expect: "No departures", hidden: true, about: "an hour without its first digit" }
+    solutionNotes: "Every item of the Vec is a borrow into `lines`, so the whole Vec carries `'a`. Nothing is copied: a thousand lines give a thousand borrows, not a thousand new Strings. The colon in the start text keeps `8` from matching `18:00`."
+ownWords:
+  prompt: "Pim asks: \"What is a lifetime, when do I have to write one, and what does it change?\" Explain it."
+  model: "A function that gives back a borrow points into one of its inputs, because its own variables end with it. Rust checks each function by its first line, so that line must say which inputs the answer can come from. A lifetime like 'a is a name for that link: fn longer<'a>(a: &'a str, b: &'a str) -> &'a str means that the answer may be used as long as both a and b still exist. Rust then checks every call: if the answer is used after one of those inputs is gone, it refuses, even if that input was not the answer in this run. I give 'a only to the inputs the answer can come from. I need to write it only when there are two or more borrowed inputs and no self; with one input or a method, Rust fills it in. A lifetime never makes a value live longer. A borrow of a local variable can never be returned; then I return the owned value, and texts in quotes are &'static str."
+references:
+  - { title: "The Rust Programming Language: Validating references with lifetimes", url: "https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html" }
+  - { title: "Rust by Example: Lifetimes", url: "https://doc.rust-lang.org/rust-by-example/scope/lifetime.html" }
+  - { title: "The Rust Reference: Lifetime elision", url: "https://doc.rust-lang.org/reference/lifetime-elision.html" }

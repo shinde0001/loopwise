@@ -1,0 +1,343 @@
+id: parsing-records
+title: Turning lines into records
+tagline: "Cut a line, check every part, build a struct, and turn each bad line into a clear error with its line number."
+minutes: 35
+concepts: [record, split-and-trim, check-parts, map-err, line-errors, skip-bad-lines]
+requires: [writing-files, own-errors, option-tools, adapters]
+goals:
+  - Turn a line like `Swan,Ash Bay,3` into a struct with a function that returns a `Result`
+  - Check the number of parts, empty parts and numbers, and say exactly what is wrong
+  - Turn the error of `parse` into your own error with `map_err`, and pass it on with `?`
+  - Process a whole file so that a bad line costs one line, with its line number in the report
+example:
+  output: |
+    Swan to Ash Bay: 3 seats
+    Bad line "Heron,Old Mill,two": seats must be a number, got "two"
+    Bad line "Swan,Ash Bay": expected 3 parts, found 2
+  lines:
+    "1": "A **record**: one booking, with a name for each part. After parsing, nobody needs to remember that the port was the second part."
+    "2": "The ferry, as an owned String, so the record can live longer than the line it came from."
+    "3": "The port."
+    "4": "The seats, as a number. Only a line with a real number can become a Booking."
+    "7": "Takes one line, and gives a Booking or a message about what is wrong."
+    "8": "Cuts at each comma, takes the spaces off each part with `trim`, and collects the parts into a Vec."
+    "9": "First check: exactly three parts. A missing or an extra comma is caught here, before any `parts[2]`."
+    "10": "Leaves the function at once, with a message that says what was expected and what was found."
+    "12": "`parse` gives a `ParseIntError` on failure. `map_err` turns it into our own message, and `?` passes it on."
+    "13": "Every check passed. `String::from` makes owned copies of the two texts. `seats` alone is short for `seats: seats`."
+    "17": "Three lines, as they could come from a file: one good, two bad."
+    "18": "Each line gets its own chance."
+    "19": "A good line: the fields have names now."
+    "20": "A bad line: the program says which one and why, and goes on with the next. `{:?}` shows the line in quotes, so even spaces are visible."
+demos:
+  panic-line: { fails: unwrap-err }
+  split-steps: { output: "3 parts: [\"Swan\", \"Ash Bay\", \"3\"]\n2 parts: [\"Swan\", \"Ash Bay\"]\n1 parts: [\"\"]\n3 parts: [\" Wren \", \" Stonehaven \", \" 4 \"]\n" }
+  parse-errors: { output: "\"3\" -> 3\n\"two\" -> error: invalid digit found in string\n\"\" -> error: cannot parse integer from empty string\n\"-1\" -> error: invalid digit found in string\n\" 4\" -> error: invalid digit found in string\n\"99999999999\" -> error: number too large to fit in target type\n" }
+  own-error: { output: "line 1: Swan to Ash Bay, 3 seats\nline 2: a part is empty\nline 3: expected 3 parts, found 4\nline 4: seats must be a number, got \"x\"\n" }
+  skip-and-count: { output: "Ash Bay: 4 seats\nOld Mill: 5 seats\nSkipped line 2: seats must be a number, got \"two\"\nSkipped line 4: expected 3 parts, found 2\n" }
+  write-it: { output: "Swan needs 35 minutes\nBad line: minutes must be a number, got \"forty\"\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: skip-bad-lines
+    prompt: "One line in a thousand says `two` instead of `2`. What should the report program do?"
+    options:
+      - { text: "Panic, so that somebody repairs the file", why: "Then 999 good bookings are lost, and the accountants get nothing.", mistake: panic-on-bad-line }
+      - { text: "Count the bad line as 0 seats, and say nothing", why: "Then the report is wrong, and nobody knows.", mistake: silent-default }
+      - { text: "Use the 999 good lines, and report the bad one with its line number and the reason", correct: true }
+      - { text: "Guess that two means 2", why: "And `tw0`? Guessing turns one bug into many.", mistake: silent-default }
+    explain: "A bad line should cost one line, not the whole report, and it must never disappear silently. Say which line and why, so a person can repair it."
+  - id: split-parts
+    type: choice
+    concept: split-and-trim
+    prompt: "The demo split `\" Wren , Stonehaven , 4 \"` at the commas. Why would `\" 4 \".parse::<u32>()` fail?"
+    options:
+      - { text: "Because 4 is too small for a u32", why: "u32 starts at 0.", mistake: parse-trims }
+      - { text: "Because parse does not accept spaces; the part needs trim() first", correct: true }
+      - { text: "Because split removed the 4", why: "Look at the printed parts: the 4 is there.", mistake: split-cleans }
+      - { text: "It would not fail, parse ignores spaces", why: "Look at the parse-errors demo, the line with \" 4\".", mistake: parse-trims }
+    explain: "`split` cuts exactly at the commas and keeps everything else, spaces included. `parse` is strict: one space is an invalid digit. So `trim` each part."
+  - id: predict-split
+    type: output
+    concept: split-and-trim
+    prompt: "split on an empty line and on a line with a comma too many. What appears?"
+    code: |
+      fn main() {
+          let empty: Vec<&str> = "".split(',').collect();
+          let extra: Vec<&str> = "Swan,Ash Bay,3,".split(',').collect();
+          println!("{} {}", empty.len(), extra.len());
+      }
+    answer: "1 4"
+    hint: Splitting never gives zero parts. And after the last comma?
+    explain: "An empty text gives one empty part. A comma at the end gives one more, empty part after it. That is why the parser checks the number of parts and empty parts."
+  - id: why-check-len
+    type: choice
+    concept: check-parts
+    prompt: "Why does parse_booking check `parts.len() != 3` before it reads `parts[2]`?"
+    options:
+      - { text: "Because parts[2] on a line with two parts would panic", correct: true }
+      - { text: "Because it is faster", why: "Speed is not the point. What happens without it?", mistake: checks-are-speed }
+      - { text: "Because parse needs to know the length", why: "parse only sees one part.", mistake: checks-are-speed }
+      - { text: "It is not needed, Vec gives an empty text for a missing position", why: "A Vec panics on a position outside of it.", mistake: index-gives-default }
+    explain: "Check first, then use. After the length check, `parts[0]`, `parts[1]` and `parts[2]` are always there."
+  - id: fill-map-err
+    type: blank
+    concept: map-err
+    prompt: "Fill the gap with one method, so that a bad number becomes our own message, which `?` then passes on."
+    code: |
+      fn seats_of(part: &str) -> Result<u32, String> {
+          let seats: u32 = part.trim().parse().____(|_| format!("not a number: {}", part))?;
+          Ok(seats)
+      }
+
+      fn main() {
+          println!("{:?} {:?}", seats_of(" 4 "), seats_of("two"));
+      }
+    accept: ["map_err"]
+    hint: Like map, but for the Err side.
+    explain: "`map_err` changes the error of a `Result` and leaves an `Ok` as it is. The program prints `Ok(4) Err(\"not a number: two\")`."
+  - id: predict-parse
+    type: output
+    concept: map-err
+    prompt: "Three parts, and a check of each. What appears?"
+    code: |
+      fn seats(line: &str) -> Result<u32, String> {
+          let parts: Vec<&str> = line.split(',').map(|p| p.trim()).collect();
+          if parts.len() != 3 {
+              return Err(format!("{} parts", parts.len()));
+          }
+          parts[2].parse().map_err(|_| format!("bad seats {}", parts[2]))
+      }
+
+      fn main() {
+          for line in ["Swan, Ash Bay, 3", "Swan,Ash Bay", "Swan,Ash Bay,3x"] {
+              match seats(line) {
+                  Ok(n) => println!("ok {}", n),
+                  Err(e) => println!("{}", e),
+              }
+          }
+      }
+    answer: "ok 3\n2 parts\nbad seats 3x"
+    hint: trim makes the first line good.
+    explain: "The first line has spaces, which trim removes. The second has only two parts. The third has a number with a letter in it."
+  - id: own-error-why
+    type: choice
+    concept: line-errors
+    prompt: "The demo uses an enum `LineError` instead of a String for the error. What is the gain?"
+    options:
+      - { text: "The calling code can tell the kinds of problems apart with match, and the messages live in one place", correct: true }
+      - { text: "Enums use less memory than Strings", why: "Maybe, but that is not why.", mistake: checks-are-speed }
+      - { text: "A String cannot be returned in an Err", why: "The example does exactly that.", mistake: string-not-error }
+      - { text: "The compiler requires an enum for errors", why: "Any type can be an error.", mistake: string-not-error }
+    explain: "A String can only be shown. An enum can be shown (through Display) and also decided on: a program might repair `WrongParts` lines automatically, and send `BadSeats` lines to a person."
+  - id: predict-numbers
+    type: output
+    concept: line-errors
+    prompt: "enumerate counts from 0. What appears?"
+    code: |
+      fn main() {
+          let lines = ["Swan,3", "Heron,x", "Wren,4", "Kestrel,y"];
+          for (i, line) in lines.iter().enumerate() {
+              let parts: Vec<&str> = line.split(',').collect();
+              let seats: Result<u32, _> = parts[1].parse();
+              if seats.is_err() {
+                  println!("line {}", i + 1);
+              }
+          }
+      }
+    answer: "line 2\nline 4"
+    hint: The first line has i = 0.
+    explain: "enumerate gives 0, 1, 2, 3. People count lines from 1, so the program prints i + 1."
+  - id: bug-silent
+    type: bug
+    concept: skip-bad-lines
+    prompt: "The total is wrong, and nothing on the screen says why. Which line hides the problem?"
+    code: |
+      fn main() {
+          let lines = ["Swan,Ash Bay,3", "Heron,Old Mill,two", "Wren,Ash Bay,4"];
+          let mut total = 0;
+          for line in lines {
+              let parts: Vec<&str> = line.split(',').collect();
+              let seats: u32 = parts[2].parse().unwrap_or(0);
+              total += seats;
+          }
+          println!("{} seats", total);
+      }
+    line: 6
+    hint: What happens to two?
+    explain: "`unwrap_or(0)` turns a bad line into 0 seats, silently. The total says 7, and nobody knows that a booking was lost. Count the bad line and report it."
+  - id: bad-input-list
+    type: choice
+    concept: check-parts
+    prompt: "Which of these lines does the parser of the own-error demo accept as a good booking?"
+    options:
+      - { text: "`Swan,,3`", why: "Which check looks for empty parts?", mistake: split-cleans }
+      - { text: "`Swan,Ash Bay,3,`", why: "Count the parts after the last comma.", mistake: split-cleans }
+      - { text: "` Swan , Ash Bay , 3 `", correct: true }
+      - { text: "`Swan,Ash Bay,3.0`", why: "Is 3.0 a whole number for parse into u32?", mistake: parse-trims }
+    explain: "Spaces around the parts are fine, because each part is trimmed. An empty part, a fourth part and a number with a point are all refused, each with its own message."
+  - id: order-parse
+    type: order
+    concept: check-parts
+    prompt: "Build the body of a parser for `name,seats`. One line does not belong."
+    lines: ["let line = \"Swan,120\";", "let parts: Vec<&str> = line.split(',').map(|p| p.trim()).collect();", "if parts.len() == 2 {", "    let seats: Result<u32, _> = parts[1].parse();", "    println!(\"{} {:?}\", parts[0], seats);", "}"]
+    extra: ["let seats: u32 = parts[1].parse().unwrap();"]
+    hint: Check the number of parts before you touch parts[1].
+    explain: "Cut, check the length, then parse inside the check. An unwrap before the check would panic on a line without a comma."
+check:
+  - id: c-record
+    type: choice
+    concept: record
+    prompt: "Why turn each line into a struct Booking, instead of passing the Vec of parts around?"
+    options:
+      - { text: "The fields have names and types, and a Booking can only exist if its line was valid", correct: true }
+      - { text: "A Vec of parts cannot be passed to a function", why: "It can. Is it a good idea?", mistake: string-not-error }
+      - { text: "Structs are always faster than Vecs", why: "Speed is not the reason.", mistake: checks-are-speed }
+      - { text: "Because files can only be read into structs", why: "The file was read as text.", mistake: split-cleans }
+    explain: "After parsing, `b.seats` is a number for sure, and nobody needs to remember that it was the third part. The checks happen once, in one place."
+  - id: c-output
+    type: output
+    concept: split-and-trim
+    prompt: What appears?
+    code: |
+      fn main() {
+          let parts: Vec<&str> = " Old Mill , 6 ".split(',').map(|p| p.trim()).collect();
+          println!("[{}] [{}]", parts[0], parts[1]);
+      }
+    answer: "[Old Mill] [6]"
+    hint: trim takes spaces off both ends, not from the middle.
+    explain: "The space inside Old Mill stays. The spaces around each part go."
+  - id: c-blank
+    type: blank
+    concept: map-err
+    prompt: "Fill the gap with one character, so that the error from map_err leaves the function."
+    code: |
+      fn seats(text: &str) -> Result<u32, String> {
+          let n: u32 = text.parse().map_err(|_| String::from("bad seats"))____;
+          Ok(n)
+      }
+
+      fn main() {
+          println!("{:?}", seats("x"));
+      }
+    accept: ["?"]
+    hint: The operator that passes an error on.
+    explain: "`?` gives `Err(\"bad seats\")` back to the caller. The program prints `Err(\"bad seats\")`."
+  - id: c-bug
+    type: bug
+    concept: check-parts
+    prompt: "This parser panics on the line `Swan,Ash Bay`. Which line must come later, after a check?"
+    code: |
+      fn port_and_seats(line: &str) -> Result<(String, u32), String> {
+          let parts: Vec<&str> = line.split(',').collect();
+          let seats: u32 = parts[2].parse().map_err(|_| String::from("bad seats"))?;
+          if parts.len() != 3 {
+              return Err(String::from("wrong parts"));
+          }
+          Ok((String::from(parts[1]), seats))
+      }
+
+      fn main() {
+          println!("{:?}", port_and_seats("Swan,Ash Bay"));
+      }
+    line: 3
+    hint: The check is there, but too late.
+    explain: "`parts[2]` panics before the length check is reached. Check first, then use."
+  - id: c-errors
+    type: choice
+    concept: split-and-trim
+    prompt: "Which text does `parse::<u32>()` accept?"
+    options:
+      - { text: "`\"42\"`", correct: true }
+      - { text: "`\" 42\"`", why: "One space is an invalid digit.", mistake: parse-trims }
+      - { text: "`\"-42\"`", why: "u32 has no sign.", mistake: parse-trims }
+      - { text: "`\"42.0\"`", why: "A point is not a digit.", mistake: parse-trims }
+    explain: "parse is strict on purpose. Clean the text with trim first, and choose a type that fits the data."
+  - id: c-skip
+    type: choice
+    concept: skip-bad-lines
+    prompt: "A file of 500 bookings has 3 bad lines. What should the report contain?"
+    options:
+      - { text: "The totals of the 497 good lines, and the 3 bad lines with their numbers and reasons", correct: true }
+      - { text: "Nothing, until the file is repaired", why: "497 good bookings would be ignored.", mistake: panic-on-bad-line }
+      - { text: "The totals, with the bad lines counted as 0", why: "Then the report hides a problem.", mistake: silent-default }
+      - { text: "Only the number 3", why: "Which lines? Why?", mistake: silent-default }
+    explain: "Use what is good, and make every problem visible, with enough detail to repair it."
+  - id: c-numbers
+    type: choice
+    concept: line-errors
+    prompt: "`for (i, line) in text.lines().enumerate()` and the bad line is the first one of the file. What should the message say?"
+    options:
+      - { text: "line 1, by printing i + 1", correct: true }
+      - { text: "line 0, because Rust counts from 0", why: "Who reads the message, and how do they count?", mistake: count-from-zero }
+      - { text: "Nothing, the first line is always a heading", why: "Not in this file.", mistake: count-from-zero }
+      - { text: "line 2", why: "i is 0 for the first line.", mistake: count-from-zero }
+    explain: "Editors number lines from 1. The message must match what a person sees when they open the file."
+exercises:
+  - id: ferry-line
+    title: One ferry, one line
+    level: warm-up
+    concept: check-parts
+    story: "The new list of the fleet comes as lines like `Swan,120`. The starter panics at the first line that is not quite right."
+    task: "Make `parse_ferry` safe. Trim each part. If there are not exactly 2 parts, return `Err` with the text `expected 2 parts`. If the seats are not a number, return `Err` with `seats must be a number`. The user types one line. Print `Swan has 120 seats` or `Bad line:` and the message."
+    hints:
+      - "What must be true before parts[1] may be used? And when may parse fail?"
+      - "Check parts.len() != 2 and return early. Then use map_err on the parse, and ?."
+      - "`let seats: u32 = parts[1].parse().map_err(|_| String::from(\"seats must be a number\"))?;`."
+    mustUse:
+      - { pattern: "map_err", say: "Please turn the error of parse into the message with map_err." }
+      - { pattern: "\\.len\\s*\\(\\s*\\)", say: "Please check the number of parts with len()." }
+    tests:
+      - { stdin: "Swan,120\n", expect: "Swan has 120 seats", about: "a good line" }
+      - { stdin: "Swan 120\n", expect: "Bad line: expected 2 parts", about: "no comma" }
+      - { stdin: "Swan,many\n", expect: "Bad line: seats must be a number", about: "a word for the seats" }
+      - { stdin: "Heron , 80\n", expect: "Heron has 80 seats", hidden: true, about: "spaces around the parts" }
+      - { stdin: "Wren,80,2\n", expect: "Bad line: expected 2 parts", hidden: true, about: "a comma too many" }
+    solutionNotes: "The checks come in the order in which a line can go wrong: first its shape, then its parts. After the length check, `parts[1]` can no longer panic."
+  - id: booking-errors
+    title: Every bad line, explained
+    level: core
+    concept: line-errors
+    story: "Thursday's file from Old Mill is full of faults. Halla wants each bad line named, and the good ones counted."
+    task: "Complete `parse_booking` with the enum `LineError` of the starter: `WrongParts` for not exactly 3 parts (with the number found), `EmptyField` if a trimmed part is empty, `BadSeats` if the seats are not a number. The user types a number, then that many lines. For each bad line print `Line 2:` and the error (its Display is in the starter). At the end print `2 good, 1 bad, 7 seats`."
+    hints:
+      - "Three checks, in the order of the variants. Which one must come first?"
+      - "After trim: len() != 3, then parts.iter().any(|p| p.is_empty()), then parse with map_err. In main, count lines from 1 and match the Result."
+      - "`let seats: u32 = parts[2].parse().map_err(|_| LineError::BadSeats(String::from(parts[2])))?;` and in main `for number in 1..=count`."
+    mustUse:
+      - { pattern: "LineError\\s*::\\s*WrongParts\\s*\\(", say: "Please return LineError::WrongParts for a wrong number of parts." }
+      - { pattern: "LineError\\s*::\\s*EmptyField", say: "Please return LineError::EmptyField for an empty part." }
+      - { pattern: "map_err", say: "Please turn the error of parse into LineError::BadSeats with map_err." }
+    tests:
+      - { stdin: "3\nSwan,Ash Bay,3\nHeron,Old Mill,two\nWren,Stonehaven,4\n", expect: "Line 2: seats must be a number, got two\n2 good, 1 bad, 7 seats", about: "a word for the seats" }
+      - { stdin: "2\nSwan,Ash Bay\nSwan,Ash Bay,1,2\n", expect: "Line 1: expected 3 parts, found 2\nLine 2: expected 3 parts, found 4\n0 good, 2 bad, 0 seats", about: "too few and too many parts" }
+      - { stdin: "2\nSwan,,3\nHeron , Old Mill , 5\n", expect: "Line 1: a part is empty\n1 good, 1 bad, 5 seats", about: "an empty part, and spaces" }
+      - { stdin: "3\n\nSwan,Ash Bay,-2\nWren,Reed Point,0\n", expect: "Line 1: expected 3 parts, found 1\nLine 2: seats must be a number, got -2\n1 good, 2 bad, 0 seats", hidden: true, about: "an empty line, a negative number and zero seats" }
+    solutionNotes: "An empty line gives one part, so it is a WrongParts error with 1. A booking of 0 seats is strange, but it is a valid number; whether it should be allowed is a question for Halla, not for the parser. The messages live in one place, the Display of LineError."
+  - id: day-totals
+    title: The report of a faulty day
+    level: stretch
+    required: false
+    concept: skip-bad-lines
+    story: "The accountants want the seats of each port from a day file, even when the file has faults, and a list of the faults for the harbour of Old Mill."
+    task: "The user types a file name. Print `No file friday2.txt` if it cannot be read. Otherwise skip empty lines, parse the others like the core exercise (3 parts, no empty part, a number), and print the seats of each port in alphabetical order (`Ash Bay: 4 seats`), then each bad line as `Line 2: seats must be a number, got two` (or `expected 3 parts, found 2`, or `a part is empty`), and at the end `2 bad lines`."
+    hints:
+      - "Two kinds of results for each line. Where does each kind go, and in which order are they printed?"
+      - "A BTreeMap from the port to its seats keeps the ports sorted. A Vec of messages keeps the bad lines in file order. enumerate gives the line numbers."
+      - "`for (i, line) in text.lines().enumerate() { if line.trim().is_empty() { continue; } match parse_booking(line) { Ok((port, seats)) => *totals.entry(port).or_insert(0) += seats, Err(e) => bad.push(format!(\"Line {}: {}\", i + 1, e)), } }`."
+    mustUse:
+      - { pattern: "enumerate", say: "Please number the lines with enumerate." }
+    tests:
+      - { stdin: "thursday.txt\n", expect: "Ash Bay: 4 seats\nOld Mill: 8 seats\nReed Point: 2 seats\nLine 2: seats must be a number, got two\nLine 5: expected 3 parts, found 2\n2 bad lines", about: "a day with faults and an empty line" }
+      - { stdin: "friday.txt\n", expect: "Ash Bay: 3 seats\n0 bad lines", about: "a clean day" }
+      - { stdin: "friday2.txt\n", expect: "No file friday2.txt", about: "a missing file" }
+      - { stdin: "broken.txt\n", expect: "Line 1: expected 3 parts, found 1\nLine 2: a part is empty\n2 bad lines", hidden: true, about: "a file with only bad lines" }
+    solutionNotes: "The empty line 4 is skipped, but it still counts for the numbers, so line 5 is called line 5, exactly as an editor shows it. Line 6 has spaces around Reed Point, which trim handles. A file with semicolons instead of commas gives one part per line: the message tells the reader what to look for."
+ownWords:
+  prompt: "Pim asks: \"How do you turn a line of a file into a booking, and what do you do with the lines that are wrong?\" Explain it."
+  model: "I write a function parse_booking(line) that returns Result<Booking, LineError>. It cuts the line with split(','), trims each part and collects them. Then it checks before it uses anything: exactly three parts, none empty. Then it parses the seats; parse gives its own error, and map_err turns it into my error, which ? passes on. Only if everything is right does it build the struct, so a Booking always holds valid data and named fields. For a whole file, I go through the lines with enumerate, skip empty lines, keep the good records, and collect the bad ones with their line number (i + 1, because people count from 1) and the reason from Display. One bad line costs one line, and it is never hidden: no unwrap that stops everything, and no unwrap_or(0) that hides the problem."
+references:
+  - { title: "Rust standard library: str::split", url: "https://doc.rust-lang.org/std/primitive.str.html#method.split" }
+  - { title: "Rust standard library: Result::map_err", url: "https://doc.rust-lang.org/std/result/enum.Result.html#method.map_err" }
+  - { title: "Rust standard library: str::parse", url: "https://doc.rust-lang.org/std/primitive.str.html#method.parse" }
+  - { title: "Rust by Example: Iterator::enumerate (iterators)", url: "https://doc.rust-lang.org/rust-by-example/trait/iter.html" }

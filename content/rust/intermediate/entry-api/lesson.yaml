@@ -1,0 +1,367 @@
+id: entry-api
+title: Counting and grouping with HashMap entry
+tagline: One look into the table finds the place of a key, fills it if it is empty, and hands it to you for changing.
+minutes: 30
+concepts: [entry-place, group-into-vec, or-default, entry-enum, key-moves]
+requires: [trait-objects, standard-traits, enums-with-data]
+goals:
+  - Explain what `entry` gives back, and why it needs only one look into the table
+  - Group values by a key into a `Vec` with `entry(...).or_default().push(...)`
+  - Add up several numbers per key in a struct with `derive(Default)` and `or_default`
+  - Decide between a new and a known key with `match` on `Entry::Vacant` and `Entry::Occupied`
+example:
+  output: |
+    Ash Bay: ["Lena", "Yuki"]
+    Old Mill: ["Omar"]
+  lines:
+    "4": "Three trips, each a pair of a port and a passenger. A pair in round brackets is a **tuple**."
+    "5": "The table goes from a port to a list of names. It starts empty."
+    "6": "The pattern `(port, name)` takes each pair apart."
+    "7": "`entry` finds the place of the port. `or_default()` fills an empty place with an empty Vec, the default of Vec. `push` adds the name to whatever list is there."
+    "9": "Collect the keys, as in Rust Beginner, because a HashMap has no fixed order."
+    "10": "Sort them, so the output is the same in every run."
+    "11": "Go through the sorted ports."
+    "12": "`groups[port]` is the list of names of that port, printed with Debug."
+demos:
+  two-steps: { output: "[\"Lena\", \"Yuki\"] [\"Omar\"]\n" }
+  or-insert-vec: { output: "[\"Lena\", \"Yuki\"] [\"Omar\"]\n" }
+  or-default: { output: "Totals { tickets: 2, cents: 700 }\nTotals { tickets: 1, cents: 600 }\n" }
+  entry-enum: { output: "12A booked for Lena\n14C booked for Omar\n12A is taken by Lena\n" }
+  key-moves: { fails: use-after-move }
+  write-it: { output: "[\"AB-12\", \"ZZ-99\"]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: entry-place
+    prompt: "To group names by port, the program asks contains_key, then either get_mut and push, or insert. What bothers you about it?"
+    options:
+      - { text: "Nothing; it is clear and fast", why: "Count how often the table is searched for one name.", mistake: two-lookups-fine }
+      - { text: "It searches the table twice for each name, and the unwrap hides a promise that only the if keeps", correct: true }
+      - { text: "A HashMap cannot hold a Vec as its value", why: "The program runs and prints the groups.", mistake: map-value-simple }
+      - { text: "get_mut is not allowed after contains_key", why: "It is allowed. Is it needed?", mistake: two-lookups-fine }
+    explain: "contains_key searches once, get_mut or insert searches again. And unwrap is safe only because of the if above it. One step that finds the place and fills it would be better."
+  - id: what-entry
+    type: choice
+    concept: entry-place
+    prompt: "What does `groups.entry(port)` give back?"
+    options:
+      - { text: "The value of the key, or a panic if it is missing", why: "That is `groups[port]`.", mistake: entry-is-index }
+      - { text: "A bool: is the key there?", why: "That is contains_key.", mistake: entry-is-index }
+      - { text: "The place of the key in the table, empty or filled, ready to be used", correct: true }
+      - { text: "A new copy of the table", why: "Nothing is copied. entry borrows the table for changing.", mistake: entry-copies }
+    explain: "entry searches once and gives the place. or_insert, or_default and match then decide what to do with it, without searching again."
+  - id: fill-group
+    type: blank
+    concept: group-into-vec
+    prompt: "Fill the gap, so that each ferry collects its car plates."
+    code: |
+      use std::collections::HashMap;
+
+      fn main() {
+          let cars = vec![("Heron", "AB-12"), ("Swan", "KL-07"), ("Heron", "ZZ-99")];
+          let mut decks: HashMap<&str, Vec<&str>> = HashMap::new();
+          for (ferry, plate) in cars {
+              decks.entry(ferry).____.push(plate);
+          }
+          println!("{:?} {:?}", decks["Heron"], decks["Swan"]);
+      }
+    accept: ["or_default()", "or_insert(Vec::new())", "or_insert(vec![])", "or_insert_with(Vec::new)"]
+    hint: For a new ferry, the place must first get an empty Vec.
+    explain: "Each of these fills an empty place with an empty Vec and gives it back for push. The program prints `[\"AB-12\", \"ZZ-99\"] [\"KL-07\"]`."
+  - id: predict-group
+    type: output
+    concept: group-into-vec
+    prompt: "Grouping delays by ferry. What appears?"
+    code: |
+      use std::collections::HashMap;
+
+      fn main() {
+          let delays = vec![("Swan", 5), ("Heron", 15), ("Swan", 12), ("Swan", 0)];
+          let mut by_ferry: HashMap<&str, Vec<u32>> = HashMap::new();
+          for (ferry, minutes) in delays {
+              by_ferry.entry(ferry).or_default().push(minutes);
+          }
+          println!("{:?}", by_ferry["Swan"]);
+          println!("{} {}", by_ferry.len(), by_ferry["Heron"].len());
+      }
+    answer: "[5, 12, 0]\n2 1"
+    hint: The list of a key keeps the order of push.
+    explain: "Swan collects three delays in the order they came. Two ferries in the table, and Heron has one delay."
+  - id: or-default-needs
+    type: choice
+    concept: or-default
+    prompt: "`totals.entry(port).or_default()` with a value type Totals. What does Totals need?"
+    options:
+      - { text: "Nothing; Rust fills every field with 0", why: "What would 0 be for a String field?", mistake: default-is-magic }
+      - { text: "The trait Default, for example with `#[derive(Default)]`", correct: true }
+      - { text: "The trait Display", why: "Nothing is printed by or_default.", mistake: derive-gives-all }
+      - { text: "A function called new", why: "or_default does not call new. Which trait gives a starting value?", mistake: default-is-magic }
+    explain: "or_default asks for the trait Default. derive(Default) gives each field its own default: 0 for numbers, an empty String, an empty Vec, false."
+  - id: predict-totals
+    type: output
+    concept: or-default
+    prompt: "Two numbers per port. What appears?"
+    code: |
+      use std::collections::HashMap;
+
+      #[derive(Default)]
+      struct Totals {
+          tickets: u32,
+          cents: u32,
+      }
+
+      fn main() {
+          let sales = vec![("Old Mill", 600), ("Ash Bay", 450), ("Old Mill", 300)];
+          let mut totals: HashMap<&str, Totals> = HashMap::new();
+          for (port, fare) in sales {
+              let t = totals.entry(port).or_default();
+              t.tickets += 1;
+              t.cents += fare;
+          }
+          let mill = &totals["Old Mill"];
+          println!("{} {} {}", mill.tickets, mill.cents, totals["Ash Bay"].cents);
+      }
+    answer: "2 900 450"
+    hint: t is a borrow of the Totals in the table, for changing.
+    explain: "The first Old Mill makes a Totals with 0 and 0, then both fields grow. The second Old Mill finds it and adds to it."
+  - id: insert-cost
+    type: choice
+    concept: group-into-vec
+    prompt: "`entry(k).or_insert(make_big_list())`. When is make_big_list called?"
+    options:
+      - { text: "Only when the key is new", why: "The value is an argument. When are arguments made?", mistake: or-insert-lazy }
+      - { text: "Every time, even when the key is already there", correct: true }
+      - { text: "Never; or_insert only stores the name of the function", why: "With the brackets, the function runs.", mistake: or-insert-lazy }
+      - { text: "Once for the whole table", why: "The line runs again for each key.", mistake: or-insert-lazy }
+    explain: "Arguments are made before the call. `or_insert_with(make_big_list)`, without brackets, hands over the function itself, and it runs only for a new key."
+  - id: entry-match
+    type: output
+    concept: entry-enum
+    prompt: "Matching the place itself. What appears?"
+    code: |
+      use std::collections::hash_map::Entry;
+      use std::collections::HashMap;
+
+      fn main() {
+          let mut cabins: HashMap<u32, &str> = HashMap::new();
+          for (cabin, name) in vec![(3, "Lena"), (3, "Omar"), (5, "Omar")] {
+              match cabins.entry(cabin) {
+                  Entry::Vacant(place) => {
+                      place.insert(name);
+                      println!("ok {}", cabin);
+                  }
+                  Entry::Occupied(place) => println!("{} has {}", cabin, place.get()),
+              }
+          }
+          println!("{}", cabins.len());
+      }
+    answer: "ok 3\n3 has Lena\nok 5\n2"
+    hint: The second booking for cabin 3 finds it taken.
+    explain: "Entry is an enum with two variants. Vacant can be filled, Occupied shows and can change what is there. Two cabins are booked."
+  - id: key-moves
+    type: choice
+    concept: key-moves
+    prompt: "`counts.entry(port)` with a `String` called port, and then `println!(\"{}\", port)`. What happens?"
+    options:
+      - { text: "It prints the port", why: "entry needs the key to keep it, in case the place is new. Who owns port then?", mistake: entry-borrows-key }
+      - { text: "Rust refuses: borrow of moved value `port`", correct: true }
+      - { text: "It prints an empty text", why: "Rust does not leave an empty String behind.", mistake: entry-borrows-key }
+      - { text: "It panics", why: "This is found before the program runs.", mistake: trait-checked-late }
+    explain: "entry takes the key by value, because a new place must own its key. If you need it afterwards, pass `port.clone()`, or use the key before."
+  - id: bug-insert
+    type: bug
+    concept: group-into-vec
+    prompt: "Each port shows only its last passenger. Choose the line with the mistake."
+    code: |
+      use std::collections::HashMap;
+
+      fn main() {
+          let trips = vec![("Ash Bay", "Lena"), ("Ash Bay", "Yuki")];
+          let mut groups: HashMap<&str, Vec<&str>> = HashMap::new();
+          for (port, name) in trips {
+              groups.insert(port, vec![name]);
+          }
+          println!("{:?}", groups["Ash Bay"]);
+      }
+    line: 7
+    hint: Does insert add to the list, or replace it?
+    explain: "insert replaces the whole list with a new one. Write `groups.entry(port).or_default().push(name);`."
+  - id: order-totals
+    type: order
+    concept: or-default
+    prompt: "Build the loop that adds up minutes per ferry. One line does not belong."
+    lines: ["let delays = vec![(\"Swan\", 5), (\"Swan\", 12)];", "let mut sums: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();", "for (ferry, minutes) in delays {", "    *sums.entry(ferry).or_default() += minutes;", "}", "println!(\"{}\", sums[\"Swan\"]);"]
+    extra: ["    sums.entry(ferry).or_default() += minutes;"]
+    hint: or_default gives a borrow. How do you reach the number behind it?
+    explain: "`*` reaches the u32 behind the borrow, as in Rust Beginner. Without it, Rust cannot add to a borrow."
+  - id: which-shape
+    type: choice
+    concept: group-into-vec
+    prompt: "Halla wants, for each port, the number of tickets and the money. What should the value of the HashMap be?"
+    options:
+      - { text: "Two HashMaps, one for tickets and one for money", why: "Then every sale changes two tables that must always agree.", mistake: two-tables }
+      - { text: "A struct with both fields, derive(Default), filled with or_default", correct: true }
+      - { text: "A String like \"3,1350\" that is cut and rebuilt", why: "Every sale would cut and parse it again.", mistake: everything-as-text }
+      - { text: "A Vec of all fares, summed at the end", why: "That works, but keeps every sale when you need two numbers.", mistake: keep-everything }
+    explain: "One key, one struct of everything about that key. derive(Default) gives the start, and a borrow of the struct changes all fields at once."
+check:
+  - id: c-entry
+    type: choice
+    concept: entry-place
+    prompt: "Why is `entry` better than contains_key followed by insert or get_mut?"
+    options:
+      - { text: "It searches the table once and needs no unwrap", correct: true }
+      - { text: "It sorts the keys", why: "A HashMap keeps no order.", mistake: map-keeps-order }
+      - { text: "It works on tables that contains_key cannot use", why: "Both work on every HashMap.", mistake: two-lookups-fine }
+      - { text: "It copies the table first, which is safer", why: "Nothing is copied.", mistake: entry-copies }
+    explain: "entry finds the place once and gives it to you. Filling it, changing it or reading it needs no second search."
+  - id: c-output
+    type: output
+    concept: group-into-vec
+    prompt: What appears?
+    code: |
+      use std::collections::HashMap;
+
+      fn main() {
+          let rows = vec![("Old Mill", "Omar"), ("Reed Point", "Ade"), ("Old Mill", "Sven"), ("Old Mill", "Lena")];
+          let mut groups: HashMap<&str, Vec<&str>> = HashMap::new();
+          for (port, name) in rows {
+              groups.entry(port).or_default().push(name);
+          }
+          println!("{} {}", groups["Old Mill"].join("+"), groups["Reed Point"].len());
+      }
+    answer: "Omar+Sven+Lena 1"
+    hint: join puts the text between the names.
+    explain: "Old Mill collects three names in the order they came. Reed Point has one."
+  - id: c-blank
+    type: blank
+    concept: or-default
+    prompt: "Fill the gap, so that `or_default` can make a starting Totals."
+    code: |
+      use std::collections::HashMap;
+
+      #[derive(____)]
+      struct Totals {
+          tickets: u32,
+      }
+
+      fn main() {
+          let mut t: HashMap<&str, Totals> = HashMap::new();
+          t.entry("Ash Bay").or_default().tickets += 1;
+          println!("{}", t["Ash Bay"].tickets);
+      }
+    accept: ["Default"]
+    hint: The trait that gives a starting value.
+    explain: "derive(Default) makes a Totals with tickets 0. The program prints 1."
+  - id: c-enum
+    type: choice
+    concept: entry-enum
+    prompt: "What are the two variants of `Entry`?"
+    options:
+      - { text: "Some and None", why: "Those are Option's. An entry always has a place.", mistake: entry-is-option }
+      - { text: "Vacant, for a key that is not there, and Occupied, for one that is", correct: true }
+      - { text: "Ok and Err", why: "Those are Result's. Nothing went wrong.", mistake: entry-is-option }
+      - { text: "Insert and Update", why: "Those are things you can do. The variants say what was found.", mistake: entry-is-option }
+    explain: "Entry::Vacant can be filled with insert. Entry::Occupied can be read with get, and replaced with insert, which gives back the old value."
+  - id: c-lazy
+    type: choice
+    concept: group-into-vec
+    prompt: "Which of these runs `Vec::new` only for a new key?"
+    options:
+      - { text: "`or_insert(Vec::new())`", why: "The argument is made before every call.", mistake: or-insert-lazy }
+      - { text: "`or_insert_with(Vec::new)`", correct: true }
+      - { text: "Both, Rust is clever", why: "Rust makes arguments before the call, always.", mistake: or-insert-lazy }
+      - { text: "Neither, both always run it", why: "One of them hands over the function itself.", mistake: or-insert-lazy }
+    explain: "Without brackets, `Vec::new` is the function itself, called only when needed. For an empty Vec the difference is tiny; for an expensive value, it matters."
+  - id: c-move
+    type: choice
+    concept: key-moves
+    prompt: "You need the String `port` after `counts.entry(port)`. What do you do?"
+    options:
+      - { text: "Write `counts.entry(port.clone())`", correct: true }
+      - { text: "Write `counts.entry(&port)` with a HashMap<String, u32>", why: "The table owns String keys. A borrow is not a String.", mistake: entry-borrows-key }
+      - { text: "Nothing; entry only looks at the key", why: "It may have to keep it.", mistake: entry-borrows-key }
+      - { text: "Use insert instead, it does not move the key", why: "insert moves its key too.", mistake: entry-borrows-key }
+    explain: "The table needs its own copy of the key. clone makes one, and port stays yours."
+  - id: c-bug
+    type: bug
+    concept: or-default
+    prompt: "Rust refuses: binary assignment operation `+=` cannot be applied to type `&mut u32`. Choose the line to fix."
+    code: |
+      use std::collections::HashMap;
+
+      fn main() {
+          let mut sums: HashMap<&str, u32> = HashMap::new();
+          for (ferry, minutes) in vec![("Swan", 5), ("Swan", 12)] {
+              sums.entry(ferry).or_default() += minutes;
+          }
+          println!("{}", sums["Swan"]);
+      }
+    line: 6
+    hint: What is in front of the entry in the counting line of Rust Beginner?
+    explain: "or_default gives `&mut u32`. Write `*sums.entry(ferry).or_default() += minutes;` to add to the number behind it."
+exercises:
+  - id: by-port
+    title: Passengers by port
+    level: warm-up
+    concept: group-into-vec
+    story: "The crew wants to know who gets off at each port, in the order they bought their tickets."
+    task: "The user types the number of passengers, then lines like `Ash Bay,Lena`. The starter loses all but the last name of each port. Fix it with entry, so that it prints each port, sorted, with its names in the order they came: `Ash Bay: Lena, Yuki`."
+    hints:
+      - "Which line throws away the earlier names?"
+      - "Replace insert with entry, a starting empty Vec, and push."
+      - "`groups.entry(String::from(parts[0])).or_default().push(String::from(parts[1]));`"
+    mustUse:
+      - { pattern: "\\.entry\\s*\\(", say: "The output is right. Please group with entry." }
+    tests:
+      - { stdin: "3\nAsh Bay,Lena\nOld Mill,Omar\nAsh Bay,Yuki\n", expect: "Ash Bay: Lena, Yuki\nOld Mill: Omar", about: "two ports" }
+      - { stdin: "1\nStonehaven,Ade\n", expect: "Stonehaven: Ade", about: "one passenger" }
+      - { stdin: "4\nReed Point,Sven\nReed Point,Lena\nReed Point,Sven\nNorth Pier,Omar\n", expect: "North Pier: Omar\nReed Point: Sven, Lena, Sven", about: "the same name twice" }
+      - { stdin: "3\nOld Mill,Yuki\nold mill,Ade\nOld Mill,Omar\n", expect: "Old Mill: Yuki, Omar\nold mill: Ade", hidden: true, about: "a port in small letters is another key" }
+    solutionNotes: "One line changed. `or_default` gives an empty Vec to a new port, and the same Vec back to a known one; push does not care which. The same name twice stays twice: a Vec keeps everything. The lesson about sets shows a collection that does not."
+  - id: day-totals
+    title: Totals of the day
+    level: core
+    concept: or-default
+    story: "The accountant wants, for each port, the tickets, the money and the average fare. Some lines from the old machines are broken."
+    task: "The user types the number of lines, then lines like `Ash Bay,450`. Lines without exactly two parts, or with a fare that is not a whole number, are skipped (the starter does that). Derive Default for Totals, collect with `entry(...).or_default()`, and print each port sorted: `Ash Bay: 2 tickets, 700 cents, 350 on average` (the average in whole cents, rounded down). If no line was valid, print `No sales`."
+    hints:
+      - "Which trait does or_default ask of Totals? And what do you get back from it?"
+      - "`#[derive(Default)]` on Totals. `let t = totals.entry(String::from(parts[0])).or_default();` then change both fields through t."
+      - "The average is `t.cents / t.tickets`. At the end: `if totals.is_empty() { println!(\"No sales\"); }`. Make totals `mut`."
+    mustUse:
+      - { pattern: "derive\\s*\\([^)]*Default", say: "The output is right. Please derive Default for Totals." }
+      - { pattern: "or_default\\s*\\(", say: "Please fill new ports with or_default." }
+    tests:
+      - { stdin: "3\nAsh Bay,450\nOld Mill,600\nAsh Bay,250\n", expect: "Ash Bay: 2 tickets, 700 cents, 350 on average\nOld Mill: 1 tickets, 600 cents, 600 on average", about: "two ports" }
+      - { stdin: "2\nbroken\nReed Point,free\n", expect: "No sales", about: "only broken lines" }
+      - { stdin: "3\nStonehaven,500\nStonehaven,250\nStonehaven,251\n", expect: "Stonehaven: 3 tickets, 1001 cents, 333 on average", about: "an average that is rounded down" }
+      - { stdin: "5\nOld Mill,600\nAsh Bay,450,extra\nNorth Pier,-5\nAsh Bay,450\n,300\n", expect: ": 1 tickets, 300 cents, 300 on average\nAsh Bay: 1 tickets, 450 cents, 450 on average\nOld Mill: 1 tickets, 600 cents, 600 on average", hidden: true, about: "too many parts, a negative fare, and an empty port name" }
+    solutionNotes: "A port only gets an entry when it has a valid sale, so tickets is never 0 when you divide. That is why the average cannot divide by zero, and why it is worth knowing. An empty port name is a valid key: it sorts before every letter. The rule \"every line has a port\" belongs in the validation, not in the table."
+  - id: seat-changes
+    title: Changed bookings
+    level: stretch
+    required: false
+    concept: entry-enum
+    story: "A booking code can arrive again with another name: the ticket was given to someone else. The office must say what changed."
+    task: "The user types the number of lines, then lines like `B12,Lena`. A line without exactly two parts prints `Bad line: <line>`. Match on `bookings.entry(...)`: for a new code print `New booking B12 for Lena`; for a known code with the same name print `B12 unchanged`; with another name, replace it and print `B12 changed: Lena -> Yuki`. At the end print `2 bookings`."
+    hints:
+      - "Three outcomes, but entry has two variants. Where is the third decided?"
+      - "`use std::collections::hash_map::Entry;` then `match bookings.entry(String::from(parts[0])) { Entry::Vacant(place) => ..., Entry::Occupied(mut place) => ... }`."
+      - "In Occupied: `if place.get() == parts[1] { ... } else { let old = place.insert(String::from(parts[1])); ... }`. insert on an Occupied gives back the old value."
+    mustUse:
+      - { pattern: "Entry::Vacant", say: "The output is right. Please match on Entry::Vacant and Entry::Occupied." }
+      - { pattern: "Entry::Occupied", say: "Please handle Entry::Occupied too." }
+    tests:
+      - { stdin: "4\nB12,Lena\nB7,Omar\nB12,Yuki\nB12,Yuki\n", expect: "New booking B12 for Lena\nNew booking B7 for Omar\nB12 changed: Lena -> Yuki\nB12 unchanged\n2 bookings", about: "a change and no change" }
+      - { stdin: "2\nB1,Ade\nB1\n", expect: "New booking B1 for Ade\nBad line: B1\n1 bookings", about: "a bad line" }
+      - { stdin: "1\nC3,Sven\n", expect: "New booking C3 for Sven\n1 bookings", about: "one booking" }
+      - { stdin: "5\nB2,Lena\nb2,Omar\nB2,lena\nB2,Lena\nB2,Lena,extra\n", expect: "New booking B2 for Lena\nNew booking b2 for Omar\nB2 changed: Lena -> lena\nB2 changed: lena -> Lena\nBad line: B2,Lena,extra\n2 bookings", hidden: true, about: "small letters count as different" }
+    solutionNotes: "The match reads like the rules of the office, and the table is searched once per line. `place.insert` on an Occupied place replaces the value and gives you the old one, which is exactly what the message needs. Comparing `place.get() == parts[1]` compares a `&String` with a `&str`, which Rust allows."
+ownWords:
+  prompt: "Pim asks: \"What does entry do, and how do I group names by port with it?\" Explain it."
+  model: "entry searches the table once and gives me the place of a key, empty or filled. or_insert(value) or or_default() fill an empty place and give me a borrow of the value for changing, so for grouping I write groups.entry(port).or_default().push(name): a new port gets an empty Vec, a known one gives back its list. For several numbers per key, the value is a struct with derive(Default), and I change its fields through the borrow. The place is an enum, Entry::Vacant or Entry::Occupied, which I can match when new and known keys need different work. entry takes the key by value, so I clone a String key if I still need it. or_insert makes its value every time, or_insert_with only when the key is new."
+references:
+  - { title: "Rust standard library: HashMap::entry", url: "https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.entry" }
+  - { title: "Rust standard library: hash_map::Entry", url: "https://doc.rust-lang.org/std/collections/hash_map/enum.Entry.html" }
+  - { title: "The Rust Programming Language: Updating a value based on the old value", url: "https://doc.rust-lang.org/book/ch08-03-hash-maps.html#updating-a-value-based-on-the-old-value" }

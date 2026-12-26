@@ -211,3 +211,11 @@ Everything above is valid for Rust too, with these differences.
 - Order questions: lines with `fn main` run as they are; lines of a function body are put into a `fn main`; lines with their own `fn`, `struct` or `use` get an empty `main` after them. Unused names are allowed there, so the lines need not print anything.
 - Usual lines: `fn main() {`, `}`, empty lines, `use std::io;` and `use std::collections::...;`. In the first module, explain them anyway.
 - References: doc.rust-lang.org (The Book, Rust by Example, the standard library, the Reference), Wikipedia.
+
+### Rust Intermediate
+
+- Same story world and characters as Rust Beginner (the Lake Line, Halla and Pim). The company has grown: twelve boats, a booking system, files of records.
+- Closures and iterators come after traits, generics and collections: before module 5, sort with named functions (`sort_by_key(by_passengers)`), not closures. Lifetimes come last of the hard ideas and use one picture, the coat-room ticket that works only while the room is open.
+- Cargo and crates.io cannot run here (no network): teach `Cargo.toml` and `cargo` commands as text and choice questions, and say so. `#[test]` does not run in the sandbox: run `assert_eq!` from `main` and show real `cargo test` output as text.
+- New mistake ids for `fails:`: `missing-lifetime`, `does-not-live-long-enough`, `return-local-borrow`, `needs-type`, `assign-behind-ref`, `non-exhaustive`, `no-debug`, `question-mark-place`, `question-mark-convert`, `no-operator`, `private-item`, `module-file-missing`, `unknown-module`, `no-field`, `not-dyn`, `trait-missing`.
+- An `output` question cannot show a program that panics: use a choice question for "what happens".

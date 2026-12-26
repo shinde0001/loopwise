@@ -1,0 +1,208 @@
+=== open | An error that is only text
+
+The window wants to act on errors. For an unknown port, it should show the list of ports. So it looks at the text of the error:
+
+<Code name="text-error" title="Reading the words of an error" edit />
+
+Last week someone wrote the message with a capital N: *No fare for*. The check `starts_with("no fare for")` no longer fits, and the window says *something else went wrong* to every customer with a wrong port. No compiler noticed, no test failed.
+
+<Ask id="open-guess" />
+
+<Say who="Halla" role="harbour master">A message is for people. A program that must decide something needs a value it can match on, with a type that the compiler checks. One variant for each kind of failure.</Say>
+
+=== understand | An enum for everything that can go wrong
+
+An error type is usually an enum. Each variant is one kind of failure, and it carries the data that the caller needs to react:
+
+```rust
+enum BookingError {
+    UnknownPort(String),
+    NotANumber(String),
+    TooMany { asked: u32, free: u32 },
+}
+```
+
+Functions that can fail in these ways give back `Result<u32, BookingError>`. The caller matches on the variants, so it never reads words:
+
+<Code name="enum-error" title="Errors with a type" edit />
+
+If someone renames a variant, every `match` that uses the old name is refused. If someone adds a variant, every `match` without a `_` must handle it. The compiler now guards what the string check could not.
+
+Think of the forms at a lost property office. One form for *lost*, one for *found*, one for *damaged*, each with its own fields. A clerk sorts them by form, without reading the story that people wrote.
+
+<Ask id="why-enum" />
+
+<Ask id="fill-variant" />
+
+<Ask id="what-data" />
+
+### A message for people
+
+The window still needs a sentence for Pim. Give the error type a method that makes it, in one place:
+
+<Code name="question" title="One error type, ? and a message" edit />
+
+Look at `price`: it uses `?` on `fare_of` and on `people_from`. That works because all three functions speak the same error type. The error of `parse` is turned into `NotANumber` once, inside `people_from`, and from there it travels up as a `BookingError`.
+
+<Ask id="message-where" />
+
+### Comparing errors
+
+With `#[derive(Debug, PartialEq)]`, errors can be printed with `{:?}` and compared with `==`. That makes it easy to check that a function refuses with exactly the right reason:
+
+<Code name="compare" title="Errors that can be compared" edit />
+
+<Ask id="compare-why" />
+
+<Note>
+
+**The idea in three lines**
+
+- Your own error type is an enum: one variant for each kind of failure, with the data the caller needs.
+- Callers match on the variants and never read words, so the compiler checks every place that handles an error.
+- Turn foreign errors (like the one of `parse`) into your type once, and then `?` carries them up; a method gives the message for people.
+
+</Note>
+
+=== inside | What ? accepts
+
+`?` passes an error on as the error type of the function. When the value and the function use the same enum, nothing has to be converted. When they differ, Rust needs to know how to turn one into the other; without that, it refuses.
+
+Try what Rust says about each of these programs:
+
+<ErrorLabRsi />
+
+<Deeper title="For the curious: Display, Error and From">
+
+Real libraries go two steps further, and both need **traits** from module 3. First, they teach the error type to print itself with `{}` (the trait `Display`) and mark it as an error (the trait `std::error::Error`), so that it works with every tool that handles errors. Second, they write a `From<ParseIntError> for BookingError`, so that `text.parse()?` converts by itself, without the match in `people_from`. Two popular crates make this shorter: `thiserror` for library errors and `anyhow` for programs. They are not available here, but you will meet them in almost every Rust project.
+
+</Deeper>
+
+=== read | Read every line
+
+The example has two kinds of failure. In `main`, find the arm that reacts to one kind in a special way, and the arm that handles all the others.
+
+<Read />
+
+<Code name="example" title="A booking that can fail in two ways" edit />
+
+Add a variant `Nobody` for a booking of 0 people. Read the message about the match in `message`, and fix it.
+
+=== predict | Be the computer
+
+For each program, find which variant is made, and which arm catches it.
+
+<Ask id="predict-variant" />
+
+<Ask id="predict-react" />
+
+<Ask id="predict-eq" />
+
+<Ask id="bug-arm" />
+
+=== write | Errors with names
+
+<Say who="Pim" role="ticket window">My seat check gives back text. I want the window to say "please type digits" for a word, and something else for zero.</Say>
+
+<Code name="write-it" title="From String errors to an enum" edit />
+
+<Try>
+
+- Write `enum SeatError { NotANumber(String), NoSeats }`, and change the return type to `Result<u32, SeatError>`.
+- Make each `Err` with a variant instead of a `String`.
+- In `main`, write one arm for each variant, with a different sentence.
+- Add `#[derive(Debug, PartialEq)]`, and print `seats_from("0") == Err(SeatError::NoSeats)`.
+- Add a variant `TooMany(u32)` for more than 400 seats, and let the compiler show you where to handle it.
+
+</Try>
+
+<Ask id="order-error" />
+
+=== solve | Errors at work
+
+<Exercise id="error-message" />
+
+<Exercise id="seat-check" />
+
+<Exercise id="error-count" />
+
+=== judge | Use it well
+
+### String or enum?
+
+| The situation | Choose |
+|---|---|
+| a small program, and the error is only shown to a person | `String` is fine |
+| the caller must react differently to different failures | an enum |
+| several functions work together with `?` | one enum for all of them |
+| a test should check *why* something was refused | an enum with `PartialEq` |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Matching on the words of a message">
+
+`if text.starts_with("no fare")` breaks the day someone improves the sentence, and no compiler can warn you. If code decides on it, it must be a variant.
+
+</Trap>
+
+<Trap title="One variant for everything">
+
+`enum BookingError { Failed(String) }` is a `String` in disguise. Each kind of failure that a caller may handle differently deserves its own variant, with its own data.
+
+</Trap>
+
+<Trap title="Losing the data the caller needs">
+
+`TooMany` without numbers forces the window to compute the free seats again. Put into the variant what the caller needs to answer: `TooMany { asked, free }`.
+
+</Trap>
+
+<Trap title="A Debug derive that hides unused data">
+
+If you only print an error with `{:?}`, Rust warns that its fields are *never read*: the derived Debug does not count. A `message` method that uses every field ends the warning, and gives people better words than the Debug form.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The standard library**: `std::io::Error` has a `kind()` that gives an enum, `ErrorKind`, with variants such as `NotFound` and `PermissionDenied`. `ParseIntError` has a `kind()` too.
+- **Libraries on crates.io**: nearly every library defines its own error enum, so that its users can match on it.
+- **Web services**: an error enum often maps to HTTP status codes: `NotFound` to 404, `NotAllowed` to 403.
+
+### Interview questions
+
+<Interview q="Why define your own error type instead of using String?">
+Because callers can match on variants instead of parsing text, the compiler checks every place that handles an error when variants change, and each variant can carry structured data such as the number of free seats. A String is fine only when the error is just displayed to a person.
+</Interview>
+
+<Interview q="How do you use ? with errors of different types?">
+The ? operator converts the error with From::from into the function's error type. If no conversion exists, you either convert explicitly with a match or map_err in a small helper, or implement From for your error type so that ? converts automatically.
+</Interview>
+
+<Interview q="What should an error variant contain?">
+Everything the caller needs to react and to produce a good message: the input that failed, the limit that was exceeded, the name that was not found. Not more: internal details that no caller uses only make the type harder to build.
+</Interview>
+
+### What this connects to
+
+Your errors have types now. But handling them still takes a `match` every time, even for small things: *use 0 when there is no value*, *turn this None into an error*, *double the number if it is there*. The next lesson shows the small tools that do these jobs in one call.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Five lines for a small job
+
+Halla reads through the new booking code and counts the matches: thirty-one, and most of them do something very small.
+
+<Say who="Halla" role="harbour master">Here: if the port has no discount, use 0. Five lines. And here: if the ferry is not found, make it an error. Five lines again.</Say>
+
+<Say who="Pim" role="ticket window">Do Option and Result have methods for these small jobs, like Vec has push and len?</Say>
+
+**Next time:** `map`, `ok_or`, `unwrap_or` and their family: small tools for Option and Result.
+
+<Finish />

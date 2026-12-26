@@ -1,0 +1,224 @@
+=== open | The list that stays in main
+
+A day of fares sits in a list in main. Four threads should add up their parts. With the tools so far, each thread needs its own copy, or the list must be wrapped in an `Arc`. Both feel like a lot of work for threads that all end before main does.
+
+<Say who="Pim" role="ticket window">The threads start, count and finish, all inside one function. Why must I copy anything?</Say>
+
+<Say who="Halla" role="harbour master">Because `spawn` cannot know that. If Rust knew that the threads end first, they could simply borrow the list.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Threads that cannot escape
+
+### thread::scope
+
+`thread::scope` opens a block. Inside it, you start threads with `s.spawn`, where `s` is the handle of the scope. The scope has one rule: **when the block ends, every thread of the scope is finished**. The scope waits for them, so you cannot forget a `join`.
+
+<Code name="example" title="Two threads, one borrowed list" edit />
+
+Look at what is missing: no `move`, no `Arc`, no clone. The threads borrow `left` and `right`, parts of the list in main. A borrow is allowed, because the threads cannot outlive the scope, and the scope cannot outlive the function.
+
+<Ask id="what-scope" />
+
+<Ask id="fill-scope" />
+
+<Ask id="predict-scope" />
+
+<Ask id="scope-ends" />
+
+### Many threads, one borrow
+
+Any number of scoped threads may read the same data, because any number of shared borrows may exist at the same time. If a thread needs the loop variable, use `move` for that, and borrow the list through a name made before it:
+
+<Code name="borrow-many" title="Three threads read two lists" edit />
+
+### Changing data: one part for each thread
+
+The borrow rules still hold. Two threads may not change the same number at the same time:
+
+<Code name="two-mut-refused" title="Two threads, one &mut" edit />
+
+<Ask id="bug-two-mut" />
+
+You have two good ways out. One is a `Mutex` (last lesson), which a scoped thread can borrow without an `Arc`:
+
+<Code name="scope-mutex" title="A Mutex, borrowed by four threads" edit />
+
+The other is to give each thread **its own part** to change. `chunks_mut` cuts a list into parts that do not overlap, and each part is a `&mut` that goes to one thread. No lock is needed, because no two threads can reach the same item.
+
+<Code name="chunks-mut" title="Each thread raises its own two fares" edit />
+
+<Ask id="fill-chunks" />
+
+<Note>
+
+**The idea in three lines**
+
+- A scoped thread cannot outlive its `thread::scope` block, so it may borrow, with no `move`, no `Arc` and no copy.
+- Many threads may read one list, and `chunks_mut` gives each thread its own part to change.
+- The scope joins all its threads at its end.
+
+</Note>
+
+=== inside | What Rust checks about threads
+
+### Two promises: Send and Sync
+
+Why did Rust accept `Arc` and `Mutex` and refuse `Rc`? It asks every type two questions, and the answers are two small traits without any methods:
+
+| Trait | The promise | Example of a type that keeps it |
+|---|---|---|
+| `Send` | a value may be **moved** to another thread | `String`, `Vec<T>`, `Arc<T>` |
+| `Sync` | a shared reference `&T` may be **used by several threads** at once | `i32`, `Mutex<T>`, `Arc<T>` |
+
+`spawn` demands that the closure is `Send`, and that means everything it holds is `Send`. A scope that shares `&x` between threads demands that `x` is `Sync`.
+
+<Ask id="send-meaning" />
+
+<Ask id="sync-meaning" />
+
+### Who has which
+
+| Type | Send | Sync | Why |
+|---|---|---|---|
+| `i32`, `String`, `Vec<i32>` | yes | yes | plain data |
+| `Rc<T>` | **no** | **no** | its count is not atomic |
+| `Arc<T>` | yes | yes | its count is atomic (if `T` is Send and Sync) |
+| `Cell<T>`, `RefCell<T>` | yes | **no** | they change through `&` without protection |
+| `Mutex<T>` | yes | yes | one thread at a time |
+| `AtomicU32` | yes | yes | single, indivisible steps |
+
+`Cell` and `RefCell` are **Send but not Sync**: one thread may own one and take it away, but two threads may not look at it at the same time. Try it:
+
+<SendLabRsa />
+
+<Code name="cell-refused" title="Sharing a Cell between threads" edit />
+
+<Code name="send-not-sync" title="A RefCell moved into one thread" edit />
+
+<Ask id="which-refused" />
+
+### You almost never write them
+
+`Send` and `Sync` are **auto traits**: the compiler works them out. A struct is `Send` if all its fields are, and `Sync` if all its fields are. One `Rc` field makes the whole struct neither, and the compiler says so when you try to use it in a thread. So you rarely write `Send` yourself. You read the message, and change the type that causes it.
+
+<Deeper title="For the curious: unsafe impl Send">
+
+A type that holds a raw pointer is not Send or Sync, because Rust cannot know what the pointer does. If you are sure that your type is safe, you may write `unsafe impl Send for MyType {}`. The word `unsafe` is a promise **you** make: if you are wrong, the program has a data race and Rust will not warn you. Libraries do this inside their own types, with great care. You will meet `unsafe` in its own module.
+
+</Deeper>
+
+=== read | Read the two halves
+
+<Read />
+
+Change the list to twelve fares and cut it in three parts with `chunks(4)`. How many threads do you need?
+
+=== predict | Which type may go?
+
+<Ask id="order-scoped" />
+
+=== write | The highest fare
+
+<Say who="Halla" role="harbour master">Cut the day into parts of three fares, find the highest of each part on its own thread, and the highest of all.</Say>
+
+<Code name="write-it" title="One thread for each part" edit />
+
+<Try>
+
+- Change `chunks(3)` to `chunks(2)` and see the new list of highs.
+- Print the lowest as well: a second scope or a pair from each thread.
+- Change a thread to `s.spawn(|| ...)` without `move`. Does it still build? Why?
+- Write `fares.push(1);` between the scope and the `println!`. Why does that work now, and why would it not inside the scope?
+
+</Try>
+
+=== solve | Scopes at work
+
+<Exercise id="halves-borrowed" />
+
+<Exercise id="fare-chunks" />
+
+<Exercise id="raise-fares" />
+
+=== judge | Use it well
+
+### Scoped, plain or channels?
+
+| Situation | Choice |
+|---|---|
+| The threads end inside one function, and need data from it | `thread::scope` |
+| The thread must go on after the function returns | `thread::spawn` with owned data |
+| Threads send results while they run | channels |
+| Threads change one shared value | `Mutex`, or separate parts with `chunks_mut` |
+| Many threads, many small jobs | a pool of workers (usually from a library) |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Expecting a scope to be faster">
+
+A scope does not make a program faster than `spawn`. It makes it simpler. It saves the copies and the `Arc`, so it may save a little time, but the real gain is in the code.
+
+</Trap>
+
+<Trap title="Sharing a Cell or RefCell between threads">
+
+They work well in one thread, and Rust refuses them between threads. Change the type to a `Mutex`, an atomic, or give each thread its own.
+
+</Trap>
+
+<Trap title="Blocking in the scope">
+
+The scope waits for the slowest thread. One thread that waits for ever makes the whole scope wait for ever.
+
+</Trap>
+
+<Trap title="Writing unsafe impl Send to silence the compiler">
+
+The message is not an enemy. It names a real danger. Change the type before you consider `unsafe`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Data processing**: parallel sums, filters and sorts split a slice into parts and work on each.
+- **The `rayon` library** (not available here): its parallel iterators do the splitting for you, on top of the same ideas.
+- **Other languages**: C has `pthread_join`, Python has `ThreadPoolExecutor`. In Rust, `Send` and `Sync` make the compiler check what a thread may touch.
+
+### Interview questions
+
+<Interview q="What is the difference between thread::spawn and thread::scope?">
+`spawn` needs a `'static` closure, because the thread may outlive the caller, so it needs owned data or `Arc`. `scope` guarantees that all its threads are joined before it returns, so scoped threads may borrow local data.
+</Interview>
+
+<Interview q="What are Send and Sync?">
+Marker traits. `T: Send` means a value of `T` may be transferred to another thread. `T: Sync` means `&T` may be shared between threads, which is the same as `&T: Send`. They are auto traits, and the compiler implements them for types whose parts implement them.
+</Interview>
+
+<Interview q="Why is Rc not Send, and why is RefCell not Sync?">
+`Rc` updates its reference count with plain, non-atomic operations, so two threads owning clones could corrupt the count. `RefCell` tracks borrows in a plain counter, so a shared `&RefCell` used from two threads could break the borrow rules at runtime without detection.
+</Interview>
+
+### What this connects to
+
+You can now run work side by side, with owned data, with messages, with shared state and with borrowed data. The project of this module, **The ticket machines**, uses all of it. After it, the course turns to a different question: how fast can the program be, and how do we choose the right data structure? The next module starts with the language that all engineers use for that: Big O.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">The threads share the list without copying, and Rust tells me when a type is not allowed in a thread.</Say>
+
+All the tools for the ticket machines are on the table now: threads, `move`, channels, `Arc` and `Mutex`, scoped threads. The five machines of the lake line are waiting.
+
+<Say who="Halla" role="harbour master">Build the ticket system now: five machines, one seat plan, and no seat sold twice.</Say>
+
+**Next:** the project **The ticket machines**, and then the module about data structures and algorithms.
+
+<Finish />

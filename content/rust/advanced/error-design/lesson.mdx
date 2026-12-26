@@ -1,0 +1,251 @@
+=== open | An error that is only a sentence
+
+The control system reads ferry lines, checks capacities, opens ports. Each part reports a failure as a `String`, such as `"capacity too big"`. This worked on the first day. Now the harbour log needs a count of every kind of failure, and the ticket machines must react differently to each kind: a missing capacity is a bad file, a number that is too big is a typing mistake.
+
+<Say who="Pim" role="ticket window">The screen says "no capacity given" on one line and "capacity missing" on another. Are those the same problem?</Say>
+
+<Say who="Halla" role="harbour master">For you, yes. For the program, they are two different strings. The program must not have to read.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Errors are data
+
+### One enum for the failures
+
+A **kind of failure** is a value like any other, so give it a type. An enum has one variant for each failure that the caller can tell apart, and each variant carries what is needed to explain it:
+
+```rust
+enum FerryError {
+    MissingCapacity,
+    BadNumber(ParseIntError),
+    TooBig(u32),
+}
+```
+
+`ParseIntError` is the error that the standard library gives when a text is not a whole number. The variant `BadNumber` keeps it, so no information is lost.
+
+<Ask id="variants" />
+
+### Two traits make it a real error
+
+- **`Display`** is how a person reads the error. You write the sentences.
+- **`Error`** says "this type is an error". It needs `Debug` and `Display`, and for a simple type it has no methods of its own to write.
+
+<Ask id="no-display-why" />
+
+### `?` and `From`
+
+`?` has a second job that you have not used yet. When it finds an `Err`, it calls `From::from` to turn the error into the error type of the function. If you write `impl From<ParseIntError> for FerryError`, every `parse()?` in your functions is converted for you.
+
+<Code name="example" title="An error type for ferry lines" edit />
+
+<Ask id="what-question" />
+
+<Ask id="predict-display" />
+
+<Ask id="fill-from" />
+
+### Think of a hospital's coloured wristbands
+
+A patient arrives with a problem. Writing "hurt" on a paper slip tells a nurse nothing that they can sort by. A coloured band does: red for urgent, yellow for soon, green for later. The nurse sees the kind in a blink. Then a **sentence** on the chart tells the doctor what to do.
+
+- The **variant** is the colour: the program sorts by it.
+- The **`Display`** text is the sentence on the chart: a person reads it.
+- The **data inside** a variant is the details on the chart: the bad number, the port.
+
+<Note>
+
+**The idea in three lines**
+
+- A failure is a value: an enum with one variant for each failure that the caller can handle in its own way.
+- `Display` is the sentence for people, and `impl Error` makes the type a real error.
+- `impl From<Other> for MyError` lets `?` turn the error of another function into yours.
+
+</Note>
+
+=== inside | What `?` writes for you
+
+### Matching on the kind
+
+The kind is what the program can use. Count the failures, or react to one kind:
+
+<Code name="kinds" title="Counting by kind" edit />
+
+With plain strings, this would need `error.contains("big")`, which breaks when someone changes a message.
+
+### What `?` is short for
+
+`let n: u32 = text.parse()?;` means:
+
+```rust
+let n: u32 = match text.parse() {
+    Ok(value) => value,
+    Err(error) => return Err(From::from(error)),
+};
+```
+
+`From::from(error)` is the call that is only found if you wrote the `impl`. Without it, Rust refuses:
+
+<Code name="no-from" title="No From, no question mark" edit />
+
+And in `main` there is no place to return an error to, unless you give `main` a `Result`:
+
+<Code name="question-in-main" title="The question mark in main" edit />
+
+<Ask id="why-main" />
+
+<Ask id="predict-question" />
+
+### Try it
+
+Choose what the function does with the error from `parse`. See what Rust says, and what the program prints.
+
+<ErrorLabRsa />
+
+### When a message is enough: `Box<dyn Error>`
+
+A function that only reports its errors does not need a type of its own for each of them. `Box<dyn Error>` is a box that holds **any** error (the `dyn` of the lesson about trait objects). `?` puts a `ParseIntError` into it, and so does your own error:
+
+<Code name="box-dyn" title="Different errors, one Result" edit />
+
+<Ask id="box-meaning" />
+
+The price is that the caller can no longer `match` on the kind. It sees the message, and the cause. Use it at the top of a program, and not in a module that others must handle.
+
+<Ask id="library-or-program" />
+
+### Causes
+
+An error can be caused by another one. The trait method `source` gives the inner error, and a loop can walk the chain:
+
+<Code name="source-chain" title="An error and its cause" edit />
+
+<Ask id="source" />
+
+<Deeper title="For the curious: thiserror and anyhow">
+
+Writing `Display` and `From` by hand is long for a big enum. In real programs, people use two small libraries from crates.io: **`thiserror`** writes `Display` and `From` from a few attributes, and **`anyhow`** gives a ready `Result<T>` with `Box<dyn Error>` and a way to add context, such as "while reading ports.txt". They cannot run here, because the sandbox has no network and no Cargo. In `Cargo.toml` you would write `thiserror = "2"` under `[dependencies]`. What they generate is exactly what you wrote in this lesson.
+
+</Deeper>
+
+=== read | Read the error type
+
+Say aloud what each part does. Which line is the conversion that `?` uses?
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a variant `Negative` for texts that start with `-`, check it before `parse`, and add its sentence to `Display`. Count how many places Rust makes you change.
+
+=== predict | Which error is it?
+
+<Ask id="map-err" />
+
+<Ask id="bug-no-from" />
+
+=== write | A port error
+
+<Say who="Halla" role="harbour master">The ports have their own failures: an unknown name, and a port that is closed. Add a third kind, and give each a sentence.</Say>
+
+<Code name="write-it" title="Port errors with their sentences" edit />
+
+<Try>
+
+- Add a variant `Full(u32)` with the number of boats, and a sentence `<n> boats waiting`.
+- Make `open_port("Stonehaven")` give back `Full(7)`.
+- Remove the arm for `Closed` in `Display`, and read what Rust names.
+- Add `#[derive(Debug)]` and `impl std::error::Error for PortError {}`. Then call `open_port` from a function that returns `Result<String, Box<dyn std::error::Error>>` with `?`.
+- Print an error with `{:?}` and compare it with `{}`.
+
+</Try>
+
+=== solve | Errors at work
+
+<Exercise id="error-kinds" />
+
+<Exercise id="convert-with-from" />
+
+<Exercise id="stop-at-first" />
+
+=== judge | Use it well
+
+### Which error type?
+
+| You write | Use |
+|---|---|
+| a small tool, or the top of a program, where errors are only shown | `Result<T, Box<dyn Error>>` |
+| a module that others call, with failures they handle in different ways | an own enum, with `Display`, `Error` and `From` |
+| one function with one way to fail | a small struct or enum, or even `Option` |
+| a failure that is a bug, never expected | `panic!`, or `expect` with a clear message |
+
+### Mistakes nearly everyone makes
+
+<Trap title="An enum with one variant per line of code">
+
+Do not make a variant for every place where something can fail. Make one for every failure that the caller can handle in its own way. Ten variants that all mean "bad input" help nobody.
+
+</Trap>
+
+<Trap title="Losing the cause">
+
+`Err(_) => Err(FerryError::BadNumber)` throws away the reason. Keep the inner error in the variant, and let `Display` or `source` show it.
+
+</Trap>
+
+<Trap title="Messages for programmers">
+
+`Display` is read by passengers, operators and people in a hurry. `ParseIntError { kind: InvalidDigit }` is for you. Write the sentence a person needs.
+
+</Trap>
+
+<Trap title="unwrap on input">
+
+`unwrap()` turns an error into a panic. It is fine for a bug that "cannot happen" and wrong for anything that comes from outside: files, text, people.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **`std::io::Error`**: every file operation uses one error type for all its failures, with a `kind()` to tell them apart.
+- **`main` that gives back `Result`**: when it gets an `Err`, the program prints it with `Debug` and ends with a failure code.
+- **Libraries**: nearly every public Rust library has its own error enum, usually written with `thiserror`.
+- **Logs**: the chain of `source` is how a good log says what happened, from the outside in.
+
+### Interview questions
+
+<Interview q="How do you design errors for a library, and for an application?">
+A library defines its own error enum, so callers can match on failure kinds, and implements Display, Error and From for the errors it wraps. An application mostly reports errors, so it often uses a boxed trait object or anyhow, with added context, and does not need the kind.
+</Interview>
+
+<Interview q="What does the question mark operator do besides early return?">
+On Err it converts the error with From::from into the function's error type before returning. That is why one From impl per wrapped error type is enough for every use of the question mark.
+</Interview>
+
+<Interview q="What are the costs of Box of dyn Error?">
+One heap allocation per error, and the concrete type is hidden, so callers cannot match on it without downcasting. You gain that any error type can be returned, with no conversion code.
+</Interview>
+
+### What this connects to
+
+The state machine and the builder from the last lessons both return a `Result`. The error type of this lesson is the common language of all of them. The last lesson of the module asks the question that remains: how do you know that the whole system works?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">The log now says "line 4: capacity 900 is too big" and counts how many there were. Nobody reads the words to find out what happened.</Say>
+
+The program handles its failures well. Then the control system is about to go live, and Halla asks the question that nobody has answered yet: how do we know it works? You have changed `next` three times this week. Each change could break a rule from last week. Running the program by hand after every change takes an hour, and an hour is what nobody has. And some failures only show when the program reads a file, a clock or a network, which a test cannot rely on.
+
+<Say who="Halla" role="harbour master">A test is a question that the computer asks for you, every time, in a second.</Say>
+
+**Next time:** testing a whole system: small tests for each part, tests for the whole, and how to test code that touches the outside world.
+
+<Finish />

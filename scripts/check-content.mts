@@ -9,7 +9,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { grade, normalizeOutput, reveal } from "../src/lib/content/grade";
 import { getTasks, readLesson, type Lesson, type Task } from "../src/lib/content/load";
-import { courseSchema, languagesSchema, STEPS, type Question } from "../src/lib/content/schema";
+import { courseSchema, languagesSchema, LEVELS, STEPS, type Question } from "../src/lib/content/schema";
 import { explainRun } from "../src/lib/diagnostics/explain";
 import { judge } from "../src/lib/runner/judge";
 import { runner } from "../src/lib/runner";
@@ -185,7 +185,7 @@ for (const f of readdirSync(path.join(root, "maps")).filter((x) => x !== "langua
 /** Lesson ids given on the command line. Without any, every lesson is checked. */
 const only = part === null ? process.argv.slice(2) : [];
 let lessons = 0;
-for (const language of LANGUAGES) for (const level of ["beginner", "intermediate", "advanced"]) {
+for (const language of LANGUAGES) for (const level of LEVELS) {
   const dir = path.join(root, language, level);
   if (!existsSync(dir)) continue;
   for (const id of readdirSync(dir).filter((x) => (!only.length || only.includes(x)) && mine())) {
@@ -204,7 +204,7 @@ for (const language of LANGUAGES) for (const level of ["beginner", "intermediate
   }
 }
 let tasks = 0;
-for (const language of LANGUAGES) for (const level of ["beginner", "intermediate", "advanced"]) {
+for (const language of LANGUAGES) for (const level of LEVELS) {
   try { for (const t of getTasks(language, level)) if (!only.length || only.includes(t.id) || only.includes("tasks")) if (mine()) { tasks++; await task(t); } }
   catch (e) { ok(false, `${language}/${level}/tasks: ${(e as Error).message}`); }
 }

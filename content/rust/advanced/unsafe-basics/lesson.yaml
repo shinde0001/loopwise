@@ -1,0 +1,377 @@
+id: unsafe-basics
+title: "What unsafe allows, and what it does not"
+tagline: "`unsafe` is not a switch that turns the compiler off. It unlocks five things, and asks you to sign that you checked what the compiler cannot."
+minutes: 35
+concepts: [unsafe-block, five-powers, unsafe-fn, safety-contract, safe-wrapper, undefined-behaviour, static-mut]
+requires: [choosing-collections, box]
+goals:
+  - Name the five things that only `unsafe` allows
+  - Explain that `unsafe` does not switch off the borrow checker or the type checker
+  - Explain undefined behaviour, and why it differs from a panic
+  - Write an `unsafe fn` with a `# Safety` section and wrap it in a safe function that checks the rule
+example:
+  output: |
+    Some(30)
+    Some(7)
+    None
+  lines:
+    "1": "A doc comment (three slashes) describes the function that follows."
+    "2": "An empty comment line, to separate the paragraphs."
+    "3": "By habit, the section `# Safety` says what the caller must promise."
+    "4": "An empty comment line again."
+    "5": "The promise: the list must not be empty. If it is, the function breaks a rule."
+    "6": "`unsafe fn`: a function that has a rule which the compiler cannot check. Whoever calls it must write `unsafe`."
+    "7": "`get_unchecked` reads a place without checking the index. It is itself an unsafe function, so it stands in an `unsafe` block."
+    "10": "A **safe** function, with the same job. Anybody may call it."
+    "11": "It checks the rule first: is the list empty?"
+    "12": "Then it says \"no item\" and never reaches the unchecked read."
+    "13": "In the other case the rule holds."
+    "14": "The comment `SAFETY:` says why this block is fine. A reader can check this one sentence, instead of the whole program."
+    "15": "The `unsafe` block is as small as possible: only the call that needs it."
+    "19": "The program begins here."
+    "20": "Four items: the middle place is 2, so it gives 30."
+    "21": "One item: the middle place is 0."
+    "22": "An empty list: the check stops us, so `None`. Without the check, this call would read memory that does not belong to the list."
+demos:
+  needs-block: { fails: needs-unsafe }
+  raw-read-refused: { fails: needs-unsafe }
+  raw-read: { output: "a pointer was made, and nothing was read yet\n120\n" }
+  borrow-still: { fails: two-mutable-borrows }
+  safe-wrapper: { output: "Some(450)\nNone\n" }
+  static-mut: { output: "checked 3\n" }
+  atomic-instead: { output: "checked 3\n" }
+  unsafe-trait: { output: "0 false\n" }
+  split-at-mut: { output: "[11, 20, 31, 40]\n" }
+  write-it: { output: "Some(700)\nNone\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: unsafe-block
+    prompt: "Pim sees `unsafe` in the source of Vec and asks: \"So Rust turns all its checks off there?\" What is the best answer?"
+    options:
+      - { text: "Yes: inside `unsafe` there are no checks at all", why: "Types are still checked, and so are borrows. Try two `&mut` in an unsafe block, in the lab.", mistake: unsafe-switches-off }
+      - { text: "No: it unlocks five specific operations, and the rest of the checks stay on", correct: true }
+      - { text: "Yes, but only the checks for numbers", why: "Overflow checks are about the build mode, not about `unsafe`.", mistake: unsafe-switches-off }
+      - { text: "No: `unsafe` only changes how the code looks", why: "It really does allow things that are refused otherwise.", mistake: unsafe-is-label }
+    explain: "`unsafe` does not switch checking off. It allows five operations that the compiler cannot prove to be correct. Everything else stays checked."
+  - id: five-powers
+    type: choice
+    concept: five-powers
+    prompt: "Which of these needs an `unsafe` block?"
+    options:
+      - { text: "Making a raw pointer: `&x as *const i32`", why: "A pointer that nobody reads cannot do any harm. Making it is safe.", mistake: pointer-creation-unsafe }
+      - { text: "Reading through a raw pointer: `*p`", correct: true }
+      - { text: "Pushing to a `Vec`", why: "`push` is a safe function. The unsafe code is inside it, hidden.", mistake: unsafe-is-label }
+      - { text: "Taking a borrow `&x` of a variable", why: "Borrows are checked by the compiler, so they are safe.", mistake: unsafe-is-label }
+    explain: "The five things are: reading through a raw pointer, calling an unsafe function, using a `static mut`, implementing an unsafe trait, and reading a union field. Making a raw pointer is not on the list."
+  - id: which-line
+    type: bug
+    concept: five-powers
+    prompt: "Rust refuses this program: dereference of raw pointer is unsafe. Choose the line that needs the `unsafe` block."
+    code: |
+      fn main() {
+          let mut seats = 120;
+          let p = &mut seats as *mut i32;
+          let q = p;
+          let value = *q;
+          println!("{}", value);
+      }
+    line: 5
+    hint: Which line reads the value that a pointer points at?
+    explain: "Making `p` and copying it into `q` is safe. Only the line with `*q` reads through the pointer. Write `let value = unsafe { *q };`."
+  - id: ub-vs-panic
+    type: choice
+    concept: undefined-behaviour
+    prompt: "What is the difference between a panic and undefined behaviour?"
+    options:
+      - { text: "A panic stops the program in a defined, safe way. Undefined behaviour means that the rules are broken and anything may happen", correct: true }
+      - { text: "A panic is worse, because it stops the program", why: "A panic is the good outcome: it is clear, and nothing was damaged.", mistake: ub-is-crash }
+      - { text: "Undefined behaviour always crashes the program", why: "It may crash, or give a wrong answer, or seem to work today and fail after the next update.", mistake: ub-is-crash }
+      - { text: "They are the same, with different names", why: "One is defined, the other is not.", mistake: ub-is-crash }
+    explain: "An index out of range in safe code panics, with a message and a line. The same mistake with `get_unchecked` is undefined behaviour: no message, and no promise about what the program does next."
+  - id: ub-works
+    type: choice
+    concept: undefined-behaviour
+    prompt: "Your program has an unsafe block that reads one place after the end of an array. On your computer, it prints the right answer. What can you conclude?"
+    options:
+      - { text: "The code is fine, because it works", why: "It worked this time, with this compiler, on this machine. Undefined behaviour makes no promise about the next time.", mistake: ub-is-crash }
+      - { text: "Nothing: undefined behaviour may look like it works", correct: true }
+      - { text: "The compiler must have added a check", why: "`get_unchecked` and raw reads have no check. That is the point of them.", mistake: ub-is-crash }
+      - { text: "The array must have been larger than it looked", why: "It is not the array. The program read memory that is not its own.", mistake: ub-is-crash }
+    explain: "The program may read a neighbour value that happens to be what you expect. A different compiler, a different build or a different day gives something else. This is why undefined behaviour must never be tested into correctness."
+  - id: wrapper-where
+    type: choice
+    concept: safe-wrapper
+    prompt: "You need `get_unchecked` in one function. What is the best way to write the code?"
+    options:
+      - { text: "Put the whole function in one big `unsafe { ... }` block", why: "Then a reader cannot tell which line needs the promise.", mistake: big-unsafe-block }
+      - { text: "Make the function `unsafe` and let every caller deal with it", why: "It spreads the risk to all callers. If you can check the rule inside, do it.", mistake: big-unsafe-block }
+      - { text: "Check the rule in a safe function, and put only the one call in a small `unsafe` block, with a `SAFETY:` comment", correct: true }
+      - { text: "Skip the check, because you know your data", why: "The next person who calls the function may not.", mistake: skip-the-check }
+    explain: "The risk then sits in one small place that a reviewer can check against one sentence. The rest of the program stays safe."
+  - id: safety-doc
+    type: choice
+    concept: safety-contract
+    prompt: "What belongs in the `# Safety` section of an `unsafe fn`?"
+    options:
+      - { text: "The conditions that the caller must make sure of, so that the function does not break a rule", correct: true }
+      - { text: "A warning that the function is dangerous", why: "A vague warning helps nobody. Say exactly what must hold.", mistake: vague-safety }
+      - { text: "The name of the author, who is responsible", why: "The caller is responsible for the conditions.", mistake: vague-safety }
+      - { text: "A list of the errors that it may return", why: "It is not about errors. A broken condition means undefined behaviour, not an error value.", mistake: vague-safety }
+    explain: "For `middle_unchecked` it says: the list must not be empty. A caller reads this, checks it, and writes a `SAFETY:` comment that points back to it."
+  - id: fill-unsafe
+    type: blank
+    concept: unsafe-block
+    prompt: "Fill the gap, so that the unchecked read is allowed."
+    code: |
+      fn main() {
+          let fares = [450, 600, 700];
+          let first = ____ { *fares.get_unchecked(0) };
+          println!("{}", first);
+      }
+    accept: ["unsafe"]
+    hint: The keyword of this lesson.
+    explain: "`get_unchecked` is an unsafe function, so it needs an `unsafe` block. The list has three items, so place 0 exists, and the program prints 450."
+  - id: fill-atomic
+    type: blank
+    concept: static-mut
+    prompt: "Fill the gap, so that the counter is a safe `static`, without `static mut`."
+    code: |
+      use std::sync::atomic::{AtomicU32, Ordering};
+
+      static CHECKED: ____ = AtomicU32::new(0);
+
+      fn main() {
+          CHECKED.fetch_add(1, Ordering::Relaxed);
+          CHECKED.fetch_add(1, Ordering::Relaxed);
+          println!("{}", CHECKED.load(Ordering::Relaxed));
+      }
+    accept: ["AtomicU32"]
+    hint: The type that the value on the right side has.
+    explain: "An `AtomicU32` is a number that may be changed through a shared name, safely, even from several threads. No `unsafe` is needed. The program prints 2."
+  - id: predict-wrapper
+    type: output
+    concept: safe-wrapper
+    prompt: "A safe wrapper around `get_unchecked`. What appears?"
+    code: |
+      fn last(list: &[u32]) -> Option<u32> {
+          if list.is_empty() {
+              return None;
+          }
+          // SAFETY: the list is not empty, so len - 1 is a valid place.
+          Some(unsafe { *list.get_unchecked(list.len() - 1) })
+      }
+
+      fn main() {
+          println!("{:?}", last(&[3, 6, 9]));
+          println!("{:?}", last(&[]));
+      }
+    answer: "Some(9)\nNone"
+    hint: Does the empty list reach the unsafe line?
+    explain: "The check returns `None` first, so the unchecked read never runs on the empty list. With items, the last place is `len - 1`, which is 9."
+  - id: predict-static
+    type: output
+    concept: static-mut
+    prompt: "A `static mut` counter. What appears?"
+    code: |
+      static mut CALLS: u32 = 10;
+
+      fn call() {
+          unsafe {
+              CALLS += 5;
+          }
+      }
+
+      fn main() {
+          call();
+          call();
+          let now = unsafe { CALLS };
+          println!("{}", now);
+      }
+    answer: "20"
+    hint: It starts at 10, and each call adds 5.
+    explain: "A `static mut` is one place for the whole program. Each `call` adds 5 to it: 10, 15, 20."
+  - id: why-static-mut
+    type: choice
+    concept: static-mut
+    prompt: "Why do Rust programmers avoid `static mut`?"
+    options:
+      - { text: "Two threads could change it at the same time, and the compiler cannot prevent that. Atomics or a Mutex are safe", correct: true }
+      - { text: "Because it is slower than `let mut`", why: "Speed is not the reason.", mistake: static-mut-fine }
+      - { text: "Because it cannot hold numbers", why: "It holds numbers well.", mistake: static-mut-fine }
+      - { text: "Because it needs a license", why: "No such thing exists.", mistake: static-mut-fine }
+    explain: "A data race is undefined behaviour. Every use of a `static mut` needs `unsafe`, because the compiler cannot see who else is using it."
+  - id: sandbox
+    type: choice
+    concept: undefined-behaviour
+    prompt: "The sandbox of this course builds and runs your unsafe code like any other program, and does not check it any further. Which lines of this lesson are therefore run, and which are only shown?"
+    options:
+      - { text: "Correct unsafe code is run. Code that breaks a rule is only shown as text", correct: true }
+      - { text: "Everything is run, including code that breaks the rules", why: "The result would prove nothing: undefined behaviour may print the right answer.", mistake: ub-is-crash }
+      - { text: "Nothing with `unsafe` is run", why: "Every demo that has `unsafe` and keeps its promises runs.", mistake: unsafe-is-label }
+      - { text: "Only code that Miri has checked is run", why: "Miri, a tool that finds many rule breaks, is not part of this sandbox.", mistake: unsafe-switches-off }
+    explain: "You will meet examples of rule-breaking code in text with a marker, and never as a running demo. Miri is a tool for real projects, and you can try it on your own machine."
+  - id: order-wrapper
+    type: order
+    concept: safe-wrapper
+    prompt: "Build the safe wrapper. One line does not belong."
+    lines: ["fn first(list: &[u32]) -> Option<u32> {", "    if list.is_empty() {", "        return None;", "    }", "    // SAFETY: the list has at least one item.", "    Some(unsafe { *list.get_unchecked(0) })", "}"]
+    extra: ["    Some(*list.get_unchecked(0))"]
+    hint: Where does the unsafe call stand?
+    explain: "The check comes first, and the unsafe call is wrapped in its own block, with a comment. A bare `get_unchecked` without a block is refused."
+check:
+  - id: c-meaning
+    type: choice
+    concept: unsafe-block
+    prompt: "What does an `unsafe` block tell the compiler?"
+    options:
+      - { text: "\"I have checked the conditions that you cannot check, for the unsafe operations in this block\"", correct: true }
+      - { text: "\"Do not check anything in this block\"", why: "Types and borrows are still checked.", mistake: unsafe-switches-off }
+      - { text: "\"Run this block faster\"", why: "It changes nothing about speed.", mistake: unsafe-is-label }
+      - { text: "\"This code is dangerous, so do not run it\"", why: "It is run like all other code.", mistake: unsafe-is-label }
+    explain: "It is a signature. If the conditions do not hold, the fault is the signer's."
+  - id: c-output
+    type: output
+    concept: static-mut
+    prompt: What appears?
+    code: |
+      static mut SEATS: u32 = 40;
+
+      fn board(n: u32) {
+          unsafe {
+              SEATS -= n;
+          }
+      }
+
+      fn main() {
+          board(10);
+          board(15);
+          println!("{}", unsafe { SEATS });
+      }
+    answer: "15"
+    hint: Start with 40 seats, and take away 10, then 15.
+    explain: "40 minus 10 is 30, and 30 minus 15 is 15. All calls change the same `static mut`."
+  - id: c-blank
+    type: blank
+    concept: unsafe-fn
+    prompt: "Fill the gap, so that the function can only be called inside an `unsafe` block."
+    code: |
+      ____ fn double(x: i32) -> i32 {
+          x * 2
+      }
+
+      fn main() {
+          let y = unsafe { double(21) };
+          println!("{}", y);
+      }
+    accept: ["unsafe"]
+    hint: The same word as the block in main.
+    explain: "A function marked `unsafe fn` has a rule that the compiler cannot check. The call needs an `unsafe` block. The program prints 42."
+  - id: c-bug
+    type: bug
+    concept: ub-vs-panic
+    prompt: "This function is only correct for a non-empty list, and nothing checks it. Choose the line that makes it unsafe to call with an empty list."
+    code: |
+      fn newest(list: &[u32]) -> u32 {
+          let last = list.len() - 1;
+          unsafe { *list.get_unchecked(last) }
+      }
+
+      fn main() {
+          println!("{}", newest(&[1, 2, 3]));
+      }
+    line: 3
+    hint: Which line reads without a check?
+    explain: "For an empty list, `list.len() - 1` already panics in a debug build, but in a release build it wraps, and `get_unchecked` then reads far outside the list. The function must check `is_empty()` first, or be an `unsafe fn` with a `# Safety` section."
+  - id: c-powers
+    type: choice
+    concept: five-powers
+    prompt: "Which one is NOT one of the five things that need `unsafe`?"
+    options:
+      - { text: "Calling a function that is marked `unsafe fn`", why: "This is one of the five.", mistake: unsafe-is-label }
+      - { text: "Reading a `static mut`", why: "This is one of the five.", mistake: unsafe-is-label }
+      - { text: "Borrowing a variable twice as mutable", correct: true }
+      - { text: "Reading through a raw pointer", why: "This is one of the five.", mistake: unsafe-is-label }
+    explain: "Two `&mut` at once is refused even inside `unsafe`. To do such a thing, you would use raw pointers, and take over the promise yourself."
+  - id: c-ub
+    type: choice
+    concept: undefined-behaviour
+    prompt: "What does \"undefined behaviour\" mean?"
+    options:
+      - { text: "A rule of the language was broken, and the language no longer says what the program does", correct: true }
+      - { text: "The compiler does not know the name of a function", why: "That is a compile error, found before the program runs.", mistake: ub-is-crash }
+      - { text: "A message is printed that says undefined", why: "Nothing is printed. That is part of the problem.", mistake: ub-is-crash }
+      - { text: "The program stops with a panic", why: "A panic is defined, and safe.", mistake: ub-is-crash }
+    explain: "After a rule break the compiler may have built code that assumes the rule. Anything can come out, and it can change with the next compiler."
+  - id: c-wrapper
+    type: choice
+    concept: safe-wrapper
+    prompt: "Why is a safe function with a small `unsafe` block inside better than an `unsafe fn`, when you can check the rule inside?"
+    options:
+      - { text: "No caller has to make a promise, and one comment explains the one place that needs it", correct: true }
+      - { text: "Because `unsafe fn` is not allowed in libraries", why: "Libraries have them, with a `# Safety` section.", mistake: big-unsafe-block }
+      - { text: "Because safe functions are faster", why: "The speed is the same.", mistake: big-unsafe-block }
+      - { text: "Because `unsafe` blocks are checked by the compiler", why: "The compiler does not check what is in the block.", mistake: unsafe-switches-off }
+    explain: "This is how the standard library works: unsafe code inside, a safe door outside, and a rule that the door enforces."
+exercises:
+  - id: first-or-empty
+    title: A safe door for an unchecked read
+    level: warm-up
+    concept: safe-wrapper
+    story: "Halla wants the first fare of a list without the cost of an index check. She also wants the program to stay safe for an empty list."
+    task: "The user types the number of fares, then one fare on each line. Complete `first`: for an empty list it gives `None`. Otherwise it gives `Some` of the item at place 0, read with `get_unchecked` inside a small `unsafe` block, with a comment that starts with `SAFETY:`. Print `first: <fare>` or `empty`."
+    hints:
+      - "The check must come before the unsafe read. What does `list.is_empty()` give you?"
+      - "`if list.is_empty() { return None; }` and then `Some(unsafe { *list.get_unchecked(0) })`."
+      - "Write the comment on the line above the unsafe block: `// SAFETY: the list is not empty, so place 0 exists.`"
+    mustUse:
+      - { pattern: "get_unchecked", say: "The output is right. Please read the item with `get_unchecked`, after the check." }
+    tests:
+      - { stdin: "2\n450\n600\n", expect: "first: 450", about: "two fares" }
+      - { stdin: "0\n", expect: "empty", about: "an empty list" }
+      - { stdin: "1\n99\n", expect: "first: 99", hidden: true, about: "a list with one fare" }
+    solutionNotes: "The unsafe block holds one call, and the line above it says why it is fine. If the check were missing, the program would read memory that does not belong to the list for an empty list: undefined behaviour, which the sandbox would not even report."
+  - id: middle-wrapper
+    title: The contract and the door
+    level: core
+    concept: unsafe-fn
+    story: "A colleague wrote `middle_unchecked`, an `unsafe fn` with a rule in its `# Safety` section. Halla wants a function that anybody can call."
+    task: "The user types the number of numbers, then one number on each line. The starter has `unsafe fn middle_unchecked`. Write `fn middle(list: &[u32]) -> Option<u32>`, which gives `None` for an empty list and otherwise calls `middle_unchecked` in an `unsafe` block, with a `SAFETY:` comment. In `main`, print `middle: <x>` or `empty`."
+    hints:
+      - "Read the `# Safety` section of the given function. What must be true before you call it?"
+      - "`if list.is_empty() { None } else { Some(unsafe { middle_unchecked(list) }) }`."
+      - "In `main`: `match middle(&list) { Some(x) => println!(\"middle: {}\", x), None => println!(\"empty\") }`."
+    mustUse:
+      - { pattern: "fn\\s+middle\\s*\\(", say: "The output is right. Please write a safe `fn middle`." }
+      - { pattern: "unsafe\\s*\\{[^}]*middle_unchecked", say: "Please call `middle_unchecked` inside an `unsafe` block." }
+    tests:
+      - { stdin: "4\n1\n2\n3\n4\n", expect: "middle: 3", about: "an even number of items" }
+      - { stdin: "0\n", expect: "empty", about: "an empty list" }
+      - { stdin: "3\n10\n20\n30\n", expect: "middle: 20", hidden: true, about: "an odd number of items" }
+    solutionNotes: "The door checks the contract of the unsafe function, so callers of `middle` never see the risk. That is the pattern of the standard library: for example `slice::split_at_mut` is a safe function with unsafe code inside."
+  - id: count-safely
+    title: A counter without static mut
+    level: stretch
+    required: false
+    concept: static-mut
+    story: "Pim counts how often the fare check runs, with a `static mut`. Halla says that a counter like this is a data race waiting to happen."
+    task: "The user types the number of fares, then one fare (a whole number) on each line. Use a `static` of type `AtomicU32` to count how often `is_big` is called, with `fetch_add(1, Ordering::Relaxed)`, and no `unsafe` at all. Print `checked <k>, big <b>`, where b is the number of fares over 100."
+    hints:
+      - "`use std::sync::atomic::{AtomicU32, Ordering};` and `static CHECKED: AtomicU32 = AtomicU32::new(0);`."
+      - "In `is_big`: `CHECKED.fetch_add(1, Ordering::Relaxed);` before the comparison."
+      - "In `main`, after the loop: `CHECKED.load(Ordering::Relaxed)`."
+    mustUse:
+      - { pattern: "AtomicU32", say: "The output is right. Please count with an `AtomicU32`." }
+    tests:
+      - { stdin: "3\n50\n150\n300\n", expect: "checked 3, big 2", about: "three fares" }
+      - { stdin: "0\n", expect: "checked 0, big 0", about: "no fares" }
+      - { stdin: "4\n101\n100\n99\n1000\n", expect: "checked 4, big 2", hidden: true, about: "the border at 100" }
+    solutionNotes: "An atomic number may be changed through a shared name, and the processor makes each change in one piece, so there is no data race and no `unsafe`. Whenever you reach for `static mut`, look for an atomic or a `Mutex` first."
+ownWords:
+  prompt: "Pim asks: \"If Rust is safe, why does it have unsafe, and does it switch the checks off?\" Explain."
+  model: "No, unsafe does not switch the checks off. Types and borrows are still checked in an unsafe block. It unlocks five things: reading through a raw pointer, calling an unsafe function, using a static mut, implementing an unsafe trait and reading a union field. These are operations whose rules the compiler cannot prove, so I promise them. If I break a rule, the result is undefined behaviour: not a panic, but anything, and it may look right today. So I keep the unsafe block small, I check the rule in a safe function around it, and I write a SAFETY comment. An unsafe fn gets a Safety section for its callers. The standard library is built this way, with unsafe code inside and a safe door outside."
+references:
+  - { title: "The Rust Programming Language: Unsafe Rust", url: "https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html" }
+  - { title: "The Rustonomicon: Meet Safe and Unsafe", url: "https://doc.rust-lang.org/nomicon/meet-safe-and-unsafe.html" }
+  - { title: "The Rust Reference: Behavior considered undefined", url: "https://doc.rust-lang.org/reference/behavior-considered-undefined.html" }
+  - { title: "Miri, an interpreter for Rust that detects undefined behaviour", url: "https://github.com/rust-lang/miri" }

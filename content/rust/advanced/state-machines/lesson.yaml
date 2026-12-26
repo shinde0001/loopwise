@@ -1,0 +1,439 @@
+id: state-machines
+title: "States as enums: wrong states cannot be written"
+tagline: One enum with data in each variant makes a nonsense state impossible to write, and the compiler checks every move from state to state.
+minutes: 35
+concepts: [illegal-states, enum-data, transition, exhaustive-pairs, typestate, enum-or-typestate]
+requires: [generic-design]
+goals:
+  - Explain why two bools can describe a state that does not exist, and why an enum cannot
+  - Write an enum whose variants carry their own data, and a function that moves from one state to the next
+  - Use a `match` on a pair (state, event) so that Rust names every combination you forgot
+  - Choose between an enum state machine and the typestate pattern with one type per state
+example:
+  output: |
+    Refused: nobody on board
+    Now docked at North Pier with 0 on board
+    Now docked at North Pier with 40 on board
+    Now sailing to Ash Bay with 40 on board
+    Refused: cannot board while sailing
+    Now sailing to Ash Bay with 40 on board
+    Now docked at Ash Bay with 0 on board
+  lines:
+    "1": "The ferry is in exactly one of two states. `Status` is an enum, a type with a fixed list of variants."
+    "2": "Docked carries what only a docked ferry has: its port and the number of passengers."
+    "3": "Sailing carries what only a sailing ferry has: the port it goes to. It has no `port` where it stands, so nobody can ask for one."
+    "6": "The things that can happen, also an enum. These are called events."
+    "7": "Board carries the number of passengers who walk on."
+    "8": "Depart carries the name of the port it sails to."
+    "9": "Arrive carries nothing. It just happens."
+    "12": "`next` takes the state by borrow and the event by value. It gives back the new state, or an error text. It never changes anything itself."
+    "13": "One `match` on a pair, the state and the event. Rust checks that every pair is written down: two states times three events, six arms."
+    "14": "Docked and Board: stay docked, with more passengers. `port.clone()` makes a copy of the text, because `status` is only borrowed."
+    "15": "Docked and Depart: the `..` says that we do not need the port here. `to` is the port from the event."
+    "16": "A ferry without passengers does not sail."
+    "17": "Refuse: the text says why."
+    "18": "Otherwise: somebody is on board."
+    "19": "The new state is Sailing, with the same passengers. `*boarded` reads the number behind the borrow."
+    "22": "Docked and Arrive: a ferry that is not sailing cannot arrive."
+    "23": "Sailing and Board: nobody can walk on a ferry on the water."
+    "24": "Sailing and Depart: it is on its way already."
+    "25": "Sailing and Arrive: it docks at the port it was sailing to, and everybody leaves."
+    "30": "A `match` on the state, with one arm per variant and nothing left over."
+    "29": "`describe` writes a state as text. Its match has one arm per variant, with nothing left over."
+    "31": "A docked ferry: its port and the passengers."
+    "32": "A sailing ferry: where it goes and the passengers."
+    "37": "The start: docked at North Pier, nobody on board. `mut`, because `status` will be replaced."
+    "38": "Five events in a list. The first one is wrong on purpose: nobody is on board yet."
+    "39": "One event after another. The loop takes each event out of the list, by value."
+    "40": "Ask `next` for the new state. `&status` lends the old one to look at."
+    "41": "It worked: the new state replaces the old one."
+    "42": "It did not work: say why. The state stays what it was."
+    "44": "After every event, show the state."
+demos:
+  bools-nonsense: { output: "docked: true, sailing: true, on board: 12\n" }
+  typestate: { output: "45 on board at North Pier\nsailing to Ash Bay with 45 on board\ndocked at Ash Bay with 0 on board\n" }
+  typestate-refused: { fails: no-method }
+  used-state: { fails: use-after-move }
+  missing-arm: { fails: non-exhaustive }
+  write-it: { output: "Refused: the gangway is raised\nlowered, 4 passed\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: illegal-states
+    prompt: "A `Ferry` has `docked: bool` and `sailing: bool`. The program above printed docked true and sailing true at once. How many combinations of the two bools can the program hold, and how many of them describe a real ferry?"
+    options:
+      - { text: "Four can be held, and two describe a real ferry: docked or sailing", correct: true }
+      - { text: "Two can be held, and both describe a real ferry", why: "Each bool has its own two values. How many pairs do two bools make?", mistake: counts-bools }
+      - { text: "Four can be held, and all four describe a real ferry", why: "Docked and sailing at the same time: where is that ferry?", mistake: all-states-real }
+      - { text: "Only two can be held, because Rust refuses nonsense", why: "Rust checks types, not meaning. Both bools can be true.", mistake: types-check-meaning }
+    explain: "Two bools make four pairs, and one or two of them mean nothing. Every function that reads them must guess what to do in that case. The bug report in the open was exactly that."
+  - id: what-is-enum
+    type: choice
+    concept: enum-data
+    prompt: "A value of type `Status` holds either Docked or Sailing. What does the value contain?"
+    options:
+      - { text: "Both variants, and a flag that tells which one is used", why: "Then Sailing would still have a port. What would that port mean?", mistake: enum-holds-all }
+      - { text: "Exactly one variant, with the data of that variant only", correct: true }
+      - { text: "The data of the first variant, and the second if it is set", why: "A variant is not optional. The value is one or the other.", mistake: enum-holds-all }
+      - { text: "Only the name of the variant, and the data is kept elsewhere", why: "The fields live inside the variant. Try `Status::Docked { port, boarded }` in a match.", mistake: enum-name-only }
+    explain: "An enum value is always in one variant, and that variant has its own fields. A sailing ferry has no port it stands in, so the question cannot even be asked."
+  - id: predict-describe
+    type: output
+    concept: enum-data
+    prompt: "What appears?"
+    code: |
+      enum Status {
+          Docked { port: String, boarded: u32 },
+          Sailing { to: String, boarded: u32 },
+      }
+
+      fn describe(status: &Status) -> String {
+          match status {
+              Status::Docked { port, boarded } => format!("{} at {}", boarded, port),
+              Status::Sailing { to, boarded } => format!("{} to {}", boarded, to),
+          }
+      }
+
+      fn main() {
+          let a = Status::Sailing { to: String::from("Old Mill"), boarded: 7 };
+          let b = Status::Docked { port: String::from("Reed Point"), boarded: 0 };
+          println!("{}", describe(&a));
+          println!("{}", describe(&b));
+      }
+    answer: "7 to Old Mill\n0 at Reed Point"
+    hint: Which arm matches the first value?
+    explain: "`a` is Sailing, so the second arm runs, and `b` is Docked, so the first one does."
+  - id: fill-variant
+    type: blank
+    concept: enum-data
+    prompt: "Fill the gap, so that the ferry is a sailing one."
+    code: |
+      enum Status {
+          Docked { port: String, boarded: u32 },
+          Sailing { to: String, boarded: u32 },
+      }
+
+      fn main() {
+          let status = Status::____ { to: String::from("Ash Bay"), boarded: 3 };
+          let other = Status::Docked { port: String::from("Old Mill"), boarded: 0 };
+          for s in [status, other] {
+              match s {
+                  Status::Docked { port, boarded } => println!("at {} with {}", port, boarded),
+                  Status::Sailing { to, boarded } => println!("to {} with {}", to, boarded),
+              }
+          }
+      }
+    accept: ["Sailing"]
+    hint: Which variant has a field named `to`?
+    explain: "Only `Sailing` has the fields `to` and `boarded` in this order. The program prints `to Ash Bay with 3`, and then `at Old Mill with 0`."
+  - id: why-pairs
+    type: choice
+    concept: exhaustive-pairs
+    prompt: "`next` matches on the pair `(status, event)`. What does that give you?"
+    options:
+      - { text: "It is faster than two separate matches", why: "Speed is not the reason. What does Rust check about a match?", mistake: pairs-for-speed }
+      - { text: "Every state with every event must have an arm, and Rust says which pair is missing", correct: true }
+      - { text: "Rust picks the right arm by trying the pairs in a random order", why: "Arms are tried from the top, always in the same order.", mistake: pairs-random }
+      - { text: "The state is changed inside the match, so there is no need to return anything", why: "`next` only borrows the state. Where does the new state come from?", mistake: pairs-mutate }
+    explain: "A pair of enums is a table with one cell for each state and event. The compiler walks the whole table, and refuses the program if a cell is empty."
+  - id: add-variant
+    type: choice
+    concept: exhaustive-pairs
+    prompt: "You add a third variant, `Repair`, to `Status`, and change nothing else. What happens?"
+    options:
+      - { text: "The program builds, and a Repair ferry is refused every event", why: "That would happen with a `_ =>` arm. Does `next` have one?", mistake: wildcard-hides }
+      - { text: "The program builds and panics when a ferry is in Repair", why: "Panics are found by running. This is found before.", mistake: checked-late }
+      - { text: "Rust refuses `next` and `describe`, and names the pairs and the variant that are not covered", correct: true }
+      - { text: "Only `main` is refused, because it creates the status", why: "`main` does not mention Repair. The functions that match on it do.", mistake: wildcard-hides }
+    explain: "Every `match` without a `_` arm must name the new variant. The compiler gives you the list of places to fix, and nothing is forgotten."
+  - id: predict-next
+    type: output
+    concept: transition
+    prompt: "The three events go into `next`, one after another. What appears?"
+    code: |
+      #[derive(Debug)]
+      enum Lock {
+          Open,
+          Closed { count: u32 },
+      }
+
+      fn step(lock: &Lock, order: &str) -> Result<Lock, String> {
+          match (lock, order) {
+              (Lock::Open, "close") => Ok(Lock::Closed { count: 1 }),
+              (Lock::Closed { count }, "close") => Ok(Lock::Closed { count: count + 1 }),
+              (Lock::Closed { .. }, "open") => Ok(Lock::Open),
+              (Lock::Open, "open") => Err(String::from("already open")),
+              _ => Err(String::from("unknown")),
+          }
+      }
+
+      fn main() {
+          let mut lock = Lock::Open;
+          for order in ["close", "close", "open", "open"] {
+              match step(&lock, order) {
+                  Ok(new_lock) => lock = new_lock,
+                  Err(message) => println!("{}", message),
+              }
+              println!("{:?}", lock);
+          }
+      }
+    answer: "Closed { count: 1 }\nClosed { count: 2 }\nOpen\nalready open\nOpen"
+    hint: A refused event leaves the state as it was, and the state is printed after every order.
+    explain: "Close twice counts to 2, open goes back to Open, and the second open is refused. The state is printed after every order, also after a refusal."
+  - id: typestate-after
+    type: choice
+    concept: typestate
+    prompt: "In the typestate version, `depart(self, ...)` takes `self` by value. After `let sailing = ferry.depart(\"Ash Bay\");`, can the program still use `ferry`?"
+    options:
+      - { text: "Yes, `ferry` is unchanged, `depart` only read it", why: "`self` by value means the value moves into the call.", mistake: self-is-borrow }
+      - { text: "Yes, but only to read `boarded`", why: "A moved value cannot be read either.", mistake: self-is-borrow }
+      - { text: "No, `ferry` moved into `depart`, and Rust refuses any later use", correct: true }
+      - { text: "No, the program panics when `ferry` is used", why: "This is found when building, as in the demo with `used-state`.", mistake: checked-late }
+    explain: "The old state is consumed. Nobody can hold a docked ferry that is also sailing, because there is only one value, and it is now a `Sailing`."
+  - id: typestate-error
+    type: choice
+    concept: typestate
+    prompt: "In the typestate program, `ferry.board(5)` is called on a `Sailing`. When does the student find out?"
+    options:
+      - { text: "When the program runs, as a panic", why: "No code is written that could panic here.", mistake: checked-late }
+      - { text: "When the program runs, as a `Refused:` line", why: "Refused lines come from `Result` values. There is none here.", mistake: checked-late }
+      - { text: "Never: the call just does nothing", why: "The method does not exist on a Sailing. What does Rust do with a call to a missing method?", mistake: self-is-borrow }
+      - { text: "When building: Sailing has no method named `board`", correct: true }
+    explain: "The wrong order cannot even be written. The error shows before the program starts, which is the earliest place for it."
+  - id: bug-wildcard
+    type: bug
+    concept: exhaustive-pairs
+    prompt: "A sailing ferry never arrives: every `Arrive` is refused. Choose the line with the mistake."
+    code: |
+      enum Status {
+          Docked,
+          Sailing,
+      }
+
+      enum Event {
+          Depart,
+          Arrive,
+      }
+
+      fn next(status: &Status, event: Event) -> Result<Status, String> {
+          match (status, event) {
+              (Status::Docked, Event::Depart) => Ok(Status::Sailing),
+              (Status::Sailing, _) => Err(String::from("already sailing")),
+              (Status::Sailing, Event::Arrive) => Ok(Status::Docked),
+              _ => Err(String::from("no")),
+          }
+      }
+
+      fn main() {
+          println!("{}", next(&Status::Sailing, Event::Arrive).is_ok());
+      }
+    line: 14
+    hint: Arms are tried from the top. Which arm catches Arrive first?
+    explain: "`(Status::Sailing, _)` matches every event, so the arm below it is never reached. Name the events you mean, and Rust also warns about an arm that can never run."
+  - id: enum-or-typestate
+    type: choice
+    concept: enum-or-typestate
+    prompt: "The orders come from lines that people type, in any order, while the program runs. Which design fits?"
+    options:
+      - { text: "One type per state, as in the typestate version", why: "The order is not known when the program is written. Where would the wrong order be refused?", mistake: typestate-for-input }
+      - { text: "An enum for the state, and `next` that gives back a `Result`", correct: true }
+      - { text: "Two bools, because they are the simplest", why: "That is the bug of the open.", mistake: bools-simplest }
+      - { text: "A `String` with the name of the state", why: "Then nothing checks the names, and nothing checks the data of a state.", mistake: bools-simplest }
+    explain: "The typestate pattern catches wrong order when the code is written, so it needs the order to be known in the code. Orders from outside arrive when the program runs, so refusing them must happen then, with an enum and a Result."
+  - id: wildcard-cost
+    type: choice
+    concept: exhaustive-pairs
+    prompt: "A colleague ends the `match` in `next` with `_ => Err(String::from(\"not allowed\"))` instead of naming the last pairs. What is the cost?"
+    options:
+      - { text: "The program becomes slower", why: "The cost is not at running time.", mistake: pairs-for-speed }
+      - { text: "A state or event added later is refused everywhere, and the compiler says nothing", correct: true }
+      - { text: "The program no longer builds", why: "`_` is allowed and is often used.", mistake: wildcard-hides }
+      - { text: "The state is lost when `_` runs", why: "`next` only borrows the state. It cannot lose it.", mistake: pairs-mutate }
+    explain: "A `_` arm silences the check. A new variant slides into it without a word. For a state machine, name every pair, so that a change in the design shows up at every place."
+check:
+  - id: c-meaning
+    type: choice
+    concept: illegal-states
+    prompt: "What does \"make wrong states impossible to write\" mean for the ferry?"
+    options:
+      - { text: "The types allow only the combinations that exist, so a nonsense state is refused when building", correct: true }
+      - { text: "The program checks the state at every step and stops when it is wrong", why: "That is checking while running. The wish is that the wrong state cannot exist at all.", mistake: checked-late }
+      - { text: "Every field gets a comment that says what is allowed", why: "Comments are not checked by anybody.", mistake: types-check-meaning }
+      - { text: "Only one person may change the state", why: "Who changes it is not the question. What it can hold is.", mistake: types-check-meaning }
+    explain: "The design moves the rule into the types. What the types cannot hold, the program cannot do."
+  - id: c-output
+    type: output
+    concept: transition
+    prompt: "What appears?"
+    code: |
+      enum Gate {
+          Shut,
+          Open { people: u32 },
+      }
+
+      fn pass(gate: &Gate, n: u32) -> Result<Gate, String> {
+          match gate {
+              Gate::Shut => Err(String::from("shut")),
+              Gate::Open { people } => Ok(Gate::Open { people: people + n }),
+          }
+      }
+
+      fn main() {
+          let mut gate = Gate::Shut;
+          for n in [3, 4] {
+              match pass(&gate, n) {
+                  Ok(new_gate) => gate = new_gate,
+                  Err(message) => println!("{}", message),
+              }
+              if n == 3 {
+                  gate = Gate::Open { people: 0 };
+              }
+          }
+          if let Gate::Open { people } = gate {
+              println!("{} passed", people);
+          }
+      }
+    answer: "shut\n4 passed"
+    hint: The gate is opened after the first number, not before.
+    explain: "At n = 3 the gate is shut, so `pass` refuses, and then the program opens the gate with nobody through. At n = 4 four people pass."
+  - id: c-blank
+    type: blank
+    concept: exhaustive-pairs
+    prompt: "Fill the gap, so that Rust checks every state of the gate and no arm is forgotten."
+    code: |
+      enum Gate {
+          Shut,
+          Open,
+      }
+
+      fn word(gate: &Gate) -> &'static str {
+          ____ gate {
+              Gate::Shut => "shut",
+              Gate::Open => "open",
+          }
+      }
+
+      fn main() {
+          println!("{}", word(&Gate::Open));
+          println!("{}", word(&Gate::Shut));
+      }
+    accept: ["match"]
+    hint: The keyword that compares a value with a list of patterns.
+    explain: "`match` must cover every variant. With a missing arm, Rust refuses the program. The program prints `open` and `shut`."
+  - id: c-data
+    type: choice
+    concept: enum-data
+    prompt: "Why does `Sailing` carry `to`, and `Docked` carry `port`, instead of both carrying one `port` field?"
+    options:
+      - { text: "Because Rust forbids two variants with the same field name", why: "Two variants may use the same name.", mistake: enum-name-only }
+      - { text: "To save memory", why: "The saving is small. The reason is about meaning.", mistake: pairs-for-speed }
+      - { text: "Because each field exists only in the state where it means something", correct: true }
+      - { text: "So that `match` can tell the variants apart", why: "`match` looks at the variant, not at the name of a field.", mistake: enum-holds-all }
+    explain: "A docked ferry stands at a port, a sailing ferry goes to one. Two names, two meanings, and neither exists in the other state."
+  - id: c-typestate
+    type: choice
+    concept: typestate
+    prompt: "What is the main limit of the typestate pattern (one struct per state)?"
+    options:
+      - { text: "It is much slower than an enum", why: "The types vanish when building. Speed is not the limit.", mistake: pairs-for-speed }
+      - { text: "It cannot refuse wrong orders", why: "It refuses them, and earlier than any other way.", mistake: typestate-for-input }
+      - { text: "Values of different states have different types, so one list cannot hold them together", correct: true }
+      - { text: "It needs `unsafe`", why: "It is plain safe Rust.", mistake: checked-late }
+    explain: "A `Docked` and a `Sailing` are two types. A `Vec` holds one type, so a fleet in mixed states needs an enum around them. That is why input from outside is handled with an enum."
+  - id: c-wildcard
+    type: choice
+    concept: exhaustive-pairs
+    prompt: "Which arm is the safest last line of a state machine's `match`?"
+    options:
+      - { text: "`_ => Err(String::from(\"no\"))`, as it catches everything", why: "It also catches the pair you forgot, and says nothing.", mistake: wildcard-hides }
+      - { text: "`_ => panic!()`, so that a mistake is loud", why: "A panic is loud, but only when the pair happens.", mistake: wildcard-hides }
+      - { text: "The last named pair, with no `_` arm at all", correct: true }
+      - { text: "An empty arm `_ => {}`", why: "Then a forgotten pair does nothing, and nobody knows.", mistake: wildcard-hides }
+    explain: "With every pair named, Rust itself is the list of what is left to decide. A new variant is a compiler error, not a surprise in production."
+  - id: c-bug
+    type: bug
+    concept: illegal-states
+    prompt: "The ferry can be docked and sailing at the same time. Choose the line that makes this possible."
+    code: |
+      struct Ferry {
+          docked: bool,
+          sailing: bool,
+      }
+
+      fn depart(ferry: &mut Ferry) {
+          ferry.sailing = true;
+      }
+
+      fn main() {
+          let mut ferry = Ferry { docked: true, sailing: false };
+          depart(&mut ferry);
+          println!("{} {}", ferry.docked, ferry.sailing);
+      }
+    line: 1
+    hint: The cause is not in the function. Look at how the state is stored.
+    explain: "Two bools can disagree, and the function cannot know. The `struct` itself is the mistake: a state should be one enum, not two flags."
+exercises:
+  - id: gangway-log
+    title: Raise and lower the gangway
+    level: warm-up
+    concept: enum-data
+    story: "The gangway is either raised or lowered. The harbour log shows what the crew did, and refuses what makes no sense."
+    task: "The user types a number, then that many orders: `lower` or `raise`. The gangway starts raised. Replace the bool of the starter by an enum with two variants and a function `step(&Gangway, &str) -> Result<Gangway, String>`. Print `Gangway lowered` or `Gangway raised` after an order that worked. Print `Refused: already lowered` or `Refused: already raised` for an order that changes nothing, and `Refused: unknown order` for any other text."
+    hints:
+      - "A bool has two values, and so does your enum. What is the first thing that the bool cannot do?"
+      - "Match on the pair `(gangway, order)`, with `order` as a `&str`: `(Gangway::Raised, \"lower\") => Ok(Gangway::Lowered)`."
+      - "Four arms for the two states and two orders, and `_ => Err(String::from(\"unknown order\"))` last. In main: `Ok(new_gangway) => gangway = new_gangway`."
+    mustUse:
+      - { pattern: "enum\\s+\\w+", say: "The output is right. Please describe the state with an enum." }
+      - { pattern: "fn\\s+step\\s*\\([^)]*\\)\\s*->\\s*Result", say: "Please write `step`, which gives back a Result." }
+    tests:
+      - { stdin: "4\nlower\nlower\nraise\nraise\n", expect: "Gangway lowered\nRefused: already lowered\nGangway raised\nRefused: already raised", about: "orders that repeat" }
+      - { stdin: "2\nraise\nlower\n", expect: "Refused: already raised\nGangway lowered", about: "raise at the start" }
+      - { stdin: "1\nopen\n", expect: "Refused: unknown order", about: "unknown order" }
+      - { stdin: "5\nlower\nsing\nraise\nlower\nLOWER\n", expect: "Gangway lowered\nRefused: unknown order\nGangway raised\nGangway lowered\nRefused: unknown order", hidden: true, about: "unknown text between good orders, and capitals" }
+    solutionNotes: "The enum has the same two values as the bool, but now the second order in a row is a pair that you can name and refuse. The state is changed in one place only: main. Everything else only looks."
+  - id: deck-load
+    title: The car deck
+    level: core
+    concept: transition
+    story: "The car deck holds ten cars. It is empty, partly loaded, or full, and each state has its own rules."
+    task: "The user types a number, then that many orders: `load,N` or `unload`. Make an enum `Deck` with `Empty`, `Loading(u32)` and `Full`, and write `load` and `unload` functions that give back a `Result<Deck, String>`. After an order that worked, print `Deck: empty`, `Deck: 4 of 10` or `Deck: full` (exactly ten cars is full). Print `Refused: deck is full`, `Refused: no room` (more than ten in all), `Refused: deck is empty`, `Refused: bad number` (not a whole number, or 0) or `Refused: unknown order`. A refused order leaves the deck as it was."
+    hints:
+      - "How many cars are on the deck in each of the three states? Empty has 0, Full has 10."
+      - "In `load`: find the number now (`Empty` is 0, `Loading(k)` is k, `Full` is refused at once), then compare `now + n` with 10."
+      - "`now + n > 10` is `no room`, `now + n == 10` gives `Deck::Full`, anything else gives `Deck::Loading(now + n)`. Parse with `match parts[1].parse() { Ok(n) => ..., Err(_) => Err(...) }`."
+    mustUse:
+      - { pattern: "enum\\s+Deck", say: "The output is right. Please describe the deck with an enum." }
+      - { pattern: "Loading\\s*\\(", say: "Please keep the number of cars inside the variant Loading." }
+    tests:
+      - { stdin: "5\nload,4\nload,7\nload,6\nunload\nunload\n", expect: "Deck: 4 of 10\nRefused: no room\nDeck: full\nDeck: empty\nRefused: deck is empty", about: "load until full" }
+      - { stdin: "3\nload,10\nload,1\nunload\n", expect: "Deck: full\nRefused: deck is full\nDeck: empty", about: "exactly ten is full" }
+      - { stdin: "4\nload,0\nload,x\nload,-2\npark\n", expect: "Refused: bad number\nRefused: bad number\nRefused: bad number\nRefused: unknown order", about: "wrong numbers and an unknown order" }
+      - { stdin: "6\nload,3\nload,3\nload,4\nunload\nload,11\nload,10\n", expect: "Deck: 3 of 10\nDeck: 6 of 10\nDeck: full\nDeck: empty\nRefused: no room\nDeck: full", hidden: true, about: "11 at once, and 10 at once" }
+    solutionNotes: "Each variant carries only what it needs: Empty and Full know their number from their name, Loading carries it. A refused order returns Err, and main does not replace the deck, so the state cannot be left half changed."
+  - id: voyage
+    title: A voyage in four states
+    level: stretch
+    required: false
+    concept: exhaustive-pairs
+    story: "A voyage goes through four states, always in this order: boarding, closed, sailing, arrived. Halla wants every wrong order refused with its reason."
+    task: "The user types a number, then that many orders: `board,N`, `close`, `depart`, `arrive`. The voyage starts in `boarding` with nobody on board. `board,N` works only while boarding and adds N people. `close` works only while boarding, and only if someone is on board (`Refused: nobody on board`). `depart` works only when closed, `arrive` only when sailing. After an order that worked, print `State: <name>`. For an order in the wrong state print `Refused: cannot <order> while <name>` (the order without its number, for example `cannot board while closed`). After `arrived`, every order gives `Refused: voyage is over`. A number that is not a whole number gives `Refused: bad number`, any other text `Refused: unknown order`. At the end print `Final: <name>`."
+    hints:
+      - "Four states, four kinds of order. Which pairs work? The others are refused."
+      - "Match on `(state, name, number of parts)` after `order.split(',')`, or on the pair `(state, kind of order)`. Put the `Arrived` arm first."
+      - "Keep a helper `fn name(&Voyage) -> &'static str`, and use it for the state lines and for the text `cannot ... while ...`."
+    mustUse:
+      - { pattern: "enum\\s+\\w+", say: "The output is right. Please describe the voyage with an enum." }
+    tests:
+      - { stdin: "6\nboard,2\nboard,3\nclose\ndepart\narrive\nboard,1\n", expect: "State: boarding\nState: boarding\nState: closed\nState: sailing\nState: arrived\nRefused: voyage is over\nFinal: arrived", about: "a whole voyage" }
+      - { stdin: "4\nclose\nboard,x\ndepart\narrive\n", expect: "Refused: nobody on board\nRefused: bad number\nRefused: cannot depart while boarding\nRefused: cannot arrive while boarding\nFinal: boarding", about: "wrong orders while boarding" }
+      - { stdin: "5\nboard,1\nclose\nboard,1\nclose\narrive\n", expect: "State: boarding\nState: closed\nRefused: cannot board while closed\nRefused: cannot close while closed\nRefused: cannot arrive while closed\nFinal: closed", about: "wrong orders while closed" }
+      - { stdin: "5\nboard,1\nclose\ndepart\nsing\ndepart\n", expect: "State: boarding\nState: closed\nState: sailing\nRefused: unknown order\nRefused: cannot depart while sailing\nFinal: sailing", hidden: true, about: "unknown text, and depart twice" }
+    solutionNotes: "Four states and four orders make sixteen pairs, and the `_` arms only catch the pairs that the wrong-state message handles the same way. The state `arrived` is final: one arm at the top refuses everything."
+ownWords:
+  prompt: "Pim asks: \"Why not keep two bools, docked and sailing? What does an enum do better?\" Explain it."
+  model: "Two bools can hold four combinations, and some of them mean nothing, such as docked and sailing at once. Every function then has to guess. An enum has one variant at a time, and each variant carries only the data that makes sense in that state. A function next(&Status, Event) gives back a new state or an error text, and a match on the pair of state and event makes Rust check that every combination is written down. If I add a state, Rust names every place that must change. For orders that come from outside, an enum with a Result is right. If the order is known in the code, one type per state, called typestate, makes a wrong call a compile error."
+references:
+  - { title: "The Rust Programming Language: Defining an enum", url: "https://doc.rust-lang.org/book/ch06-01-defining-an-enum.html" }
+  - { title: "Rust Design Patterns: Use custom types to make illegal states unrepresentable", url: "https://rust-unofficial.github.io/patterns/" }
+  - { title: "The Embedded Rust Book: Static guarantees (typestate)", url: "https://docs.rust-embedded.org/book/static-guarantees/typestate-programming.html" }

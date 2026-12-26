@@ -53,7 +53,8 @@ export default async function LevelPage({ params, searchParams }: Props) {
         <Sign title={name} lines={[l.name, levelName]} />
         <div className="wrap">
           <p className="big">{course?.intro ?? plan.say}</p>
-          {course && <p>{done} of {lessons.length} lessons complete. {written < lessons.length && `${written} ready to study now, the others are being written.`}</p>}
+          {course && !written && <p>This level is planned. Its lessons are not written yet. Below you see all its topics, in order.</p>}
+          {course && written > 0 && <p>{done} of {lessons.length} lessons complete. {written < lessons.length && `${written} ready to study now, the others are being written.`}</p>}
           {closedLesson && current && <p role="status"><b>“{closedLesson.title}” is still closed.</b> Each lesson builds on the one before it, so it opens when you have completed the lessons above it. Your place is “{current.title}”.</p>}
           {current && <Link className="btn main" href={`/learn/${language}/${level}/${current.id}`}>{states[current.id] === "started" ? "Continue" : "Start"} with “{current.title}”</Link>}
         </div>

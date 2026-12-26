@@ -1,0 +1,235 @@
+=== open | Seven bytes, twelve bytes
+
+The protocol team of the Lake Line wants to send each ticket as a block of bytes to the ticket machines on the other lakes. They ask Halla how big one ticket is. Halla runs a short program.
+
+<Code name="padding" title="Add up the fields, and ask the compiler" edit />
+
+<Say who="Pim" role="ticket window">One byte, four bytes and two bytes: that is seven. Why does it say twelve? Where do the other five go?</Say>
+
+<Say who="Halla" role="harbour master">Look at where each field starts.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Size, alignment and padding
+
+### Size and alignment
+
+Every type has two numbers.
+
+- The **size** is how many bytes a value takes: `size_of::<T>()`.
+- The **alignment** is a rule for the address: a value must start at an address that is a multiple of its alignment, `align_of::<T>()`.
+
+<Code name="primitive-sizes" title="The numbers of the simple types" edit />
+
+For the simple types, the alignment is the same as the size. (The numbers here are for the 64-bit computers of this course. A `usize` and a pointer take 8 bytes on them, and 4 on a 32-bit computer.) Why the rule? A processor reads memory in blocks. A `u32` that starts at a multiple of 4 is in one block. A `u32` that crosses the border between two blocks needs two reads, or is not allowed at all on some processors.
+
+<Ask id="align-meaning" />
+
+Think of a shelf with compartments of different widths, and a rule: a wide box must stand on a mark that is a multiple of its width. A narrow box goes anywhere, but if a wide box follows it, some compartments stay empty.
+
+### Padding
+
+In a struct, each field starts at the next place that is a multiple of its alignment. Bytes between two fields are **padding**: they hold nothing. At the end, the size is rounded up to the biggest alignment of any field, so that in an array of such structs, every item (and so every field) stays aligned.
+
+For the ticket: `class` (1 byte) at 0. `seat` (a `u32`) must start at a multiple of 4, so at 4: bytes 1 to 3 are padding. `deck` (a `u16`) at 8. The end is 10, rounded up to a multiple of 4: 12.
+
+<Ask id="predict-size" />
+<Ask id="predict-offset" />
+
+### The order of the fields
+
+<Code name="reorder" title="One struct, three orders" edit />
+
+With `repr(C)`, the order that you write is the order in memory. Biggest alignment first leaves no gaps between fields. In a **normal** Rust struct, the compiler is free to reorder, and today it does exactly this. Rust does not promise its layout, so you cannot rely on the order of the fields, and for a normal struct only `size_of` and `align_of` make sense to ask.
+
+<Ask id="reorder-choice" />
+<Ask id="normal-struct" />
+
+### `repr(C)`: when the order matters
+
+`#[repr(C)]` says: use the layout of the C language, in the order written. You need it when something else must read the bytes: a C library, a file format, a network message, a piece of hardware.
+
+<Ask id="repr-c-when" />
+
+Try it. Move the fields, and watch the size. The messages come from the real compiler (a test checks them).
+
+<LayoutLabRsa />
+
+<Note>
+
+**The idea in three lines**
+
+- Every type has a size and an alignment: a value must start at an address that is a multiple of its alignment.
+- In a struct, each field starts at a multiple of its alignment, so padding appears, and the size is rounded up to the biggest alignment.
+- A normal struct may be reordered by the compiler. `repr(C)` keeps the order written, and is for talking to other languages, files and hardware.
+
+</Note>
+
+=== inside | What else has a size
+
+### Enums and the niche
+
+An enum is a tag plus room for its biggest variant.
+
+<Code name="enum-size" title="Sizes of two enums" edit />
+
+Some types have **spare patterns**: values that are never used. A reference is never 0. A `bool` is only 0 or 1. Rust uses such a **niche** to write a case of an enum without any tag. That is why `Option<&T>` and `Option<Box<T>>` are no larger than the pointer, and a null pointer is how `None` is stored:
+
+<Code name="niche" title="Option, with and without a niche" edit />
+
+<Ask id="predict-niche" />
+<Ask id="option-u32" />
+<Ask id="enum-size-ask" />
+
+### Types that take no room
+
+<Code name="zero-sized" title="Zero, and arrays" edit />
+
+A type of size 0 carries no data. `()`, a unit struct such as `Marker`, and an array of no items are all free. An array has no padding between its items: its size is the number of items times the size of one.
+
+<Ask id="zero-sized-ask" />
+
+### Bytes you can see
+
+A number is stored as bytes. The order of the bytes depends on the processor: most computers put the smallest byte first (called little-endian). The methods `to_le_bytes` and `from_le_bytes` always use this order, so the result is the same on every computer.
+
+<Code name="bytes-view" title="A number as bytes" edit />
+
+### Packing
+
+`#[repr(C, packed)]` removes all padding. The struct is the sum of its fields, but fields may be misaligned.
+
+<Code name="packed" title="A packed struct of 7 bytes" edit />
+
+Rust refuses a reference to a field of a packed struct, because the reference promises alignment. You copy the value out instead (`let seat = t.seat;`). Packing helps when you must match an external format byte by byte. In your own structs it makes access slower, or impossible on some processors.
+
+<Ask id="packed-ask" />
+
+<Deeper title="For the curious: unions, and why transmute is unsafe">
+
+A **union** is the fifth thing that needs `unsafe`. Its fields all start at the same place, and share the same bytes: you write a `u32`, and read the same four bytes as a `[u8; 4]`. Rust cannot know which field holds a valid value, so reading is `unsafe`. The function `std::mem::transmute` does something similar: it reads the bytes of a value as another type. It is `unsafe` too, and wrong in subtle ways: the size must be the same, and the bytes must be a valid value of the new type, or the result is undefined behaviour. Prefer the safe methods, such as `to_le_bytes` and `from_le_bytes`.
+
+</Deeper>
+
+=== read | Read the layout
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="A struct with a gap of five bytes" edit />
+
+Move `fare: u64` to the top of the struct. How does the size change, and where does each field start?
+
+=== predict | Where do the bytes go?
+
+<Ask id="bug-padding" />
+
+<Ask id="fill-size" />
+
+<Ask id="fill-align" />
+
+=== write | Tidy up a struct
+
+<Say who="Halla" role="harbour master">The crossing record was 24 bytes. I put the big field first. Look at where each field starts now.</Say>
+
+<Code name="write-it" title="The tidy crossing" edit />
+
+<Try>
+
+- Remove `#[repr(C)]` and see that the size is the same.
+- Change `fare: u64` to `fare: u32`. What are the size and the offsets now?
+- Add a `flag: bool` after `open`. Does the size change?
+- Move `open` to the top, and read the offsets again.
+
+</Try>
+
+=== solve | Layouts at work
+
+<Exercise id="smaller-struct" />
+
+<Exercise id="layout-size" />
+
+<Exercise id="best-order" />
+
+=== judge | Use it well
+
+### When to care
+
+In most programs, never: the compiler already orders a normal struct well. Care when:
+
+- you use `repr(C)` for a C library or a file format, and then the order is part of the format,
+- you have millions of small structs, and the size decides how many fit into memory and into the processor cache,
+- you send bytes over a network or a file, and the receiver must read them in the same layout.
+
+For bytes that leave your program, writing each field in a defined order (for example with `to_le_bytes`) is often better than copying a struct, because the layout of a struct may change.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Thinking the size is the sum of the fields">
+
+Padding makes it larger. Always ask `size_of`, and when it matters, `offset_of`.
+
+</Trap>
+
+<Trap title="Depending on the layout of a normal struct">
+
+Rust does not promise the field order of a struct without `repr`. A new compiler version may change it. If another program must read the bytes, say `repr(C)`.
+
+</Trap>
+
+<Trap title="Copying a struct as bytes to a file">
+
+The padding bytes hold nothing that you can rely on, and a file written on one computer may not be readable on another (the byte order may differ). Write the fields one by one, in a format that you define.
+
+</Trap>
+
+<Trap title="References to packed fields">
+
+A reference promises alignment. A field of a packed struct has none. Copy the value out.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Network and file formats**: a header that is "8 bytes" is a `repr(C)` struct with a fixed order and size.
+- **Calling C**: every struct that crosses the border to C is `repr(C)`.
+- **Performance work**: shrinking a struct from 24 to 16 bytes can make an array of a million of them fit better into the processor cache.
+
+### Interview questions
+
+<Interview q="What are size and alignment, and how do they relate to padding?">
+Size is the number of bytes of a type, alignment the multiple that its address must have. In a struct, each field is placed at the next multiple of its alignment, which leaves padding, and the size is rounded up to the largest alignment, so that array elements stay aligned.
+</Interview>
+
+<Interview q="Does Rust keep the order of the fields of a struct?">
+Not by default. The default representation lets the compiler reorder fields, to reduce padding, and promises nothing. repr(C) keeps the declared order and uses C's layout rules, which is needed for FFI and for formats that other programs read.
+</Interview>
+
+<Interview q="Why is Option of a reference the same size as the reference?">
+References can never be null, so the all-zero bit pattern is unused, a niche. Rust uses it for None, so no tag is needed. The same holds for Box, NonNull and some other types.
+</Interview>
+
+### What this connects to
+
+This ends the module about unsafe Rust, and with it everything about speed and memory. You know what the compiler checks, what it cannot check, and what lies below. The last module of this course goes in the other direction: back up to design. How do you make a whole program in which **wrong states cannot even be written**?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">So the twelve bytes were seven bytes of ticket and five of gaps. And I can say how to get it down to eight.</Say>
+
+<Say who="Halla" role="harbour master">And you know why your colleague with the C library asked for repr(C). Now we leave the machine. The ferry control system has to be correct for a whole season, and the best bug is the one that cannot be written.</Say>
+
+You have seen how values lie in memory, how pointers reach them, what `unsafe` allows, and how to measure and choose collections.
+
+**Next:** software design. States as enums, builders, and errors for a whole program.
+
+<Finish />

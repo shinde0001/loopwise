@@ -1,0 +1,401 @@
+id: graphs
+title: "Routes as a graph: breadth-first search"
+tagline: "A graph is things and the links between them. A breadth-first search visits the nearest things first, so it finds the route with the fewest legs."
+minutes: 35
+concepts: [graph, node-edge, adjacency-list, bfs, queue-order, visited, fewest-legs, path-back, unreachable]
+requires: [complexity]
+goals:
+  - Describe a network of ports as a graph, with nodes and edges, and keep it as a list of neighbours
+  - Explain why a breadth-first search uses a queue and a record of visited ports
+  - Find the fewest legs between two ports, and rebuild the route that does it
+  - Say what the search does for a port that cannot be reached
+example:
+  output: |
+    North Pier: 0 legs
+    Ash Bay: 1 legs
+    Old Mill: 2 legs
+    Stonehaven: 2 legs
+    Reed Point: 3 legs
+    Birch Cove: 1 legs
+    Pike Landing: 2 legs
+    Fern Quay: 3 legs
+  lines:
+    "1": "`VecDeque` is the list that is fast at both ends. We use it as a queue."
+    "4": "The eight ports. The number of a port is its place in this list: North Pier is 0, Fern Quay is 7."
+    "5": "The routes, as pairs of port numbers. (0, 1) is the route between North Pier and Ash Bay. Every route works in both directions."
+    "6": "One list of neighbours for each port, empty at the start. `next_to[3]` will hold the ports next to Stonehaven."
+    "7": "Go through the routes."
+    "8": "Port `b` is next to port `a`."
+    "9": "And port `a` is next to port `b`, because the ferry goes both ways."
+    "11": "For each port, the fewest legs from North Pier. `None` means \"not known yet\", and it also means \"not reached\"."
+    "12": "The waiting line of ports whose neighbours we have not looked at yet."
+    "13": "North Pier, where we start, is 0 legs from itself."
+    "14": "Put North Pier into the queue."
+    "15": "Take the port that has waited longest. When the queue is empty, the search is over."
+    "16": "Look at each neighbour of this port."
+    "17": "If the neighbour has no number of legs yet, this is the first time we reach it."
+    "18": "It is one leg further than the port we came from. The first way to reach a port is always the shortest, as you will see."
+    "19": "Put it at the end of the queue, so that its own neighbours get their turn later."
+    "23": "Go through the ports in order, with their numbers."
+    "24": "Print the name and its number of legs. `unwrap` is safe here: every port of this network can be reached."
+demos:
+  direct-only: { output: "direct ferry from North Pier to Fern Quay: false\n" }
+  adjacency: { output: "[\"North Pier\", \"Old Mill\", \"Stonehaven\"]\n1\n" }
+  queue-order: { output: "Some(\"Ash Bay\")\nSome(\"Birch Cove\")\nSome(\"Old Mill\")\nNone\n" }
+  visit-order: { output: "North Pier, Ash Bay, Birch Cove, Old Mill, Stonehaven, Pike Landing, Reed Point, Fern Quay\n" }
+  no-visited: { output: "visits after 12 steps: [4, 5, 3], still waiting: 13\n" }
+  path-back: { output: "North Pier -> Birch Cove -> Pike Landing -> Fern Quay\n" }
+  stack-instead: { output: "Fern Quay with a queue: 3 legs\nFern Quay with a stack: 4 legs\n" }
+  unreachable: { output: "North Pier: 0 legs\nAsh Bay: 1 legs\nLonely Islet: no route\n" }
+  write-it: { output: "North Pier: 0 legs\nAsh Bay: 1 legs\nOld Mill: 2 legs\nStonehaven: 2 legs\nReed Point: 3 legs\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: graph
+    prompt: "A customer asks how to get from North Pier to Fern Quay. There is no direct ferry. What does the office need to answer?"
+    options:
+      - { text: "A list of all ferries, in the order of their numbers", why: "A list shows each ferry on its own. The question needs to follow ferries from port to port.", mistake: list-is-enough }
+      - { text: "A picture of which ports are linked, and a way to follow the links port by port", correct: true }
+      - { text: "A faster ferry", why: "The question is which ferries to take, not how fast they are.", mistake: list-is-enough }
+      - { text: "The price of each ferry", why: "Prices come later. First the office must know which routes are possible.", mistake: list-is-enough }
+    explain: "Ports and the links between them form a network. Computer scientists call such a network a **graph**, and they have good ways to search it."
+  - id: what-graph
+    type: choice
+    concept: node-edge
+    prompt: "In the network of the Lake Line, what are the **nodes** and what are the **edges**?"
+    options:
+      - { text: "Nodes are the ports, edges are the routes between two ports", correct: true }
+      - { text: "Nodes are the ferries, edges are the ports", why: "Look at what is linked to what: a route links two ports.", mistake: node-edge-swapped }
+      - { text: "Nodes are the routes, edges are the ports", why: "Reverse them: the things that are linked are the nodes.", mistake: node-edge-swapped }
+      - { text: "Nodes are the customers, edges are the tickets", why: "That could also be a graph, but not the network of routes.", mistake: node-edge-swapped }
+    explain: "A graph has **nodes** (the things) and **edges** (the links between them). Here the ports are the nodes and the routes the edges."
+  - id: which-list
+    type: choice
+    concept: adjacency-list
+    prompt: "The program often asks: which ports are next to this port? How should it keep the routes?"
+    options:
+      - { text: "As one list of pairs, and look through all pairs for each question", why: "That works, but each question looks at every route. Is there a layout that answers at once?", mistake: pairs-only }
+      - { text: "As a list of neighbours for each port", correct: true }
+      - { text: "As a single text with all names", why: "A text must be cut and searched for each question.", mistake: pairs-only }
+      - { text: "As a list of ports in the order of the alphabet", why: "The order of the alphabet says nothing about links.", mistake: pairs-only }
+    explain: "A list of neighbours for each port is called an **adjacency list**. `next_to[port]` answers \"who is next to this port?\" in one step."
+  - id: predict-adj
+    type: output
+    concept: adjacency-list
+    prompt: "The routes are turned into lists of neighbours. What appears?"
+    code: |
+      fn main() {
+          let routes = [(0, 1), (1, 2), (1, 3)];
+          let mut next_to: Vec<Vec<usize>> = vec![Vec::new(); 4];
+          for (a, b) in routes {
+              next_to[a].push(b);
+              next_to[b].push(a);
+          }
+          println!("{} {:?}", next_to[1].len(), next_to[3]);
+      }
+    answer: "3 [1]"
+    hint: Port 1 appears in all three routes.
+    explain: "Port 1 is in every route, so it has three neighbours: 0, 2 and 3. Port 3 is only in (1, 3), so its list is `[1]`."
+  - id: why-queue
+    type: choice
+    concept: queue-order
+    prompt: "A breadth-first search takes the next port from the front of a queue, and puts new ports at the back. What does that guarantee?"
+    options:
+      - { text: "Ports that are closer to the start are always taken before ports that are further away", correct: true }
+      - { text: "Ports are taken in the order of the alphabet", why: "The queue knows nothing about names.", mistake: queue-sorts }
+      - { text: "Every port is taken exactly twice", why: "Every port should be taken once. That is the job of the visited record.", mistake: queue-sorts }
+      - { text: "The search finds the cheapest route", why: "It counts legs, not prices.", mistake: queue-sorts }
+    explain: "The ports at distance 1 enter the queue first, and their neighbours (distance 2) enter behind them. So all ports at distance 1 leave before any port at distance 2. That is why the first way to reach a port is a shortest way."
+  - id: predict-queue
+    type: output
+    concept: queue-order
+    prompt: "A queue of ports. What appears?"
+    code: |
+      use std::collections::VecDeque;
+
+      fn main() {
+          let mut queue = VecDeque::new();
+          queue.push_back("Ash Bay");
+          queue.push_back("Old Mill");
+          let first = queue.pop_front().unwrap();
+          queue.push_back("Reed Point");
+          let second = queue.pop_front().unwrap();
+          println!("{} {} {}", first, second, queue.len());
+      }
+    answer: "Ash Bay Old Mill 1"
+    hint: The first to arrive is the first to leave.
+    explain: "`pop_front` takes what has waited longest: Ash Bay, then Old Mill. Only Reed Point is left, so the length is 1."
+  - id: why-visited
+    type: choice
+    concept: visited
+    prompt: "Ash Bay is next to North Pier, and North Pier is next to Ash Bay. What happens if the search forgets which ports it has already put into the queue?"
+    options:
+      - { text: "Nothing: the search is a little slower", why: "In a network with a loop of three ports, the queue grows without end.", mistake: no-visited }
+      - { text: "Ports are put into the queue again and again, and in a network with a loop the search never ends", correct: true }
+      - { text: "The search finds a shorter route", why: "It does not find anything shorter, only repeats.", mistake: no-visited }
+      - { text: "Rust refuses to build the program", why: "Rust cannot know. The program builds and runs, and may never stop.", mistake: no-visited }
+    explain: "Because routes go both ways, every port is a neighbour of the one it came from. Without a record of visited ports, the search walks back and forth for ever."
+  - id: fill-pop
+    type: blank
+    concept: queue-order
+    prompt: "Fill the gap, so that the search takes the port that has waited longest."
+    code: |
+      use std::collections::VecDeque;
+
+      fn main() {
+          let mut queue = VecDeque::new();
+          queue.push_back(3);
+          queue.push_back(7);
+          while let Some(port) = queue.____() {
+              println!("{}", port);
+          }
+      }
+    accept: ["pop_front"]
+    hint: The queue gives out its items from the front.
+    explain: "`pop_front` takes from the front, and `push_back` adds at the back: first in, first out. The program prints 3 and then 7."
+  - id: predict-bfs
+    type: output
+    concept: bfs
+    prompt: "A search on a small network. What appears?"
+    code: |
+      use std::collections::VecDeque;
+
+      fn main() {
+          let next_to: Vec<Vec<usize>> = vec![vec![1, 2], vec![0, 3], vec![0, 3], vec![1, 2]];
+          let mut legs: Vec<Option<usize>> = vec![None; 4];
+          let mut queue = VecDeque::new();
+          legs[0] = Some(0);
+          queue.push_back(0);
+          while let Some(port) = queue.pop_front() {
+              for &other in &next_to[port] {
+                  if legs[other].is_none() {
+                      legs[other] = Some(legs[port].unwrap() + 1);
+                      queue.push_back(other);
+                  }
+              }
+          }
+          println!("{:?}", legs);
+      }
+    answer: "[Some(0), Some(1), Some(1), Some(2)]"
+    hint: Port 3 is next to ports 1 and 2, which are one leg from port 0.
+    explain: "Ports 1 and 2 are next to the start: 1 leg. Port 3 is next to both, so it is 2 legs. It is reached first from port 1 and is not changed again when port 2 looks at it."
+  - id: stack-instead
+    type: choice
+    concept: bfs
+    prompt: "A student replaces the queue with a stack (a `Vec` with `pop`). The search still visits every port. What is lost?"
+    options:
+      - { text: "Nothing: any order finds the shortest route", why: "The demo of this lesson shows a longer route for Fern Quay.", mistake: any-order }
+      - { text: "The guarantee that the first way to reach a port is the shortest", correct: true }
+      - { text: "The search no longer ends", why: "With a record of visited ports it still ends.", mistake: any-order }
+      - { text: "The search can no longer find unreachable ports", why: "It still finds them: they are never reached.", mistake: any-order }
+    explain: "A stack goes deep along one route before it tries the others (this is called depth-first search). It reaches every port, but not always along the shortest route."
+  - id: bug-distance
+    type: bug
+    concept: fewest-legs
+    prompt: "This search reports 0 legs for every port that it can reach. Choose the line with the mistake."
+    code: |
+      use std::collections::VecDeque;
+
+      fn main() {
+          let next_to: Vec<Vec<usize>> = vec![vec![1], vec![0, 2], vec![1]];
+          let mut legs: Vec<Option<usize>> = vec![None; 3];
+          let mut queue = VecDeque::new();
+          legs[0] = Some(0);
+          queue.push_back(0);
+          while let Some(port) = queue.pop_front() {
+              for &other in &next_to[port] {
+                  if legs[other].is_none() {
+                      legs[other] = Some(legs[port].unwrap());
+                      queue.push_back(other);
+                  }
+              }
+          }
+          println!("{:?}", legs);
+      }
+    line: 12
+    hint: A neighbour is one leg further than the port it was reached from.
+    explain: "Line 12 copies the number of legs of the port instead of adding one. It must read `Some(legs[port].unwrap() + 1)`."
+  - id: unreachable
+    type: choice
+    concept: unreachable
+    prompt: "A port has no route that leads to it from the start. What does the search leave in its list of legs?"
+    options:
+      - { text: "`None`: the port was never reached", correct: true }
+      - { text: "0, because there are no legs", why: "0 means that the port is the start itself.", mistake: unreachable-zero }
+      - { text: "A very large number", why: "The search puts no such number there. It puts nothing.", mistake: unreachable-zero }
+      - { text: "The search stops with an error", why: "An unreachable port is a normal answer, not an error.", mistake: unreachable-zero }
+    explain: "The search only gives a number to ports that it reaches. The others keep `None`, which the program reads as \"no route\"."
+check:
+  - id: c-graph
+    type: choice
+    concept: graph
+    prompt: "Which of these is a graph?"
+    options:
+      - { text: "Ports (nodes) with routes between them (edges)", correct: true }
+      - { text: "A list of numbers in order", why: "A list has an order, but no links between items.", mistake: node-edge-swapped }
+      - { text: "A table of prices", why: "A table has rows and columns, not links.", mistake: node-edge-swapped }
+      - { text: "A picture drawn with a pencil", why: "A graph is not a picture. The picture is only one way to draw it.", mistake: node-edge-swapped }
+    explain: "Whenever you have things and links between them, you have a graph: roads between towns, friends in a network, files that include other files."
+  - id: c-output
+    type: output
+    concept: adjacency-list
+    prompt: "What appears?"
+    code: |
+      fn main() {
+          let routes = [(0, 1), (0, 2), (2, 3)];
+          let mut next_to: Vec<Vec<usize>> = vec![Vec::new(); 4];
+          for (a, b) in routes {
+              next_to[a].push(b);
+              next_to[b].push(a);
+          }
+          println!("{:?}", next_to[2]);
+      }
+    answer: "[0, 3]"
+    hint: Port 2 is in the routes (0, 2) and (2, 3), in this order.
+    explain: "The route (0, 2) adds 0 to the list of port 2, then (2, 3) adds 3. The lists follow the order of the routes."
+  - id: c-queue
+    type: choice
+    concept: queue-order
+    prompt: "Why does breadth-first search use a queue?"
+    options:
+      - { text: "So that the nearest ports are taken before the ports further away", correct: true }
+      - { text: "So that the ports are sorted by name", why: "Names play no part.", mistake: queue-sorts }
+      - { text: "Because a queue is faster than a list", why: "Speed is not the reason. The order is.", mistake: queue-sorts }
+      - { text: "So that no port is visited twice", why: "That is the job of the visited record.", mistake: queue-sorts }
+    explain: "First in, first out means that ports are handled in the order in which they were found, nearest first."
+  - id: c-blank
+    type: blank
+    concept: visited
+    prompt: "Fill the gap, so that a port is put into the queue only the first time it is reached."
+    code: |
+      use std::collections::VecDeque;
+
+      fn main() {
+          let next_to: Vec<Vec<usize>> = vec![vec![1], vec![0]];
+          let mut seen = vec![false; 2];
+          let mut queue = VecDeque::new();
+          seen[0] = true;
+          queue.push_back(0);
+          let mut taken = 0;
+          while let Some(port) = queue.pop_front() {
+              taken += 1;
+              for &other in &next_to[port] {
+                  if ____seen[other] {
+                      seen[other] = true;
+                      queue.push_back(other);
+                  }
+              }
+          }
+          println!("{}", taken);
+      }
+    accept: ["!"]
+    hint: Only ports that are not yet seen.
+    explain: "`!seen[other]` is true for a port that was not yet reached. Each port enters the queue once, so the program prints 2."
+  - id: c-bug
+    type: bug
+    concept: visited
+    prompt: "The search never ends for a network with a loop. Choose the line where a port should be marked as seen."
+    code: |
+      use std::collections::VecDeque;
+
+      fn main() {
+          let next_to: Vec<Vec<usize>> = vec![vec![1, 2], vec![0, 2], vec![0, 1]];
+          let mut seen = vec![false; 3];
+          let mut queue = VecDeque::new();
+          queue.push_back(0);
+          while let Some(port) = queue.pop_front() {
+              for &other in &next_to[port] {
+                  if !seen[other] {
+                      queue.push_back(other);
+                  }
+              }
+          }
+          println!("done");
+      }
+    line: 11
+    hint: Which line decides that a port goes into the queue?
+    explain: "A port must be marked as seen at the moment it enters the queue. Add `seen[other] = true;` before `queue.push_back(other);`. Without it, `seen` is never set, and every port is queued again and again."
+  - id: c-shortest
+    type: choice
+    concept: fewest-legs
+    prompt: "Breadth-first search finds the route with the fewest legs. Which route does it not necessarily find?"
+    options:
+      - { text: "The route with the shortest sailing time", correct: true }
+      - { text: "The route with the fewest changes of ferry", why: "That is what it finds: every leg counts one.", mistake: bfs-weights }
+      - { text: "A route to a port next to the start", why: "It finds that first.", mistake: bfs-weights }
+      - { text: "The answer that there is no route", why: "It finds that too: the port keeps `None`.", mistake: bfs-weights }
+    explain: "BFS treats every leg alike. If the legs have different lengths or prices, a better tool is needed. The next lesson shows it."
+  - id: c-path
+    type: choice
+    concept: path-back
+    prompt: "To show the route and not only its length, the search stores for each port the port it came from. How does the program build the route?"
+    options:
+      - { text: "Start at the goal, step back through the stored ports until the start, then reverse the list", correct: true }
+      - { text: "Start at the start and always take the first neighbour", why: "That does not follow the route that the search found.", mistake: bfs-weights }
+      - { text: "Sort all visited ports by their legs", why: "Several ports have the same number of legs, and not all of them are on the route.", mistake: bfs-weights }
+      - { text: "Run the search again for each port", why: "The stored ports already hold the answer.", mistake: bfs-weights }
+    explain: "Each stored port points one step back. Following the pointers from the goal gives the route backwards, and `reverse` puts it in the right order."
+exercises:
+  - id: neighbours
+    title: Who is next to this port?
+    level: warm-up
+    concept: adjacency-list
+    story: "A customer asks which ports they can reach with one ferry from a given port."
+    task: "The user types the number of routes, then one route per line as `North Pier,Ash Bay` (a route works in both directions), then one port. Print `Neighbours of <port>:` and then each neighbour on its own line, in the order of the alphabet and without repeats. For a port without any route print `none` after the heading."
+    hints:
+      - "A map from a port to a list of its neighbours. Each route adds to two lists. What does that look like for `a,b`?"
+      - "`next_to.entry(a).or_default().push(b);` and the same with the two swapped."
+      - "Sort the list with `sort()` and remove repeats with `dedup()` before printing. `next_to.get_mut(&port)` gives `None` for an unknown port."
+    mustUse:
+      - { pattern: "HashMap", say: "The output is right. Please keep the neighbours of each port in a map." }
+    tests:
+      - { stdin: "3\nNorth Pier,Ash Bay\nAsh Bay,Old Mill\nAsh Bay,Stonehaven\nAsh Bay\n", expect: "Neighbours of Ash Bay:\nNorth Pier\nOld Mill\nStonehaven", about: "a port with three neighbours" }
+      - { stdin: "1\nNorth Pier,Ash Bay\nReed Point\n", expect: "Neighbours of Reed Point:\nnone", about: "a port without routes" }
+      - { stdin: "3\nOld Mill,Ash Bay\nAsh Bay,Old Mill\nAsh Bay,Birch Cove\nAsh Bay\n", expect: "Neighbours of Ash Bay:\nBirch Cove\nOld Mill", hidden: true, about: "a route that is written twice" }
+    solutionNotes: "The map is the adjacency list. Each route is written into both lists, because the ferry goes both ways. A map keeps the code short when the ports have names, and a `Vec` indexed by number is faster when they are numbers."
+  - id: fewest-legs
+    title: The fewest legs
+    level: core
+    concept: bfs
+    story: "A customer wants to go from one port to another and change ferries as little as possible."
+    task: "The user types the number of routes, the routes as `Port,Port`, and then one line `from,to`. Print `Legs: 3` for the smallest number of legs, `Legs: 0` if both ports are the same, and `No route` if there is none. Use a breadth-first search with a queue."
+    hints:
+      - "A search from `from` that gives each port its number of legs. What takes the ports in the right order?"
+      - "A `VecDeque` of ports and a `HashMap<String, usize>` for the legs. A port that is already in the map is not put into the queue again."
+      - "`while let Some(port) = queue.pop_front() { for other in &next_to[&port] { if !legs.contains_key(other) { ... } } }`. At the end, `legs.get(to)`."
+    mustUse:
+      - { pattern: "VecDeque", say: "The output is right. Please use a queue (`VecDeque`) for the search." }
+      - { pattern: "pop_front", say: "Please take the port that has waited longest with `pop_front`." }
+    tests:
+      - { stdin: "9\nNorth Pier,Ash Bay\nNorth Pier,Birch Cove\nAsh Bay,Old Mill\nAsh Bay,Stonehaven\nBirch Cove,Pike Landing\nOld Mill,Reed Point\nStonehaven,Reed Point\nPike Landing,Fern Quay\nReed Point,Fern Quay\nNorth Pier,Fern Quay\n", expect: "Legs: 3", about: "two ways with 3 and 4 legs" }
+      - { stdin: "2\nAsh Bay,Old Mill\nOld Mill,Reed Point\nAsh Bay,Ash Bay\n", expect: "Legs: 0", about: "the same port" }
+      - { stdin: "2\nAsh Bay,Old Mill\nBirch Cove,Pike Landing\nAsh Bay,Pike Landing\n", expect: "No route", about: "two separate networks" }
+      - { stdin: "5\nA,B\nB,C\nC,D\nD,A\nA,C\nA,C\n", expect: "Legs: 1", hidden: true, about: "a loop with a shortcut" }
+    solutionNotes: "The queue makes the nearest ports come first, so the first time a port gets a number is also the smallest one. The map of legs doubles as the visited record: a port that has a number has been seen. A missing port in the map is the answer `No route`."
+  - id: route-path
+    title: Show the route
+    level: stretch
+    required: false
+    concept: path-back
+    story: "A number of legs is not enough: the customer wants to see the ports, one after another."
+    task: "Same input as before. Print the route as `North Pier -> Birch Cove -> Pike Landing -> Fern Quay`. If there are several routes with the fewest legs, take the one that the search finds when each port looks at its neighbours in the order of the alphabet. Print only the port name if both ports are the same, and `No route` if there is none."
+    hints:
+      - "Each port that is reached needs a note about where it came from. Where do you keep it?"
+      - "A `HashMap<String, String>` from a port to the port before it. Sort every list of neighbours first, so that the order is fixed."
+      - "Start at the goal, push it onto a list, and move to its stored port until there is none. Then `reverse()` and `join(\" -> \")`."
+    mustUse:
+      - { pattern: "pop_front", say: "The output is right. Please use a queue for the search." }
+      - { pattern: "reverse", say: "Please build the route from the goal back to the start, and reverse it." }
+    tests:
+      - { stdin: "9\nNorth Pier,Ash Bay\nNorth Pier,Birch Cove\nAsh Bay,Old Mill\nAsh Bay,Stonehaven\nBirch Cove,Pike Landing\nOld Mill,Reed Point\nStonehaven,Reed Point\nPike Landing,Fern Quay\nReed Point,Fern Quay\nNorth Pier,Fern Quay\n", expect: "North Pier -> Birch Cove -> Pike Landing -> Fern Quay", about: "a single shortest route" }
+      - { stdin: "1\nAsh Bay,Old Mill\nAsh Bay,Ash Bay\n", expect: "Ash Bay", about: "the same port" }
+      - { stdin: "9\nNorth Pier,Ash Bay\nNorth Pier,Birch Cove\nAsh Bay,Old Mill\nAsh Bay,Stonehaven\nBirch Cove,Pike Landing\nOld Mill,Reed Point\nStonehaven,Reed Point\nPike Landing,Fern Quay\nReed Point,Fern Quay\nReed Point,North Pier\n", expect: "Reed Point -> Old Mill -> Ash Bay -> North Pier", hidden: true, about: "two routes with the same number of legs" }
+      - { stdin: "1\nAsh Bay,Old Mill\nAsh Bay,Nowhere\n", expect: "No route", hidden: true, about: "a port that is on no route" }
+    solutionNotes: "The note of where each port came from is the trail of the search. At the goal, the trail points back to the start, one port at a time. Sorting the neighbours makes the answer the same at every run, even when two routes are equally short."
+ownWords:
+  prompt: "Pim asks: \"How does the program find the way from one port to another with the fewest ferries?\" Explain it."
+  model: "The ports are nodes and the routes are edges of a graph, kept as a list of neighbours for each port. A breadth-first search starts at the first port and puts it into a queue. It takes the port that has waited longest, looks at its neighbours, and puts each new one at the back of the queue with one leg more. A record of the ports that were already reached stops it from going back and forth. Because nearer ports leave the queue first, the first way to reach a port is the one with the fewest legs. A port that is never reached has no route. Storing where each port came from lets the program build the route backwards."
+references:
+  - { title: "Breadth-first search", url: "https://en.wikipedia.org/wiki/Breadth-first_search" }
+  - { title: "Graph (abstract data type)", url: "https://en.wikipedia.org/wiki/Graph_(abstract_data_type)" }
+  - { title: "std::collections::VecDeque", url: "https://doc.rust-lang.org/std/collections/struct.VecDeque.html" }

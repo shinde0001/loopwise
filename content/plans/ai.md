@@ -62,7 +62,7 @@ Rules:
 Python has 5 levels: Beginner, Intermediate, Advanced, **AI & Real Work** (level 4) and
 **Deep Learning & Modern AI** (level 5). Every topic gets its own lesson; nothing is squeezed.
 
-### Level 4: AI & Real Work — machine learning, slowly and fully (about 35 lessons)
+### Level 4: AI & Real Work — machine learning, slowly and fully (41 lessons)
 
 #### 1. What AI is
 - Data in, patterns, predictions out
@@ -180,7 +180,7 @@ Projects: a house price predictor · a spam sorter · a customer churn checker
 
 Projects: a photo sorter · a digit reader · a smart document search
 
-## C++ — AI & Real Work (about 25 lessons)
+## C++ — AI & Real Work (39 lessons)
 - Why companies use C++ for AI: speed, cameras, cars, robots
 - Linear algebra with Eigen: vectors, matrices, a model as maths
 - The shared ideas, with a small model written in C++
@@ -189,7 +189,7 @@ Projects: a photo sorter · a digit reader · a smart document search
 - Measuring speed and memory; making models smaller
 - Projects: a defect finder for a factory camera · a coin counter · a fast image classifier
 
-## C — AI & Real Work (about 20 lessons)
+## C — AI & Real Work (35 lessons)
 - Building logic from bits: gates and an adder (how a CPU does maths)
 - Numbers for AI: floats, arrays of weights, matrix multiply by hand
 - A neuron and a small neural network from scratch in C
@@ -198,7 +198,7 @@ Projects: a photo sorter · a digit reader · a smart document search
 - How tools like llama.cpp run big models on a laptop (explained)
 - Projects: a tiny digit reader · a sensor anomaly detector
 
-## Rust — AI & Real Work (about 20 lessons)
+## Rust — AI & Real Work (33 lessons)
 - Why Rust for AI tools: fast and safe
 - Data processing: reading, cleaning and summarising large files
 - The shared ideas, with a small model written in Rust
@@ -206,7 +206,7 @@ Projects: a photo sorter · a digit reader · a smart document search
 - How Rust AI libraries are used (candle, ort, linfa — explained; crates cannot be installed here)
 - Projects: a fast data cleaner · a small prediction service
 
-## Bash — AI & Real Work (about 15 lessons)
+## Bash — AI & Real Work (15 lessons)
 - AI tools from the terminal: what they are and how they are run
 - Data pipelines: preparing data with cut, sort, awk and friends
 - Running training jobs and saving logs

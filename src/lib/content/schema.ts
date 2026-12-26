@@ -124,10 +124,10 @@ export const courseSchema = z.object({
 });
 export type Course = z.infer<typeof courseSchema>;
 
-export const LEVELS = ["beginner", "intermediate", "advanced"] as const;
-export const LEVEL_NAMES = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" } as const;
+export const LEVELS = ["beginner", "intermediate", "advanced", "ai"] as const;
+export const LEVEL_NAMES = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced", ai: "AI & Real Work" } as const;
 const level = z.object({ say: z.string(), topics: z.array(z.string()).min(5) });
 export const languagesSchema = z.array(z.object({
   id: z.enum(LANGUAGES), name: z.string(), say: z.string(), born: z.string(), choose: z.string(), uses: z.array(z.string()).min(3),
-  levels: z.object({ beginner: level, intermediate: level, advanced: level }),
+  levels: z.object({ beginner: level, intermediate: level, advanced: level, ai: level }),
 }));

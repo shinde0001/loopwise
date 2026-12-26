@@ -1,0 +1,229 @@
+=== open | One seat plan, five machines
+
+The evening ferry has 100 seats. Five machines sell them, 20 each. The office wants one number: how many seats are free. A first try gives every machine the number and lets it count down:
+
+<Code name="own-copies" title="Each machine counts its own seats" edit />
+
+<Say who="Pim" role="ticket window">Every machine thinks that nine seats are free, and main thinks ten. That is worse than not counting!</Say>
+
+<Say who="Halla" role="harbour master">`move` gave each thread its own copy. We need **one** number that all machines reach. And a rule that only one of them changes it at a time.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | One value, one lock
+
+### Why one number is dangerous
+
+Think of the seat plan as a number on a whiteboard. To sell a seat, a machine does three steps: **read** the number, **subtract** one in its head, **write** the new number. Two machines at the same time can both read 10, both compute 9, and both write 9. Two seats are sold, and the board shows one. One update is **lost**, and one seat may be sold twice.
+
+<Ask id="what-lost" />
+
+Try it. Two machines each do read and write. Choose which step happens next, and watch the board. Then switch the lock on.
+
+<LockLabRsa />
+
+Rust does not let you write this bug in safe code: you cannot give two threads a plain `&mut` to one number. You must use a tool that makes the three steps one step.
+
+### Mutex: a room with one key
+
+A **`Mutex<T>`** (mutual exclusion) holds a value and a lock. To reach the value you call `lock()`. If nobody else has the lock, you get it at once. If somebody has it, you wait. What you get is a **guard**: a value that stands for the key, and works like a reference to the value inside.
+
+<Code name="mutex-alone" title="A Mutex with a guard" edit />
+
+- `lock()` gives back a `Result`, because a thread that panicked while holding the lock leaves the value in doubt (this is called a **poisoned** lock). The simple answer is `unwrap`.
+- `*guard` is the value behind the guard. `*guard += 1` changes it.
+- When the guard ends, the lock opens. You never write an unlock.
+
+<Ask id="what-lock" />
+
+<Ask id="predict-mutex" />
+
+<Ask id="guard-when" />
+
+### Arc: many owners
+
+A `Mutex` is still one value with one owner, and many threads must hold it. **`Arc<T>`** is "atomically reference counted": it keeps one value alive for as long as at least one owner exists. `Arc::clone(&x)` makes one more owner, which only adds 1 to a count. The value is not copied. Each thread then gets its own `Arc` by `move`.
+
+<Code name="strong-count" title="Counting the owners" edit />
+
+<Ask id="why-arc" />
+
+<Ask id="predict-count" />
+
+### Together
+
+`Arc<Mutex<T>>` is the usual pair: the `Arc` shares, the `Mutex` protects.
+
+<Code name="arc-mutex" title="Three machines add to one list" edit />
+
+<Ask id="fill-clone" />
+
+### Not Rc
+
+You know `Rc` from the module about smart pointers. It counts its owners with a plain addition, which is not safe when two threads do it at the same moment. Rust knows this, and refuses `Rc` in a thread:
+
+<Code name="rc-refused" title="Rc in a thread" edit />
+
+<Ask id="why-not-rc" />
+
+<Note>
+
+**The idea in three lines**
+
+- A number that several threads read, change and write can lose changes, so one thread at a time must work with it.
+- `Mutex` gives one thread at a time a guard; the lock opens when the guard ends.
+- `Arc` lets all threads own the same Mutex, and `Rc` is refused because its count is not safe.
+
+</Note>
+
+=== inside | What the lock costs
+
+### Waiting threads sleep
+
+When a thread asks for a lock that somebody holds, the system puts it to sleep and wakes it when the lock is free. Nothing is computed while it sleeps. That is correct, but it is also lost time: if all the work happens under the lock, five threads are as slow as one.
+
+So **keep the lock short**: do the slow work outside, and lock only to read or change the shared value.
+
+<Code name="short-lock" title="Work first, lock for a moment" edit />
+
+<Ask id="bug-long-lock" />
+
+### Two traps with locks
+
+- **Locking twice in the same thread.** The second `lock` waits for the first guard, which belongs to the same thread, so it waits for ever. This is a **deadlock**. Use a block, or `drop(guard)`, to end the first one.
+- **Two locks in different orders.** Thread A holds lock 1 and waits for lock 2, thread B holds lock 2 and waits for lock 1. Both wait for ever. The cure: everybody takes locks in the same order, or you use only one lock.
+
+Rust prevents data races, but not deadlocks. A program that waits for ever is correct for the compiler.
+
+### A counter without a lock: atomics
+
+For a plain number, the standard library has types such as `AtomicU32`. Their operations (`fetch_add`, `load`) are single steps that the processor does without interruption. No lock is needed.
+
+<Code name="atomic-counter" title="An atomic counter" edit />
+
+Use atomics for counters and flags. For anything bigger than one number, a `Mutex` is simpler and safer. (`Ordering::SeqCst` is the strictest and simplest choice. The other orderings are an expert topic.)
+
+<Deeper title="For the curious: RwLock and poisoning">
+
+`RwLock<T>` is a lock with two kinds of access: any number of threads may **read** at the same time, or one thread may **write**. It pays when there are many reads and few writes, for example a price list that thousands of requests read and that changes once an hour.
+
+A `Mutex` is **poisoned** when a thread panics while it holds the guard. Every later `lock()` returns an `Err`, because the value may be half changed. You can still get the guard from the error with `into_inner()` if you know that it is safe. Most programs just `unwrap`, which turns one panic into more panics: the failure is not hidden.
+
+</Deeper>
+
+=== read | Read the seat counter
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change the machines to 7 and the seats per machine to 10, and say what the last line prints. Then remove `*` from `*seats -= 1;` and read the message.
+
+=== predict | Who wins the lock?
+
+<Ask id="order-arc" />
+
+=== write | The seat plan
+
+<Say who="Halla" role="harbour master">Twelve seats, four machines, three sales each. Every sale takes the first free seat. At the end, no seat may be taken twice, and all twelve must be sold.</Say>
+
+<Code name="write-it" title="A plan with twelve seats" edit />
+
+<Try>
+
+- Set 5 machines instead of 4. What does the last machine find? Change `unwrap()` on `position` so that the program does not panic: use `if let Some(free) = ...`.
+- Print how many seats each machine got. Does the sum stay 12?
+- Move the line with `lock()` outside of the `for _ in 0..3` loop. What does that change for the other machines? (The result is the same, the lock is held longer.)
+- Replace `Some(machine)` in the list by a `bool` and count `true` values.
+
+</Try>
+
+=== solve | Seats at work
+
+<Exercise id="shared-counter" />
+
+<Exercise id="seat-plan" />
+
+<Exercise id="port-map" />
+
+=== judge | Use it well
+
+### Which tool?
+
+| You have | Use |
+|---|---|
+| a number or a flag that all threads change | an atomic, or `Arc<Mutex<..>>` |
+| a list or a map that all threads change | `Arc<Mutex<..>>` |
+| values that go from one thread to one reader | a channel (last lesson) |
+| a big structure read by many, changed rarely | `Arc<RwLock<..>>` |
+| data that is never changed after the start | `Arc<T>` alone: it needs no lock |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A decision split over two locks">
+
+`if !plan.lock().unwrap()[3] { plan.lock().unwrap()[3] = true; }` looks at seat 3 and takes it with two separate locks. Between them, another machine can take the seat. Lock once, look and change under the same guard.
+
+</Trap>
+
+<Trap title="Slow work with the guard in hand">
+
+While a guard exists, the other threads wait. Compute first, lock for a moment, store the result.
+
+</Trap>
+
+<Trap title="Locking the same Mutex twice in one thread">
+
+The second `lock` waits for the first for ever. Close the first block or `drop` the guard before locking again.
+
+</Trap>
+
+<Trap title="A Mutex for everything">
+
+One big `Mutex` around the whole program makes the threads take turns, and the program runs like a single thread. Share as little as you can, and use channels or separate pieces of data where that is possible.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Caches and counters in servers**: request counts, session tables and caches are `Arc<Mutex<..>>` or `Arc<RwLock<..>>`.
+- **Databases and file systems**: the same idea, one writer at a time, with locks on rows or files.
+- **Other languages**: Java has `synchronized`, Python has `threading.Lock`, C has `pthread_mutex_t`. In those languages you can forget to lock. In Rust the value is inside the Mutex, so you cannot reach it without the guard.
+
+### Interview questions
+
+<Interview q="Why is Arc<Mutex<T>> the common pattern, and not Rc<RefCell<T>>?">
+`Rc` and `RefCell` are not thread safe: `Rc` has a non-atomic count and `RefCell` has an unsynchronised borrow flag, so the compiler marks them as not `Send` and not `Sync`. `Arc` has an atomic count and `Mutex` synchronises access, so the pair works across threads.
+</Interview>
+
+<Interview q="What is a data race, and does Rust allow it?">
+A data race is two threads accessing the same memory at the same time, with at least one of them writing and no synchronisation. Safe Rust cannot produce one: the ownership rules and the `Send` and `Sync` traits stop it when building. Rust does not prevent deadlocks or other race conditions in the logic of a program.
+</Interview>
+
+<Interview q="What happens when a thread panics while holding a Mutex?">
+The mutex becomes poisoned. Later calls to `lock` return `Err(PoisonError)`, which still contains the guard, so a program can recover the data if it decides that it is safe. Most code simply unwraps.
+</Interview>
+
+### What this connects to
+
+Now you can share one value between threads, and you can send values between them. One question is left: why did the compiler accept `Arc` and `Mutex` and refuse `Rc`? The next lesson shows the two traits behind that, `Send` and `Sync`, and a way to share data with threads **without** an `Arc` at all: scoped threads.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">Five machines sell from one plan, and no seat is ever sold twice.</Say>
+
+The plan works, but it needs `Arc`, clones and `move` just to let a few threads read a list that lives in main. For work that starts and ends inside one function, that is a lot of ceremony.
+
+<Say who="Halla" role="harbour master">If the threads are all finished before the function ends, the data is still there when they use it. Rust has a tool that knows this: threads that cannot outlive their scope.</Say>
+
+**Next time:** scoped threads, and the traits `Send` and `Sync`.
+
+<Finish />

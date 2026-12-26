@@ -1,0 +1,403 @@
+id: drop
+title: "Cleaning up: Drop"
+tagline: When a value ends, Rust runs its drop method, in a fixed order, every time. You say what the clean-up is, and never have to remember to call it.
+minutes: 35
+concepts: [drop-trait, drop-order, mem-drop, raii, drop-moved]
+requires: []
+goals:
+  - Write `impl Drop` for a type, and say exactly when `drop` runs
+  - Predict the order in which locals, fields and Vec items are dropped
+  - End a value early with `drop(value)`, and say why `value.drop()` is refused
+  - Explain what happens to a value that was moved
+example:
+  output: |
+    gates open: North Pier and Ash Bay
+    inside the block
+    Old Mill gate closed
+    North Pier gate closed
+    end of main
+    Ash Bay gate closed
+  lines:
+    "1": "A gate of a port. It keeps its name, a fixed text."
+    "2": "The name of the gate."
+    "5": "`Drop` is a trait of the standard library. Implementing it says what must happen when a Gate ends."
+    "6": "The method is always called `drop`. It borrows the value with `&mut self`: the value is still there, for the last time."
+    "7": "The clean-up. Here it only prints, but it could close a file or write a log line."
+    "12": "A gate, owned by `north`."
+    "13": "A second gate, owned by `ash`."
+    "14": "Both gates are open and print nothing yet."
+    "15": "An inner block starts. Values made inside end at its closing brace."
+    "16": "A third gate. The leading `_` only says that the name is not used."
+    "17": "The block runs, and its gate lives until the brace."
+    "18": "The brace: `_mill` ends here, and Rust runs its drop. The output is `Old Mill gate closed`."
+    "19": "`drop(north)` ends the gate now, before the end of `main`."
+    "20": "Back in `main`, the last line."
+demos:
+  order: { output: "end of main\nharbour closed with first and second\nfirst closed\nsecond closed\nb closed\na closed\n" }
+  moved: { output: "inspecting Ash Bay\nAsh Bay closed\nback in main\nend of main\nOld Mill closed\n" }
+  underscore: { output: "one closed\nafter one\nafter two\nthree closed\nafter three\ntwo closed\n" }
+  by-hand: { fails: explicit-drop }
+  after-drop: { fails: use-after-move }
+  rc-drop: { output: "one owner is left: Ash Bay\nAsh Bay closed\nend of main\n" }
+  write-it: { output: "Old Mill: session ended after 1 tickets\nclosing for the day\nAsh Bay: session ended after 5 tickets\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: drop-trait
+    prompt: "A gate must write a line in the log when it closes. A programmer has to call `close_gate()` before every `return`, every `?`, and at the end of every branch. Sooner or later one is forgotten. What would you want?"
+    options:
+      - { text: "A rule that every function must end with a call to close_gate", why: "That is the same list of calls, and the same chance to forget one.", mistake: drop-by-hand }
+      - { text: "A comment in the code that says: remember to close the gate", why: "A comment does not stop a mistake.", mistake: drop-by-hand }
+      - { text: "A promise that Rust itself runs the clean-up, when the value ends, whatever the path", correct: true }
+      - { text: "Only one return per function", why: "The clean-up would still need a call, and an error can end the function too.", mistake: drop-by-hand }
+    explain: "This promise is the trait `Drop`. You write the clean-up once, and Rust runs it at the end of the value's life, on every path out of the function."
+  - id: when-runs
+    type: output
+    concept: drop-trait
+    prompt: "A value with a Drop. What appears?"
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{} closed", self.0);
+          }
+      }
+
+      fn main() {
+          let _a = Gate("Ash Bay");
+          {
+              let _b = Gate("Old Mill");
+              println!("in the block");
+          }
+          println!("after the block");
+      }
+    answer: "in the block\nOld Mill closed\nafter the block\nAsh Bay closed"
+    hint: "A value ends at the closing brace of its block."
+    explain: "`_b` ends at the brace of the inner block, so Old Mill closes before the line after it. `_a` ends at the end of `main`, last."
+  - id: fill-drop
+    type: blank
+    concept: drop-trait
+    prompt: "Fill the gap, so that the gate says something when it ends."
+    code: |
+      struct Gate(&'static str);
+
+      impl ____ for Gate {
+          fn drop(&mut self) {
+              println!("{} closed", self.0);
+          }
+      }
+
+      fn main() {
+          let _gate = Gate("Ash Bay");
+      }
+    accept: ["Drop"]
+    hint: "The trait that has a method named `drop`."
+    explain: "`impl Drop for Gate` says what happens when a Gate ends. The program prints `Ash Bay closed`."
+  - id: order-locals
+    type: output
+    concept: drop-order
+    prompt: "Three locals. What appears?"
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{}", self.0);
+          }
+      }
+
+      fn main() {
+          let _first = Gate("north");
+          let _second = Gate("ash");
+          let _third = Gate("mill");
+          println!("working");
+      }
+    answer: "working\nmill\nash\nnorth"
+    hint: "The value made last is dropped first."
+    explain: "Locals are dropped in the **reverse** order of their making. The last gate made, `mill`, is the first to close. This keeps things safe: a later value may use an earlier one."
+  - id: order-vec
+    type: output
+    concept: drop-order
+    prompt: "Gates in a Vec, and one local. What appears?"
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{}", self.0);
+          }
+      }
+
+      fn main() {
+          let gates = vec![Gate("a"), Gate("b"), Gate("c")];
+          let _extra = Gate("x");
+          println!("{} gates", gates.len());
+      }
+    answer: "3 gates\nx\na\nb\nc"
+    hint: "`_extra` was made after `gates`. The items of a Vec go in the order of the list."
+    explain: "`_extra` was made last, so it goes first. Then `gates` is dropped, and a Vec drops its items from the first to the last."
+  - id: explicit
+    type: choice
+    concept: mem-drop
+    prompt: "Halla wants a gate to close **now**, in the middle of `main`. What is the way?"
+    options:
+      - { text: "`gate.drop();`", why: "Rust refuses: explicit use of destructor method. It would run again at the end.", mistake: drop-by-hand }
+      - { text: "`drop(gate);`, which moves the gate into a function that ends it", correct: true }
+      - { text: "`gate = None;`", why: "A Gate is not an Option.", mistake: drop-by-hand }
+      - { text: "Nothing: a value can only end at the end of its block", why: "You can end it earlier by moving it away.", mistake: drop-block-only }
+    explain: "`drop(gate)` is an ordinary function that takes the value and does nothing with it. The value ends when the function ends, so its own `drop` runs. Because it moved, `gate` can not be used again."
+  - id: moved-value
+    type: output
+    concept: drop-moved
+    prompt: "A value is moved into a function. What appears?"
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{} closed", self.0);
+          }
+      }
+
+      fn inspect(gate: Gate) {
+          println!("inspecting {}", gate.0);
+      }
+
+      fn main() {
+          let ash = Gate("Ash Bay");
+          inspect(ash);
+          println!("back in main");
+      }
+    answer: "inspecting Ash Bay\nAsh Bay closed\nback in main"
+    hint: "The function owns the gate until its closing brace."
+    explain: "`inspect` took the gate, so it ends the gate at its closing brace, before `main` goes on. In `main`, `ash` has moved, so `main` does not drop it again. A value is dropped exactly once."
+  - id: underscore
+    type: choice
+    concept: drop-order
+    prompt: "`let _ = Gate(\"one\");` and `let _two = Gate(\"two\");`. When is each gate dropped?"
+    options:
+      - { text: "Both at the end of the block", why: "One of them is different, because of the name `_`.", mistake: underscore-same }
+      - { text: "`one` at the end of the line, `two` at the end of the block", correct: true }
+      - { text: "`two` at the end of the line, `one` at the end of the block", why: "A real name keeps the value alive.", mistake: underscore-same }
+      - { text: "Both at once at the end of the line", why: "A name, even `_two`, keeps the value to the end of its block.", mistake: underscore-same }
+    explain: "A lone `_` is not a name. The value is not kept, and it ends at the semicolon. `_two` is a real name that only starts with an underscore to silence the warning. A guard that you want to keep must have a name."
+  - id: bug-drop
+    type: bug
+    concept: mem-drop
+    prompt: "Rust says: explicit use of destructor method. Choose the line to change."
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{} closed", self.0);
+          }
+      }
+
+      fn main() {
+          let gate = Gate("Ash Bay");
+          gate.drop();
+          println!("end");
+      }
+    line: 11
+    hint: "The function `drop` takes the value."
+    explain: "Write `drop(gate);`. Calling the method by hand would run the clean-up twice: once by hand, and once more at the end of `main`."
+  - id: rc-last
+    type: choice
+    concept: drop-moved
+    prompt: "A Gate is in an `Rc` with 3 owners. `drop` of the gate runs when ..."
+    options:
+      - { text: "the first owner ends", why: "Two owners remain.", mistake: drop-block-only }
+      - { text: "the last of the three owners ends", correct: true }
+      - { text: "each owner ends, three times", why: "A value is dropped exactly once.", mistake: drop-twice }
+      - { text: "the program ends, never earlier", why: "It runs when the strong count reaches 0.", mistake: drop-block-only }
+    explain: "An Rc counts its owners. The Drop of the value runs once, at the moment the count reaches 0."
+  - id: order-session
+    type: order
+    concept: mem-drop
+    prompt: "End one of two owners early, and print how many owners remain. One line does not belong."
+    lines: ["let a = std::rc::Rc::new(String::from(\"Ash Bay\"));", "let b = std::rc::Rc::clone(&a);", "drop(a);", "println!(\"{}\", std::rc::Rc::strong_count(&b));"]
+    extra: ["a.drop();"]
+    hint: "The function `drop` takes the value."
+    explain: "The program prints 1. `a.drop()` is refused: a value is ended early by moving it into the function `drop`."
+  - id: field-order
+    type: choice
+    concept: drop-order
+    prompt: "A struct `Harbour` has its own `impl Drop` and two fields, `first` and `second`, which have a Drop too. In which order do the messages appear?"
+    options:
+      - { text: "`first`, `second`, then the harbour", why: "The harbour's own drop runs first.", mistake: drop-order-fields }
+      - { text: "`second`, `first`, then the harbour", why: "The fields are not in reverse, and the harbour is not last.", mistake: drop-order-fields }
+      - { text: "The harbour, then `first`, then `second`", correct: true }
+      - { text: "The order is different at each run", why: "The order is fixed.", mistake: drop-order-fields }
+    explain: "The `drop` of the struct itself runs first, while all its fields are still there. Then the fields are dropped in the order in which they are written in the struct."
+check:
+  - id: c-what
+    type: choice
+    concept: drop-trait
+    prompt: "When does Rust run the `drop` of a value?"
+    options:
+      - { text: "When you call `value.drop()`", why: "Rust refuses this call.", mistake: drop-by-hand }
+      - { text: "Only when the program ends", why: "It runs when each value ends, which is usually much earlier.", mistake: drop-block-only }
+      - { text: "At the end of the program, if you remembered to register it", why: "Nothing is registered.", mistake: drop-by-hand }
+      - { text: "When the value ends: at the end of its block, or when it is moved into something that ends", correct: true }
+    explain: "This is **RAII**: the clean-up belongs to the type, and happens at the end of the value's life, with nothing to call."
+  - id: c-output
+    type: output
+    concept: drop-order
+    prompt: What appears?
+    code: |
+      struct Tag(u32);
+
+      impl Drop for Tag {
+          fn drop(&mut self) {
+              println!("drop {}", self.0);
+          }
+      }
+
+      fn main() {
+          let _a = Tag(1);
+          let b = Tag(2);
+          let _c = Tag(3);
+          drop(b);
+          println!("end");
+      }
+    answer: "drop 2\nend\ndrop 3\ndrop 1"
+    hint: "`drop(b)` ends 2 at once. The others go in reverse."
+    explain: "`b` ends early, at the `drop(b)` line. At the end of `main`, `_c` goes before `_a`, because it was made later."
+  - id: c-order
+    type: choice
+    concept: drop-order
+    prompt: "Why are locals dropped in reverse order?"
+    options:
+      - { text: "Because it is faster", why: "Speed is not the reason.", mistake: drop-block-only }
+      - { text: "Because a value made later may use one made earlier, so the later one must go first", correct: true }
+      - { text: "Because Rust sorts the names", why: "Names have nothing to do with it.", mistake: drop-order-fields }
+      - { text: "It is random, and only looks reversed", why: "The order is fixed by the language.", mistake: drop-order-fields }
+    explain: "If `b` holds a borrow of `a`, then `b` must end first. Reverse order is the order that is always safe."
+  - id: c-blank
+    type: blank
+    concept: mem-drop
+    prompt: "Fill the gap, so that the gate is dropped now."
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{} closed", self.0);
+          }
+      }
+
+      fn main() {
+          let gate = Gate("Reed Point");
+          ____(gate);
+          println!("the gate is gone");
+      }
+    accept: ["drop"]
+    hint: "A function, with the same name as the trait method."
+    explain: "`drop(gate)` moves the gate in and ends it. The program prints `Reed Point closed`, then `the gate is gone`."
+  - id: c-bug
+    type: bug
+    concept: drop-moved
+    prompt: "Rust says: borrow of moved value: `gate`. Choose the line to change."
+    code: |
+      struct Gate(&'static str);
+
+      impl Drop for Gate {
+          fn drop(&mut self) {
+              println!("{} closed", self.0);
+          }
+      }
+
+      fn main() {
+          let gate = Gate("Ash Bay");
+          drop(gate);
+          println!("name was {}", gate.0);
+      }
+    line: 12
+    hint: "After `drop(gate)`, the gate is gone."
+    explain: "`drop(gate)` moved the gate. Print the name before the drop, or keep a copy of the name."
+  - id: c-moved
+    type: choice
+    concept: drop-moved
+    prompt: "A Gate is moved into a function. How many times is its `drop` run?"
+    options:
+      - { text: "Once: by the function that owns it at the end", correct: true }
+      - { text: "Twice: once for the function and once for `main`", why: "`main` no longer owns the gate.", mistake: drop-twice }
+      - { text: "Never: moved values are forgotten", why: "A moved value is still a value, with a new owner.", mistake: drop-twice }
+      - { text: "Once, but at the end of `main`", why: "The new owner ends it.", mistake: drop-block-only }
+    explain: "A value has one owner at a time, and is dropped once, by its last owner."
+  - id: c-fields
+    type: choice
+    concept: drop-order
+    prompt: "In a struct with its own Drop, which message comes first?"
+    options:
+      - { text: "The one of the struct itself, then the fields", correct: true }
+      - { text: "The fields, then the struct", why: "The struct's drop needs its fields to be there.", mistake: drop-order-fields }
+      - { text: "It depends on the size of the fields", why: "The order is fixed.", mistake: drop-order-fields }
+      - { text: "Only the struct's: fields are never dropped", why: "Each field is dropped too, after.", mistake: drop-order-fields }
+    explain: "`drop(&mut self)` of the struct runs first. Then Rust drops the fields, in the order of writing."
+exercises:
+  - id: close-order
+    title: Gates that say goodbye
+    level: warm-up
+    concept: drop-trait
+    story: "At the end of the day the gates are closed. Halla wants a line for each one."
+    task: "The user types the number of gates, then their names. The starter keeps the gates in a Vec. Write `impl Drop for Gate` that prints `<name> closed`. The output is `3 gates open`, `the first is Ash Bay`, and at the end of the program one `closed` line for each gate, in the order of the Vec."
+    hints:
+      - "Which trait runs code when a value ends?"
+      - "`impl Drop for Gate { fn drop(&mut self) { ... } }`. The name is `self.name`."
+      - "`println!(\"{} closed\", self.name);` inside `drop`."
+    mustUse:
+      - { pattern: "impl\\s+Drop\\s+for\\s+Gate", say: "The output is right. Please write the clean-up as impl Drop for Gate." }
+    tests:
+      - { stdin: "3\nAsh Bay\nOld Mill\nReed Point\n", expect: "3 gates open\nthe first is Ash Bay\nAsh Bay closed\nOld Mill closed\nReed Point closed", about: "three gates" }
+      - { stdin: "0\n", expect: "0 gates open", about: "no gates" }
+      - { stdin: "1\nNorth Pier\n", expect: "1 gates open\nthe first is North Pier\nNorth Pier closed", about: "one gate" }
+      - { stdin: "4\nD\nC\nB\nA\n", expect: "4 gates open\nthe first is D\nD closed\nC closed\nB closed\nA closed", hidden: true, about: "a Vec drops from the first to the last" }
+    solutionNotes: "The Vec drops its items from the first to the last, not in reverse as locals do. You did not call anything: the end of `main` ends `gates`, and `gates` ends its items."
+  - id: booking
+    title: A booking that cancels itself
+    level: core
+    concept: raii
+    story: "A booking that was started but never saved must be cancelled, whatever happens. Nobody should have to remember."
+    task: "The user types the number of lines, then lines like `7,2,save` or `8,1,abandon` (id, tickets, what happens). The starter makes a Booking for each line and calls `save` for `save`, which prints `booking 7 saved: 2 tickets`. Write `impl Drop for Booking`: when the booking ends without having been saved, print `booking 8 cancelled`."
+    hints:
+      - "A flag in the struct says whether it was saved. When does `drop` run for a booking in the loop?"
+      - "In `drop`, `if !self.saved { ... }`."
+      - "`println!(\"booking {} cancelled\", self.id);` inside that `if`."
+    mustUse:
+      - { pattern: "impl\\s+Drop\\s+for\\s+Booking", say: "The output is right. Please write the clean-up as impl Drop for Booking." }
+    tests:
+      - { stdin: "3\n7,2,save\n8,1,abandon\n9,4,save\n", expect: "booking 7 saved: 2 tickets\nbooking 8 cancelled\nbooking 9 saved: 4 tickets", about: "one abandoned booking" }
+      - { stdin: "1\n5,1,save\n", expect: "booking 5 saved: 1 tickets", about: "saved only" }
+      - { stdin: "2\n1,1,abandon\n2,3,abandon\n", expect: "booking 1 cancelled\nbooking 2 cancelled", about: "both abandoned" }
+      - { stdin: "0\n", expect: "", about: "no lines" }
+      - { stdin: "4\n1,1,abandon\n2,2,save\n3,3,abandon\n4,4,save\n", expect: "booking 1 cancelled\nbooking 2 saved: 2 tickets\nbooking 3 cancelled\nbooking 4 saved: 4 tickets", hidden: true, about: "the cancel comes at the end of its own line" }
+    solutionNotes: "The booking is made inside the loop, so it ends at the end of each round, and `drop` runs there, with no call. The same shape is used for files, locks and database transactions: undo unless it was confirmed."
+  - id: gate-stack
+    title: Newest gate first
+    level: stretch
+    required: false
+    concept: drop-order
+    story: "In the evening the gates close from the newest to the oldest. A gate may also be closed early."
+    task: "The user types the number of lines, then `open,Ash Bay` or `close,Ash Bay`. `close` ends that gate at once (a name that is not open is ignored). After the last line, close all gates that remain, the newest first, and then print `all closed`. Every gate prints `<name> closed` when it ends. The starter only opens gates."
+    hints:
+      - "A Vec drops its items from the first to the last. How can you end the last one first?"
+      - "Remove an item with `gates.remove(i)`, found with `position`. At the end, take items with `pop` until the Vec is empty."
+      - "`while let Some(_gate) = gates.pop() {}` before the final line."
+    mustUse:
+      - { pattern: "\\.pop\\s*\\(", say: "The output is right. Please take the gates off the end of the Vec, newest first." }
+    tests:
+      - { stdin: "6\nopen,A\nopen,B\nopen,C\nclose,B\nclose,Z\nopen,D\n", expect: "B closed\nD closed\nC closed\nA closed\nall closed", about: "one closed early, one unknown" }
+      - { stdin: "2\nopen,A\nopen,B\n", expect: "B closed\nA closed\nall closed", about: "only opened" }
+      - { stdin: "0\n", expect: "all closed", about: "no lines" }
+      - { stdin: "5\nopen,X\nclose,X\nopen,Y\nopen,X\nclose,Y\n", expect: "X closed\nY closed\nX closed\nall closed", hidden: true, about: "a gate that opens again" }
+    solutionNotes: "`remove` gives the item back, and it ends at the end of the statement, so the message comes at once. `pop` in a `while let` ends each item at the end of its round, from the newest to the oldest, which is the reverse of what the Vec does by itself."
+ownWords:
+  prompt: "Pim asks: \"How does Rust make sure that the clean-up of a gate always runs, and in which order?\" Explain it."
+  model: "A type can implement the trait Drop with a method drop(&mut self) that holds the clean-up. Rust runs it by itself when a value ends: at the closing brace of its block, or at the end of the function that owns it after a move. Nothing is called by hand, so it runs on every way out of the function. Locals are dropped in the reverse order of their making, because a later value may use an earlier one. A struct's own drop runs first, then its fields in the order of writing, and a Vec drops its items from the first to the last. drop(value) moves the value into a function that ends it, to end it early. A value is dropped exactly once, and a Rc value when its last owner ends."
+references:
+  - { title: "The Rust Programming Language: Running code on cleanup with the Drop trait", url: "https://doc.rust-lang.org/book/ch15-03-drop.html" }
+  - { title: "Standard library: std::ops::Drop", url: "https://doc.rust-lang.org/std/ops/trait.Drop.html" }
+  - { title: "Rust by Example: Drop", url: "https://doc.rust-lang.org/rust-by-example/trait/drop.html" }

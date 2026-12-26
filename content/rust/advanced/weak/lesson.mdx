@@ -1,0 +1,199 @@
+=== open | A boat that knows its port
+
+Halla wants every boat to know its home port, so that the ticket window can say "this boat belongs to Ash Bay". The port owns its boats with `Rc`. For the link back, Pim uses `Rc` again, and adds a small message when each value ends, to see the clean-up:
+
+<Code name="cycle" title="The port and the boat own each other" edit />
+
+<Say who="Pim" role="ticket window">The program ends, and "closed" and "sold" never appear. Nothing was dropped!</Say>
+
+<Say who="Halla" role="harbour master">Look at the counts. The port has two owners and the boat has two owners. When `main` gives up its two, each still has one: the other.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A link that does not count
+
+### Weak
+
+A `Weak<T>` is a link to the value of an `Rc<T>` that is **not an owner**. It does not add to the strong count, and it does not keep the value alive.
+
+- `Rc::downgrade(&rc)` makes a Weak link.
+- `weak.upgrade()` gives `Option<Rc<T>>`: `Some(owner)` if the value is still alive, `None` if it has been dropped.
+- `Rc::strong_count` counts owners. `Rc::weak_count` counts weak links.
+- A value is dropped when its **strong** count reaches 0, whatever the weak count is.
+
+<Code name="upgrade" title="A link that outlives its value" edit />
+
+<Ask id="fill-downgrade" />
+
+### Think of the notice on the harbour wall
+
+The port keeps the boats: they belong to it. Each boat has a notice with the address of its port, a note on paper. If the port closes, the note does not keep the building open. When you follow the address and find nothing, you learn that the port is gone. The note is the Weak link, and following it is `upgrade`.
+
+<Ask id="counts" />
+
+### The boat that watches its port
+
+<Code name="example" title="Ownership down, a Weak link up" edit />
+
+Compare with the opening: the only change is that the link from the boat to its port is `Weak<Port>`. Now the port has one strong owner and one weak link.
+
+<Ask id="why-option" />
+
+<Note>
+
+**The idea in three lines**
+
+- Two values that own each other through `Rc` are never dropped: it is a leak that Rust does not warn about.
+- A `Weak` link watches a value without owning it, and `upgrade` gives `None` when the value is gone.
+- Ownership goes one way, from parent to child, and the link back is Weak.
+
+</Note>
+
+=== inside | Strong and weak counts
+
+### Two counts
+
+Every `Rc` value keeps two numbers: how many strong owners there are, and how many weak links. The value is dropped when the strong number reaches 0. The place for the counts stays a little longer, until the weak links are gone too, so that `upgrade` can look and answer None.
+
+<Code name="counts" title="upgrade makes a short owner" edit />
+
+Try it. Choose the kind of link from the boat back to its port and read the clean-up lines at the end.
+
+<WeakLinkLabRsa />
+
+<Ask id="weak-drop" />
+
+### The program with the Weak link
+
+<Code name="no-cycle" title="The same program, with Weak" edit />
+
+At the end of `main`, the variables go in reverse order: `boat` first (the boat still has the port's list as an owner), then `port` (the last strong owner). The port is dropped and prints its message. Its list of boats goes with it, and the boat loses its last owner too.
+
+<Ask id="upgrade-out" />
+
+<Deeper title="For the curious: trees and caches">
+
+The same pattern is used in a tree where children know their parent: the parent owns `Vec<Rc<Child>>`, each child holds `Weak<Parent>`. A cache can hold `Weak` entries: it shows a value while somebody else uses it, and never keeps it alive by itself. And an observer list can hold `Weak` links to the watchers, so that a watcher that is gone is simply skipped.
+
+</Deeper>
+
+=== read | Read the watching boat
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a second boat, Swan, with the same home. Read the weak count. Then add `drop(port);` before the `match`, and read the first line again.
+
+=== predict | Strong or weak?
+
+<Ask id="bug-cycle" />
+
+<Ask id="who-weak" />
+
+<Ask id="order-weak" />
+
+=== write | A boat that sees its home
+
+<Say who="Halla" role="harbour master">The ticket window asks: where is this boat based? And if the port is closed, it must say that instead of failing.</Say>
+
+<Code name="write-it" title="Based at, or not" edit />
+
+<Try>
+
+- Add a second boat and make both look at the same port.
+- Call `Rc::weak_count(&ash_bay)` before the `drop` and print it.
+- Make `home` an `Rc<Port>` and see that the second line still says Ash Bay.
+- Write a function that gives the name of the port as a `String`, or `"none"`.
+- Make the port inside a block, and call `say` after the block.
+
+</Try>
+
+=== solve | Ports that can close
+
+<Exercise id="home-port" />
+
+<Exercise id="base-list" />
+
+<Exercise id="boats-count" />
+
+=== judge | Use it well
+
+### Rc or Weak?
+
+| The link goes | Use |
+|---|---|
+| from an owner to what it owns | `Rc<T>` |
+| from the owned thing back to its owner | `Weak<T>` |
+| from a cache or a list of watchers to values owned elsewhere | `Weak<T>` |
+| where the value must exist, always | `Rc<T>`, or a plain borrow |
+
+<Ask id="rc-or-weak" />
+
+<Ask id="weak-count" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="A circle of Rc values">
+
+It compiles, it runs, and it leaks. The problem shows only as memory that is never freed. When two values point to each other, ask which one owns the other, and make the other direction Weak.
+
+</Trap>
+
+<Trap title="Calling upgrade().unwrap()">
+
+`unwrap` stops the program if the value is gone. A Weak link is made for the case in which it is gone. Use `match`, `if let`, or give a default.
+
+</Trap>
+
+<Trap title="Keeping the upgraded Rc too long">
+
+`upgrade` gives a **strong** owner. If you store it in a long-lived place, you keep the value alive, and you may rebuild the circle you wanted to avoid.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Trees**: the parent pointer of a node.
+- **Observers and event lists**: weak links to the listeners.
+- **Caches**: a cache that never keeps a value alive.
+
+### Interview questions
+
+<Interview q="What is a reference cycle, and why does Rust not prevent it?">
+Two or more values that own each other through Rc, so that their strong counts never reach zero. Rust only guarantees memory safety, and a leak is memory safe. Rc cycles are therefore allowed and must be avoided by design, for example with Weak.
+</Interview>
+
+<Interview q="What does Weak::upgrade return?">
+An `Option<Rc<T>>`: Some with a new strong owner if the value is still alive, None if the strong count has already reached zero.
+</Interview>
+
+<Interview q="Which count decides when the value is dropped?">
+The strong count. Weak links do not keep the value alive. The allocation of the counts itself stays until the last weak link is gone.
+</Interview>
+
+### What this connects to
+
+You can now share data and avoid circles. A last question remains: when exactly is a value dropped, and in which order? The next lesson looks at this, and lets you write the clean-up yourself.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">The boat knows its port, the port can close, and the memory is freed.</Say>
+
+You have seen "Ash Bay closed" printed at the end of the program, but you did not write it as a normal step: it appeared by itself. When a port closes, the office wants more than a message: files must be closed, a log line written, a lock released. The program must do this at exactly the moment the value ends, even when something goes wrong in between.
+
+<Say who="Halla" role="harbour master">That moment is not a thing you remember to call. Rust calls it for you, if you say what to do.</Say>
+
+**Next time:** `Drop`, cleaning up.
+
+<Finish />

@@ -1,0 +1,234 @@
+=== open | A ferry that is docked and sailing
+
+A bug report reached the office: the board in the harbour hall showed a ferry as docked and sailing at the same moment, with twelve passengers on board. The old code keeps the state of a ferry in two flags:
+
+<Code name="bools-nonsense" title="Two flags, one nonsense state" edit />
+
+<Say who="Pim" role="ticket window">The passengers asked me which one is true. I did not know either.</Say>
+
+<Say who="Halla" role="harbour master">Nothing in the code is wrong line by line. The shape of the data allows a state that does not exist. We will change the shape.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | One enum, one state
+
+### A state is one of a fixed list
+
+A **state** is the situation a thing is in right now: the ferry is docked, or it is sailing. A **state machine** is a program that keeps one state and changes it when an **event** happens: boarding starts, the ferry leaves, the ferry arrives.
+
+Rust has a tool that fits this exactly: the `enum`. An enum value is always in **one** variant, and each variant can carry its own data.
+
+```rust
+enum Status {
+    Docked { port: String, boarded: u32 },
+    Sailing { to: String, boarded: u32 },
+}
+```
+
+A docked ferry has a port. A sailing ferry has a port it goes to, and no port it stands in. The question "in which port is the sailing ferry?" cannot even be written.
+
+<Ask id="what-is-enum" />
+
+<Ask id="predict-describe" />
+
+### Events, and the step from one state to the next
+
+The events are an enum too. The heart of the machine is one function: it takes the state and an event, and gives back the new state, or the reason why the event is not allowed.
+
+<Code name="example" title="A ferry as a state machine" edit />
+
+Read `next` as a table with one cell for each pair of state and event. The `match` on `(status, event)` walks the whole table. If you leave a cell out, Rust refuses the program and names the cell.
+
+<Ask id="why-pairs" />
+
+<Ask id="fill-variant" />
+
+### Think of the signal lights at a lock
+
+A canal lock has a few states: gates closed, filling, open. Each state has a few things that are allowed, and a few that are not: you do not open the upper gate while the lock is draining. The rules are not written on every boat. They are written into how the lock is built.
+
+- The **state** is the position of the gates and the level of the water.
+- An **event** is somebody turning the handle.
+- The **table** says what each handle does in each state.
+
+<Note>
+
+**The idea in three lines**
+
+- A state is one variant of an enum, and each variant carries only the data that makes sense in that state.
+- A function from (state, event) to a new state, or an error, is the whole machine, and `match` on the pair makes Rust check every combination.
+- A wrong state that cannot be written needs no check at run time.
+
+</Note>
+
+=== inside | Why the compiler can check it
+
+### What an enum value is
+
+An enum value holds a **tag**, a small number that says which variant it is, and the data of that variant. A `match` reads the tag and jumps to the arm that fits. Because the list of variants is fixed when the program is built, Rust can count the arms and tell you which one is missing.
+
+<Code name="missing-arm" title="A state without an arm" edit />
+
+The message names the missing pattern. That is the real gain: when the harbour office adds a new state next year, the compiler gives the list of every place that must be looked at.
+
+<Ask id="add-variant" />
+
+### The danger of `_`
+
+A last arm `_ => ...` catches everything that is left. It is handy, and it hides exactly the thing the compiler would tell you. In a state machine, name the pairs.
+
+<Ask id="wildcard-cost" />
+
+### Try it
+
+Press the events in any order. The ferry is always in one state, and a refused event leaves it unchanged.
+
+<StateLabRsa />
+
+### One type for each state: typestate
+
+There is a second way. Instead of one type `Status` with variants, make one **struct for each state**, and let a method give back the struct of the next state. A method takes `self` by value, so the old state is **consumed**:
+
+<Code name="typestate" title="Docked and Sailing as two types" edit />
+
+Now `Sailing` has no method `board`. A call in the wrong order does not compile:
+
+<Code name="typestate-refused" title="Boarding a ferry that sails" edit />
+
+<Ask id="typestate-error" />
+
+Because `depart` takes `self`, the old `Docked` value is gone after the call:
+
+<Code name="used-state" title="Using the old state" edit />
+
+<Ask id="typestate-after" />
+
+<Deeper title="For the curious: the same idea in the standard library">
+
+The standard library does it too. `Rc::try_unwrap(rc)` takes the `Rc` by value, so the `Rc` is gone afterwards. `JoinHandle::join(self)` takes the handle by value, so a thread can be joined only once. Libraries for networks often have a `Connection<Closed>` and a `Connection<Open>`, one struct that is made generic over a marker type. Your own code can do the same with plain structs, as above.
+
+</Deeper>
+
+=== read | Read the machine
+
+Say aloud what each arm of `next` does before you go on.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a state `Repair`, with no data, and try to build. Read which pairs Rust names. Then add the arms: nothing may board a ferry in repair, and a ferry in repair cannot depart.
+
+=== predict | What state comes next?
+
+<Ask id="predict-next" />
+
+<Ask id="bug-wildcard" />
+
+<Ask id="enum-or-typestate" />
+
+=== write | A gangway with states
+
+<Say who="Halla" role="harbour master">The gangway has its own small machine: raised, or lowered with people walking over. Complete it, and add a third event.</Say>
+
+<Code name="write-it" title="Gangway, actions and a step function" edit />
+
+<Try>
+
+- Remove the arm `(Gangway::Raised, Action::Raise)` and read what Rust names.
+- Add a state `Blocked`, a luggage cart on the gangway, and an action `Block`. Follow the compiler from error to error.
+- Make `Walk` refuse more than 50 passengers in all.
+- Replace the last `match` in `main` by a function `describe(&Gangway) -> String`.
+- Add `_ => Err(String::from("no"))` as a last arm. Then add a state and see what Rust does not tell you.
+
+</Try>
+
+=== solve | Machines at work
+
+<Exercise id="gangway-log" />
+
+<Exercise id="deck-load" />
+
+<Exercise id="voyage" />
+
+=== judge | Use it well
+
+### Enum, typestate or flags
+
+| You have | Use |
+|---|---|
+| orders that arrive from a file, a person or a network | an enum for the state, `next` with a `Result` |
+| a short fixed path through the code, such as open, write, close | typestate, one type per state |
+| one yes or no fact that has nothing to do with the others | a `bool` is fine |
+| two flags that must never both be true | an enum with two variants, not two bools |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A bool for every fact">
+
+Three bools hold eight states, and usually three or four of them mean something. Count them. If the answer is more than the real number of states, write an enum.
+
+</Trap>
+
+<Trap title="A last arm that says no to everything">
+
+`_ => Err(...)` is a switch that turns the compiler off. A state machine is the place where you want the compiler on.
+
+</Trap>
+
+<Trap title="The same data in every variant">
+
+If every variant has the same field, `boarded` here, ask whether it belongs next to the enum instead: a struct `Ferry { name, status }`. Put in a variant only what changes with the state.
+
+</Trap>
+
+<Trap title="Changing the state from many places">
+
+If five functions assign to `status`, a wrong move can come from any of them. Keep one `next` and let it be the only place that decides.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Network connections**: connecting, connected, closing, closed. The names of the states are in the specifications.
+- **Orders in a shop**: placed, paid, shipped, delivered, returned. Each step has rules about what is allowed.
+- **Games and editors**: a menu, a running game, a paused game, a screen of results.
+- **Parsers**: reading a number, reading a word, reading a space.
+
+### Interview questions
+
+<Interview q="What does making illegal states unrepresentable mean?">
+Design the types so that a combination of values that makes no sense cannot be built at all. For example, an enum with data per variant instead of several booleans. Then the compiler enforces the rule, and no run-time check or comment is needed.
+</Interview>
+
+<Interview q="What is the typestate pattern, and what is its limit?">
+Each state is its own type, and transitions are methods that take self by value and return the next state's type. Invalid transitions do not compile. The limit is that the states are different types, so values of mixed states need an enum or a trait object, and the order must be known when the code is written.
+</Interview>
+
+<Interview q="Why avoid a wildcard arm when matching on a state?">
+A wildcard catches every variant added later without any compiler error, so the new case silently takes the default behaviour. Listing the variants makes the compiler report every match that needs a decision.
+</Interview>
+
+### What this connects to
+
+This is the first lesson of the module. The next lesson, **The builder pattern**, uses the same idea for making a value: a ferry that is half described cannot be used. Error design and testing then come after. The project, **The ferry control system**, puts all four together.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">The board never shows a ferry docked and sailing again. And if somebody adds a state, the compiler shows them where to look.</Say>
+
+The states are safe. Then the next problem arrives. The ferries are made in many places: from the ticket machine, from a file, from a form for a new boat. A call like `Ferry::new("Heron", 120, 3, true, false)` has five values in a row, and nobody remembers which one is the capacity and which one is the deck count. One day the numbers are swapped, and a boat with room for three people is registered with 120 decks.
+
+<Say who="Halla" role="harbour master">A function with five values in a row is a trap. We want to say what each value means when we write it, and to leave out what has a good default.</Say>
+
+**Next time:** the builder pattern, which makes a value one named step at a time, and refuses it when something is missing.
+
+<Finish />

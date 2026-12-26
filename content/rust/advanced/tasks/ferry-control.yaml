@@ -1,0 +1,1779 @@
+id: ferry-control
+kind: project
+title: The ferry control system
+tagline: A fleet of ferries with states that cannot be wrong, a builder, errors that can be counted, and a report of the day.
+minutes: 120
+after: testing-strategies
+context:
+- The Lake Line goes live next week with the control system. Orders come in as lines of text, from the piers and from the ticket machines, all day long. Your program reads them, keeps the fleet, and at the end of the day prints the state of every ferry.
+- 'Four lessons built the parts: an enum for the state of a ferry, a builder for making one, an error type for what can go wrong, and a way to know that it works. This project uses all four in one program, one stage at a time.'
+- The starter only reads the lines. Everything else is yours to design.
+rules:
+- Every line of input is one order, and the last line is always `end`.
+- An order is `add,NAME`, `board,NAME,N`, `depart,NAME,PORT` or `arrive,NAME`. The parts are separated by commas, without spaces around them. Names and ports never contain a comma.
+- The ports are North Pier, Ash Bay, Old Mill, Stonehaven and Reed Point.
+- A wrong order must never stop the program, and never changes the fleet.
+starter: |
+  use std::io;
+
+  fn main() {
+      loop {
+          let line = read_line();
+          if line == "end" {
+              break;
+          }
+          println!("Line: {}", line);
+      }
+  }
+
+  fn read_line() -> String {
+      let mut line = String::new();
+      io::stdin().read_line(&mut line).unwrap();
+      String::from(line.trim())
+  }
+stages:
+- id: fleet-states
+  title: Ferries that cannot be in two states
+  level: warm-up
+  concept: enum-state
+  story: The first day of the control system. A ferry is docked or sailing, never both, and every order that does not fit its state is refused with its reason.
+  task: 'Write an enum `Status` with `Docked { port }` and `Sailing { to }`, and a `Ferry` with a name, the passengers on board and a status. Read orders until `end`. `add,Heron` adds a ferry, docked at North Pier with nobody on board (`Added Heron`). `board,Heron,40` puts 40 on board (`Heron boards 40 (40 on board)`). `depart,Heron,Ash Bay` sends it to a port (`Heron sails to Ash Bay with 40`). `arrive,Heron` docks it at the port it sailed to, and everybody leaves (`Heron arrives at Ash Bay`). The ports are North Pier, Ash Bay, Old Mill, Stonehaven and Reed Point. A wrong order prints `Refused: <reason>` and changes nothing. The reasons, in the order in which they are checked: for `add`, `a ferry needs a name` (empty name), `<name> already exists`; for `board`, `no ferry named <name>`, `bad number` (not a whole number of 1 or more), `<name> is sailing`; for `depart`, `no ferry named <name>`, `<name> is sailing`, `no such port: <port>`, `<name> is already at <port>`, `nobody on board`; for `arrive`, `no ferry named <name>`, `<name> is not sailing`. Any other line, or one with the wrong number of parts, gives `unknown order`. At `end`, print each ferry in the order they were added as `Heron: docked at North Pier, 40 on board` (or `sailing to Ash Bay`), then `2 ferries, 3 refused`.'
+  hints:
+  - What can a ferry be at one moment, and what does each state know? Which state has a port it stands in?
+  - A `Status` enum with data in each variant, a `Ferry` struct, and a function for each order that gives back `Result<String, String>`.
+  - '`fn order(fleet: &mut Vec<Ferry>, line: &str) -> Result<String, String>` splits the line and calls the right function with `match (parts[0], parts.len())`. In main: `Ok(text) => println!("{}", text), Err(error) => { println!("Refused: {}", error); refused += 1; }`.'
+  mustUse:
+  - pattern: enum\s+Status
+    say: The output is right. Please describe the state of a ferry with an enum Status.
+  - pattern: Sailing\s*\{
+    say: Please let the variant Sailing carry the port it goes to.
+  tests:
+  - stdin: 'add,Heron
+
+      add,Swan
+
+      board,Heron,40
+
+      depart,Heron,Ash Bay
+
+      board,Swan,12
+
+      end
+
+      '
+    expect: 'Added Heron
+
+      Added Swan
+
+      Heron boards 40 (40 on board)
+
+      Heron sails to Ash Bay with 40
+
+      Swan boards 12 (12 on board)
+
+      Heron: sailing to Ash Bay, 40 on board
+
+      Swan: docked at North Pier, 12 on board
+
+      2 ferries, 0 refused'
+    about: two ferries, one sails
+  - stdin: 'end
+
+      '
+    expect: 0 ferries, 0 refused
+    about: an empty day
+  - stdin: 'add,Heron
+
+      add,Heron
+
+      add,
+
+      board,Wren,3
+
+      arrive,Wren
+
+      depart,Wren,Ash Bay
+
+      end
+
+      '
+    expect: 'Added Heron
+
+      Refused: Heron already exists
+
+      Refused: a ferry needs a name
+
+      Refused: no ferry named Wren
+
+      Refused: no ferry named Wren
+
+      Refused: no ferry named Wren
+
+      Heron: docked at North Pier, 0 on board
+
+      1 ferries, 5 refused'
+    about: wrong names
+  - stdin: 'add,Heron
+
+      board,Heron,0
+
+      board,Heron,x
+
+      board,Heron,-4
+
+      board,Heron,3,4
+
+      board,Heron
+
+      end
+
+      '
+    expect: 'Added Heron
+
+      Refused: bad number
+
+      Refused: bad number
+
+      Refused: bad number
+
+      Refused: unknown order
+
+      Refused: unknown order
+
+      Heron: docked at North Pier, 0 on board
+
+      1 ferries, 5 refused'
+    about: wrong numbers and wrong lengths
+  - stdin: 'add,Heron
+
+      board,Heron,5
+
+      depart,Heron,Ash Bay
+
+      board,Heron,1
+
+      depart,Heron,Old Mill
+
+      arrive,Heron
+
+      arrive,Heron
+
+      board,Heron,2
+
+      end
+
+      '
+    expect: 'Added Heron
+
+      Heron boards 5 (5 on board)
+
+      Heron sails to Ash Bay with 5
+
+      Refused: Heron is sailing
+
+      Refused: Heron is sailing
+
+      Heron arrives at Ash Bay
+
+      Refused: Heron is not sailing
+
+      Heron boards 2 (2 on board)
+
+      Heron: docked at Ash Bay, 2 on board
+
+      1 ferries, 3 refused'
+    about: a whole day for one ferry
+  - stdin: 'add,Heron
+
+      depart,Heron,Ash Bay
+
+      board,Heron,3
+
+      depart,Heron,Atlantis
+
+      depart,Heron,North Pier
+
+      depart,Heron,Reed Point
+
+      end
+
+      '
+    expect: 'Added Heron
+
+      Refused: nobody on board
+
+      Heron boards 3 (3 on board)
+
+      Refused: no such port: Atlantis
+
+      Refused: Heron is already at North Pier
+
+      Heron sails to Reed Point with 3
+
+      Heron: sailing to Reed Point, 3 on board
+
+      1 ferries, 3 refused'
+    about: each reason to refuse a departure, in the order of the rules
+  - stdin: 'add,Heron
+
+      board,Heron,5
+
+      depart,Heron,Ash Bay
+
+      arrive,Heron
+
+      board,Heron,7
+
+      sing
+
+      Add,Swan
+
+      end
+
+      '
+    expect: 'Added Heron
+
+      Heron boards 5 (5 on board)
+
+      Heron sails to Ash Bay with 5
+
+      Heron arrives at Ash Bay
+
+      Heron boards 7 (7 on board)
+
+      Refused: unknown order
+
+      Refused: unknown order
+
+      Heron: docked at Ash Bay, 7 on board
+
+      1 ferries, 2 refused'
+    about: a ferry that has arrived, and unknown orders
+    hidden: true
+  solution: |
+    use std::io;
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Status {
+        Docked { port: String },
+        Sailing { to: String },
+    }
+
+    struct Ferry {
+        name: String,
+        boarded: u32,
+        status: Status,
+    }
+
+    fn find(fleet: &[Ferry], name: &str) -> Result<usize, String> {
+        match fleet.iter().position(|ferry| ferry.name == name) {
+            Some(index) => Ok(index),
+            None => Err(format!("no ferry named {}", name)),
+        }
+    }
+
+    fn add(fleet: &mut Vec<Ferry>, name: &str) -> Result<String, String> {
+        if name.is_empty() {
+            return Err(String::from("a ferry needs a name"));
+        }
+        if fleet.iter().any(|ferry| ferry.name == name) {
+            return Err(format!("{} already exists", name));
+        }
+        fleet.push(Ferry { name: String::from(name), boarded: 0, status: Status::Docked { port: String::from("North Pier") } });
+        Ok(format!("Added {}", name))
+    }
+
+    fn board(fleet: &mut [Ferry], name: &str, number: &str) -> Result<String, String> {
+        let index = find(fleet, name)?;
+        let n: u32 = match number.parse() {
+            Ok(n) if n >= 1 => n,
+            _ => return Err(String::from("bad number")),
+        };
+        let ferry = &mut fleet[index];
+        if let Status::Sailing { .. } = ferry.status {
+            return Err(format!("{} is sailing", name));
+        }
+        ferry.boarded += n;
+        Ok(format!("{} boards {} ({} on board)", name, n, ferry.boarded))
+    }
+
+    fn depart(fleet: &mut [Ferry], name: &str, to: &str) -> Result<String, String> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let at = match &ferry.status {
+            Status::Docked { port } => port.clone(),
+            Status::Sailing { .. } => return Err(format!("{} is sailing", name)),
+        };
+        if !PORTS.contains(&to) {
+            return Err(format!("no such port: {}", to));
+        }
+        if at == to {
+            return Err(format!("{} is already at {}", name, at));
+        }
+        if ferry.boarded == 0 {
+            return Err(String::from("nobody on board"));
+        }
+        ferry.status = Status::Sailing { to: String::from(to) };
+        Ok(format!("{} sails to {} with {}", name, to, ferry.boarded))
+    }
+
+    fn arrive(fleet: &mut [Ferry], name: &str) -> Result<String, String> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let port = match &ferry.status {
+            Status::Sailing { to } => to.clone(),
+            Status::Docked { .. } => return Err(format!("{} is not sailing", name)),
+        };
+        ferry.boarded = 0;
+        ferry.status = Status::Docked { port: port.clone() };
+        Ok(format!("{} arrives at {}", name, port))
+    }
+
+    fn order(fleet: &mut Vec<Ferry>, line: &str) -> Result<String, String> {
+        let parts: Vec<&str> = line.split(',').collect();
+        match (parts[0], parts.len()) {
+            ("add", 2) => add(fleet, parts[1]),
+            ("board", 3) => board(fleet, parts[1], parts[2]),
+            ("depart", 3) => depart(fleet, parts[1], parts[2]),
+            ("arrive", 2) => arrive(fleet, parts[1]),
+            _ => Err(String::from("unknown order")),
+        }
+    }
+
+    fn main() {
+        let mut fleet: Vec<Ferry> = Vec::new();
+        let mut refused = 0;
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            match order(&mut fleet, &line) {
+                Ok(text) => println!("{}", text),
+                Err(error) => {
+                    println!("Refused: {}", error);
+                    refused += 1;
+                }
+            }
+        }
+        for ferry in &fleet {
+            let place = match &ferry.status {
+                Status::Docked { port } => format!("docked at {}", port),
+                Status::Sailing { to } => format!("sailing to {}", to),
+            };
+            println!("{}: {}, {} on board", ferry.name, place, ferry.boarded);
+        }
+        println!("{} ferries, {} refused", fleet.len(), refused);
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: "    if ferry.boarded == 0 {\n        return Err(String::from(\"nobody on board\"));\n    }\n"
+    put: ''
+    why: a ferry may leave with nobody on board
+  - find: "    ferry.boarded = 0;\n    ferry.status = Status::Docked"
+    put: '    ferry.status = Status::Docked'
+    why: the passengers stay on board after the arrival
+  - find: '        Ok(n) if n >= 1 => n,'
+    put: '        Ok(n) => n,'
+    why: 0 passengers are accepted
+  - find: '    if at == to {'
+    put: '    if false {'
+    why: a ferry may sail to the port where it stands
+  - find: "    if let Status::Sailing { .. } = ferry.status {\n        return Err(format!(\"{} is sailing\", name));\n    }\n"
+    put: ''
+    why: passengers can board a ferry on the water
+  - find: '                refused += 1;
+
+      '
+    put: ''
+    why: refused orders are not counted
+  - find: "    if fleet.iter().any(|ferry| ferry.name == name) {\n        return Err(format!(\"{} already exists\", name));\n    }\n"
+    put: ''
+    why: a second ferry with the same name is added
+  solutionNotes: One enum, six rules. The state decides which orders are allowed, and `Docked` and `Sailing` carry only what they know. Every order function looks at the state first and refuses with a reason, and `main` is the only place that counts.
+- id: ferry-builder
+  title: Ferries made by a builder
+  level: core
+  concept: builder-pattern
+  story: The fleet grows, and every ferry is different. `add` now takes settings, and a ferry that cannot exist must never be made.
+  task: 'Replace the plain `add` by a `FerryBuilder`. `add,Heron,capacity=80,home=Old Mill` takes a name and any number of settings, in any order: `capacity` (default 100) and `home` (default North Pier). The builder''s methods take `mut self` and give it back, and `build(self)` gives back a `Result<Ferry, String>`. `add` prints `Added Heron (80 seats, home Old Mill)`. A ferry now has a capacity: `board` refuses a number of passengers that does not fit with `<name> has room for <free> more` (checked after the rule `<name> is sailing`), and prints `Heron boards 50 (50 of 80 on board)`. At the end each ferry prints as `Heron: docked at Old Mill, 40 of 80 on board`. Reasons for `add`, in the order in which they come: while reading the settings from left to right, a part without exactly one `=` gives `unknown setting: <the whole part>`, an unknown name gives `unknown setting: <name>`, a capacity that is not a whole number gives `bad number`. Then `build` checks `a ferry needs a name`, `capacity must be 1 to 500`, `no such port: <port>`, and last `<name> already exists`. A repeated setting: the last one counts. Everything else stays as in the first stage, and `add` accepts one or more parts after its name.'
+  hints:
+  - Which parts of a ferry must be given, and which have a default? Where do you check the rules that need several parts?
+  - The builder holds a name, a capacity and a home. Setters take `mut self` and give it back. `build(self)` checks the name, the capacity, then the port, and gives back the finished ferry.
+  - 'In `add`, read the settings in a loop: `builder = match pair[0] { "capacity" => ..., "home" => builder.home(pair[1]), other => return Err(format!("unknown setting: {}", other)) };`. Then `let ferry = builder.build()?;`.'
+  mustUse:
+  - pattern: struct\s+FerryBuilder
+    say: The output is right. Please write a FerryBuilder.
+  - pattern: fn\s+build\s*\(\s*self
+    say: Please let build take self and give back a finished ferry.
+  tests:
+  - stdin: 'add,Heron,capacity=80,home=Old Mill
+
+      add,Swan
+
+      board,Heron,50
+
+      board,Heron,30
+
+      board,Heron,1
+
+      board,Swan,100
+
+      board,Swan,1
+
+      end
+
+      '
+    expect: 'Added Heron (80 seats, home Old Mill)
+
+      Added Swan (100 seats, home North Pier)
+
+      Heron boards 50 (50 of 80 on board)
+
+      Heron boards 30 (80 of 80 on board)
+
+      Refused: Heron has room for 0 more
+
+      Swan boards 100 (100 of 100 on board)
+
+      Refused: Swan has room for 0 more
+
+      Heron: docked at Old Mill, 80 of 80 on board
+
+      Swan: docked at North Pier, 100 of 100 on board
+
+      2 ferries, 2 refused'
+    about: capacity and home, and a deck that is exactly full
+  - stdin: 'add,A,capacity=0
+
+      add,B,capacity=501
+
+      add,C,capacity=500
+
+      add,D,capacity=1
+
+      add,E,capacity=x
+
+      add,F,capacity=-5
+
+      end
+
+      '
+    expect: 'Refused: capacity must be 1 to 500
+
+      Refused: capacity must be 1 to 500
+
+      Added C (500 seats, home North Pier)
+
+      Added D (1 seats, home North Pier)
+
+      Refused: bad number
+
+      Refused: bad number
+
+      C: docked at North Pier, 0 of 500 on board
+
+      D: docked at North Pier, 0 of 1 on board
+
+      2 ferries, 4 refused'
+    about: the borders of the capacity
+  - stdin: 'add,A,home=Atlantis
+
+      add,B,color=red
+
+      add,C,capacity
+
+      add,,capacity=5
+
+      add,D,home=Reed Point,capacity=7
+
+      add,D
+
+      end
+
+      '
+    expect: 'Refused: no such port: Atlantis
+
+      Refused: unknown setting: color
+
+      Refused: unknown setting: capacity
+
+      Refused: a ferry needs a name
+
+      Added D (7 seats, home Reed Point)
+
+      Refused: D already exists
+
+      D: docked at Reed Point, 0 of 7 on board
+
+      1 ferries, 5 refused'
+    about: wrong settings, an empty name and a repeated name
+  - stdin: 'add,A,capacity=10
+
+      board,A,4
+
+      board,A,7
+
+      board,A,6
+
+      depart,A,Ash Bay
+
+      arrive,A
+
+      board,A,10
+
+      board,A,1
+
+      end
+
+      '
+    expect: 'Added A (10 seats, home North Pier)
+
+      A boards 4 (4 of 10 on board)
+
+      Refused: A has room for 6 more
+
+      A boards 6 (10 of 10 on board)
+
+      A sails to Ash Bay with 10
+
+      A arrives at Ash Bay
+
+      A boards 10 (10 of 10 on board)
+
+      Refused: A has room for 0 more
+
+      A: docked at Ash Bay, 10 of 10 on board
+
+      1 ferries, 2 refused'
+    about: room after a voyage
+  - stdin: 'add,A,home=Ash Bay
+
+      board,A,2
+
+      depart,A,Ash Bay
+
+      depart,A,North Pier
+
+      add,B,home=Old Mill,home=Reed Point
+
+      add,C,capacity=9,capacity=900
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home Ash Bay)
+
+      A boards 2 (2 of 100 on board)
+
+      Refused: A is already at Ash Bay
+
+      A sails to North Pier with 2
+
+      Added B (100 seats, home Reed Point)
+
+      Refused: capacity must be 1 to 500
+
+      A: sailing to North Pier, 2 of 100 on board
+
+      B: docked at Reed Point, 0 of 100 on board
+
+      2 ferries, 2 refused'
+    about: a port that is the same, and a setting given twice
+    hidden: true
+  solution: |
+    use std::io;
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Status {
+        Docked { port: String },
+        Sailing { to: String },
+    }
+
+    struct Ferry {
+        name: String,
+        capacity: u32,
+        boarded: u32,
+        status: Status,
+    }
+
+    struct FerryBuilder {
+        name: String,
+        capacity: u32,
+        home: String,
+    }
+
+    impl FerryBuilder {
+        fn new(name: &str) -> FerryBuilder {
+            FerryBuilder { name: String::from(name), capacity: 100, home: String::from("North Pier") }
+        }
+
+        fn capacity(mut self, capacity: u32) -> FerryBuilder {
+            self.capacity = capacity;
+            self
+        }
+
+        fn home(mut self, home: &str) -> FerryBuilder {
+            self.home = String::from(home);
+            self
+        }
+
+        fn build(self) -> Result<Ferry, String> {
+            if self.name.is_empty() {
+                return Err(String::from("a ferry needs a name"));
+            }
+            if self.capacity < 1 || self.capacity > 500 {
+                return Err(String::from("capacity must be 1 to 500"));
+            }
+            if !PORTS.contains(&self.home.as_str()) {
+                return Err(format!("no such port: {}", self.home));
+            }
+            Ok(Ferry { name: self.name, capacity: self.capacity, boarded: 0, status: Status::Docked { port: self.home } })
+        }
+    }
+
+    fn find(fleet: &[Ferry], name: &str) -> Result<usize, String> {
+        match fleet.iter().position(|ferry| ferry.name == name) {
+            Some(index) => Ok(index),
+            None => Err(format!("no ferry named {}", name)),
+        }
+    }
+
+    fn add(fleet: &mut Vec<Ferry>, parts: &[&str]) -> Result<String, String> {
+        let mut builder = FerryBuilder::new(parts[1]);
+        for part in &parts[2..] {
+            let pair: Vec<&str> = part.split('=').collect();
+            if pair.len() != 2 {
+                return Err(format!("unknown setting: {}", part));
+            }
+            builder = match pair[0] {
+                "capacity" => match pair[1].parse() {
+                    Ok(capacity) => builder.capacity(capacity),
+                    Err(_) => return Err(String::from("bad number")),
+                },
+                "home" => builder.home(pair[1]),
+                other => return Err(format!("unknown setting: {}", other)),
+            };
+        }
+        let home = builder.home.clone();
+        let ferry = builder.build()?;
+        if fleet.iter().any(|existing| existing.name == ferry.name) {
+            return Err(format!("{} already exists", ferry.name));
+        }
+        let text = format!("Added {} ({} seats, home {})", ferry.name, ferry.capacity, home);
+        fleet.push(ferry);
+        Ok(text)
+    }
+
+    fn board(fleet: &mut [Ferry], name: &str, number: &str) -> Result<String, String> {
+        let index = find(fleet, name)?;
+        let n: u32 = match number.parse() {
+            Ok(n) if n >= 1 => n,
+            _ => return Err(String::from("bad number")),
+        };
+        let ferry = &mut fleet[index];
+        if let Status::Sailing { .. } = ferry.status {
+            return Err(format!("{} is sailing", name));
+        }
+        let room = ferry.capacity - ferry.boarded;
+        if n > room {
+            return Err(format!("{} has room for {} more", name, room));
+        }
+        ferry.boarded += n;
+        Ok(format!("{} boards {} ({} of {} on board)", name, n, ferry.boarded, ferry.capacity))
+    }
+
+    fn depart(fleet: &mut [Ferry], name: &str, to: &str) -> Result<String, String> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let at = match &ferry.status {
+            Status::Docked { port } => port.clone(),
+            Status::Sailing { .. } => return Err(format!("{} is sailing", name)),
+        };
+        if !PORTS.contains(&to) {
+            return Err(format!("no such port: {}", to));
+        }
+        if at == to {
+            return Err(format!("{} is already at {}", name, at));
+        }
+        if ferry.boarded == 0 {
+            return Err(String::from("nobody on board"));
+        }
+        ferry.status = Status::Sailing { to: String::from(to) };
+        Ok(format!("{} sails to {} with {}", name, to, ferry.boarded))
+    }
+
+    fn arrive(fleet: &mut [Ferry], name: &str) -> Result<String, String> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let port = match &ferry.status {
+            Status::Sailing { to } => to.clone(),
+            Status::Docked { .. } => return Err(format!("{} is not sailing", name)),
+        };
+        ferry.boarded = 0;
+        ferry.status = Status::Docked { port: port.clone() };
+        Ok(format!("{} arrives at {}", name, port))
+    }
+
+    fn order(fleet: &mut Vec<Ferry>, line: &str) -> Result<String, String> {
+        let parts: Vec<&str> = line.split(',').collect();
+        match (parts[0], parts.len()) {
+            ("add", n) if n >= 2 => add(fleet, &parts),
+            ("board", 3) => board(fleet, parts[1], parts[2]),
+            ("depart", 3) => depart(fleet, parts[1], parts[2]),
+            ("arrive", 2) => arrive(fleet, parts[1]),
+            _ => Err(String::from("unknown order")),
+        }
+    }
+
+    fn main() {
+        let mut fleet: Vec<Ferry> = Vec::new();
+        let mut refused = 0;
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            match order(&mut fleet, &line) {
+                Ok(text) => println!("{}", text),
+                Err(error) => {
+                    println!("Refused: {}", error);
+                    refused += 1;
+                }
+            }
+        }
+        for ferry in &fleet {
+            let place = match &ferry.status {
+                Status::Docked { port } => format!("docked at {}", port),
+                Status::Sailing { to } => format!("sailing to {}", to),
+            };
+            println!("{}: {}, {} of {} on board", ferry.name, place, ferry.boarded, ferry.capacity);
+        }
+        println!("{} ferries, {} refused", fleet.len(), refused);
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: '        if self.capacity < 1 || self.capacity > 500 {'
+    put: '        if self.capacity < 1 || self.capacity > 501 {'
+    why: a capacity of 501 is accepted
+  - find: '    if n > room {'
+    put: '    if n >= room {'
+    why: a ferry cannot be filled to its capacity exactly
+  - find: '        FerryBuilder { name: String::from(name), capacity: 100, home: String::from("North Pier") }'
+    put: '        FerryBuilder { name: String::from(name), capacity: 100, home: String::from("Ash Bay") }'
+    why: the default home is wrong
+  - find: '            "home" => builder.home(pair[1]),
+
+      '
+    put: '            "home" => builder,
+
+      '
+    why: the home port is ignored
+  - find: "        if !PORTS.contains(&self.home.as_str()) {\n            return Err(format!(\"no such port: {}\", self.home));\n        }\n"
+    put: ''
+    why: a ferry can have a home port that does not exist
+  - find: '        if self.capacity < 1 ||'
+    put: '        if self.capacity < 2 ||'
+    why: a capacity of 1 is refused
+  - find: '                Err(_) => return Err(String::from("bad number")),'
+    put: '                Err(_) => return Err(String::from("bad number: ")),'
+    why: the text of bad number is wrong
+  solutionNotes: The builder makes a ferry only when every part is known and every rule holds, so a `Ferry` in the fleet is always good. The defaults live in `new`, the name is required, and `build` is the single place that decides.
+- id: ferry-errors
+  title: Errors you can count
+  level: core
+  concept: error-enum
+  story: 'Halla wants to know which line failed, and how many failures of each kind the day had. Text is not enough: the errors must be values.'
+  task: 'Replace the `String` errors by an `enum FerryError` with a variant for each kind of failure and a `Display` that writes the sentences of the stage before. Give it a method `kind(&self) -> &''static str` with these names: `unknown-order`, `unknown-setting`, `bad-number`, `no-name`, `bad-capacity`, `bad-port`, `exists`, `no-ferry`, `wrong-state` (`is sailing` and `is not sailing`), `same-port`, `empty` (`nobody on board`) and `no-room`. Use `?` to pass errors on. A refused order now prints `line <N>: <reason>`, where N counts the lines read before `end`, from 1 (the line of the order itself). The reasons and the order of the checks are the same as before. After the line `2 ferries, 3 refused`, print `Errors: ` and then every kind that occurred with its count, sorted by the name of the kind, as `bad-number 1, wrong-state 3`, or `Errors: none` when there was no failure.'
+  hints:
+  - Which sentence belongs to which kind? A variant for each kind, with the data its sentence needs.
+  - '`impl fmt::Display for FerryError` has one arm per variant, and `kind` has one arm per variant too. Count the kinds in a `BTreeMap<&str, u32>`, which keeps its keys sorted.'
+  - 'In main: `*kinds.entry(error.kind()).or_insert(0) += 1;` after printing the line. Build the last line from `kinds.iter().map(|(kind, n)| format!("{} {}", kind, n))` and `join(", ")`.'
+  mustUse:
+  - pattern: enum\s+FerryError
+    say: The output is right. Please describe the failures with an enum FerryError.
+  - pattern: impl\s+(std::)?fmt::Display\s+for\s+FerryError|impl\s+Display\s+for\s+FerryError
+    say: Please write a Display for FerryError.
+  - pattern: BTreeMap
+    say: Please count the kinds in a BTreeMap, so that they come out sorted.
+  tests:
+  - stdin: 'add,Heron,capacity=80,home=Old Mill
+
+      add,Heron
+
+      board,Wren,3
+
+      board,Heron,x
+
+      board,Heron,81
+
+      depart,Heron,Ash Bay
+
+      sing
+
+      end
+
+      '
+    expect: 'Added Heron (80 seats, home Old Mill)
+
+      line 2: Heron already exists
+
+      line 3: no ferry named Wren
+
+      line 4: bad number
+
+      line 5: Heron has room for 80 more
+
+      line 6: nobody on board
+
+      line 7: unknown order
+
+      Heron: docked at Old Mill, 0 of 80 on board
+
+      1 ferries, 6 refused
+
+      Errors: bad-number 1, empty 1, exists 1, no-ferry 1, no-room 1, unknown-order 1'
+    about: several kinds of error
+  - stdin: 'add,A
+
+      board,A,3
+
+      depart,A,Ash Bay
+
+      board,A,1
+
+      depart,A,Old Mill
+
+      arrive,A
+
+      arrive,A
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      A boards 3 (3 of 100 on board)
+
+      A sails to Ash Bay with 3
+
+      line 4: A is sailing
+
+      line 5: A is sailing
+
+      A arrives at Ash Bay
+
+      line 7: A is not sailing
+
+      A: docked at Ash Bay, 0 of 100 on board
+
+      1 ferries, 3 refused
+
+      Errors: wrong-state 3'
+    about: wrong state, twice the same kind
+  - stdin: 'add,A
+
+      board,A,1
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      A boards 1 (1 of 100 on board)
+
+      A: docked at North Pier, 1 of 100 on board
+
+      1 ferries, 0 refused
+
+      Errors: none'
+    about: no errors
+  - stdin: 'add,A,capacity=0
+
+      add,B,capacity=x
+
+      add,C,home=Atlantis
+
+      add,,home=Ash Bay
+
+      add,D,speed=3
+
+      add,E,capacity
+
+      add
+
+      depart,A,Ash Bay
+
+      end
+
+      '
+    expect: 'line 1: capacity must be 1 to 500
+
+      line 2: bad number
+
+      line 3: no such port: Atlantis
+
+      line 4: a ferry needs a name
+
+      line 5: unknown setting: speed
+
+      line 6: unknown setting: capacity
+
+      line 7: unknown order
+
+      line 8: no ferry named A
+
+      0 ferries, 8 refused
+
+      Errors: bad-capacity 1, bad-number 1, bad-port 1, no-ferry 1, no-name 1, unknown-order 1, unknown-setting 2'
+    about: every error of the builder, and of an order
+  - stdin: 'add,A
+
+      board,A,2
+
+      depart,A,North Pier
+
+      depart,A,Reed Point
+
+      add,B
+
+      depart,B,Ash Bay
+
+      board,B,x
+
+      board,B,0
+
+      board,B,1
+
+      board,B,200
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      A boards 2 (2 of 100 on board)
+
+      line 3: A is already at North Pier
+
+      A sails to Reed Point with 2
+
+      Added B (100 seats, home North Pier)
+
+      line 6: nobody on board
+
+      line 7: bad number
+
+      line 8: bad number
+
+      B boards 1 (1 of 100 on board)
+
+      line 10: B has room for 99 more
+
+      A: sailing to Reed Point, 2 of 100 on board
+
+      B: docked at North Pier, 1 of 100 on board
+
+      2 ferries, 5 refused
+
+      Errors: bad-number 2, empty 1, no-room 1, same-port 1'
+    about: same port, nobody, no room
+    hidden: true
+  solution: |
+    use std::collections::BTreeMap;
+    use std::fmt;
+    use std::io;
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Status {
+        Docked { port: String },
+        Sailing { to: String },
+    }
+
+    struct Ferry {
+        name: String,
+        capacity: u32,
+        boarded: u32,
+        status: Status,
+    }
+
+    struct FerryBuilder {
+        name: String,
+        capacity: u32,
+        home: String,
+    }
+
+    enum FerryError {
+        UnknownOrder,
+        UnknownSetting(String),
+        BadNumber,
+        NoName,
+        BadCapacity,
+        BadPort(String),
+        Exists(String),
+        NoFerry(String),
+        IsSailing(String),
+        NotSailing(String),
+        SamePort(String, String),
+        Empty,
+        NoRoom(String, u32),
+    }
+
+    impl FerryError {
+        fn kind(&self) -> &'static str {
+            match self {
+                FerryError::UnknownOrder => "unknown-order",
+                FerryError::UnknownSetting(_) => "unknown-setting",
+                FerryError::BadNumber => "bad-number",
+                FerryError::NoName => "no-name",
+                FerryError::BadCapacity => "bad-capacity",
+                FerryError::BadPort(_) => "bad-port",
+                FerryError::Exists(_) => "exists",
+                FerryError::NoFerry(_) => "no-ferry",
+                FerryError::IsSailing(_) | FerryError::NotSailing(_) => "wrong-state",
+                FerryError::SamePort(_, _) => "same-port",
+                FerryError::Empty => "empty",
+                FerryError::NoRoom(_, _) => "no-room",
+            }
+        }
+    }
+
+    impl fmt::Display for FerryError {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            match self {
+                FerryError::UnknownOrder => write!(f, "unknown order"),
+                FerryError::UnknownSetting(what) => write!(f, "unknown setting: {}", what),
+                FerryError::BadNumber => write!(f, "bad number"),
+                FerryError::NoName => write!(f, "a ferry needs a name"),
+                FerryError::BadCapacity => write!(f, "capacity must be 1 to 500"),
+                FerryError::BadPort(port) => write!(f, "no such port: {}", port),
+                FerryError::Exists(name) => write!(f, "{} already exists", name),
+                FerryError::NoFerry(name) => write!(f, "no ferry named {}", name),
+                FerryError::IsSailing(name) => write!(f, "{} is sailing", name),
+                FerryError::NotSailing(name) => write!(f, "{} is not sailing", name),
+                FerryError::SamePort(name, port) => write!(f, "{} is already at {}", name, port),
+                FerryError::Empty => write!(f, "nobody on board"),
+                FerryError::NoRoom(name, room) => write!(f, "{} has room for {} more", name, room),
+            }
+        }
+    }
+
+    impl FerryBuilder {
+        fn new(name: &str) -> FerryBuilder {
+            FerryBuilder { name: String::from(name), capacity: 100, home: String::from("North Pier") }
+        }
+
+        fn capacity(mut self, capacity: u32) -> FerryBuilder {
+            self.capacity = capacity;
+            self
+        }
+
+        fn home(mut self, home: &str) -> FerryBuilder {
+            self.home = String::from(home);
+            self
+        }
+
+        fn build(self) -> Result<Ferry, FerryError> {
+            if self.name.is_empty() {
+                return Err(FerryError::NoName);
+            }
+            if self.capacity < 1 || self.capacity > 500 {
+                return Err(FerryError::BadCapacity);
+            }
+            if !PORTS.contains(&self.home.as_str()) {
+                return Err(FerryError::BadPort(self.home));
+            }
+            Ok(Ferry { name: self.name, capacity: self.capacity, boarded: 0, status: Status::Docked { port: self.home } })
+        }
+    }
+
+    fn find(fleet: &[Ferry], name: &str) -> Result<usize, FerryError> {
+        match fleet.iter().position(|ferry| ferry.name == name) {
+            Some(index) => Ok(index),
+            None => Err(FerryError::NoFerry(String::from(name))),
+        }
+    }
+
+    fn add(fleet: &mut Vec<Ferry>, parts: &[&str]) -> Result<String, FerryError> {
+        let mut builder = FerryBuilder::new(parts[1]);
+        for part in &parts[2..] {
+            let pair: Vec<&str> = part.split('=').collect();
+            if pair.len() != 2 {
+                return Err(FerryError::UnknownSetting(String::from(*part)));
+            }
+            builder = match pair[0] {
+                "capacity" => match pair[1].parse() {
+                    Ok(capacity) => builder.capacity(capacity),
+                    Err(_) => return Err(FerryError::BadNumber),
+                },
+                "home" => builder.home(pair[1]),
+                other => return Err(FerryError::UnknownSetting(String::from(other))),
+            };
+        }
+        let home = builder.home.clone();
+        let ferry = builder.build()?;
+        if fleet.iter().any(|existing| existing.name == ferry.name) {
+            return Err(FerryError::Exists(ferry.name));
+        }
+        let text = format!("Added {} ({} seats, home {})", ferry.name, ferry.capacity, home);
+        fleet.push(ferry);
+        Ok(text)
+    }
+
+    fn board(fleet: &mut [Ferry], name: &str, number: &str) -> Result<String, FerryError> {
+        let index = find(fleet, name)?;
+        let n: u32 = match number.parse() {
+            Ok(n) if n >= 1 => n,
+            _ => return Err(FerryError::BadNumber),
+        };
+        let ferry = &mut fleet[index];
+        if let Status::Sailing { .. } = ferry.status {
+            return Err(FerryError::IsSailing(String::from(name)));
+        }
+        let room = ferry.capacity - ferry.boarded;
+        if n > room {
+            return Err(FerryError::NoRoom(String::from(name), room));
+        }
+        ferry.boarded += n;
+        Ok(format!("{} boards {} ({} of {} on board)", name, n, ferry.boarded, ferry.capacity))
+    }
+
+    fn depart(fleet: &mut [Ferry], name: &str, to: &str) -> Result<String, FerryError> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let at = match &ferry.status {
+            Status::Docked { port } => port.clone(),
+            Status::Sailing { .. } => return Err(FerryError::IsSailing(String::from(name))),
+        };
+        if !PORTS.contains(&to) {
+            return Err(FerryError::BadPort(String::from(to)));
+        }
+        if at == to {
+            return Err(FerryError::SamePort(String::from(name), at));
+        }
+        if ferry.boarded == 0 {
+            return Err(FerryError::Empty);
+        }
+        ferry.status = Status::Sailing { to: String::from(to) };
+        Ok(format!("{} sails to {} with {}", name, to, ferry.boarded))
+    }
+
+    fn arrive(fleet: &mut [Ferry], name: &str) -> Result<String, FerryError> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let port = match &ferry.status {
+            Status::Sailing { to } => to.clone(),
+            Status::Docked { .. } => return Err(FerryError::NotSailing(String::from(name))),
+        };
+        ferry.boarded = 0;
+        ferry.status = Status::Docked { port: port.clone() };
+        Ok(format!("{} arrives at {}", name, port))
+    }
+
+    fn order(fleet: &mut Vec<Ferry>, line: &str) -> Result<String, FerryError> {
+        let parts: Vec<&str> = line.split(',').collect();
+        match (parts[0], parts.len()) {
+            ("add", n) if n >= 2 => add(fleet, &parts),
+            ("board", 3) => board(fleet, parts[1], parts[2]),
+            ("depart", 3) => depart(fleet, parts[1], parts[2]),
+            ("arrive", 2) => arrive(fleet, parts[1]),
+            _ => Err(FerryError::UnknownOrder),
+        }
+    }
+
+    fn main() {
+        let mut fleet: Vec<Ferry> = Vec::new();
+        let mut kinds: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut refused = 0;
+        let mut number = 0;
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            number += 1;
+            match order(&mut fleet, &line) {
+                Ok(text) => println!("{}", text),
+                Err(error) => {
+                    println!("line {}: {}", number, error);
+                    *kinds.entry(error.kind()).or_insert(0) += 1;
+                    refused += 1;
+                }
+            }
+        }
+        for ferry in &fleet {
+            let place = match &ferry.status {
+                Status::Docked { port } => format!("docked at {}", port),
+                Status::Sailing { to } => format!("sailing to {}", to),
+            };
+            println!("{}: {}, {} of {} on board", ferry.name, place, ferry.boarded, ferry.capacity);
+        }
+        println!("{} ferries, {} refused", fleet.len(), refused);
+        if kinds.is_empty() {
+            println!("Errors: none");
+        } else {
+            let list: Vec<String> = kinds.iter().map(|(kind, n)| format!("{} {}", kind, n)).collect();
+            println!("Errors: {}", list.join(", "));
+        }
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: '            FerryError::SamePort(_, _) => "same-port",'
+    put: '            FerryError::SamePort(_, _) => "wrong-state",'
+    why: same-port is counted as wrong-state
+  - find: '            FerryError::IsSailing(_) | FerryError::NotSailing(_) => "wrong-state",'
+    put: "            FerryError::IsSailing(_) => \"wrong-state\",\n            FerryError::NotSailing(_) => \"not-sailing\","
+    why: is sailing and is not sailing are different kinds
+  - find: "        number += 1;\n        match order"
+    put: '        match order'
+    why: the line numbers are not counted
+  - find: '        println!("Errors: none");'
+    put: '        println!("Errors: nothing");'
+    why: the text for no errors is wrong
+  - find: '                *kinds.entry(error.kind()).or_insert(0) += 1;
+
+      '
+    put: ''
+    why: the kinds are not counted
+  - find: '            FerryError::NoRoom(name, room) => write!(f, "{} has room for {} more", name, room),'
+    put: '            FerryError::NoRoom(name, room) => write!(f, "{} has room for {} more", name, room + 1),'
+    why: the free room is wrong
+  solutionNotes: 'The failures are values now: `kind` is for the program, `Display` is for people, and `?` carries a `FerryError` out of any function without a line of conversion. Counting in a `BTreeMap` gives the sorted summary for free.'
+- id: day-report
+  title: The report of the day
+  level: stretch
+  concept: btree-report
+  story: 'Leila''s question at the end of the day: how many passengers did we carry, and which port was the busiest?'
+  task: 'Keep a `BTreeMap<String, u32>` of the passengers who arrived in each port. `arrive` adds the passengers on board to the port the ferry arrives at, before they leave the ferry. Passengers of a ferry that has not arrived yet do not count. After the line `Errors: ...`, print `Carried: N passengers`, and then `Busiest port: Ash Bay (120)`, or `Busiest port: none` when no ferry arrived. When two ports are tied, the first one in alphabetical order wins. Everything else stays as in the stage before.'
+  hints:
+  - 'When is a passenger carried: when they board, when the ferry leaves, or when it arrives?'
+  - '`*carried.entry(port.clone()).or_insert(0) += ferry.boarded;` in `arrive`, before `ferry.boarded` is set to 0.'
+  - A `BTreeMap` is walked in alphabetical order. Keep the best so far, and replace it only when a port has strictly more than it.
+  required: false
+  mustUse:
+  - pattern: BTreeMap\s*<\s*String\s*,\s*u32\s*>
+    say: The output is right. Please keep the passengers per port in a BTreeMap<String, u32>.
+  tests:
+  - stdin: 'add,A,home=Ash Bay
+
+      add,B
+
+      board,A,30
+
+      board,B,12
+
+      depart,A,Old Mill
+
+      depart,B,Reed Point
+
+      arrive,A
+
+      arrive,B
+
+      board,A,5
+
+      depart,A,Reed Point
+
+      arrive,A
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home Ash Bay)
+
+      Added B (100 seats, home North Pier)
+
+      A boards 30 (30 of 100 on board)
+
+      B boards 12 (12 of 100 on board)
+
+      A sails to Old Mill with 30
+
+      B sails to Reed Point with 12
+
+      A arrives at Old Mill
+
+      B arrives at Reed Point
+
+      A boards 5 (5 of 100 on board)
+
+      A sails to Reed Point with 5
+
+      A arrives at Reed Point
+
+      A: docked at Reed Point, 0 of 100 on board
+
+      B: docked at Reed Point, 0 of 100 on board
+
+      2 ferries, 0 refused
+
+      Errors: none
+
+      Carried: 47 passengers
+
+      Busiest port: Old Mill (30)'
+    about: two ports, one visited twice
+  - stdin: 'add,A
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      A: docked at North Pier, 0 of 100 on board
+
+      1 ferries, 0 refused
+
+      Errors: none
+
+      Carried: 0 passengers
+
+      Busiest port: none'
+    about: no voyage at all
+  - stdin: 'add,A
+
+      add,B
+
+      board,A,10
+
+      board,B,10
+
+      depart,A,Ash Bay
+
+      depart,B,Old Mill
+
+      arrive,A
+
+      arrive,B
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      Added B (100 seats, home North Pier)
+
+      A boards 10 (10 of 100 on board)
+
+      B boards 10 (10 of 100 on board)
+
+      A sails to Ash Bay with 10
+
+      B sails to Old Mill with 10
+
+      A arrives at Ash Bay
+
+      B arrives at Old Mill
+
+      A: docked at Ash Bay, 0 of 100 on board
+
+      B: docked at Old Mill, 0 of 100 on board
+
+      2 ferries, 0 refused
+
+      Errors: none
+
+      Carried: 20 passengers
+
+      Busiest port: Ash Bay (10)'
+    about: a tie between two ports
+  - stdin: 'add,A
+
+      board,A,9
+
+      depart,A,Ash Bay
+
+      add,B
+
+      board,B,4
+
+      depart,B,Old Mill
+
+      arrive,B
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      A boards 9 (9 of 100 on board)
+
+      A sails to Ash Bay with 9
+
+      Added B (100 seats, home North Pier)
+
+      B boards 4 (4 of 100 on board)
+
+      B sails to Old Mill with 4
+
+      B arrives at Old Mill
+
+      A: sailing to Ash Bay, 9 of 100 on board
+
+      B: docked at Old Mill, 0 of 100 on board
+
+      2 ferries, 0 refused
+
+      Errors: none
+
+      Carried: 4 passengers
+
+      Busiest port: Old Mill (4)'
+    about: a ferry that is still sailing at the end
+  - stdin: 'add,A
+
+      board,A,7
+
+      depart,A,Stonehaven
+
+      arrive,A
+
+      arrive,A
+
+      board,A,3
+
+      depart,A,Ash Bay
+
+      arrive,A
+
+      board,A,sing
+
+      end
+
+      '
+    expect: 'Added A (100 seats, home North Pier)
+
+      A boards 7 (7 of 100 on board)
+
+      A sails to Stonehaven with 7
+
+      A arrives at Stonehaven
+
+      line 5: A is not sailing
+
+      A boards 3 (3 of 100 on board)
+
+      A sails to Ash Bay with 3
+
+      A arrives at Ash Bay
+
+      line 9: bad number
+
+      A: docked at Ash Bay, 0 of 100 on board
+
+      1 ferries, 2 refused
+
+      Errors: bad-number 1, wrong-state 1
+
+      Carried: 10 passengers
+
+      Busiest port: Stonehaven (7)'
+    about: a refused order does not count
+    hidden: true
+  solution: |
+    use std::collections::BTreeMap;
+    use std::fmt;
+    use std::io;
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Status {
+        Docked { port: String },
+        Sailing { to: String },
+    }
+
+    struct Ferry {
+        name: String,
+        capacity: u32,
+        boarded: u32,
+        status: Status,
+    }
+
+    struct FerryBuilder {
+        name: String,
+        capacity: u32,
+        home: String,
+    }
+
+    enum FerryError {
+        UnknownOrder,
+        UnknownSetting(String),
+        BadNumber,
+        NoName,
+        BadCapacity,
+        BadPort(String),
+        Exists(String),
+        NoFerry(String),
+        IsSailing(String),
+        NotSailing(String),
+        SamePort(String, String),
+        Empty,
+        NoRoom(String, u32),
+    }
+
+    impl FerryError {
+        fn kind(&self) -> &'static str {
+            match self {
+                FerryError::UnknownOrder => "unknown-order",
+                FerryError::UnknownSetting(_) => "unknown-setting",
+                FerryError::BadNumber => "bad-number",
+                FerryError::NoName => "no-name",
+                FerryError::BadCapacity => "bad-capacity",
+                FerryError::BadPort(_) => "bad-port",
+                FerryError::Exists(_) => "exists",
+                FerryError::NoFerry(_) => "no-ferry",
+                FerryError::IsSailing(_) | FerryError::NotSailing(_) => "wrong-state",
+                FerryError::SamePort(_, _) => "same-port",
+                FerryError::Empty => "empty",
+                FerryError::NoRoom(_, _) => "no-room",
+            }
+        }
+    }
+
+    impl fmt::Display for FerryError {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            match self {
+                FerryError::UnknownOrder => write!(f, "unknown order"),
+                FerryError::UnknownSetting(what) => write!(f, "unknown setting: {}", what),
+                FerryError::BadNumber => write!(f, "bad number"),
+                FerryError::NoName => write!(f, "a ferry needs a name"),
+                FerryError::BadCapacity => write!(f, "capacity must be 1 to 500"),
+                FerryError::BadPort(port) => write!(f, "no such port: {}", port),
+                FerryError::Exists(name) => write!(f, "{} already exists", name),
+                FerryError::NoFerry(name) => write!(f, "no ferry named {}", name),
+                FerryError::IsSailing(name) => write!(f, "{} is sailing", name),
+                FerryError::NotSailing(name) => write!(f, "{} is not sailing", name),
+                FerryError::SamePort(name, port) => write!(f, "{} is already at {}", name, port),
+                FerryError::Empty => write!(f, "nobody on board"),
+                FerryError::NoRoom(name, room) => write!(f, "{} has room for {} more", name, room),
+            }
+        }
+    }
+
+    impl FerryBuilder {
+        fn new(name: &str) -> FerryBuilder {
+            FerryBuilder { name: String::from(name), capacity: 100, home: String::from("North Pier") }
+        }
+
+        fn capacity(mut self, capacity: u32) -> FerryBuilder {
+            self.capacity = capacity;
+            self
+        }
+
+        fn home(mut self, home: &str) -> FerryBuilder {
+            self.home = String::from(home);
+            self
+        }
+
+        fn build(self) -> Result<Ferry, FerryError> {
+            if self.name.is_empty() {
+                return Err(FerryError::NoName);
+            }
+            if self.capacity < 1 || self.capacity > 500 {
+                return Err(FerryError::BadCapacity);
+            }
+            if !PORTS.contains(&self.home.as_str()) {
+                return Err(FerryError::BadPort(self.home));
+            }
+            Ok(Ferry { name: self.name, capacity: self.capacity, boarded: 0, status: Status::Docked { port: self.home } })
+        }
+    }
+
+    fn find(fleet: &[Ferry], name: &str) -> Result<usize, FerryError> {
+        match fleet.iter().position(|ferry| ferry.name == name) {
+            Some(index) => Ok(index),
+            None => Err(FerryError::NoFerry(String::from(name))),
+        }
+    }
+
+    fn add(fleet: &mut Vec<Ferry>, parts: &[&str]) -> Result<String, FerryError> {
+        let mut builder = FerryBuilder::new(parts[1]);
+        for part in &parts[2..] {
+            let pair: Vec<&str> = part.split('=').collect();
+            if pair.len() != 2 {
+                return Err(FerryError::UnknownSetting(String::from(*part)));
+            }
+            builder = match pair[0] {
+                "capacity" => match pair[1].parse() {
+                    Ok(capacity) => builder.capacity(capacity),
+                    Err(_) => return Err(FerryError::BadNumber),
+                },
+                "home" => builder.home(pair[1]),
+                other => return Err(FerryError::UnknownSetting(String::from(other))),
+            };
+        }
+        let home = builder.home.clone();
+        let ferry = builder.build()?;
+        if fleet.iter().any(|existing| existing.name == ferry.name) {
+            return Err(FerryError::Exists(ferry.name));
+        }
+        let text = format!("Added {} ({} seats, home {})", ferry.name, ferry.capacity, home);
+        fleet.push(ferry);
+        Ok(text)
+    }
+
+    fn board(fleet: &mut [Ferry], name: &str, number: &str) -> Result<String, FerryError> {
+        let index = find(fleet, name)?;
+        let n: u32 = match number.parse() {
+            Ok(n) if n >= 1 => n,
+            _ => return Err(FerryError::BadNumber),
+        };
+        let ferry = &mut fleet[index];
+        if let Status::Sailing { .. } = ferry.status {
+            return Err(FerryError::IsSailing(String::from(name)));
+        }
+        let room = ferry.capacity - ferry.boarded;
+        if n > room {
+            return Err(FerryError::NoRoom(String::from(name), room));
+        }
+        ferry.boarded += n;
+        Ok(format!("{} boards {} ({} of {} on board)", name, n, ferry.boarded, ferry.capacity))
+    }
+
+    fn depart(fleet: &mut [Ferry], name: &str, to: &str) -> Result<String, FerryError> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let at = match &ferry.status {
+            Status::Docked { port } => port.clone(),
+            Status::Sailing { .. } => return Err(FerryError::IsSailing(String::from(name))),
+        };
+        if !PORTS.contains(&to) {
+            return Err(FerryError::BadPort(String::from(to)));
+        }
+        if at == to {
+            return Err(FerryError::SamePort(String::from(name), at));
+        }
+        if ferry.boarded == 0 {
+            return Err(FerryError::Empty);
+        }
+        ferry.status = Status::Sailing { to: String::from(to) };
+        Ok(format!("{} sails to {} with {}", name, to, ferry.boarded))
+    }
+
+    fn arrive(fleet: &mut [Ferry], name: &str, carried: &mut BTreeMap<String, u32>) -> Result<String, FerryError> {
+        let index = find(fleet, name)?;
+        let ferry = &mut fleet[index];
+        let port = match &ferry.status {
+            Status::Sailing { to } => to.clone(),
+            Status::Docked { .. } => return Err(FerryError::NotSailing(String::from(name))),
+        };
+        *carried.entry(port.clone()).or_insert(0) += ferry.boarded;
+        ferry.boarded = 0;
+        ferry.status = Status::Docked { port: port.clone() };
+        Ok(format!("{} arrives at {}", name, port))
+    }
+
+    fn order(fleet: &mut Vec<Ferry>, line: &str, carried: &mut BTreeMap<String, u32>) -> Result<String, FerryError> {
+        let parts: Vec<&str> = line.split(',').collect();
+        match (parts[0], parts.len()) {
+            ("add", n) if n >= 2 => add(fleet, &parts),
+            ("board", 3) => board(fleet, parts[1], parts[2]),
+            ("depart", 3) => depart(fleet, parts[1], parts[2]),
+            ("arrive", 2) => arrive(fleet, parts[1], carried),
+            _ => Err(FerryError::UnknownOrder),
+        }
+    }
+
+    fn main() {
+        let mut fleet: Vec<Ferry> = Vec::new();
+        let mut carried: BTreeMap<String, u32> = BTreeMap::new();
+        let mut kinds: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut refused = 0;
+        let mut number = 0;
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            number += 1;
+            match order(&mut fleet, &line, &mut carried) {
+                Ok(text) => println!("{}", text),
+                Err(error) => {
+                    println!("line {}: {}", number, error);
+                    *kinds.entry(error.kind()).or_insert(0) += 1;
+                    refused += 1;
+                }
+            }
+        }
+        for ferry in &fleet {
+            let place = match &ferry.status {
+                Status::Docked { port } => format!("docked at {}", port),
+                Status::Sailing { to } => format!("sailing to {}", to),
+            };
+            println!("{}: {}, {} of {} on board", ferry.name, place, ferry.boarded, ferry.capacity);
+        }
+        println!("{} ferries, {} refused", fleet.len(), refused);
+        if kinds.is_empty() {
+            println!("Errors: none");
+        } else {
+            let list: Vec<String> = kinds.iter().map(|(kind, n)| format!("{} {}", kind, n)).collect();
+            println!("Errors: {}", list.join(", "));
+        }
+        let total: u32 = carried.values().sum();
+        println!("Carried: {} passengers", total);
+        let mut busiest: Option<(&String, &u32)> = None;
+        for (port, n) in &carried {
+            match busiest {
+                Some((_, best)) if n <= best => {}
+                _ => busiest = Some((port, n)),
+            }
+        }
+        match busiest {
+            Some((port, n)) => println!("Busiest port: {} ({})", port, n),
+            None => println!("Busiest port: none"),
+        }
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: '            Some((_, best)) if n <= best => {}'
+    put: '            Some((_, best)) if n < best => {}'
+    why: a tie goes to the last port, not the first
+  - find: "    *carried.entry(port.clone()).or_insert(0) += ferry.boarded;\n    ferry.boarded = 0;"
+    put: "    ferry.boarded = 0;\n    *carried.entry(port.clone()).or_insert(0) += 1;"
+    why: one passenger is counted for every arrival
+  - find: '    println!("Carried: {} passengers", total);'
+    put: '    println!("Carried: {} passengers", total + 1);'
+    why: the total is wrong
+  - find: '        None => println!("Busiest port: none"),'
+    put: '        None => println!("Busiest port: -"),'
+    why: the text for no arrival is wrong
+  solutionNotes: Passengers are counted at the moment they arrive, in the one function that knows it. The report is only a walk over a sorted map, so ties and order cost no code.
+debrief:
+  idea: The program is built from **four decisions**, one for each lesson. The state of a ferry is an enum, so a ferry cannot be docked and sailing. A ferry is made by a builder, so every ferry in the fleet is complete and good. Every failure is a value of `FerryError`, so the program can count the kinds, and `?` carries them out. And every rule has a case with a known answer, which is exactly what the tests of this project did to your code.
+  cost: 'The enum, the builder and the error type are more code than a few `String`s and `bool`s: about three times as many lines for the first stage alone. The price buys something that the short version cannot have. When Halla adds a state next year, Rust names every place that must change, and no order can reach a wrong state.'
+  other:
+  - title: One type per state
+    text: 'With the typestate pattern, `Docked` and `Sailing` would be two structs, and `depart` would be a method that only a docked ferry has. A wrong call would not compile. But the orders here come from text, in any order, so the refusal must happen while the program runs: that is why this project uses one enum and a `Result`.'
+  - title: Box of dyn Error
+    text: '`main` only prints the errors, so `Box<dyn Error>` would have been enough for printing. The summary of kinds is the reason for an own enum: a program can match on the kind, and it cannot match on a box.'
+  - title: Tests in Cargo
+    text: In a real Cargo project, `order` and the functions under it would get a `#[cfg(test)] mod tests` with a table of lines and expected results, and a file in `tests/` that runs the whole program on a small input. The checks of this page are the same tests, written by somebody else.
+  mistakes:
+  - Putting the check for a rule in two places, such as the capacity in `build` and again in `board`. When the rule changes, one of them is forgotten.
+  - Writing `_ => Err(...)` as the last arm of the state match. A new state then slides in without a word from the compiler.
+  - Counting the line number after a refusal instead of before. The first line is line 1, whatever happens to it.
+  - 'Counting the passengers when they board, instead of when they arrive: a ferry that never arrives would be counted.'
+  spot: 'Booking systems, order trackers and device controllers all look like this: a list of things, each in one of a few states, changed by orders that can be refused, with a log that counts why. Now you can read the code of one, and write its core.'

@@ -1,0 +1,324 @@
+=== open | A database nobody wrote
+
+The Northern Peak has three lifts, and every trip is written into a text file: the lift, and the number of riders. At the end of the day, Edda asks for the riders per lift. Kofi's program reads the whole file, line by line, and adds up the numbers. After two years, the file has three million lines. The report takes a whole minute, and one night the power fails while a line is being written.
+
+<Say who="Kofi" role="maintainer at the Northern Peak">What we need is a real database. It sorts, it adds up, and it does not lose a line if the power goes. Should I start writing one?</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Edda" role="chief engineer">Nobody writes a database on a Monday. One that is small, free and used on every phone already exists. Our job is to use it well.</Say>
+
+=== understand | Code that somebody else wrote
+
+### Two kinds of library
+
+A **library** is a collection of finished functions and types that you use from your own program.
+
+- The **standard library** is described in the C++ standard. Every compiler brings it: `<vector>`, `<string>`, `<iostream>` and the rest. You never install it.
+- An **outside library** (also called a third-party library) is written by somebody else. You must get it, and you must tell your build where it is. SQLite, the database of this lesson, is one. Eigen, for tables of numbers, is another.
+
+<Ask id="std-or-outside" />
+
+### How to choose one
+
+Putting a library into your program is a long promise: when it has a bug, you have the bug. Before you write the first line, ask three questions.
+
+1. **The licence.** What may you do with it? Some licences (MIT, BSD, Apache 2.0) ask for very little. Others, such as the GPL, can ask you to share your own code when you give your program to other people. SQLite is in the public domain, and Eigen uses the MPL 2.0. If the program is a product, ask somebody who is responsible.
+2. **Is it looked after?** When was the last release? Are questions answered? Is the last change from this year or from five years ago?
+3. **Can you learn it?** Are there pages that explain it, with examples, and a list of what changed between versions?
+
+Other facts help too: how many other libraries it needs, how big it is, whether it builds on all computers that you use.
+
+<Ask id="choose-library" />
+
+<Ask id="licence" />
+
+### Header-only or compiled
+
+Libraries come in two shapes.
+
+| | Header-only | Compiled |
+|---|---|---|
+| What you get | only header files | headers **and** a library file (`libsqlite3.so` or `libsqlite3.a`) |
+| Where the code is | in the headers, so the compiler reads all of it | in the library file, already translated |
+| What the build needs | the compiler must find the headers | the compiler finds the headers, **and** the linker adds the library file |
+| Examples | Eigen, nlohmann/json | SQLite, many others |
+
+A header-only library is the simplest to start with. A compiled one keeps your build short, because its code was translated once, long ago.
+
+<Ask id="header-only" />
+
+<Ask id="header-only-cost" />
+
+<Ask id="compiled-library" />
+
+### Think of renting a tool
+
+When you need a drill, you can buy the metal and build one, or you can go to the tool shop. In the shop, you check three things: is it clean and in good order (care), may I take it home (licence), and is there a card that tells me how to use it (documentation). Then you must bring it to the place where you need it, and bring the right drill bit. The drill is the **library**. Carrying it home is the **package manager**. Picking the right bit is the **include** and **link** lines.
+
+### Getting a library
+
+You do not download files by hand. A **package manager** finds a library, with its headers and its library file, and puts it where the build can use it. These are real commands. They are shown as text, because the sandbox of this course has no network, and so nothing can be installed here.
+
+```bash
+# apt, on Debian and Ubuntu. The ending -dev means: with headers.
+sudo apt install libsqlite3-dev libeigen3-dev
+
+# vcpkg, from Microsoft. It works on Windows, Linux and macOS.
+vcpkg install sqlite3 eigen3
+```
+
+Conan is a third tool. You write the names in a small file and run one command:
+
+```text
+# conanfile.txt
+[requires]
+sqlite3/<version>
+eigen/<version>
+
+[generators]
+CMakeDeps
+CMakeToolchain
+```
+
+```bash
+conan install . --output-folder=build --build=missing
+```
+
+The `<version>` stands for a number that you choose from the list on the Conan site. Write it down: it keeps your build the same on every computer.
+
+<Note>
+
+**The idea in three lines**
+
+- An outside library is code from somebody else: choose it by licence, by care and by documentation, and get it with a package manager.
+- A header-only library needs the compiler to find its headers. A compiled library also needs the linker to be given its library file.
+- A missing header and a missing library are two different errors, from two different stages.
+
+</Note>
+
+=== inside | Include, then link
+
+### Two stages, two flags
+
+You know the two stages of the last lesson: the compiler turns each source file into an object file, and the linker joins them. A library takes part in both.
+
+1. **The compiler** reads `#include <sqlite3.h>`. It must find that file. The usual folders, such as `/usr/include`, are searched by themselves. If the header is somewhere else, you add the folder with **`-I`**.
+2. **The linker** needs the body of every function that you call. For a compiled library, it must be given the library file. **`-l`** names the library without `lib` and without the ending, **`-L`** adds a folder where library files are.
+
+On a real computer, the whole line looks like this:
+
+```bash
+g++ -std=c++20 -Wall -Wextra main.cpp -o control -lsqlite3
+```
+
+The `-lsqlite3` comes **after** the file that needs it. With some linkers, a library that stands in front is passed over, and the calls stay open.
+
+<Ask id="fill-link" />
+
+### What the platform does for you
+
+This platform builds with one fixed line. It adds `-lsqlite3` itself when the text contains `#include <sqlite3.h>`, and it has no `-I` for other libraries. So here, `#include <sqlite3.h>` is enough:
+
+<Code name="example" title="Riders per lift, from a real database" edit />
+
+Without the include line, the compiler does not know what `sqlite3_open` is. But you can tell it by hand, and then the compiler is happy and the **linker** is not:
+
+<Code name="no-link" title="A declaration, but no library" edit />
+
+Read the message: `undefined reference`, and no line number. The compiler had no complaint. Next to it, the working version:
+
+<Code name="linked" title="The include line adds the library" edit />
+
+<Ask id="no-link" />
+
+### Headers that cannot be found
+
+A header that is not found is the compiler's problem. The message gives the file name and the line:
+
+<Code name="wrong-path" title="A path that the package does not have" edit />
+
+<Ask id="wrong-path" />
+
+Eigen is header-only, so there is no `-l` at all. The compiler must only find the headers, and the package keeps them in a folder `eigen3`. This platform finds them through the folder `/usr/include`:
+
+<Code name="eigen-ok" title="Eigen: the loads of four cabins" edit />
+
+On your own computer, you usually write `#include <Eigen/Dense>`, and add `-I/usr/include/eigen3`. Here, that spelling does not work:
+
+<Code name="eigen-no-include-path" title="Eigen without the folder" edit />
+
+<Ask id="include-path" />
+
+### Try it
+
+Choose a library, and how the program reaches it. See which stage stops the build, and what it says.
+
+<IncludeLabCpp />
+
+### CMake does this for you
+
+Nobody writes these flags by hand in a real project. In CMake (the tool from the last lesson), you name the libraries, and CMake finds the folders and the flags:
+
+```text
+cmake_minimum_required(VERSION 3.20)
+project(control LANGUAGES CXX)
+
+add_executable(control main.cpp)
+target_compile_features(control PRIVATE cxx_std_20)
+
+find_package(SQLite3 REQUIRED)
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+target_link_libraries(control PRIVATE SQLite::SQLite3 Eigen3::Eigen)
+```
+
+- `find_package` looks for the library on the computer, and stops with a clear message when it is missing. A version number after the name (`3.3`) means "at least this".
+- `target_link_libraries` joins the target to the library. For `SQLite::SQLite3` it adds `-lsqlite3`, and for `Eigen3::Eigen` the `-I` folder. Despite the word "link", it also gives include folders.
+- With vcpkg, you add one option to the first command: `cmake -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg folder>/scripts/buildsystems/vcpkg.cmake`.
+
+### The third error: the version
+
+A library changes. A program may use a function from version 3.45 while the computer has the header of 3.31. Then the compiler stops at the call, because it was never told about the name:
+
+```text
+error: 'sqlite3_some_new_function' was not declared in this scope
+```
+
+<Ask id="version" />
+
+<Deeper title="For the curious: why SQLite wants bind">
+
+The program above wrote the SQL as a fixed text. In real programs, the text of an order contains something that somebody typed, such as the name of a lift. If you glue it into the SQL, the typed text can become part of the order. A name like `x'); DROP TABLE trips; --` would end the order and start another one. This is called **SQL injection**, and it is one of the oldest ways to break into a program. The cure is `bind`: you write `?1` where the value goes, and hand the value over with `sqlite3_bind_text`. The database then knows which part is the command and which part is only data. The exercises use it.
+
+
+</Deeper>
+
+<Ask id="bind-why" />
+
+=== read | Read a program that uses a library
+
+Say aloud which lines come from SQLite, and which are yours. Which line connects the program to the library?
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a fourth trip, `('Ridge', 12)`, and run again. Then change `ORDER BY lift` to `ORDER BY lift DESC`.
+
+=== predict | What does the database answer?
+
+<Ask id="predict-sql" />
+
+Now watch what a mistake in the SQL looks like. The library does not stop the program. It gives back an error code, and a sentence for people:
+
+<Code name="sql-typo" title="VALUS instead of VALUES" edit />
+
+=== write | One question to the database
+
+<Say who="Edda" role="chief engineer">Ask for the number of trips. Then ask for more: the riders of the Summit lift only.</Say>
+
+<Code name="write-it" title="How many trips" edit />
+
+<Try>
+
+- Change the query to `SELECT SUM(riders) FROM trips WHERE lift = 'Summit';` and print the result.
+- Change `COUNT(*)` to `MAX(riders)`, and then to `MIN(riders)`.
+- Add a `GROUP BY lift` and a loop over the rows, as in the example.
+- Spell `SELECT` wrong. What does `sqlite3_step` give back, and where is the reason? (`sqlite3_errmsg(db)`.)
+- Remove `#include <sqlite3.h>` and read the first message. Then declare nothing, and read the second.
+
+</Try>
+
+=== solve | Libraries at work
+
+<Exercise id="lift-totals" />
+
+<Exercise id="busy-lifts" />
+
+<Exercise id="load-check" />
+
+=== judge | Use it well
+
+### Do you need a library?
+
+| Situation | A good way |
+|---|---|
+| A job that the standard library does (sorting, text, containers) | The standard library. Look there first. |
+| A hard job that others have solved well (database, JSON, compression, maths) | An outside library that is looked after |
+| A job of three lines | Write it yourself. A library would be a bigger risk than the lines. |
+| A library that nobody looks after, in a program for ten years | Another library, or a copy of the code that you take over and look after |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Forgetting -l after the include">
+
+The header is found, the program compiles, and then `undefined reference` appears. The header says what exists. The library file has the code. Both must reach the build.
+
+</Trap>
+
+<Trap title="Reading the licence last">
+
+When the program depends on a library in a hundred places, a wrong licence is a disaster. Read it on the first day.
+
+</Trap>
+
+<Trap title="Copying the library into the project, and forgetting it">
+
+A copy does not receive the next safety fix. A package manager and a version number in your build file do.
+
+</Trap>
+
+<Trap title="Gluing typed text into SQL">
+
+It works in the test and fails when someone types a quote. Use `bind` for every value that did not come from your own code.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Programs on phones and computers**: web browsers and many apps keep their data in SQLite.
+- **Games and graphics**: libraries for windows, sound and maths, often header-only.
+- **Science and engineering**: Eigen and its relatives do the sums behind simulations and machine learning.
+- **Every larger C++ project**: a `CMakeLists.txt` with `find_package` lines, and a `vcpkg.json` or `conanfile.txt` next to it.
+
+### Interview questions
+
+<Interview q="What is the difference between a header-only and a compiled library?">
+A header-only library has all its code in headers, so the compiler sees everything and there is nothing to link, but each translation unit that includes it compiles that code again. A compiled library ships headers with declarations and a separate library file with the machine code, which the linker adds, so builds are faster but you must link it.
+</Interview>
+
+<Interview q="What does the error undefined reference mean, and how is it different from a missing header?">
+The linker found a call to a symbol but no definition in any object file or library it was given, typically because the library was not named with the link flag or is in the wrong order. A missing header is reported by the compiler at an include line, before any linking.
+</Interview>
+
+<Interview q="How would you add a third-party dependency to a C++ project?">
+Check its licence and maintenance, install it with a package manager such as vcpkg or Conan, pin a version, find it in CMake with find_package, and link the imported target with target_link_libraries, so the include folders and link flags come along.
+</Interview>
+
+### What this connects to
+
+You can now build a program from your own parts, and from parts that others wrote. Both bring names: your own functions, and the names of the libraries. What happens when two of them choose the same name is the next problem.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | Two libraries, one name
+
+Kofi's trip report runs on SQLite, and the loads are added up with Eigen. A week later, the Northern Peak adds a third library for its sensors. The program builds, and the linker stops.
+
+```text
+multiple definition of `log_event(int)'
+```
+
+<Say who="Kofi" role="maintainer at the Northern Peak">The sensor library has a function `log_event`, and ours has one. Two good names, and both are taken.</Say>
+
+You cannot change the names inside other people's libraries. And you cannot ask all the authors of the world to choose different names.
+
+**Next time:** surnames for names, so that two parts can both have a `log_event`.
+
+<Finish />

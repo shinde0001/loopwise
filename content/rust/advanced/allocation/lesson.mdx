@@ -1,0 +1,237 @@
+=== open | The profile full of requests
+
+The booking program is faster since the last lesson. But Halla has run the profiler again. This time the top of the list is not a stage of the program. It is a line of the system: **asking for memory**.
+
+<Say who="Halla" role="harbour master">For each booking line we make a new `String`, a new `Vec` for the parts, and a new `String` for the label. Three thousand bookings, nine thousand requests.</Say>
+
+<Say who="Pim" role="ticket window">But memory is cheap, is it not? We have gigabytes.</Say>
+
+<Say who="Halla" role="harbour master">The memory is cheap. Each request is not.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | The stack, the heap, and the clerk
+
+### Two kinds of memory
+
+When a function runs, its numbers and small values live in a part of memory called the **stack**. It is quick and tidy: the function takes the room it needs when it starts, and returns all of it when it ends. Nobody has to be asked.
+
+Some values do not fit this plan. A `String` can be long and can grow. A `Vec` can hold ten items or ten million. Their items live in another part of memory, the **heap**. To use the heap, a program makes a **request** (an *allocation*): "please give me room for 40 bytes". Later it gives the room back.
+
+Think of a ferry office. The desk in front of you is the stack: you put a paper down, and it is there. The storage room is the heap. For each box, you go to the clerk, say the size you need, and wait. The clerk searches the shelves, writes in a book, and hands you a place. When you are done, you tell the clerk, who writes it down again.
+
+<Ask id="what-alloc" />
+
+### Where requests hide
+
+| Code | Asks the heap? |
+|---|---|
+| `let n = 5u32;` | no |
+| `let name = "Ash Bay";` (a text in quotes) | no |
+| `&name[0..3]`, `&list[1..]`, any borrow | no |
+| `String::new()`, `Vec::new()` | no, an empty one has no room yet |
+| `String::from("Ash")`, `"Ash".to_string()` | yes |
+| `format!(...)` | yes, a new String each time |
+| `Box::new(x)`, `vec![1, 2, 3]` | yes |
+| `.clone()` of a String, a Vec, a Box | yes (for every String in a Vec of them, too) |
+| `.collect()` into a Vec or String | yes, at least once |
+| `push` on a full Vec, `push_str` on a full String | yes, to get more room |
+
+Most of these are fine. A request is cheap when it is rare. It becomes a problem inside a loop that runs a million times.
+
+### Length and capacity
+
+A Vec has two numbers. The **length** is how many items it holds. The **capacity** is how many items fit into the room that it reserved. When the length reaches the capacity, the next `push` asks for a bigger block of room, copies all items there, and gives the old block back.
+
+<Code name="growth" title="Watch the capacity change" edit />
+
+Today the standard library doubles the room, starting with 4 places for small items. Rust does not promise these numbers. Never write a program that depends on them. But the idea holds: the room grows in big steps, so pushing n items needs only about log n requests.
+
+<Ask id="predict-capacity" />
+
+### Ask once: with_capacity
+
+When you know how many items will come, say so at the start:
+
+<Code name="example" title="Growing, planned and cleared" edit />
+
+`Vec::with_capacity(n)` and `String::with_capacity(n)` make an empty list with room for n items at once. The length is still 0. `reserve(extra)` asks for more room later.
+
+<Ask id="predict-with-capacity" />
+<Ask id="fill-with-capacity" />
+
+### Count the requests
+
+Time is noisy, but requests can be counted. This demo uses a small counter that is given to you in a second file, `counter.rs`. It watches every request that the program makes. (The counter contains the word `unsafe`, which you will learn about in two lessons. For now, only read the numbers it gives.)
+
+<Code name="counting" title="One thousand pushes, with and without a plan" edit />
+
+<Note>
+
+**The idea in three lines**
+
+- Each String, Box and growing Vec asks the heap for memory, and each request costs time, even if memory is plentiful.
+- Length is the number of items, capacity is the room: `with_capacity` asks once, and `clear` keeps the room for the next round.
+- Borrow with `&str` and `&[T]` instead of cloning, and count the requests to prove that a change helped.
+
+</Note>
+
+=== inside | What the clerk does
+
+### A request, step by step
+
+When the program asks for 40 bytes, the **allocator** (the clerk) must:
+
+1. look in its list of free blocks for one that is big enough,
+2. cut it, if it is larger than needed, and remember the rest,
+3. write down that this block is used,
+4. give the address to the program.
+
+When the block is given back, the allocator must find out which neighbours are free, and may join them. This is a few dozen steps of work, even when everything goes well. And new memory is often cold: it is not in the fast cache of the processor yet, so the first use is slower, too.
+
+### Growing is moving
+
+When a Vec is full, it does not just add room at the end. Something else might stand there. So it asks for a **new, bigger block**, copies every item into it, and returns the old block. A list that grows to a million items without a plan copies its items again and again. Doubling keeps the total copying small: about as much as the final size. But the requests and the copies are still there.
+
+Try it. Choose how many numbers you push, and whether the list had a plan.
+
+<GrowLabRsa />
+
+### Three habits that save requests
+
+<Code name="naive-join" title="format! in a loop, and push_str" edit />
+
+<Code name="own-or-borrow" title="A String parameter, and a &str parameter" edit />
+
+<Code name="reuse-buffer" title="A new String for each line, and one buffer" edit />
+
+<Ask id="bug-format" />
+
+<Ask id="borrow-choice" />
+
+<Deeper title="For the curious: the allocator is replaceable">
+
+The counter in the demos is a **global allocator**. Rust lets a program choose the one that serves all of its requests, with `#[global_allocator]`. By default it is the one of the operating system. Big servers often use others that are faster for their kind of work. Writing one needs `unsafe`, because the allocator promises things that the compiler cannot check. You will see in the next module why that is allowed.
+
+</Deeper>
+
+=== read | Read the growing list
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change `Vec::with_capacity(5)` to `Vec::with_capacity(2)`. Does the program still work? What does the last room check say now?
+
+=== predict | How much room?
+
+<Ask id="predict-clear" />
+
+<Ask id="growth-count" />
+
+<Ask id="reuse-choice" />
+
+<Ask id="order-join" />
+
+=== write | Join with one request
+
+<Say who="Halla" role="harbour master">The board line for the harbour hall: all port names, one after the other, in a String that never has to grow.</Say>
+
+<Code name="write-it" title="A String with the right room" edit />
+
+<Try>
+
+- Add a sixth port and see that the program still works (the room is worked out from the list).
+- Delete the `+ 1` from the total. Does the text still print? What does the last line say?
+- Replace `String::with_capacity(total)` with `String::new()`. What does the last line say now?
+- Before the loop, print `line.len()` and `line.capacity() >= total`.
+
+</Try>
+
+=== solve | Fewer requests at work
+
+<Exercise id="growth-changes" />
+
+<Exercise id="no-regrowth" />
+
+<Exercise id="capacity-list" />
+
+=== judge | Use it well
+
+### When to care
+
+Care when the requests are in a loop that runs many times, or in code that a profile or a count shows as heavy. Do not care about code that runs once. A program that is clear and asks too often is better than one that is tricky and asks less.
+
+<Ask id="too-much" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Cloning to make the borrow checker quiet">
+
+`.clone()` makes the error message go away and puts a copy of everything in its place. If the clone is in a loop, check whether a `&` would do. Take `&str` and `&[T]` for parameters that only read.
+
+</Trap>
+
+<Trap title="Trusting the exact growth numbers">
+
+Doubling from 4 is what today's standard library does. Another version may do something else. Print the capacity to learn, but compare with `>=` in tests.
+
+</Trap>
+
+<Trap title="Reserving far too much">
+
+A `with_capacity(1_000_000)` for a list of ten is a million places of memory held for nothing. Reserve about what you need.
+
+</Trap>
+
+<Trap title="Making a new String in every round">
+
+`let mut line = String::new();` inside a loop gives a fresh, empty String in each round. Put it before the loop, and `clear()` it at the top of each round.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Reading big files**: reading line by line into one reused `String` is the standard way to read a file of millions of lines.
+- **Web servers**: they reuse buffers for each connection, because thousands of requests a second add up.
+- **Other languages**: C programs call `malloc` and `free` by hand. Languages with a garbage collector do it for you, with a pause now and then. Rust asks at fixed, visible places: the ones in the table of this lesson.
+
+### Interview questions
+
+<Interview q="What is the difference between a Vec's length and capacity?">
+Length is the number of elements it holds. Capacity is the number of elements it can hold before it has to allocate more room. When length would exceed capacity, push reallocates, typically to double the size, and moves the elements.
+</Interview>
+
+<Interview q="How do you reduce allocations in a hot loop?">
+Create buffers outside the loop and clear them each round, reserve capacity when the size is known, take borrowed parameters (&str, &[T]) instead of owned ones, and avoid format! and clone in the loop. Then measure, for example by counting allocations.
+</Interview>
+
+<Interview q="Why does Vec grow by a factor and not by a fixed amount?">
+Growing by a fixed amount makes n pushes cost on the order of n squared in copying. Growing by a factor makes the cost per push constant on average, which is called amortized O(1).
+</Interview>
+
+### What this connects to
+
+The counter that you used is a first look at **unsafe** Rust, which comes in module 6. The next lesson is about the other big saving: writing code in the style of iterators, so that no extra list is made between two steps, and without paying for it.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">So the clerk is slow only when we keep coming back to the window.</Say>
+
+<Say who="Halla" role="harbour master">Right. And now the report that you wrote last month. It makes three lists in a row: one to filter, one to convert, one to sum. Each list is a request, and each is thrown away after one use.</Say>
+
+Rust has a way to write it as one pipe, without the lists in between. And it is not slower than a hand-written loop. It is often the same machine code.
+
+**Next:** iterators, and why Rust calls them "zero-cost".
+
+<Finish />

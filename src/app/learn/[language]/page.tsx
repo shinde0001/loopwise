@@ -46,7 +46,7 @@ export default async function LanguagePage({ params }: Props) {
                   <h3><Link href={`/learn/${l.id}/${lv}`}>{LEVEL_NAMES[lv]}</Link></h3>
                   <p>{l.levels[lv].say}</p>
                   <ul>{l.levels[lv].topics.map((t) => <li key={t}>{t}</li>)}</ul>
-                  <p className="state">{course ? `${ready} of ${states.length} lessons ready${done ? `, ${done} complete` : ""}` : "Coming later. See the plan."}</p>
+                  <p className="state">{course && !ready ? `${states.length} lessons planned` : course ? `${ready} of ${states.length} lessons ready${done ? `, ${done} complete` : ""}` : "Coming later. See the plan."}</p>
                 </li>
               );
             })}

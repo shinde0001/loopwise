@@ -1,0 +1,377 @@
+id: box
+title: "Values on the heap: Box"
+tagline: A Box owns one value that lives on the heap, and it is always the same small size. That is what lets a type contain itself.
+minutes: 35
+concepts: [stack-heap, box, deref, recursive-type, box-move]
+requires: []
+goals:
+  - Say where a value lives with and without a Box, and what a Box owns
+  - Explain why a type cannot contain itself directly, and fix it with Box
+  - Build a chain of stops with `Option<Box<Stop>>` and walk it with a loop and with recursion
+  - Use `*` to reach the value in a Box, and know that a Box moves like any owner
+example:
+  output: |
+    North Pier
+    Ash Bay
+    Old Mill
+  lines:
+    "1": "A stop on a route: a name, and what comes after it."
+    "2": "The name of this stop."
+    "3": "`next` is the following stop, or nothing at the end. It is `Option<Box<Stop>>`: a Box that owns the next Stop, or None."
+    "7": "The first stop of the route. It is a plain Stop value, owned by `route`."
+    "8": "The name of the first stop."
+    "9": "`Box::new` puts the second stop on the heap. `Some` says that there is a next stop."
+    "10": "The name of the second stop."
+    "11": "A third stop inside the second, in the same way."
+    "12": "The name of the third stop."
+    "13": "`None`: the route ends here. Without it the chain would never stop."
+    "14": "The third stop is complete. Its Box goes into the second stop."
+    "15": "The second stop is complete. Its Box goes into the first stop."
+    "16": "The whole route is built. `route` owns the first stop, which owns the rest."
+    "17": "`current` is a borrow of one stop, or None when the walk is over. It starts at the first stop."
+    "18": "`while let` repeats as long as `current` holds a stop. The stop is borrowed as `stop`."
+    "19": "Print the name of this stop."
+    "20": "`as_deref` turns `Option<Box<Stop>>` into `Option<&Stop>`: a borrow of the next stop, with the Box looked through. Then the loop goes one stop further."
+demos:
+  infinite: { fails: infinite-size }
+  box-basics: { output: "500\n550\nHeron has 5 letters\n" }
+  moves: { fails: use-after-move }
+  enum-route: { output: "North Pier\nAsh Bay\n2 stops\n" }
+  walk: { output: "North Pier\nAsh Bay\nOld Mill\n" }
+  write-it: { output: "North Pier 0\nAsh Bay 40\nOld Mill 25\n65 minutes from end to end\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: recursive-type
+    prompt: "A `Stop` has a name and the `next` Stop. Rust says: recursive type `Stop` has infinite size. What is the problem?"
+    options:
+      - { text: "A struct may not have a field with its own name", why: "The field is called `next`. The name is not the problem.", mistake: name-clash }
+      - { text: "To know how big a Stop is, Rust must know how big the Stop inside it is, and so on without end", correct: true }
+      - { text: "Option may not hold a struct", why: "Option holds anything. Look at what the Option holds here.", mistake: option-limit }
+      - { text: "A route may have only one stop", why: "The error is about the size of a type, not about a count of values.", mistake: name-clash }
+    explain: "Every value has a size that is known when the program is built. A Stop that holds a whole Stop that holds a whole Stop has no size. The fix is to hold the next Stop somewhere else, and keep only a small thing that points to it."
+  - id: what-box
+    type: choice
+    concept: box
+    prompt: "What is in a `Box<Stop>` that is stored inside another Stop?"
+    options:
+      - { text: "A complete second Stop, laid out inside the first one", why: "Then the first would again grow with the second, and the size problem would return.", mistake: box-inline }
+      - { text: "A small, fixed-size link to a Stop that lives on the heap, and the Box owns that Stop", correct: true }
+      - { text: "A borrow of a Stop that somebody else owns", why: "A borrow needs another owner. The Box is the owner.", mistake: box-is-borrow }
+      - { text: "A copy of the Stop, made when the program runs", why: "Nothing is copied. The Stop moves into the Box.", mistake: box-copies }
+    explain: "A Box is small and always the same size, whatever it owns. The Stop itself is on the heap, and the Box is its only owner. When the Box ends, the Stop ends with it."
+  - id: fill-box
+    type: blank
+    concept: recursive-type
+    prompt: "Fill the gap, so that a stop can own the next stop."
+    code: |
+      struct Stop {
+          name: String,
+          next: Option<____<Stop>>,
+      }
+
+      fn main() {
+          let last = Stop { name: String::from("Old Mill"), next: None };
+          let first = Stop { name: String::from("Ash Bay"), next: Some(Box::new(last)) };
+          println!("{} then {}", first.name, first.next.unwrap().name);
+      }
+    accept: ["Box"]
+    hint: "A small owner of one value, kept on the heap."
+    explain: "`Option<Box<Stop>>` is either nothing, or a Box that owns the next stop. The program prints `Ash Bay then Old Mill`."
+  - id: deref
+    type: output
+    concept: deref
+    prompt: "A number in a Box. What appears?"
+    code: |
+      fn main() {
+          let mut fare = Box::new(300);
+          *fare += 50;
+          let doubled = *fare * 2;
+          println!("{} {}", fare, doubled);
+      }
+    answer: "350 700"
+    hint: "`*fare` is the number inside the box."
+    explain: "`*fare += 50` changes the number inside the box to 350. `*fare * 2` reads it and gives 700. Printing the box itself shows its content, `350`."
+  - id: move-box
+    type: choice
+    concept: box-move
+    prompt: "`let second = first;` where `first` is a `Box<String>`. Then `println!(\"{}\", first);`. What happens?"
+    options:
+      - { text: "It prints the text twice, once for each name", why: "A Box has exactly one owner.", mistake: box-copies }
+      - { text: "It prints the text, because a Box is only a link", why: "A Box owns its value, so it moves like a String does.", mistake: box-is-borrow }
+      - { text: "Rust refuses: `first` has moved", correct: true }
+      - { text: "It panics, because the heap value is gone", why: "Rust refuses before the program runs. Nothing can panic at this line.", mistake: late-check }
+    explain: "A Box has one owner, like any owned value. `let second = first;` moves it, and `first` may not be used again. The heap value does not move at all: only the owner changes."
+  - id: predict-count
+    type: output
+    concept: recursive-type
+    prompt: "A route as an enum, and a recursive function. What appears?"
+    code: |
+      enum Route {
+          Stop(u32, Box<Route>),
+          End,
+      }
+
+      fn minutes(route: &Route) -> u32 {
+          match route {
+              Route::Stop(m, next) => m + minutes(next),
+              Route::End => 0,
+          }
+      }
+
+      fn main() {
+          let route = Route::Stop(
+              25,
+              Box::new(Route::Stop(40, Box::new(Route::Stop(10, Box::new(Route::End))))),
+          );
+          println!("{}", minutes(&route));
+          if let Route::Stop(first, _) = &route {
+              println!("first leg {}", first);
+          }
+      }
+    answer: "75\nfirst leg 25"
+    hint: "Add the legs one after the other until End."
+    explain: "The function adds 25, then 40, then 10, and stops at End, which is 0. The sum is 75. The first leg is the first number in the first Stop."
+  - id: bug-recursive
+    type: bug
+    concept: recursive-type
+    prompt: "Rust says: recursive type `Leg` has infinite size. Choose the line to change."
+    code: |
+      struct Leg {
+          from: String,
+          to: String,
+          then: Option<Leg>,
+      }
+
+      fn main() {
+          let leg = Leg {
+              from: String::from("North Pier"),
+              to: String::from("Ash Bay"),
+              then: None,
+          };
+          println!("{} to {}", leg.from, leg.to);
+      }
+    line: 4
+    hint: "Which field holds a whole Leg inside a Leg?"
+    explain: "Write `then: Option<Box<Leg>>`. The Box has a known size, so the Leg has one too."
+  - id: when-box
+    type: choice
+    concept: stack-heap
+    prompt: "The office keeps `Vec<Stop>`, a list of stops. Do the stops need a Box to be on the heap?"
+    options:
+      - { text: "Yes, only a Box can put a value on the heap", why: "Vec, String and HashMap also keep their content on the heap.", mistake: only-box-heap }
+      - { text: "No, a Vec already keeps its items on the heap, and one Stop has a known size", correct: true }
+      - { text: "Yes, otherwise the Vec cannot grow", why: "The Vec grows by getting a bigger place for its items. No Box is needed.", mistake: only-box-heap }
+      - { text: "No, because a Vec lives on the stack", why: "The Vec value is small, but its items are on the heap.", mistake: stack-only }
+    explain: "A Box is for a single value that must live behind a link: because the type contains itself, because the value is large and should be moved without copying, or because the type is `dyn`. A Vec needs none of these for its items."
+  - id: order-chain
+    type: order
+    concept: box
+    prompt: "Put a number in a Box, add 15 to it, and print it. One line does not belong."
+    lines: ["let mut minutes = Box::new(25);", "*minutes += 15;", "println!(\"{}\", minutes);"]
+    extra: ["minutes += 15;"]
+    hint: "The number is inside the box. Which line reaches it?"
+    explain: "`*minutes += 15` changes the number inside the box, so the program prints 40. `minutes += 15` would try to add to the Box itself, and Rust refuses."
+  - id: walk-order
+    type: output
+    concept: recursive-type
+    prompt: "Stops are added at the front. What appears?"
+    code: |
+      struct Stop {
+          name: String,
+          next: Option<Box<Stop>>,
+      }
+
+      fn add(name: &str, next: Option<Box<Stop>>) -> Option<Box<Stop>> {
+          Some(Box::new(Stop { name: String::from(name), next }))
+      }
+
+      fn main() {
+          let mut route = None;
+          route = add("Reed Point", route);
+          route = add("Stonehaven", route);
+          route = add("Old Mill", route);
+          let mut current = &route;
+          while let Some(stop) = current {
+              println!("{}", stop.name);
+              current = &stop.next;
+          }
+      }
+    answer: "Old Mill\nStonehaven\nReed Point"
+    hint: "The newest stop is at the front."
+    explain: "Each `add` puts a new first stop in front of the old route. The last one added, Old Mill, is the first to be printed."
+  - id: why-heap
+    type: choice
+    concept: stack-heap
+    prompt: "What does the heap offer that a variable in `main` does not?"
+    options:
+      - { text: "A place for a value whose size is not known when the program is built, or that must outlive the function that made it", correct: true }
+      - { text: "Faster access to every value", why: "The heap is usually slower: Rust must find the place first.", mistake: heap-fast }
+      - { text: "Values on the heap never move", why: "A Box moves like any owner, and a Vec moves its items when it grows.", mistake: heap-fixed }
+      - { text: "Values on the heap are shared by every function", why: "A Box has one owner. Sharing comes in the next lesson.", mistake: box-is-shared }
+    explain: "A variable's size must be known when building. The heap gives room for things that grow, such as a String, and the Box is the simplest owner for a single value there."
+check:
+  - id: c-what
+    type: choice
+    concept: box
+    prompt: "What does `Box::new(value)` do?"
+    options:
+      - { text: "It borrows the value, and gives back a link", why: "A borrow does not move anything. Who owns the value after a Box::new?", mistake: box-is-borrow }
+      - { text: "It makes a copy of the value, and keeps both", why: "Only one value exists afterwards.", mistake: box-copies }
+      - { text: "It moves the value onto the heap, and gives back a Box that owns it", correct: true }
+      - { text: "It turns the value into a trait object", why: "A Box does not change the type of its value.", mistake: box-dyn }
+    explain: "The value moves to the heap. The Box is the owner, small and of fixed size. When the Box ends, the value ends."
+  - id: c-output
+    type: output
+    concept: deref
+    prompt: What appears?
+    code: |
+      fn main() {
+          let a = Box::new(10);
+          let mut b = Box::new(20);
+          *b += *a;
+          println!("{} {}", a, b);
+      }
+    answer: "10 30"
+    hint: "`*b += *a` adds the numbers inside."
+    explain: "`*a` is 10 and `*b` becomes 20 + 10 = 30. Reading `*a` copies the number, so `a` still holds 10."
+  - id: c-infinite
+    type: choice
+    concept: recursive-type
+    prompt: "Which type is accepted by Rust?"
+    options:
+      - { text: "`struct Node { next: Option<Node> }`", why: "A Node inside a Node inside a Node has no size.", mistake: option-limit }
+      - { text: "`struct Node { next: Node }`", why: "Even without Option the size cannot be found, and there is no end.", mistake: option-limit }
+      - { text: "`struct Node { next: Option<Box<Node>> }`", correct: true }
+      - { text: "`struct Node { next: &Node }`", why: "A borrow has no owner here, and Rust asks for a lifetime name. Who would own the next Node?", mistake: box-is-borrow }
+    explain: "The Box between the Node and the Node gives a known size. `Option` makes the end possible: a chain needs a place where it stops."
+  - id: c-blank
+    type: blank
+    concept: deref
+    prompt: "Fill the gap, so that the number inside the box grows by 5."
+    code: |
+      fn main() {
+          let mut minutes = Box::new(10);
+          ____ += 5;
+          println!("{}", minutes);
+      }
+    accept: ["*minutes"]
+    hint: "The star reaches the value inside the box."
+    explain: "`*minutes += 5` changes the number inside. The program prints 15."
+  - id: c-owner
+    type: choice
+    concept: box-move
+    prompt: "Who owns the Stop that a `Box<Stop>` points to?"
+    options:
+      - { text: "The Box, and nobody else", correct: true }
+      - { text: "The function that made it, until it returns", why: "The Box owns it, and the Box can be returned or stored.", mistake: box-is-borrow }
+      - { text: "Everybody who has the Box in a variable", why: "A Box has one owner. A second variable would be a move.", mistake: box-is-shared }
+      - { text: "The heap itself", why: "The heap is only a place. Something in the program must own the value.", mistake: heap-fixed }
+    explain: "A Box is a normal owner. When it moves, the new owner owns the value. When it ends, the value is dropped."
+  - id: c-bug
+    type: bug
+    concept: recursive-type
+    prompt: "Rust says that the type of the enum has infinite size. Choose the line to change."
+    code: |
+      enum Route {
+          Stop(String, Route),
+          End,
+      }
+
+      fn main() {
+          let route = Route::End;
+          if let Route::End = route {
+              println!("empty");
+          }
+      }
+    line: 2
+    hint: "Which variant holds a whole Route inside a Route?"
+    explain: "Write `Stop(String, Box<Route>)`."
+  - id: c-output2
+    type: output
+    concept: recursive-type
+    prompt: "Counting a chain. What appears?"
+    code: |
+      struct Stop {
+          next: Option<Box<Stop>>,
+      }
+
+      fn count(route: &Option<Box<Stop>>) -> u32 {
+          match route {
+              Some(stop) => 1 + count(&stop.next),
+              None => 0,
+          }
+      }
+
+      fn main() {
+          let end = Some(Box::new(Stop { next: None }));
+          let two = Some(Box::new(Stop { next: end }));
+          println!("{}", count(&two));
+          println!("{}", count(&None));
+      }
+    answer: "2\n0"
+    hint: "Each Some adds one."
+    explain: "The chain has two stops, so the count is 2. An empty route is None, which is 0."
+exercises:
+  - id: count-stops
+    title: Count the stops
+    level: warm-up
+    concept: recursive-type
+    story: "The route from the harbour hall is a chain of stops. Halla wants to know how long it is."
+    task: "The user types the number of stops, then one name per line. The starter builds the chain and prints the count from `count`. Write `count`, so that it gives the number of stops. The output is `3 stops, the route starts at Reed Point` (the newest stop is first), or `0 stops` for an empty route."
+    hints:
+      - "An empty route is None. A route with a first stop is that one stop, and then the rest."
+      - "`match route { Some(stop) => ..., None => 0 }`. The rest of the route is `&stop.next`."
+      - "`Some(stop) => 1 + count(&stop.next),` and `None => 0,`."
+    mustUse:
+      - { pattern: "count\\s*\\(\\s*&\\s*\\w+\\.next", say: "The output is right. Please count by calling count again on the rest of the route." }
+    tests:
+      - { stdin: "3\nAsh Bay\nOld Mill\nReed Point\n", expect: "3 stops, the route starts at Reed Point", about: "three stops" }
+      - { stdin: "0\n", expect: "0 stops", about: "an empty route" }
+      - { stdin: "1\nStonehaven\n", expect: "1 stops, the route starts at Stonehaven", about: "one stop" }
+      - { stdin: "5\nA\nB\nC\nD\nE\n", expect: "5 stops, the route starts at E", hidden: true, about: "a longer route" }
+    solutionNotes: "The chain is a value that is either empty or one stop followed by a smaller chain. The function follows that shape: it ends where the chain ends. A loop with a counter would work too; recursion shows the shape of the type."
+  - id: add-stop
+    title: A new first stop
+    level: core
+    concept: box
+    story: "A new port opens, and it becomes the first stop. The chain needs a function that puts a stop in front."
+    task: "The user types the number of stops, then one name per line. Write `add`, which makes a new first stop with the given name, and the old route as its `next`. main then prints the route from the first stop, numbered: `1. Reed Point`. The newest stop is the first."
+    hints:
+      - "The new stop owns the old route. What type must `next` have?"
+      - "`Some(Box::new(Stop { name: ..., next }))` is the whole new route."
+      - "`Some(Box::new(Stop { name: String::from(name), next }))`, as the last line of `add`."
+    mustUse:
+      - { pattern: "Box\\s*::\\s*new", say: "The output is right. Please put the new stop in a Box." }
+    tests:
+      - { stdin: "3\nAsh Bay\nOld Mill\nReed Point\n", expect: "1. Reed Point\n2. Old Mill\n3. Ash Bay", about: "three stops, the newest first" }
+      - { stdin: "1\nNorth Pier\n", expect: "1. North Pier", about: "one stop" }
+      - { stdin: "0\n", expect: "", about: "no stops, no lines" }
+      - { stdin: "4\nA\nB\nC\nD\n", expect: "1. D\n2. C\n3. B\n4. A", hidden: true, about: "the order is reversed" }
+    solutionNotes: "`add` takes the old route, so it moves into the new stop. Nothing is copied: the old route is now owned by the new first stop. This is why a chain grows cheaply at its front."
+  - id: append
+    title: A new last stop
+    level: stretch
+    required: false
+    concept: box
+    story: "Halla wants the stops in the order in which they were typed. The new stop must go to the end of the chain."
+    task: "The user types the number of stops, then one name per line. Write `append(route: &mut Option<Box<Stop>>, name: &str)`, which adds a stop at the end. main prints the route from the first stop, numbered, in the order typed."
+    hints:
+      - "If the route is empty, the new stop is the route. Otherwise, the end is somewhere in the rest."
+      - "`match route { Some(stop) => append(&mut stop.next, name), None => ... }`. For None, assign through the borrow with `*route = ...`."
+      - "`None => *route = Some(Box::new(Stop { name: String::from(name), next: None })),`."
+    mustUse:
+      - { pattern: "append\\s*\\(\\s*&\\s*mut\\s+\\w+\\.next", say: "The output is right. Please call append again on the rest of the route." }
+    tests:
+      - { stdin: "3\nAsh Bay\nOld Mill\nReed Point\n", expect: "1. Ash Bay\n2. Old Mill\n3. Reed Point", about: "three stops in order" }
+      - { stdin: "1\nNorth Pier\n", expect: "1. North Pier", about: "one stop" }
+      - { stdin: "0\n", expect: "", about: "no stops" }
+      - { stdin: "4\nD\nC\nB\nA\n", expect: "1. D\n2. C\n3. B\n4. A", hidden: true, about: "the order stays as typed" }
+    solutionNotes: "The function walks down the chain by calling itself on `&mut stop.next`, and stops at the first None, where it writes the new stop with `*route = ...`. The walk costs one step per stop: adding at the front is quicker. That difference is why it is a stretch."
+ownWords:
+  prompt: "Pim asks: \"Why can a Stop not contain the next Stop directly, and what does a Box change?\" Explain it."
+  model: "Rust must know the size of every type when the program is built. A Stop that holds a whole Stop that holds a whole Stop has no size. A Box owns one value on the heap and is always the same small size, so a Stop that holds an Option of a Box of a Stop has a known size, and the chain can end with None. The Box is the only owner of the next stop, so it moves like any owner, and when it ends, the stop inside ends too. With `*` I reach the value inside, and with a dot the Box works like the value. A Vec needs no Box for its items, because they are already on the heap."
+references:
+  - { title: "The Rust Programming Language: Using Box<T> to point to data on the heap", url: "https://doc.rust-lang.org/book/ch15-01-box.html" }
+  - { title: "Rust by Example: Box, stack and heap", url: "https://doc.rust-lang.org/rust-by-example/std/box.html" }
+  - { title: "Standard library: std::boxed::Box", url: "https://doc.rust-lang.org/std/boxed/struct.Box.html" }

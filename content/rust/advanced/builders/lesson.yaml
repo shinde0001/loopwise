@@ -1,0 +1,498 @@
+id: builders
+title: "The builder pattern: a value made step by step"
+tagline: A builder names every part when you write the call, fills in good defaults, and checks everything once, in build.
+minutes: 35
+concepts: [long-new, builder-chain, build-checks, required-or-default, builder-typestate, builder-ref, default-update]
+requires: [state-machines]
+goals:
+  - Explain why a call with many values in a row is easy to get wrong
+  - Write a builder whose methods take `self` and give it back, and whose `build` gives a `Result`
+  - Decide which parts are required, which have a default, and where the checks belong
+  - Use `Default` and struct update syntax, a builder with `&mut self`, and one builder type per step
+example:
+  output: |
+    Heron holds 120, home port Old Mill
+    Refused: a ferry needs a name
+    Refused: capacity 900 is not from 1 to 500
+  lines:
+    "1": "The finished ferry. All its fields are filled and checked: a `Ferry` is always complete."
+    "2": "The name, owned by the ferry."
+    "3": "The number of passengers it can carry."
+    "4": "The port where it starts the day."
+    "7": "The builder holds a ferry that is not finished yet."
+    "8": "The name is `Option`: `None` means nobody has told us the name yet. There is no good default for a name."
+    "9": "The capacity has a good default, so it is a plain number."
+    "10": "The home port has a default too."
+    "13": "All the methods of the builder."
+    "14": "`new` makes a builder with the defaults: no name, 100 places, North Pier."
+    "15": "The builder as it starts."
+    "18": "`name` takes the builder by value (`mut self`) and changes its own copy."
+    "19": "Remember the name. `Some(...)` says: now it is known."
+    "20": "Give the builder back, so that the next call in the chain can use it."
+    "23": "The same for the capacity."
+    "24": "Change the field."
+    "25": "Give the builder back."
+    "28": "The same for the home port."
+    "29": "Change the field."
+    "30": "Give the builder back."
+    "33": "`build` takes the builder for good (`self`) and gives back a finished `Ferry`, or the reason why it cannot."
+    "34": "The name must be there."
+    "35": "A name is known: take it."
+    "36": "No name: stop here with an error. `return` leaves `build` at once."
+    "37": "End of the `match`: `name` now holds the name."
+    "38": "The capacity must make sense: from 1 to 500."
+    "39": "Say which number was wrong."
+    "41": "All good: a finished `Ferry`. `name` is short for `name: name`."
+    "46": "A full chain: every call names what it sets. The order does not matter, and the value is checked in `build`."
+    "47": "No name was given. `build` will refuse."
+    "48": "A capacity that is too large."
+    "49": "Look at the three results one after another."
+    "50": "Each result is either a ferry or a reason."
+    "51": "A ferry: print its parts."
+    "52": "A reason: print it."
+demos:
+  long-new: { output: "Heron: 3 seats on 120 decks\n" }
+  dropped-result: { fails: use-after-move }
+  needs-name: { output: "Heron holds 80\n" }
+  no-name: { fails: no-method }
+  update-syntax: { output: "en 14 true\nen 20 true\n" }
+  builder-ref: { output: "Heron holds 80\nSwan holds 80\n" }
+  write-it: { output: "Ana: North Pier to Ash Bay, 2 bikes\nRefused: a booking needs a destination\nRefused: from and to are the same port\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: long-new
+    prompt: "`Ferry::new(\"Heron\", 3, 120)` was meant to be 120 seats on 3 decks, and the compiler accepted it. What would help most?"
+    options:
+      - { text: "Give the parameters longer names in the definition of `new`", why: "Whoever reads the call does not see those names. Where do they show?", mistake: names-in-definition }
+      - { text: "Say at the call what each number means, one name for each", correct: true }
+      - { text: "A comment above every call", why: "Comments are not checked, and nobody updates them.", mistake: names-in-definition }
+      - { text: "Turn both numbers into `String`", why: "That would make the mistake harder to see, not easier.", mistake: names-in-definition }
+    explain: "Both values are `u32`, so Rust cannot tell them apart. If the call says `.seats(120).decks(3)`, the meaning is written where the value is."
+  - id: why-option
+    type: choice
+    concept: required-or-default
+    prompt: "In the builder, `name` is an `Option<String>`, but `capacity` is a plain `u32`. Why?"
+    options:
+      - { text: "Because a number cannot be `None`", why: "An `Option<u32>` is perfectly fine. What is the difference between the two fields?", mistake: option-needs-number }
+      - { text: "Because Rust forbids a `String` without `Option`", why: "A `String` can be empty or default as any other type.", mistake: option-needs-number }
+      - { text: "Because there is no sensible default name, so the builder must remember that nobody told it one", correct: true }
+      - { text: "To make the builder smaller", why: "`Option` is not smaller. It adds room for the `None`.", mistake: option-needs-number }
+    explain: "A part that must be given gets an `Option`, and `build` refuses when it is `None`. A part with a good default is filled in `new`."
+  - id: predict-chain
+    type: output
+    concept: builder-chain
+    prompt: "Two tickets are built with chains. What appears?"
+    code: |
+      struct Ticket {
+          fare: u32,
+          bags: u32,
+      }
+
+      struct TicketBuilder {
+          fare: u32,
+          bags: u32,
+      }
+
+      impl TicketBuilder {
+          fn new() -> TicketBuilder {
+              TicketBuilder { fare: 300, bags: 0 }
+          }
+
+          fn fare(mut self, fare: u32) -> TicketBuilder {
+              self.fare = fare;
+              self
+          }
+
+          fn bags(mut self, bags: u32) -> TicketBuilder {
+              self.bags = bags;
+              self
+          }
+
+          fn build(self) -> Ticket {
+              Ticket { fare: self.fare, bags: self.bags }
+          }
+      }
+
+      fn main() {
+          let a = TicketBuilder::new().bags(2).build();
+          let b = TicketBuilder::new().fare(250).bags(1).fare(200).build();
+          println!("{} {}", a.fare, a.bags);
+          println!("{} {}", b.fare, b.bags);
+      }
+    answer: "300 2\n200 1"
+    hint: A setter called twice keeps the last value.
+    explain: "The first ticket keeps the default fare 300. In the second chain, `fare` is called twice, and the last call wins: 200."
+  - id: fill-mut
+    type: blank
+    concept: builder-chain
+    prompt: "Fill the gap, so that the method may change its own copy of the builder."
+    code: |
+      struct Builder {
+          bags: u32,
+      }
+
+      impl Builder {
+          fn bags(____ self, bags: u32) -> Builder {
+              self.bags = bags;
+              self
+          }
+      }
+
+      fn main() {
+          let b = Builder { bags: 0 }.bags(3);
+          println!("{}", b.bags);
+      }
+    accept: ["mut"]
+    hint: Which word lets you assign to a field of a value that you own?
+    explain: "`mut self` takes the builder by value and lets the method change it. The call gives back the changed builder: the program prints `3`."
+  - id: why-return-self
+    type: choice
+    concept: builder-chain
+    prompt: "Every setter ends with the line `self`. What is that line for?"
+    options:
+      - { text: "It gives the builder back, so that the next call in the chain has something to work on", correct: true }
+      - { text: "It saves the builder in memory for later", why: "Nothing is saved anywhere. The value travels from call to call.", mistake: self-saves }
+      - { text: "It ends the program", why: "That would be `return` or `std::process::exit`.", mistake: self-saves }
+      - { text: "It makes a copy of the builder", why: "`self` is moved, not copied. The old name is gone.", mistake: self-saves }
+    explain: "A call like `.name(\"Heron\").capacity(120)` hands the builder from one method to the next. If a method does not give it back, the chain stops there."
+  - id: dropped
+    type: choice
+    concept: builder-chain
+    prompt: "`builder.name(\"Heron\");` stands alone on a line, and `builder.build()` follows. The setter takes `mut self`. What happens?"
+    options:
+      - { text: "`build` sees the name `Heron`", why: "The changed builder was returned and nobody kept it.", mistake: setter-mutates-in-place }
+      - { text: "It builds with no name, silently", why: "The first call took `builder` away from its name.", mistake: setter-mutates-in-place }
+      - { text: "Rust refuses: use of moved value `builder`", correct: true }
+      - { text: "The first line is ignored, because nothing uses its result", why: "A call is never ignored. It moved `builder`.", mistake: setter-mutates-in-place }
+    explain: "The setter takes the builder by value, so the first line moves it. Write `let builder = builder.name(\"Heron\");`, or chain the calls."
+  - id: where-checks
+    type: choice
+    concept: build-checks
+    prompt: "A trip must not start and end at the same port. Where does this check belong?"
+    options:
+      - { text: "In the setter `from`", why: "When `from` is called, `to` may not be known yet.", mistake: check-in-setter }
+      - { text: "In the setter `to`", why: "The order of the calls may change. Does the check still work if `to` comes first?", mistake: check-in-setter }
+      - { text: "Nowhere: users must be careful", why: "A rule that nothing checks is a wish.", mistake: check-in-setter }
+      - { text: "In `build`, once, when all the parts are known", correct: true }
+    explain: "Rules that look at several parts, or at a part that is missing, can be checked only when the builder is complete. `build` is that place, and it gives back a `Result`."
+  - id: predict-build
+    type: output
+    concept: build-checks
+    prompt: "Three builders go through `build`. What appears?"
+    code: |
+      struct Seat {
+          row: u32,
+      }
+
+      struct SeatBuilder {
+          row: Option<u32>,
+      }
+
+      impl SeatBuilder {
+          fn row(mut self, row: u32) -> SeatBuilder {
+              self.row = Some(row);
+              self
+          }
+
+          fn build(self) -> Result<Seat, String> {
+              match self.row {
+                  Some(row) if row <= 30 => Ok(Seat { row }),
+                  Some(row) => Err(format!("row {} is too far back", row)),
+                  None => Err(String::from("no row")),
+              }
+          }
+      }
+
+      fn main() {
+          let rows = [SeatBuilder { row: None }.row(12), SeatBuilder { row: None }.row(44), SeatBuilder { row: None }];
+          for builder in rows {
+              match builder.build() {
+                  Ok(seat) => println!("row {}", seat.row),
+                  Err(message) => println!("{}", message),
+              }
+          }
+      }
+    answer: "row 12\nrow 44 is too far back\nno row"
+    hint: Look at the three builders in the order of the list.
+    explain: "The first has a row that fits. The second has a row above 30, and the third never got one."
+  - id: type-per-step
+    type: choice
+    concept: builder-typestate
+    prompt: "In the `needs-name` version, `FerryBuilder::new().build()` does not compile, because only `NamedBuilder` has `build`. What is gained?"
+    options:
+      - { text: "A missing name shows when the program is built, and not when it runs", correct: true }
+      - { text: "The program runs faster", why: "Speed is not the reason. When is the missing name found?", mistake: typestate-for-speed }
+      - { text: "`build` needs no `Result` anymore, for any rule", why: "The name rule goes away. Capacity rules would still need a check.", mistake: typestate-for-everything }
+      - { text: "The name may be left out without any message", why: "It is the opposite: the program is refused.", mistake: typestate-for-speed }
+    explain: "A part that must be given can be demanded by the types. The call without a name is not a runtime error, it is a program that cannot be built."
+  - id: bug-setter
+    type: bug
+    concept: builder-chain
+    prompt: "Rust refuses: mismatched types, expected `FerryBuilder`, found `()`. Choose the line with the mistake."
+    code: |
+      struct FerryBuilder {
+          capacity: u32,
+      }
+
+      impl FerryBuilder {
+          fn capacity(mut self, capacity: u32) -> FerryBuilder {
+              self.capacity = capacity;
+          }
+      }
+
+      fn main() {
+          let b = FerryBuilder { capacity: 1 }.capacity(80);
+          println!("{}", b.capacity);
+      }
+    line: 7
+    hint: What does the last line of a function give back, if it ends with a semicolon?
+    explain: "The setter promises a `FerryBuilder` and gives back nothing. The last line must be `self`, with no semicolon."
+  - id: template
+    type: choice
+    concept: builder-ref
+    prompt: "One template (80 places, home Old Mill) must make twenty ferries that differ only in their name. Which builder fits?"
+    options:
+      - { text: "Methods with `mut self` and a `build(self)`, called twenty times on the same builder", why: "`build(self)` takes the builder for good. The second call is refused.", mistake: build-twice }
+      - { text: "Methods with `&mut self`, and `build(&self, name)`, which makes a new ferry each time and keeps the template", correct: true }
+      - { text: "Twenty separate builders, written out by hand", why: "That works, and repeats the same two settings twenty times.", mistake: build-twice }
+      - { text: "No builder: twenty calls of `Ferry::new` with five numbers", why: "That is the open of this lesson.", mistake: build-twice }
+    explain: "A builder that borrows (`&mut self` for the setters, `&self` for `build`) stays alive after building, so it can make many values. The price is that `build` must clone what it keeps."
+  - id: predict-default
+    type: output
+    concept: default-update
+    prompt: "Two settings values are made with `Default`. What appears?"
+    code: |
+      struct Settings {
+          font: u32,
+          sound: bool,
+          timeout: u32,
+      }
+
+      impl Default for Settings {
+          fn default() -> Settings {
+              Settings { font: 14, sound: true, timeout: 30 }
+          }
+      }
+
+      fn main() {
+          let a = Settings { font: 20, ..Default::default() };
+          let b = Settings { sound: false, timeout: 5, ..Default::default() };
+          println!("{} {} {}", a.font, a.sound, a.timeout);
+          println!("{} {} {}", b.font, b.sound, b.timeout);
+      }
+    answer: "20 true 30\n14 false 5"
+    hint: The fields written first win. The rest comes from the default.
+    explain: "`..Default::default()` fills every field that you did not write. It is the shortest builder, when nothing needs to be checked."
+  - id: when-builder
+    type: choice
+    concept: long-new
+    prompt: "A `Port` has two fields, a name and a number of berths, and both are always needed. Does it need a builder?"
+    options:
+      - { text: "Yes, every struct should have one", why: "A builder is code that must be written and kept. What does it save here?", mistake: builder-for-all }
+      - { text: "Yes, because a literal is unsafe", why: "A literal with named fields is checked by the compiler.", mistake: builder-for-all }
+      - { text: "No, a struct literal such as `Port { name, berths }` already names every field", correct: true }
+      - { text: "No, because builders only work for `Option` fields", why: "Builders hold any field.", mistake: builder-for-all }
+    explain: "`Port { name: ..., berths: ... }` is already named at the call. A builder pays off when there are many parts, some optional, or rules that need checking."
+check:
+  - id: c-why
+    type: choice
+    concept: long-new
+    prompt: "What is the main trouble with a function that takes five values in a row?"
+    options:
+      - { text: "It is slower than a struct", why: "The speed is the same.", mistake: typestate-for-speed }
+      - { text: "Values of the same type can be put in the wrong place, and the call does not show it", correct: true }
+      - { text: "Rust allows at most four parameters", why: "There is no such limit.", mistake: names-in-definition }
+      - { text: "It cannot give back a `Result`", why: "Any function can.", mistake: names-in-definition }
+    explain: "The compiler checks types, and not meaning. Two `u32` swapped is still correct for it."
+  - id: c-output
+    type: output
+    concept: builder-chain
+    prompt: "Two bookings are built. What appears?"
+    code: |
+      struct Booking {
+          bikes: u32,
+          port: String,
+      }
+
+      struct BookingBuilder {
+          bikes: u32,
+          port: String,
+      }
+
+      impl BookingBuilder {
+          fn new() -> BookingBuilder {
+              BookingBuilder { bikes: 0, port: String::from("North Pier") }
+          }
+
+          fn bikes(mut self, bikes: u32) -> BookingBuilder {
+              self.bikes = bikes;
+              self
+          }
+
+          fn port(mut self, port: &str) -> BookingBuilder {
+              self.port = String::from(port);
+              self
+          }
+
+          fn build(self) -> Booking {
+              Booking { bikes: self.bikes, port: self.port }
+          }
+      }
+
+      fn main() {
+          let first = BookingBuilder::new().port("Reed Point").build();
+          let second = BookingBuilder::new().bikes(3).build();
+          println!("{} {}", first.bikes, first.port);
+          println!("{} {}", second.bikes, second.port);
+      }
+    answer: "0 Reed Point\n3 North Pier"
+    hint: What did each chain leave at its default?
+    explain: "Each chain sets one part, and the other keeps its default."
+  - id: c-blank
+    type: blank
+    concept: build-checks
+    prompt: "Fill the gap, so that `build` uses up the builder and gives back a finished value."
+    code: |
+      struct Port {
+          berths: u32,
+      }
+
+      struct PortBuilder {
+          berths: u32,
+      }
+
+      impl PortBuilder {
+          fn build(____) -> Port {
+              Port { berths: self.berths }
+          }
+      }
+
+      fn main() {
+          let port = PortBuilder { berths: 6 }.build();
+          println!("{}", port.berths);
+      }
+    accept: ["self"]
+    hint: The builder goes into the method and does not come out.
+    explain: "`build(self)` takes the builder by value. Afterwards the builder is gone, and the finished `Port` stands in its place."
+  - id: c-validation
+    type: choice
+    concept: build-checks
+    prompt: "Why does `build` give back a `Result<Ferry, String>` and not a `Ferry`?"
+    options:
+      - { text: "Because every function must give back a `Result`", why: "Most do not.", mistake: check-in-setter }
+      - { text: "Because the parts may be wrong or missing, and the caller must be told which", correct: true }
+      - { text: "Because a `Ferry` cannot be returned from a method", why: "Any value can be returned.", mistake: check-in-setter }
+      - { text: "Because the builder may be built twice", why: "`build(self)` cannot be called twice.", mistake: build-twice }
+    explain: "Whatever goes into the builder may be nonsense. `build` is the one gate where nonsense is turned into an error, so every `Ferry` that exists is good."
+  - id: c-typestate
+    type: choice
+    concept: builder-typestate
+    prompt: "A builder gives `name` that turns a `FerryBuilder` into a `NamedBuilder`, and only the second has `build`. What happens if a call to `name` is forgotten?"
+    options:
+      - { text: "`build` gives back an error at run time", why: "Where would `build` come from?", mistake: typestate-for-everything }
+      - { text: "The ferry gets an empty name", why: "Nothing makes up a name.", mistake: typestate-for-everything }
+      - { text: "The program panics when it reaches `build`", why: "There is no `build` on that type.", mistake: typestate-for-everything }
+      - { text: "Rust refuses to build the program: no method named `build`", correct: true }
+    explain: "The state is in the type. The earliest moment to find a missing step is when the program is built, and that is when this is found."
+  - id: c-simple
+    type: choice
+    concept: default-update
+    prompt: "A struct has six fields with sensible defaults, and no rule needs checking. What is the lightest tool?"
+    options:
+      - { text: "`impl Default` and struct update syntax `Settings { font: 20, ..Default::default() }`", correct: true }
+      - { text: "A typestate builder with six types", why: "Much more code than the problem needs.", mistake: builder-for-all }
+      - { text: "A function with six parameters", why: "That is the open of this lesson.", mistake: names-in-definition }
+      - { text: "Six global variables", why: "That makes it harder to track, not easier.", mistake: builder-for-all }
+    explain: "With nothing to check, `Default` plus `..Default::default()` already names what you change and keeps the rest."
+  - id: c-bug
+    type: bug
+    concept: builder-chain
+    prompt: "Every `Ferry` comes out with capacity 100. Choose the line with the mistake."
+    code: |
+      struct Builder {
+          capacity: u32,
+      }
+
+      impl Builder {
+          fn capacity(mut self, capacity: u32) -> Builder {
+              self.capacity = capacity;
+              self
+          }
+      }
+
+      fn main() {
+          let b = Builder { capacity: 100 };
+          let b2 = b.capacity(80);
+          println!("{}", b.capacity);
+          println!("{}", b2.capacity);
+      }
+    line: 15
+    hint: Which name still stands for the builder that was moved?
+    explain: "`b` moved into `capacity`. The line that reads `b.capacity` is the mistake (and Rust refuses it). Use `b2`, or write `let b = b.capacity(80);`."
+exercises:
+  - id: ticket-builder
+    title: A ticket with defaults
+    level: warm-up
+    concept: builder-chain
+    story: "Tickets come with a fare and a number of bags, and most tickets use the usual fare and no bags."
+    task: "The user types a number, then that many lines such as `Ana`, `Ben,bags=2` or `Cy,bags=1,fare=250`: a name, then settings in any order. Write `TicketBuilder::new(passenger)` with the defaults fare 300 and bags 0, methods `fare` and `bags` that take `mut self` and give it back, and `build`. Print `Ticket: Ben, 300 cents, 2 bags`. A setting with a text that is not a whole number, or with a name that is not `fare` or `bags`, is ignored."
+    hints:
+      - "Where do the defaults go, in `new` or in `build`? Which of them runs first?"
+      - "Each setter is `fn bags(mut self, bags: u32) -> TicketBuilder { self.bags = bags; self }`."
+      - "In main, keep the builder in a `let mut builder`, and for each setting write `builder = builder.bags(number);`."
+    mustUse:
+      - { pattern: "struct\\s+TicketBuilder", say: "The output is right. Please write a TicketBuilder." }
+      - { pattern: "fn\\s+\\w+\\s*\\(\\s*mut\\s+self", say: "Please let the setters take mut self and give it back." }
+    tests:
+      - { stdin: "3\nAna\nBen,bags=2\nCy,bags=1,fare=250\n", expect: "Ticket: Ana, 300 cents, 0 bags\nTicket: Ben, 300 cents, 2 bags\nTicket: Cy, 250 cents, 1 bags", about: "no, one and two settings" }
+      - { stdin: "2\nDi,fare=100,bags=4\nEli,bags=1,bags=3\n", expect: "Ticket: Di, 100 cents, 4 bags\nTicket: Eli, 300 cents, 3 bags", about: "any order, and the last of a repeated setting" }
+      - { stdin: "1\nFay\n", expect: "Ticket: Fay, 300 cents, 0 bags", about: "one ticket" }
+      - { stdin: "3\nGus,bags=x\nHal,color=red,fare=50\nIda,fare\n", expect: "Ticket: Gus, 300 cents, 0 bags\nTicket: Hal, 50 cents, 0 bags\nTicket: Ida, 300 cents, 0 bags", hidden: true, about: "a bad number, an unknown name, no equals sign" }
+    solutionNotes: "The defaults live in `new`, so a ticket with no settings is still complete. The builder is moved into every setter and comes back, which is why the loop writes `builder = builder.bags(...)`."
+  - id: trip-builder
+    title: A trip with stops
+    level: core
+    concept: build-checks
+    story: "A trip goes from one port to another, with any number of stops between. Halla wants wrong trips refused with a reason, and never printed."
+    task: "The user types a number, then that many lines. A line is settings separated by `;`, in any order: `from=North Pier;to=Reed Point;stop=Ash Bay;minutes=90`. `stop` may appear many times, `minutes` defaults to 60. Write a `TripBuilder` and `build(self) -> Result<Trip, String>`. Print `Trip North Pier -> Ash Bay -> Reed Point, 90 min`. Refuse with `Refused: <reason>` for the first of these that applies: a part without exactly one `=`, or an unknown name: `unknown setting: <the name, or the whole part>`; a `minutes` that is not a whole number: `bad number`; no from: `missing from`; no to: `missing to`; same port: `from and to are the same`; minutes below 10 or above 240: `minutes must be 10 to 240`; a stop equal to from or to: `stop <port> is an end of the trip`."
+    hints:
+      - "Some mistakes are found while reading a part, and the others only when all parts are known. Which belongs where?"
+      - "`stop` pushes onto a `Vec<String>` in the builder. `from` and `to` are `Option<String>`, so that `build` can tell that they are missing."
+      - "In `build`: `let from = self.from.ok_or(String::from(\"missing from\"))?;` and the same for `to`. Then the checks in the order of the task."
+    mustUse:
+      - { pattern: "struct\\s+TripBuilder", say: "The output is right. Please write a TripBuilder." }
+      - { pattern: "Result\\s*<\\s*Trip", say: "Please let build give back a Result<Trip, String>." }
+    tests:
+      - { stdin: "2\nfrom=North Pier;to=Reed Point;stop=Ash Bay;stop=Old Mill;minutes=90\nto=Ash Bay;from=Old Mill\n", expect: "Trip North Pier -> Ash Bay -> Old Mill -> Reed Point, 90 min\nTrip Old Mill -> Ash Bay, 60 min", about: "two good trips" }
+      - { stdin: "4\nfrom=Old Mill\nto=Ash Bay\nfrom=A;to=A\nfrom=A;to=B;minutes=5\n", expect: "Refused: missing to\nRefused: missing from\nRefused: from and to are the same\nRefused: minutes must be 10 to 240", about: "missing parts, same port, minutes" }
+      - { stdin: "3\nfrom=A;to=B;stop=B\nminutes=x;color=red\ncolor=red;minutes=x\n", expect: "Refused: stop B is an end of the trip\nRefused: bad number\nRefused: unknown setting: color", about: "stop at an end, and which wrong part comes first" }
+      - { stdin: "4\nfrom=A;to\nfrom=A;to=B;minutes=241\nfrom=A;to=B;stop=A;minutes=9\nfrom=A;to=B;minutes=240;stop=C;stop=C\n", expect: "Refused: unknown setting: to\nRefused: minutes must be 10 to 240\nRefused: minutes must be 10 to 240\nTrip A -> C -> C -> B, 240 min", hidden: true, about: "the edges of the minutes, minutes checked before stops, and a repeated stop" }
+    solutionNotes: "Reading a line and building a trip are two jobs. `read_trip` finds the mistakes that belong to one part, `build` those that need all of them. Because `from`, `to` and the stops are in the builder until `build`, the order of the settings in the line does not matter."
+  - id: fleet-template
+    title: One template, many ferries
+    level: stretch
+    required: false
+    concept: builder-ref
+    story: "Six new ferries of the same kind arrive. Only the names differ, and everything else comes from one template."
+    task: "The first line is a template of settings separated by commas, `capacity=80,home=Old Mill` (both optional, defaults 100 and North Pier). Then a number, then that many names. Write a `Template` with setters that take `&mut self` and give back `&mut Template`, and a `build(&self, name)` that makes a `Ferry` and leaves the template as it was. Print `Heron: 80 seats at Old Mill` for each. An empty name gives `Refused: a ferry needs a name`. A bad template (a part without exactly one `=`, an unknown name, or a capacity that is not a whole number from 1 to 500) prints once `Refused: unknown setting: <name or part>` or `Refused: capacity must be 1 to 500`, and nothing else."
+    hints:
+      - "The template stays alive after `build`. Which kind of `self` allows that?"
+      - "Setters: `fn capacity(&mut self, capacity: u32) -> &mut Template { self.capacity = capacity; self }`. `build(&self, name: &str)` needs `self.home.clone()`."
+      - "Read the template line first. On an error print it and `return` from main before reading the names."
+    mustUse:
+      - { pattern: "&\\s*mut\\s+self", say: "The output is right. Please let the setters take &mut self." }
+      - { pattern: "fn\\s+build\\s*\\(\\s*&\\s*self", say: "Please let build take &self, so that the template can be used again." }
+    tests:
+      - { stdin: "capacity=80,home=Old Mill\n3\nHeron\n\nSwan\n", expect: "Heron: 80 seats at Old Mill\nRefused: a ferry needs a name\nSwan: 80 seats at Old Mill", about: "a template and an empty name" }
+      - { stdin: "home=Ash Bay\n1\nWren\n", expect: "Wren: 100 seats at Ash Bay", about: "one setting" }
+      - { stdin: "capacity=0\n2\nWren\nEgret\n", expect: "Refused: capacity must be 1 to 500", about: "a bad capacity" }
+      - { stdin: "color=red\n1\nWren\n", expect: "Refused: unknown setting: color", hidden: true, about: "an unknown setting" }
+    solutionNotes: "`build(&self)` reads the template and clones what it keeps, so the same template makes as many ferries as you like. With `build(self)`, the second ferry would be refused: the template is gone after the first."
+ownWords:
+  prompt: "Pim asks: \"Why not just call Ferry::new with all the values? What does a builder do better?\" Explain it."
+  model: "A call with many values in a row is easy to get wrong, because two numbers of the same type can be swapped and Rust does not notice. A builder names every part at the call. Its methods take self, change it and give it back, so they chain. Parts with a good default are filled in new, and parts that must be given are Options. The checks, also those that need several parts, are done once in build, which gives back a Result, so every finished value is good. A builder that borrows with &mut self can make many values from one template. If a step must not be forgotten, one builder type per step makes a missing step a compile error. For a struct with two fields, a plain struct literal is enough."
+references:
+  - { title: "Rust Design Patterns: Builder", url: "https://rust-unofficial.github.io/patterns/patterns/creational/builder.html" }
+  - { title: "The Rust API Guidelines: Builders enable construction of complex values", url: "https://rust-lang.github.io/api-guidelines/type-safety.html" }
+  - { title: "The Rust Programming Language: Method syntax", url: "https://doc.rust-lang.org/book/ch05-03-method-syntax.html" }

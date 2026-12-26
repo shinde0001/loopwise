@@ -1,0 +1,440 @@
+id: generic-design
+title: "Generics or dyn: choosing well"
+tagline: "`<T: Trait>`, `impl Trait` and `dyn Trait` all say: any type that keeps the promise. They differ in what the compiler builds, what the program can hold, and what each costs."
+minutes: 40
+concepts: [static-dispatch, dynamic-dispatch, impl-trait-arg, impl-trait-return, where-clause, choosing]
+requires: []
+goals:
+  - Write the same function with a generic parameter, with `impl Trait` and with `&dyn Trait`
+  - Say what the compiler builds for each, and what each can and cannot hold
+  - Return a value with `impl Trait`, and say why it cannot return two different types
+  - Choose between generics, `dyn` and an enum for a real job, and say why
+example:
+  output: |
+    [15 minutes late] [Old Mill is closed]
+    (15 minutes late) (Old Mill is closed)
+    <15 minutes late> <Old Mill is closed>
+    Ash Bay is closed
+    15 minutes late
+    5 minutes late
+  lines:
+    "1": "One promise: a notice can give its text."
+    "2": "The only method."
+    "5": "A delay, with its minutes."
+    "6": "The minutes."
+    "9": "A closed port."
+    "10": "The name of the port."
+    "13": "Delay keeps the promise."
+    "14": "The method."
+    "15": "A text for a delay."
+    "19": "Closed keeps the promise too."
+    "20": "The method."
+    "21": "A text for a closed port."
+    "25": "**Generic**: for each type N that is a Notice, the compiler builds its own copy of this function."
+    "26": "Square brackets around the text."
+    "29": "**impl Trait** in a parameter is a short way to write the same generic function, without a name for the type."
+    "30": "Round brackets."
+    "33": "**dyn**: one function for all Notices. Which text method to run is looked up while the program runs."
+    "34": "Angle brackets."
+    "37": "A function that returns one of two types, behind a Box. The caller does not know which."
+    "38": "The choice is made while the program runs."
+    "39": "A closed port, in a Box."
+    "40": "The other branch."
+    "41": "A delay, in a Box. Both are `Box<dyn Notice>`, so the two branches have one type."
+    "45": "`impl Notice` as the return type: some **one** type that keeps the promise. The caller sees only the promise."
+    "46": "The function returns a Delay, always. All branches must return the same type."
+    "49": "Now the use."
+    "50": "A Delay."
+    "51": "A Closed."
+    "52": "The generic function: two copies are built, one for Delay and one for Closed."
+    "53": "The `impl Trait` function: the same as generic."
+    "54": "The dyn function: one copy, and the call looks up the method."
+    "55": "A list of boxes of different types."
+    "56": "A loop over the board."
+    "57": "Each box calls the text of its own type."
+    "59": "`latest()` is some Notice, and its text can be asked."
+demos:
+  branches: { fails: if-else-types }
+  mixed-list: { fails: mismatched-types }
+  where-clause: { output: "Ash Bay and 450 and Ash Bay\nHeron and x and Heron\n" }
+  return-iter: { output: "[0, 2, 4, 6]\nall ports\nport 1\nport 2\n" }
+  write-it: { output: "Reed Point\n7000\nHeron\n80\nx\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: choosing
+    prompt: "The team writes a function `show` that takes any Notice. One programmer writes `<N: Notice>`, one `impl Notice` and one `&dyn Notice`. Which of the three is wrong?"
+    options:
+      - { text: "`impl Notice`, because it is only a short form", why: "It is a valid, common form.", mistake: one-is-wrong }
+      - { text: "`&dyn Notice`, because it is slow", why: "It works, and the cost is small.", mistake: one-is-wrong }
+      - { text: "`<N: Notice>`, because it is old", why: "It is the most basic form.", mistake: one-is-wrong }
+      - { text: "None: all three work, and they differ in what they build, hold and cost", correct: true }
+    explain: "A function with a bound, one with `impl Trait` and one with `dyn Trait` all accept any type that keeps the promise. The lesson is about which to choose, and why."
+  - id: fill-impl
+    type: blank
+    concept: impl-trait-arg
+    prompt: "Fill the gap, so that the function takes any Notice, as a short form of a generic parameter."
+    code: |
+      trait Notice {
+          fn text(&self) -> String;
+      }
+
+      struct Delay(u32);
+
+      impl Notice for Delay {
+          fn text(&self) -> String {
+              format!("{} minutes", self.0)
+          }
+      }
+
+      fn show(notice: &____ Notice) -> String {
+          notice.text()
+      }
+
+      fn main() {
+          println!("{}", show(&Delay(15)));
+      }
+    accept: ["impl"]
+    hint: "Not `dyn`: the compiler knows the type here."
+    explain: "`&impl Notice` is the same as `<N: Notice>(notice: &N)`. The program prints `15 minutes`."
+  - id: copies
+    type: choice
+    concept: static-dispatch
+    prompt: "`show_generic(&delay)` and `show_generic(&closed)` are called. How many versions of `show_generic` are in the finished program?"
+    options:
+      - { text: "One, which looks the method up while running", why: "That is the way of `dyn`.", mistake: generic-is-dyn }
+      - { text: "Two, one for each type used", correct: true }
+      - { text: "Zero: generic functions are only a check", why: "They are real code.", mistake: generic-is-dyn }
+      - { text: "As many as there are bytes in the argument", why: "The size does not matter.", mistake: generic-is-dyn }
+    explain: "This is called **monomorphization**: one copy for each type that is used. The method is called directly, and the compiler can make it faster. The price is a bigger program."
+  - id: mixed-vec
+    type: choice
+    concept: dynamic-dispatch
+    prompt: "A list that holds a `Delay`, then a `Closed`, then a `Delay`. Which type does the list have?"
+    options:
+      - { text: "`Vec<N>` with `N: Notice`", why: "N is one type for the whole list.", mistake: generic-mixes }
+      - { text: "`Vec<impl Notice>`", why: "`impl Trait` stands for one type, as well, and is not allowed here.", mistake: generic-mixes }
+      - { text: "`Vec<Box<dyn Notice>>`", correct: true }
+      - { text: "`Vec<Notice>`", why: "A trait is not a type of a known size.", mistake: generic-mixes }
+    explain: "Only `dyn` lets different types stand in one list: each item is a Box of some type that keeps the promise."
+  - id: return-impl
+    type: choice
+    concept: impl-trait-return
+    prompt: "`fn make(closed: bool) -> impl Notice` returns a `Closed` in one branch and a `Delay` in the other. What happens?"
+    options:
+      - { text: "It works: the caller gets whatever was made", why: "`impl Notice` is one single type, which the compiler must know.", mistake: impl-many }
+      - { text: "Rust refuses: `if` and `else` have incompatible types", correct: true }
+      - { text: "It panics when `closed` is true", why: "It is refused when building.", mistake: impl-many }
+      - { text: "It works, but it is slow", why: "It does not build.", mistake: impl-many }
+    explain: "`impl Trait` as a return type hides the type from the caller, but there is still exactly **one** type. For several types, return `Box<dyn Notice>` or an enum."
+  - id: ret-use
+    type: output
+    concept: impl-trait-return
+    prompt: "A function that returns an iterator without naming its type. What appears?"
+    code: |
+      fn evens(limit: u32) -> impl Iterator<Item = u32> {
+          (0..limit).filter(|n| n % 2 == 0)
+      }
+
+      fn main() {
+          let v: Vec<u32> = evens(9).collect();
+          println!("{:?} {}", v, evens(3).count());
+      }
+    answer: "[0, 2, 4, 6, 8] 2"
+    hint: "`evens(3)` looks at 0, 1 and 2."
+    explain: "`evens(9)` gives 0, 2, 4, 6, 8. `evens(3)` gives 0 and 2, so the count is 2. The type of `filter(...)` is long and hidden: the caller only knows that it is an Iterator of u32."
+  - id: where-out
+    type: output
+    concept: where-clause
+    prompt: "Bounds in a `where` clause. What appears?"
+    code: |
+      use std::fmt::Display;
+
+      fn pair<A, B>(a: A, b: B) -> String
+      where
+          A: Display,
+          B: Display + Clone,
+      {
+          let copy = b.clone();
+          format!("{}-{}-{}", a, b, copy)
+      }
+
+      fn main() {
+          println!("{}", pair('x', 7));
+      }
+    answer: "x-7-7"
+    hint: "`b` and its clone print the same."
+    explain: "`where` only moves the bounds below the signature, for easier reading. `A: Display` and `B: Display + Clone` are the same as writing them in the angle brackets."
+  - id: cost
+    type: choice
+    concept: dynamic-dispatch
+    prompt: "What is the main cost of `&dyn Notice` compared with `<N: Notice>`?"
+    options:
+      - { text: "A lookup in a table at each call, and no inlining of the method", correct: true }
+      - { text: "A copy of the value at each call", why: "Nothing is copied.", mistake: dyn-copies }
+      - { text: "A check of the types while running, that may fail", why: "All types are checked when building.", mistake: dyn-copies }
+      - { text: "No cost: the two are the same", why: "One finds the method while running.", mistake: generic-is-dyn }
+    explain: "A lookup is small, and the compiler cannot build the method into the call. For one call it does not matter. In a hot loop over millions of items, it can."
+  - id: bug-mixed
+    type: bug
+    concept: dynamic-dispatch
+    prompt: "Rust says: mismatched types, expected `Delay`, found `Closed`. Choose the line to change."
+    code: |
+      trait Notice {
+          fn text(&self) -> String;
+      }
+
+      struct Delay(u32);
+      struct Closed(&'static str);
+
+      impl Notice for Delay {
+          fn text(&self) -> String {
+              format!("{} late", self.0)
+          }
+      }
+
+      impl Notice for Closed {
+          fn text(&self) -> String {
+              format!("{} closed", self.0)
+          }
+      }
+
+      fn count<N: Notice>(items: &[N]) -> usize {
+          items.len()
+      }
+
+      fn main() {
+          let items = [Delay(5), Closed("Ash Bay")];
+          println!("{}", count(&items));
+      }
+    line: 24
+    hint: "The function wants a slice of one type."
+    explain: "Write `fn count(items: &[Box<dyn Notice>]) -> usize`, and fill the list with boxes. A generic `[N]` holds one type only."
+  - id: pick
+    type: choice
+    concept: choosing
+    prompt: "A report that exists in exactly three forms, all written by the team, and that will not change. They must be shown in one list. What is the best tool?"
+    options:
+      - { text: "An `enum` with three variants, and a `match`", correct: true }
+      - { text: "`Vec<Box<dyn Notice>>`, because it is the most flexible", why: "Flexibility that nobody needs costs a Box and a lookup.", mistake: dyn-for-all }
+      - { text: "A generic function with `<N: Notice>`", why: "A generic list holds one type.", mistake: generic-mixes }
+      - { text: "Three separate lists", why: "The order of arrival is lost.", mistake: generic-mixes }
+    explain: "A closed set of kinds is the job of an enum: no Box, no lookup, and the compiler says when a `match` forgets a kind. Use `dyn` when others can add kinds."
+  - id: order-where
+    type: order
+    concept: where-clause
+    prompt: "Write a generic function with a `where` clause. One line does not belong."
+    lines: ["fn show<T>(item: T) -> String", "where", "    T: std::fmt::Display,", "{", "    format!(\"<{}>\", item)", "}"]
+    extra: ["    T: std::fmt::Display;"]
+    hint: "The bound ends with a comma, and the body comes next."
+    explain: "`where` bounds are separated by commas, and the body is in braces. A semicolon would end the item without a body."
+check:
+  - id: c-what
+    type: choice
+    concept: static-dispatch
+    prompt: "What does the compiler build for `fn show<N: Notice>(n: &N)` when it is called with a Delay and a Closed?"
+    options:
+      - { text: "A copy of the function for each of the two types", correct: true }
+      - { text: "One copy that looks up the method while running", why: "That is `dyn`.", mistake: generic-is-dyn }
+      - { text: "Nothing: generic functions have no code", why: "They have, for each type that is used.", mistake: generic-is-dyn }
+      - { text: "One copy that works with a Box", why: "No Box is involved.", mistake: generic-is-dyn }
+    explain: "One copy for each type used: monomorphization. Calls are direct."
+  - id: c-output
+    type: output
+    concept: dynamic-dispatch
+    prompt: What appears?
+    code: |
+      trait Notice {
+          fn text(&self) -> String;
+      }
+
+      struct Delay(u32);
+      struct Closed(&'static str);
+
+      impl Notice for Delay {
+          fn text(&self) -> String {
+              format!("late {}", self.0)
+          }
+      }
+
+      impl Notice for Closed {
+          fn text(&self) -> String {
+              format!("{} shut", self.0)
+          }
+      }
+
+      fn show(n: &dyn Notice) -> String {
+          n.text().to_uppercase()
+      }
+
+      fn main() {
+          let board: Vec<Box<dyn Notice>> = vec![Box::new(Closed("Ash Bay")), Box::new(Delay(9))];
+          for item in &board {
+              println!("{}", show(item.as_ref()));
+          }
+      }
+    answer: "ASH BAY SHUT\nLATE 9"
+    hint: "Each box calls the text of its own type."
+    explain: "`show` is one function. The lookup finds `Closed::text` for the first box and `Delay::text` for the second."
+  - id: c-blank
+    type: blank
+    concept: dynamic-dispatch
+    prompt: "Fill the gap, so that the list can hold both kinds."
+    code: |
+      trait Notice {
+          fn text(&self) -> String;
+      }
+
+      struct Delay(u32);
+      struct Closed(&'static str);
+
+      impl Notice for Delay {
+          fn text(&self) -> String {
+              format!("{} late", self.0)
+          }
+      }
+
+      impl Notice for Closed {
+          fn text(&self) -> String {
+              format!("{} closed", self.0)
+          }
+      }
+
+      fn main() {
+          let board: Vec<Box<____ Notice>> = vec![Box::new(Delay(5)), Box::new(Closed("Ash Bay"))];
+          println!("{} {}", board.len(), board[1].text());
+      }
+    accept: ["dyn"]
+    hint: "Some type that keeps the promise, found while running."
+    explain: "`Box<dyn Notice>` holds any Notice. The program prints `2 Ash Bay closed`."
+  - id: c-return
+    type: choice
+    concept: impl-trait-return
+    prompt: "When is `-> impl Trait` the right return type?"
+    options:
+      - { text: "When the function returns one type, which is long or secret, such as a chain of iterator adapters", correct: true }
+      - { text: "When the function returns different types in different branches", why: "Then you need `Box<dyn Trait>` or an enum.", mistake: impl-many }
+      - { text: "When the caller must know the exact type", why: "`impl Trait` hides it.", mistake: impl-many }
+      - { text: "Never: it does not exist for functions", why: "It does.", mistake: impl-many }
+    explain: "`impl Trait` in the return position says: one type that I will not name. It costs nothing at run time."
+  - id: c-bug
+    type: bug
+    concept: impl-trait-return
+    prompt: "Rust says: `if` and `else` have incompatible types. Choose the line to change."
+    code: |
+      trait Notice {
+          fn text(&self) -> String;
+      }
+
+      struct Delay(u32);
+      struct Closed(&'static str);
+
+      impl Notice for Delay {
+          fn text(&self) -> String {
+              format!("{} late", self.0)
+          }
+      }
+
+      impl Notice for Closed {
+          fn text(&self) -> String {
+              format!("{} closed", self.0)
+          }
+      }
+
+      fn make(closed: bool) -> impl Notice {
+          if closed {
+              Closed("Ash Bay")
+          } else {
+              Delay(5)
+          }
+      }
+
+      fn main() {
+          println!("{}", make(true).text());
+      }
+    line: 20
+    hint: "The return type promises one type."
+    explain: "Write `-> Box<dyn Notice>` and wrap each branch in `Box::new(...)`."
+  - id: c-where
+    type: choice
+    concept: where-clause
+    prompt: "What does a `where` clause change compared with bounds in the angle brackets?"
+    options:
+      - { text: "Only the layout: the bounds mean the same", correct: true }
+      - { text: "The bounds are checked while running", why: "All bounds are checked when building.", mistake: generic-is-dyn }
+      - { text: "The function becomes `dyn`", why: "It stays generic.", mistake: generic-is-dyn }
+      - { text: "The bounds apply to the whole program", why: "They apply to this function only.", mistake: generic-is-dyn }
+    explain: "A `where` clause is for readability, and it allows a few bounds that angle brackets cannot say, such as bounds on associated types."
+  - id: c-pick
+    type: choice
+    concept: choosing
+    prompt: "Other teams will write new kinds of notices, which your code does not know yet. Which tool fits?"
+    options:
+      - { text: "`Box<dyn Notice>`", correct: true }
+      - { text: "An enum with all kinds", why: "You do not know the kinds.", mistake: dyn-for-all }
+      - { text: "`impl Notice`", why: "It is one type in a given place.", mistake: dyn-for-all }
+      - { text: "A match on strings", why: "That moves all errors to run time.", mistake: dyn-for-all }
+    explain: "An open set of kinds is the main use of `dyn`."
+exercises:
+  - id: describe
+    title: One function, two kinds
+    level: warm-up
+    concept: impl-trait-arg
+    story: "The window prints a line for each notice, whichever kind it is."
+    task: "The user types the number of notices, then `delay,15` or `closed,Ash Bay` for each. The starter calls `describe(&notice)` for each one, and `describe` gives an empty text. Write the body, so that it gives `Notice: 15 minutes late (15 characters)`. The number is the length of the text."
+    hints:
+      - "Ask the notice for its text. How long is it?"
+      - "`notice.text()` is a String. `notice.text().len()` is its length."
+      - "`format!(\"Notice: {} ({} characters)\", notice.text(), notice.text().len())`."
+    mustUse:
+      - { pattern: "notice\\s*\\.\\s*text\\s*\\(", say: "The output is right. Please ask the notice for its text with notice.text()." }
+    tests:
+      - { stdin: "2\ndelay,15\nclosed,Ash Bay\n", expect: "Notice: 15 minutes late (15 characters)\nNotice: Ash Bay is closed (17 characters)", about: "one of each kind" }
+      - { stdin: "0\n", expect: "", about: "no notices" }
+      - { stdin: "1\ndelay,5\n", expect: "Notice: 5 minutes late (14 characters)", about: "a short number" }
+      - { stdin: "2\nclosed,Reed Point\ndelay,120\n", expect: "Notice: Reed Point is closed (20 characters)\nNotice: 120 minutes late (16 characters)", hidden: true, about: "a long name and a long number" }
+    solutionNotes: "`&impl Notice` is a generic function with a short name. The compiler makes one copy for `Delay` and one for `Closed`, and the method is called directly."
+  - id: mixed-length
+    title: The generic function cannot take a mixed list
+    level: core
+    concept: dynamic-dispatch
+    story: "The generic `total_generic` adds up the texts of a list of one kind. For the mixed board, the office needs a version for `dyn`."
+    task: "The user types the number of notices, then `delay,15` or `closed,Ash Bay` for each. The starter keeps three lists: delays, closed ports and a mixed list of boxes. Write `total_dyn`, which gives the total length of the texts of the mixed list. The output is `delays: 29 characters`, `closed: 17 characters` and `all: 46 characters`."
+    hints:
+      - "The generic function holds one type. The mixed list holds boxes. What is the item type of `items`?"
+      - "`items.iter()` gives `&Box<dyn Notice>`. Call `text()` on each."
+      - "`items.iter().map(|n| n.text().len()).sum()`."
+    mustUse:
+      - { pattern: "\\.text\\s*\\(\\s*\\)", say: "The output is right. Please ask each notice for its text." }
+    tests:
+      - { stdin: "3\ndelay,15\nclosed,Ash Bay\ndelay,5\n", expect: "delays: 29 characters\nclosed: 17 characters\nall: 46 characters", about: "a mixed board" }
+      - { stdin: "0\n", expect: "delays: 0 characters\nclosed: 0 characters\nall: 0 characters", about: "an empty board" }
+      - { stdin: "2\nclosed,Old Mill\nclosed,Reed Point\n", expect: "delays: 0 characters\nclosed: 38 characters\nall: 38 characters", about: "one kind only" }
+      - { stdin: "3\ndelay,1\nclosed,A\ndelay,10\n", expect: "delays: 29 characters\nclosed: 11 characters\nall: 40 characters", hidden: true, about: "short texts" }
+    solutionNotes: "The body is the same as in the generic version: only the type of `items` differs. A `[N]` holds one type, while `[Box<dyn Notice>]` holds any, at the cost of a Box and a lookup for each item."
+  - id: long-texts
+    title: Give back an iterator
+    level: stretch
+    required: false
+    concept: impl-trait-return
+    story: "A function must give back the long texts of the board, one by one, without building a list first."
+    task: "The user types the number of notices, then `delay,15` or `closed,Ash Bay` for each. Complete `long_texts`, which returns `impl Iterator<Item = String>`: the texts of at least `min` characters, in the order of the board. The output is each long text, then `2 long notices`."
+    hints:
+      - "Map each notice to its text, and keep only the long ones. No list is built."
+      - "`items.iter().map(|n| n.text()).filter(...)`. The closure uses `min`, so it must take it with `move`."
+      - "`.filter(move |text| text.len() >= min)`."
+    mustUse:
+      - { pattern: "\\.filter\\s*\\(", say: "The output is right. Please keep only the long texts with filter." }
+    tests:
+      - { stdin: "3\ndelay,15\nclosed,Ash Bay\ndelay,5\n", expect: "15 minutes late\nAsh Bay is closed\n2 long notices", about: "two long and one short" }
+      - { stdin: "0\n", expect: "0 long notices", about: "no notices" }
+      - { stdin: "2\ndelay,5\ndelay,6\n", expect: "0 long notices", about: "only short ones" }
+      - { stdin: "3\nclosed,A\ndelay,100\nclosed,Old Mill\n", expect: "100 minutes late\nOld Mill is closed\n2 long notices", hidden: true, about: "a short port name is skipped" }
+    solutionNotes: "The type of `map(...).filter(...)` is long and secret, so the return type says only `impl Iterator<Item = String>`. `move` gives the closure its own copy of `min`. No Vec is built: the texts are made while the caller loops."
+ownWords:
+  prompt: "Pim asks: \"There are three ways to write a function for any Notice. How do I choose?\" Explain it."
+  model: "A generic function, fn f<N: Notice>(n: &N), and fn f(n: &impl Notice) are the same: the compiler builds one copy for each type that is used, and calls the method directly, so it can be fast, at the price of a bigger program. fn f(n: &dyn Notice) is one function that looks the method up in a table while running, at the price of a lookup, and it is the only way for one list to hold different types, as Vec<Box<dyn Notice>>. As a return type, impl Trait hides one type that I do not want to name, such as an iterator chain, but it cannot return two different types: for that I use Box<dyn Trait> or an enum. I choose generics when the type is known at each call, dyn when kinds are open or mixed, and an enum when the kinds are few, fixed and mine."
+references:
+  - { title: "The Rust Programming Language: Traits, defining shared behavior", url: "https://doc.rust-lang.org/book/ch10-02-traits.html" }
+  - { title: "The Rust Programming Language: Using trait objects", url: "https://doc.rust-lang.org/book/ch18-02-trait-objects.html" }
+  - { title: "Rust by Example: impl Trait", url: "https://doc.rust-lang.org/rust-by-example/trait/impl_trait.html" }

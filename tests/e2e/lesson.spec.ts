@@ -15,7 +15,7 @@ const LEVEL_OF = new Map<string, string>();
 let LANG = "c";
 const EXT: Record<string, string> = { c: "c", cpp: "cpp", python: "py", bash: "sh", rust: "rs" };
 /** Every course the robot goes through. */
-const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["rust", "beginner"], ["rust", "intermediate"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
+const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["rust", "beginner"], ["rust", "intermediate"], ["rust", "advanced"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
 const courseName = (language: string, level: string) => (language === "c" ? level : `${language} ${level}`);
 test.beforeEach(() => { LANG = "c"; });
 const dirOf = (lesson: string) => `content/${LANG}/${LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner"}/${lesson}`;
@@ -63,9 +63,16 @@ function openLesson(lesson: string, data = DATA, level = LEVEL_OF.get(`${LANG}/$
   for (const l of (all.includes(lesson) ? all.slice(0, all.indexOf(lesson)) : all)) add.run(id, `${LANG}/${level}/${l}`, 1, 1);
   d.close();
 }
+/** An option can lie half under the fixed bar at the bottom, where a click on its middle hits the bar. So it is scrolled to the middle first. */
+async function pick(box: Locator, n: number) {
+  const option = box.getByRole("radio").nth(n);
+  await option.evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+  await option.click();
+  await expect(option).toHaveAttribute("aria-checked", "true");
+}
 async function answer(box: Locator, q: Question) {
   // Two options can differ only by spaces, which a name does not keep. So the option is taken by its place on the page, which is shuffled.
-  if (q.type === "choice") await box.getByRole("radio").nth(publicQuestion(q).choices!.findIndex((c) => q.options[c.id].correct)).click();
+  if (q.type === "choice") await pick(box, publicQuestion(q).choices!.findIndex((c) => q.options[c.id].correct));
   if (q.type === "output") await box.getByRole("textbox").fill(q.answer);
   if (q.type === "blank") await box.getByRole("textbox").fill(q.accept[0]);
   if (q.type === "bug") await box.getByRole("button", { name: new RegExp(`^Line ${q.line}:`) }).click();
@@ -105,7 +112,7 @@ async function complete(page: Page, lesson: string) {
   const check = page.getByRole("region", { name: "Lesson check" });
   for (const q of data.check) {
     const part = check.locator(".pad", { has: page.getByText(plain(q.prompt), { exact: true }) });
-    if (q.type === "choice") await part.getByRole("radio").nth(publicQuestion(q).choices!.findIndex((c) => !q.options[c.id].correct)).click();
+    if (q.type === "choice") await pick(part, publicQuestion(q).choices!.findIndex((c) => !q.options[c.id].correct));
     else if (q.type === "output" || q.type === "blank") await part.getByRole("textbox").fill("no");
     else await answer(part, q);
   }

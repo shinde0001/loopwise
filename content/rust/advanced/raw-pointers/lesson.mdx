@@ -1,0 +1,240 @@
+=== open | Item number three
+
+<Say who="Pim" role="ticket window">Halla, a Vec of fares has a million items, and `fares[3]` is still instant. How does it find item three without counting?</Say>
+
+<Say who="Halla" role="harbour master">By arithmetic. All items have the same size, and lie side by side. Item three is the start of the block, plus three times the size. Let us do that sum ourselves.</Say>
+
+<Code name="walk-array" title="The sum of the fares, by pointer" edit />
+
+<Ask id="open-guess" />
+
+=== understand | An address, without a promise
+
+### What a pointer is
+
+Every value in a running program lives at an **address**, which is a number: a place in memory. A **reference** such as `&u32` is an address, plus a set of promises that the compiler checks: it is not null, there is a real `u32` there, it will live long enough, and nobody writes to it while you read.
+
+A **raw pointer** is the address without the promises. There are two kinds: `*const T` (to read) and `*mut T` (to read and write). Think of the number of a locker. A reference is a key that the harbour office gave you for a locker that exists, with your name on it. A raw pointer is a number on a piece of paper. It may be the number of a locker that was taken away last week.
+
+| | `&T`, `&mut T` | `*const T`, `*mut T` |
+|---|---|---|
+| can be null | no | yes |
+| points at a live value | always | maybe not |
+| aligned for its type | always | maybe not |
+| lifetime | checked | none |
+| two writers at once | refused | allowed (but see below) |
+| dropped by itself | n/a (it owns nothing) | n/a (it owns nothing) |
+| reading through it | safe | needs `unsafe` |
+
+<Ask id="ref-or-raw" />
+
+### Making and moving pointers
+
+<Code name="make-pointers" title="Make pointers, and ask simple questions" edit />
+
+- A reference turns into a pointer with `as`: `&x as *const i32`, `&mut x as *mut i32`. **Making a pointer is safe.**
+- `ptr::null()` is the pointer to the address 0. `is_null()` checks for it, and is safe, too.
+- `p.add(n)` moves the pointer by **n places**, not n bytes. For a `*const u32`, one place is 4 bytes. It is an unsafe method: the caller promises that the result stays inside the same block of memory (or one place after its end).
+- `*p` reads, `*p = v` writes, `p.read()` and `p.write(v)` do the same. They need `unsafe`.
+
+<Ask id="safe-to-make" />
+<Ask id="predict-add" />
+<Ask id="fill-add" />
+<Ask id="predict-distance" />
+
+### Writing
+
+<Code name="write-through" title="Read and write through the same pointer" edit />
+
+<Ask id="predict-write" />
+
+<Note>
+
+**The idea in three lines**
+
+- A raw pointer is an address without the promises of a reference: it may be null, dangling, misaligned or shared.
+- Making a pointer is safe. Reading, writing and `add` need `unsafe`, because you promise that the place is valid, and that `add` stays inside one block.
+- Raw pointers belong inside small, safe functions that check the rule first, such as `split_mut`.
+
+</Note>
+
+=== inside | How it goes wrong
+
+### Move it, and see where it is valid
+
+An array of five seats. The pointer starts at place 0. Move it, and read or write.
+
+<PointerLabRsa />
+
+The rule: a pointer may point at places 0 to 4, and also at place 5, **one after the end**, as a marker for "here it ends". But it may never be used at place 5, and `add(7)` is already a broken promise, even if nothing is read.
+
+### The usual four failures
+
+The examples below are shown as text. They are **never run** here: running code that breaks the rules proves nothing.
+
+**1. Null.** A pointer made with `ptr::null()` must not be read.
+
+<Ask id="null-ask" />
+
+**2. Dangling.** The value at the address has ended or moved. A `Vec` that grows moves all its items to a new block:
+
+```rust
+// NEVER RUN: this is undefined behaviour
+let mut v = vec![1, 2, 3];
+let p = v.as_ptr();
+v.push(4);              // may move the items to a new block
+let x = unsafe { *p };  // reads the old, freed block
+```
+
+A reference here would have been refused by the borrow checker. A raw pointer is not watched.
+
+<Ask id="bug-dangling" />
+
+**3. Out of range.** `add` moves the pointer outside the block. Reading there reads the memory of something else.
+
+**4. Aliasing.** Two names that may write. Two raw pointers to one value are fine, as long as you use them one at a time:
+
+<Code name="two-pointers" title="Two pointers, one value, used one after the other" edit />
+
+But two `&mut` made from them and used together break a rule of the language, even if nothing seems to happen:
+
+<Ask id="alias-ask" />
+
+### Back to safe: slices from raw parts
+
+A pointer and a length make a slice:
+
+<Code name="from-parts" title="A slice from a pointer and a length" edit />
+
+`slice::from_raw_parts(pointer, length)` is unsafe: you promise that the length of valid places starts at the pointer, are all of the right type, and that nobody writes to them while the slice is alive. Then the result is a normal, safe `&[T]`.
+
+<Ask id="fill-from-parts" />
+
+### Ownership through a pointer
+
+`Box::into_raw` turns a Box into a raw pointer, and gives up the job of cleaning up. `Box::from_raw` gives the job back:
+
+<Code name="box-raw" title="Out of the Box, and back in" edit />
+
+Look at the order of the lines. The value is dropped only when the box that was rebuilt ends. Without `from_raw`, the value would never be dropped, and its memory would leak. With two calls of `from_raw`, it would be dropped twice, which is undefined behaviour.
+
+<Ask id="box-raw-ask" />
+
+<Deeper title="For the curious: why references are faster to reason about">
+
+Because a `&mut T` is the only way to reach its value, the compiler may keep that value in a processor register, and skip writes that nobody can see. With two names that may write, it must write every change and read every time. The rules of references let the optimiser assume things. This is why two `&mut` from one pointer are undefined behaviour even before any wrong value appears: the compiler may already have built code on the assumption that cannot be true.
+
+</Deeper>
+
+=== read | Read the safe door
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="split_mut, written with raw pointers" edit />
+
+Change the `2` to `0`, and then to `5`. What does each part hold? Then change it to `6` and read the panic: the `assert!` stops the program before any raw pointer is made.
+
+=== predict | Where does the pointer stand?
+
+<Ask id="order-pointer" />
+
+=== write | Swap the ends
+
+<Say who="Halla" role="harbour master">Swap the first and the last fare with pointers only. No temporary variable, no indexing.</Say>
+
+<Code name="write-it" title="Swap with read and write" edit />
+
+<Try>
+
+- Replace the swap by `std::ptr::swap(start, start.add(last_place))` and compare.
+- Make the array one item longer. Does the program still work without a change?
+- Change `fares.len() - 1` to `fares.len()` and think (without running it) what the program would do.
+- Write `start.add(2).write(0)` to set the third fare to zero.
+
+</Try>
+
+=== solve | Pointers at work
+
+<Exercise id="sum-by-pointer" />
+
+<Exercise id="swap-ends" />
+
+<Exercise id="split-boats" />
+
+=== judge | Use it well
+
+### When raw pointers are the right tool
+
+Rarely, and only inside small functions that check the rule first. Use references for everything that you can. Use raw pointers when you build the data structure of a library (a linked list, an arena, your own Vec), when you talk to C code, or when you need two `&mut` to different parts of one block. Even then, look first at what the standard library already gives: `split_at_mut`, `chunks_mut`, `swap`, `get_disjoint_mut` and others do it safely.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Counting bytes, not places">
+
+`p.add(4)` on a `*const u32` moves 16 bytes. If you want bytes, use `byte_add`, or cast to `*const u8` first. Most of the mistakes of beginners come from mixing the two.
+
+</Trap>
+
+<Trap title="Keeping a pointer after the owner changed">
+
+A pointer from `as_ptr()` is valid only while the Vec does not grow, shrink or move. After a `push`, ask for a new pointer.
+
+</Trap>
+
+<Trap title="One past the end is not a place">
+
+A pointer may stand one place after the last item. You must never read or write there.
+
+</Trap>
+
+<Trap title="Making a reference from a bad pointer">
+
+`&*p` (or `&mut *p`) makes a reference. The reference promises everything that a reference promises. If `p` is null, misaligned or dangling, the promise is broken at once, even before you use the reference.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Inside `Vec`, `String`, `Box` and `Rc`**: each holds a raw pointer to its heap block.
+- **Calling C**: C functions take and give raw pointers. Rust gives `*const c_char` for texts, and calls them in `unsafe`.
+- **Linked data structures**: a doubly linked list needs two names for one node. The standard library's `LinkedList` uses raw pointers inside.
+
+### Interview questions
+
+<Interview q="What is the difference between a reference and a raw pointer in Rust?">
+A reference is a pointer that the compiler proves to be non-null, aligned, pointing at a live value, and respecting the borrowing rules. A raw pointer has none of these guarantees. Creating a raw pointer is safe, but dereferencing it needs an unsafe block.
+</Interview>
+
+<Interview q="What can go wrong when you dereference a raw pointer?">
+It may be null, dangling (the memory was freed or moved), out of bounds, misaligned, or it may alias a live mutable reference. Each of these is undefined behaviour.
+</Interview>
+
+<Interview q="How does split_at_mut work, and why can it not be written in safe Rust?">
+It returns two mutable slices of the same slice. The borrow checker only sees one slice and refuses two mutable borrows of it. The implementation checks that mid is in range, and then builds two non-overlapping slices from raw parts with from_raw_parts_mut, so the unsafe code upholds the rule that the safe signature promises.
+</Interview>
+
+### What this connects to
+
+You have seen what is behind a reference: an address, and nothing else. The last lesson of this module asks the next question: **how are values placed in memory?** How big is a struct, why can reordering its fields change its size, and what does "aligned" really mean?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">So `fares[3]` is the start of the block plus three places. And `unsafe` is where I promise that three places is still inside the block.</Say>
+
+<Say who="Halla" role="harbour master">Yes. One more question, and then you are done with this module. You wrote `add(3)` and the pointer moved by 12 bytes. Why 12? Why did `start.add(3) as usize - start as usize` say 12 for a `u32` and not 3?</Say>
+
+The answer lies in how a type is laid out in memory: its **size** and its **alignment**.
+
+**Next:** how values lie in memory.
+
+<Finish />

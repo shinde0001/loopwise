@@ -1,0 +1,361 @@
+id: channels
+title: "Sending messages: channels"
+tagline: A channel carries messages from many threads to one reader. Sending gives the value away, and the reader stops when every sender is gone.
+minutes: 30
+concepts: [channel, send, recv, clone-sender, drop-sender, message-enum, try-recv]
+requires: [move-closures]
+goals:
+  - Make a channel and send values from several threads to one reader
+  - Explain why the original sender must be dropped, and what happens when it is not
+  - Say what `send` does to the value, and what `recv` gives back when the channel is closed
+  - Make the output the same at every run, although the messages arrive in any order
+example:
+  output: |
+    [(1, 11), (1, 12), (2, 21), (2, 22), (3, 31), (3, 32)]
+  lines:
+    "1": "`mpsc` stands for \"multiple producers, single consumer\": many senders, one reader."
+    "2": "The thread tools."
+    "5": "`channel()` makes a pipe with two ends: `tx`, the sending end, and `rx`, the receiving end."
+    "6": "Three machines."
+    "7": "Each machine needs its own sender. `clone` makes another sender for the same pipe. The new `tx` has the same name and hides the old one inside the loop."
+    "8": "Start the thread and give it its sender with `move`. The handle is not kept, because the channel will tell us when the work is done."
+    "9": "Each machine makes two sales."
+    "10": "`send` puts a pair (machine, amount) into the pipe. The pair moves into the pipe. `unwrap` is for the case that nobody listens any more."
+    "12": "Ends the closure and the call of `spawn`."
+    "14": "The original sender is dropped here. Only the clones in the threads are left. Without this line, the loop below would wait forever."
+    "15": "A list for what the office receives."
+    "16": "`for message in rx` takes the messages one by one, as they arrive. It stops when the pipe is empty and every sender is gone."
+    "17": "Keep each message."
+    "19": "The messages arrived in any order, so sort them. A pair sorts by its first number, then by its second."
+    "20": "Prints the sorted list, which is the same at every run."
+demos:
+  one-sender: { output: "office got: sold 3 tickets\noffice got: sold 5 tickets\noffice got: closing\n" }
+  many-senders: { output: "machine 1 sold 100\nmachine 2 sold 200\nmachine 3 sold 300\nmachine 4 sold 400\n" }
+  send-moves: { fails: use-after-move }
+  closed: { output: "Ok(7)\nErr(RecvError)\n" }
+  try-recv: { output: "Err(Empty)\nOk(5)\nErr(Empty)\nErr(Disconnected)\n" }
+  no-reader: { output: "true\n" }
+  done-messages: { output: "total 75\n" }
+  write-it: { output: "[30, 30, 30]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: channel
+    prompt: "Three machines should report each sale to the office while they work, and the office should print each one when it comes. What do the machines and the office need?"
+    options:
+      - { text: "A shared list that every thread changes directly", why: "That is possible, but it needs rules for who may change it when. Is there something simpler for passing messages?", mistake: share-first }
+      - { text: "A pipe: the machines put messages in at one end, and the office takes them out at the other", correct: true }
+      - { text: "One `join` for each sale", why: "`join` gives one result, at the end of a thread. A thread can send many things, and during its work.", mistake: join-for-all }
+      - { text: "A thread for each sale", why: "Then every sale still needs a way to reach the office.", mistake: join-for-all }
+    explain: "A **channel** is exactly this pipe. Senders put messages in, the receiver takes them out in the order that they arrived."
+  - id: ends
+    type: choice
+    concept: channel
+    prompt: "`let (tx, rx) = mpsc::channel();` What are `tx` and `rx`?"
+    options:
+      - { text: "`tx` is the end that sends, `rx` the end that receives", correct: true }
+      - { text: "Two channels, one for each direction", why: "It is one channel with two ends. Messages go from `tx` to `rx` only.", mistake: two-way }
+      - { text: "`tx` is a thread and `rx` is its handle", why: "No thread has started yet.", mistake: join-for-all }
+      - { text: "Two copies of the same sender", why: "One is a sender, the other is a receiver.", mistake: two-way }
+    explain: "`tx` stands for transmit and `rx` for receive. You can clone `tx`, but there is only one `rx`: that is the meaning of \"single consumer\"."
+  - id: fill-clone
+    type: blank
+    concept: clone-sender
+    prompt: "Fill the gap, so that every thread gets its own sender."
+    code: |
+      use std::sync::mpsc;
+      use std::thread;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          for id in 1..=3 {
+              let tx = tx.____();
+              thread::spawn(move || {
+                  tx.send(id).unwrap();
+              });
+          }
+          drop(tx);
+          let mut ids: Vec<i32> = rx.iter().collect();
+          ids.sort();
+          println!("{:?}", ids);
+      }
+    accept: ["clone"]
+    hint: A sender can be copied, and each copy feeds the same pipe.
+    explain: "`clone` makes another sender for the same channel. Each thread moves its own into the closure. The program prints `[1, 2, 3]`."
+  - id: send-gives
+    type: choice
+    concept: send
+    prompt: "main writes `tx.send(report).unwrap();` with a `String` named `report`, and then `println!(\"{}\", report);`. What happens?"
+    options:
+      - { text: "It prints the report, because send only looks at it", why: "`send` takes the value itself. Look at its parameter.", mistake: send-copies }
+      - { text: "Rust refuses: `report` has moved into the channel", correct: true }
+      - { text: "It prints an empty line", why: "A moved value is not turned into an empty text. It cannot be used at all.", mistake: send-copies }
+      - { text: "It panics while the program runs", why: "Rust notices this before the program runs.", mistake: send-copies }
+    explain: "`send` moves the value into the channel. From then on, the receiver owns it, and the sender cannot touch it. That is why channels cannot cause data races: a value has one owner at each moment."
+  - id: forgot-drop
+    type: choice
+    concept: drop-sender
+    prompt: "main clones `tx` into three threads, but never drops its own `tx`. It then runs `for message in rx`. The three threads send their messages and end. What happens?"
+    options:
+      - { text: "The loop ends after the last message", why: "The loop ends when all senders are gone. Who is still alive?", mistake: forgot-drop }
+      - { text: "The loop never ends: the original `tx` in main still exists, so more messages might come", correct: true }
+      - { text: "Rust refuses to build the program", why: "The program is correct for the compiler. It simply waits.", mistake: forgot-drop }
+      - { text: "The loop panics after one second", why: "There is no such timeout.", mistake: forgot-drop }
+    explain: "A receiver stops only when every sender has been dropped. The original `tx` is a sender too, and main still holds it. This is the most common channel mistake: add `drop(tx);` after the loop that makes the clones."
+  - id: predict-order
+    type: output
+    concept: recv
+    prompt: "One thread sends three numbers. What appears?"
+    code: |
+      use std::sync::mpsc;
+      use std::thread;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          let producer = thread::spawn(move || {
+              for n in [4, 8, 15] {
+                  tx.send(n).unwrap();
+              }
+          });
+          let mut line = String::new();
+          for n in rx {
+              line.push_str(&format!("{} ", n));
+          }
+          producer.join().unwrap();
+          println!("{}", line.trim());
+      }
+    answer: "4 8 15"
+    hint: One sender, so one order.
+    explain: "Messages from one sender arrive in the order that they were sent. Only between different senders is there no fixed order."
+  - id: predict-closed
+    type: output
+    concept: recv
+    prompt: "The sender is dropped after one message. What appears?"
+    code: |
+      use std::sync::mpsc;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          tx.send(7).unwrap();
+          drop(tx);
+          println!("{:?}", rx.recv());
+          println!("{:?}", rx.recv());
+      }
+    answer: "Ok(7)\nErr(RecvError)"
+    hint: A message that is already in the pipe is still delivered.
+    explain: "The first `recv` takes the message that is waiting. The second finds the pipe empty and without senders, so it gives `Err(RecvError)` instead of waiting."
+  - id: many-order
+    type: choice
+    concept: channel
+    prompt: "Three threads each send one number, and main prints the numbers as they arrive. Which statement is true?"
+    options:
+      - { text: "The order is the order of the spawns", why: "The system decides which thread sends first.", mistake: spawn-order-is-run-order }
+      - { text: "The order can differ between runs; to print the same every time, collect the numbers and sort", correct: true }
+      - { text: "The numbers are sorted by the channel", why: "A channel keeps the order of arrival and sorts nothing.", mistake: channel-sorts }
+      - { text: "The numbers arrive in reverse order", why: "There is no such rule.", mistake: channel-sorts }
+    explain: "Each sender keeps its own order, but between senders nothing is fixed. Collect and sort, or send the machine number with each message and sort by it."
+  - id: bug-no-drop
+    type: bug
+    concept: drop-sender
+    prompt: "The program never ends. Choose the line where a line is missing after it."
+    code: |
+      use std::sync::mpsc;
+      use std::thread;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          for id in 1..=2 {
+              let tx = tx.clone();
+              thread::spawn(move || tx.send(id).unwrap());
+          }
+          let mut count = 0;
+          for _ in rx {
+              count += 1;
+          }
+          println!("{}", count);
+      }
+    line: 10
+    hint: Which line comes right after the loop that makes the clones?
+    explain: "Line 10 is where `drop(tx);` belongs, between the loop that makes the clones and the loop that reads. Without it the original sender lives on, and the reader waits for it."
+  - id: try-or-recv
+    type: choice
+    concept: try-recv
+    prompt: "A channel is empty, and a sender still exists. What does `rx.try_recv()` do, in contrast to `rx.recv()`?"
+    options:
+      - { text: "It gives back `Err(Empty)` at once, while `recv` would wait", correct: true }
+      - { text: "It waits one second and then gives back an error", why: "No timer is involved. Another method has a time limit.", mistake: try-waits }
+      - { text: "It gives back the last message again", why: "A message is delivered once.", mistake: try-waits }
+      - { text: "It panics, because the channel is empty", why: "An empty channel is normal. The method says so with a value.", mistake: try-waits }
+    explain: "`try_recv` never waits: it gives `Ok(message)`, `Err(Empty)` (nothing yet) or `Err(Disconnected)` (nothing ever again). It suits a thread that has other work to do in between."
+  - id: order-pipeline
+    type: order
+    concept: send
+    prompt: "Put the lines in the right order, so that a thread sends 5 and main receives it. One line does not belong."
+    lines:
+      - "let (tx, rx) = std::sync::mpsc::channel();"
+      - "let handle = std::thread::spawn(move || tx.send(5).unwrap());"
+      - "handle.join().unwrap();"
+      - "println!(\"{}\", rx.recv().unwrap());"
+    extra:
+      - "let (rx, tx) = std::sync::mpsc::channel();"
+    hint: The first element of the pair is the sending end.
+    explain: "The pair is `(tx, rx)`: sender first. A message that was sent before the thread ended is still in the pipe after `join`, so `recv` finds the 5."
+check:
+  - id: c-mpsc
+    type: choice
+    concept: channel
+    prompt: "What does `mpsc` mean?"
+    options:
+      - { text: "Multiple producers, single consumer: many senders, one receiver", correct: true }
+      - { text: "Message passing between safe channels", why: "That is not what the letters stand for.", mistake: two-way }
+      - { text: "One sender, many receivers", why: "It is the other way round.", mistake: two-way }
+      - { text: "Many senders and many receivers", why: "There is exactly one receiver.", mistake: two-way }
+    explain: "You may clone the sender as often as you like. The receiver cannot be cloned."
+  - id: c-output
+    type: output
+    concept: send
+    prompt: "What appears?"
+    code: |
+      use std::sync::mpsc;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          tx.send("a").unwrap();
+          tx.send("b").unwrap();
+          let first = rx.recv().unwrap();
+          tx.send("c").unwrap();
+          let second = rx.recv().unwrap();
+          let third = rx.recv().unwrap();
+          println!("{}{}{}", first, second, third);
+      }
+    answer: "abc"
+    hint: "A channel is a queue: first in, first out."
+    explain: "The messages come out in the order they went in: a, b, c."
+  - id: c-drop
+    type: choice
+    concept: drop-sender
+    prompt: "When does `for message in rx` end?"
+    options:
+      - { text: "When the channel is empty", why: "Then it would stop before the late messages arrive.", mistake: forgot-drop }
+      - { text: "When every sender has been dropped and the messages are read", correct: true }
+      - { text: "When the first thread has finished", why: "The other threads may still send.", mistake: forgot-drop }
+      - { text: "When the receiver is cloned", why: "A receiver cannot be cloned.", mistake: two-way }
+    explain: "The loop waits for more as long as one sender exists. When the last sender is gone and the pipe is empty, it ends."
+  - id: c-blank
+    type: blank
+    concept: drop-sender
+    prompt: "Fill the gap, so that the loop can end."
+    code: |
+      use std::sync::mpsc;
+      use std::thread;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          let tx2 = tx.clone();
+          thread::spawn(move || tx2.send(1).unwrap());
+          ____(tx);
+          let all: Vec<i32> = rx.iter().collect();
+          println!("{:?}", all);
+      }
+    accept: ["drop"]
+    hint: The function that ends a value on purpose.
+    explain: "`drop(tx)` ends the original sender. Only the clone in the thread is left, and it ends with the thread. The program prints `[1]`."
+  - id: c-closed
+    type: choice
+    concept: recv
+    prompt: "What does `rx.recv()` give back when the pipe is empty and all senders are gone?"
+    options:
+      - { text: "`Err(RecvError)`", correct: true }
+      - { text: "`Ok(0)`", why: "A zero would look like a real message.", mistake: try-waits }
+      - { text: "It waits for ever", why: "It waits only while a sender could still send.", mistake: forgot-drop }
+      - { text: "It panics", why: "It reports the end with a value, so that you can decide.", mistake: try-waits }
+    explain: "An `Err` here means \"no more messages, ever\". It is the normal end of a conversation, not a failure."
+  - id: c-bug
+    type: bug
+    concept: send
+    prompt: "Rust refuses: borrow of moved value `name`. Choose the line."
+    code: |
+      use std::sync::mpsc;
+
+      fn main() {
+          let (tx, rx) = mpsc::channel();
+          let name = String::from("Heron");
+          tx.send(name).unwrap();
+          println!("sent {}", name);
+          println!("{}", rx.recv().unwrap());
+      }
+    line: 7
+    hint: A value that was sent belongs to the receiver now.
+    explain: "`send` moved `name` into the channel. Send a clone (`name.clone()`) if you need the text again, or print before you send."
+  - id: c-why
+    type: choice
+    concept: channel
+    prompt: "Why are channels a good way to share work between threads?"
+    options:
+      - { text: "Each value has one owner at a time: the sender, then the channel, then the receiver", correct: true }
+      - { text: "They make all threads run in the same order", why: "They do not order the threads.", mistake: channel-sorts }
+      - { text: "They copy the data, so it can never be changed", why: "Nothing is copied. The value moves.", mistake: send-copies }
+      - { text: "They are faster than any other way", why: "They have a cost too, and are not always the fastest.", mistake: channel-sorts }
+    explain: "No two threads touch the same value at the same time, so no data race can happen. The next lesson shows the case where threads really must share one value."
+exercises:
+  - id: sales-to-office
+    title: Sales to the office
+    level: warm-up
+    concept: send
+    story: "Every machine sends its total to the office. The office prints them in the order of the machine numbers, however they arrived."
+    task: "The user types the number of machines. Start a thread for each machine, and let it send a pair `(id, sales_of(id))` through a channel. Collect the pairs in main, sort them, and print `Machine 1: 15` and so on. Do not forget to drop the original sender."
+    hints:
+      - "Each thread needs its own sender. What makes one?"
+      - "`let tx = tx.clone();` inside the loop, then `thread::spawn(move || { tx.send((id, sales_of(id))).unwrap(); });`."
+      - "After the loop: `drop(tx);`. Then `for message in rx { messages.push(message); }` and `messages.sort();`."
+    mustUse:
+      - { pattern: "mpsc\\s*::\\s*channel", say: "The output is right. Please send the results through a channel." }
+      - { pattern: "\\.send\\s*\\(", say: "Please let each thread send its result." }
+    tests:
+      - { stdin: "3\n", expect: "Machine 1: 15\nMachine 2: 45\nMachine 3: 95", about: "three machines" }
+      - { stdin: "1\n", expect: "Machine 1: 15", about: "a single machine" }
+      - { stdin: "10\n", expect: "Machine 1: 15\nMachine 2: 45\nMachine 3: 95\nMachine 4: 165\nMachine 5: 255\nMachine 6: 365\nMachine 7: 495\nMachine 8: 645\nMachine 9: 815\nMachine 10: 1005", hidden: true, about: "ten machines: number 10 comes after 9" }
+    solutionNotes: "The pairs arrive in any order, and sorting them makes the output fixed. A tuple sorts by its first element, so the machine number does the work. Sorting the texts instead would put machine 10 before machine 2."
+  - id: office-loop
+    title: The office loop
+    level: core
+    concept: drop-sender
+    story: "Each machine reports three sales while it works. The office reads them all as they come, and prints a summary for each machine."
+    task: "The user types the number of machines. Machine `id` sends the pairs `(id, id * 10 + 1)`, `(id, id * 10 + 2)` and `(id, id * 10 + 3)`, one by one. The office reads with `for message in rx`, and prints, in the order of the machines, `Machine 1: 3 sales, sum 36`. The last line is `Messages: <count>`."
+    hints:
+      - "The loop `for message in rx` must be able to end. What does that need from main's own sender?"
+      - "Clone `tx` for each machine, move the clone into the thread, and call `drop(tx)` before the reading loop."
+      - "Collect the messages into a `Vec<(u32, u32)>`. For each machine, `received.iter().filter(|m| m.0 == id)` gives its sales."
+    mustUse:
+      - { pattern: "drop\\s*\\(\\s*tx\\s*\\)", say: "The output is right. Please drop the original sender, so that the loop can end." }
+      - { pattern: "for\\s+\\w+\\s+in\\s+rx", say: "Please read the messages with a `for` loop over `rx`." }
+    tests:
+      - { stdin: "2\n", expect: "Machine 1: 3 sales, sum 36\nMachine 2: 3 sales, sum 66\nMessages: 6", about: "two machines" }
+      - { stdin: "1\n", expect: "Machine 1: 3 sales, sum 36\nMessages: 3", about: "one machine" }
+      - { stdin: "4\n", expect: "Machine 1: 3 sales, sum 36\nMachine 2: 3 sales, sum 66\nMachine 3: 3 sales, sum 96\nMachine 4: 3 sales, sum 126\nMessages: 12", hidden: true, about: "four machines" }
+    solutionNotes: "The reader stops when the last sender is gone. The clones end with their threads, and `drop(tx)` ends main's own. The order between machines is not fixed, but the summary is: it filters by machine number after all messages have arrived."
+  - id: done-messages
+    title: Done, said the machine
+    level: stretch
+    required: false
+    concept: message-enum
+    story: "Halla wants the office loop to end when every machine says that it is done, and not only when the senders are gone: the office may also keep a sender for later."
+    task: "The user types the number of machines. Define `enum Message { Sale(u32), Done(u32) }`. Machine `id` sends `Sale(id * 10 + 1)`, `Sale(id * 10 + 2)` and then `Done(id)`. main reads with `recv` in a `while` loop until it has seen a `Done` from every machine (main does not drop its sender). Print `Finished: [1, 2]` with the machine numbers sorted, then `Total: <sum of all sales>`."
+    hints:
+      - "What does main count, instead of waiting for the channel to close?"
+      - "A `match` on `rx.recv().unwrap()` with one arm for each variant of the enum."
+      - "`while finished.len() < machines as usize { match rx.recv().unwrap() { Message::Sale(_, amount) => total += amount, Message::Done(id) => finished.push(id) } }`."
+    mustUse:
+      - { pattern: "enum\\s+Message", say: "The output is right. Please send the messages as an `enum Message`." }
+    tests:
+      - { stdin: "3\n", expect: "Finished: [1, 2, 3]\nTotal: 129", about: "three machines" }
+      - { stdin: "1\n", expect: "Finished: [1]\nTotal: 23", about: "one machine" }
+      - { stdin: "5\n", expect: "Finished: [1, 2, 3, 4, 5]\nTotal: 315", hidden: true, about: "five machines" }
+    solutionNotes: "An enum lets one channel carry different kinds of message. The `Done` message is a deliberate end: it does not depend on who still holds a sender. Messages of one machine arrive in order, so its `Done` always comes after its sales, and the total is complete when the last `Done` is counted."
+ownWords:
+  prompt: "Pim asks: \"How do the machines send each sale to the office, and why did my loop never end?\" Explain it."
+  model: "A channel is a pipe with a sending end and a receiving end. Each thread gets its own clone of the sender and moves it in. send moves the value into the pipe, and the receiver takes the messages out in the order that they arrived. Between different senders the order is not fixed, so collect and sort. The receiving loop ends only when every sender is dropped, including the original one in main. If main forgets drop(tx), the loop waits for ever."
+references:
+  - { title: "The Rust Programming Language: Using message passing to transfer data between threads", url: "https://doc.rust-lang.org/book/ch16-02-message-passing.html" }
+  - { title: "std::sync::mpsc", url: "https://doc.rust-lang.org/std/sync/mpsc/index.html" }
+  - { title: "Rust by Example: Channels", url: "https://doc.rust-lang.org/rust-by-example/std_misc/channels.html" }

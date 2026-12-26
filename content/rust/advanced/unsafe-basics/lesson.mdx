@@ -1,0 +1,251 @@
+=== open | How is Vec written?
+
+Pim has been reading the source code of the standard library, during a quiet hour at the ticket window.
+
+<Say who="Pim" role="ticket window">Halla, I found the code of `Vec`. It is full of the word `unsafe`. I thought Rust was the safe language. Does it switch off its checks there?</Say>
+
+<Say who="Halla" role="harbour master">No. But try to call a function that is marked `unsafe`, and see what the compiler says.</Say>
+
+<Code name="needs-block" title="Call an unsafe function" edit />
+
+<Ask id="open-guess" />
+
+=== understand | A signature, not a switch
+
+### The five things
+
+Everything you wrote so far is **safe Rust**. The compiler proves for you that no value is used after its end, that nobody writes while somebody reads, and that no index is out of range without a check. But some useful things cannot be proved by a compiler. A raw memory address may or may not point at a valid value. A `static mut` may be touched by two threads. For these, Rust has `unsafe`. It unlocks exactly **five** things:
+
+1. Reading (or writing) through a **raw pointer** (`*p`).
+2. Calling an **unsafe function**.
+3. Using a **`static mut`** variable.
+4. Implementing an **unsafe trait**.
+5. Reading a field of a **union** (a type whose fields share the same bytes; you meet it in the lesson about memory layout, at most as text).
+
+Everything else is unchanged. Types are checked. Borrows are checked. Think of a lift. The panel for the lift engineer has a lock, and a sign: "I have checked the cable myself". The lock does not take the lift's brakes away. It lets one trained person do five jobs that others may not, on their own word.
+
+<Code name="raw-read-refused" title="Reading through a pointer, without unsafe" edit />
+
+<Ask id="five-powers" />
+<Ask id="which-line" />
+
+### The block is a signature
+
+When you write `unsafe { ... }`, you tell the compiler: "For the unsafe operations in this block, I have checked all the conditions that you cannot check." If you are wrong, it is your fault, not the compiler's.
+
+<Code name="raw-read" title="Making a pointer is safe, reading it is not" edit />
+
+And `unsafe` does not touch the other checks. Two writers at once are still refused:
+
+<Code name="borrow-still" title="unsafe does not switch the borrow checker off" edit />
+
+Try all of this in the lab:
+
+<UnsafeLabRsa />
+
+### Undefined behaviour
+
+What happens when a promise is broken? Not a panic. A panic is defined: the program stops, with a message and a line. A broken promise is **undefined behaviour**, or **UB**: the rules of the language are broken, and the language no longer says what the program does. It may crash. It may give a wrong answer. It may give the right answer today, and a wrong one after the next compiler update, because the compiler built its code on the assumption that the rules hold.
+
+Examples of UB (for your understanding, and never to be run):
+
+- reading a place after the end of an array, or from a pointer that points at nothing,
+- two `&mut` to the same value that are used at the same time,
+- a `bool` that holds the byte 3,
+- two threads that write the same variable at once, without a lock.
+
+<Ask id="ub-vs-panic" />
+<Ask id="ub-works" />
+
+### What the sandbox of this course does
+
+The sandbox compiles and runs your program like any other. It does not check unsafe code any further: there is no tool such as **Miri** in it, which on a real computer runs your program in an interpreter and reports many rule breaks. So in this module:
+
+- **Run:** every demo and every exercise that has `unsafe` code and keeps its promises.
+- **Text only:** every example that breaks a rule. These are marked as "never run". Running them would prove nothing, because UB may print the right answer.
+
+<Ask id="sandbox" />
+
+<Note>
+
+**The idea in three lines**
+
+- `unsafe` unlocks five things (a raw pointer read, an unsafe function, a `static mut`, an unsafe trait, a union field) and leaves all other checks on.
+- An `unsafe` block is your signature that the conditions hold. If they do not, the result is undefined behaviour, which is worse than a panic.
+- Keep the block small, check the rule in a safe function around it, and write a `SAFETY:` comment.
+
+</Note>
+
+=== inside | A safe door around an unsafe room
+
+### The pattern
+
+The standard library is built like this. Inside, unsafe code that uses the memory directly. Outside, a safe function that checks the rule first, so that no safe code can ever break it.
+
+<Code name="split-at-mut" title="split_at_mut: two writers, made safe" edit />
+
+`split_at_mut` gives two `&mut` to the same array, which the borrow checker alone would refuse. The function checks that the two parts do not overlap, and inside, it uses raw pointers. You get two writers and nobody can misuse them.
+
+Your own code has the same shape:
+
+<Code name="example" title="An unsafe fn with a contract, and a safe door" edit />
+
+### Unsafe functions have contracts
+
+An `unsafe fn` says: "I have a rule that I cannot check. Whoever calls me must make sure of it." The rule goes into a doc comment under `# Safety`. The caller then writes a `SAFETY:` comment that says why the rule holds.
+
+<Code name="safe-wrapper" title="A one-line door" edit />
+
+<Ask id="wrapper-where" />
+<Ask id="safety-doc" />
+
+### The other three powers
+
+**`static mut`** is a variable for the whole program that anybody may change. Every use needs `unsafe`, because the compiler cannot know who else uses it, and two threads would make a data race:
+
+<Code name="static-mut" title="A counter as static mut" edit />
+
+A safe replacement is an **atomic** number: the processor changes it in one piece, even from several threads.
+
+<Code name="atomic-instead" title="The same counter, with no unsafe" edit />
+
+<Ask id="why-static-mut" />
+
+**An unsafe trait** is a trait whose impl makes a promise that the compiler cannot check. The best known are `Send` and `Sync` (in the lesson about scoped threads), where a wrong impl would allow data races:
+
+<Code name="unsafe-trait" title="A trait with a promise" edit />
+
+<Deeper title="For the curious: why unsafe code has to exist">
+
+Some jobs cannot be written in safe Rust. A `Vec` must manage a block of memory that grows and shrinks, with some places filled and some empty. The borrow checker cannot see inside such a block. An operating system must write to certain memory addresses that control a screen or a disk. A program must call code written in C. All of these need operations that only a human can check.
+
+The idea of Rust is to keep these places **small and marked**. A project with a million lines of Rust may have a few hundred lines of `unsafe`. They can be found by searching for the word, and read with extra care.
+
+</Deeper>
+
+=== read | Read the contract
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change the last call to `middle(&[1, 2])`. Which place is the middle? Then delete the check `if list.is_empty()` and think (without running anything) what the last call would do.
+
+=== predict | What does the signature cover?
+
+<Ask id="predict-wrapper" />
+
+<Ask id="predict-static" />
+
+<Ask id="fill-unsafe" />
+
+<Ask id="fill-atomic" />
+
+<Ask id="order-wrapper" />
+
+=== write | Your own door
+
+<Say who="Halla" role="harbour master">Give me `last`, the same way as `first`: a check, one small unsafe block, and the comment that says why it is fine.</Say>
+
+<Code name="write-it" title="A safe last" edit />
+
+<Try>
+
+- Call `last(&[5])`. Which place does it read?
+- Write `first_or(list, default)`, which gives `default` for an empty list.
+- Replace `get_unchecked` with `get(...)`, which is safe and gives an `Option`. What do you lose? What do you gain?
+- Remove the `unsafe` word and read the message.
+
+</Try>
+
+=== solve | Doors at work
+
+<Exercise id="first-or-empty" />
+
+<Exercise id="middle-wrapper" />
+
+<Exercise id="count-safely" />
+
+=== judge | Use it well
+
+### When to write unsafe, and when not
+
+Almost never, in a program like the one of the Lake Line. Safe Rust is fast and enough for nearly everything. Reach for `unsafe` only when:
+
+- you call code from another language, or work with hardware,
+- you build a data structure that the borrow checker cannot see through, and a profile shows that the safe version is too slow or impossible,
+- and you can write down the rule in one sentence.
+
+Before you write `get_unchecked`, ask whether `get` or a plain index, which check the place, are really too slow. Measure first, as in the first lesson of this module.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Thinking unsafe means the code is wrong">
+
+Unsafe code with kept promises is correct code. The word is a marker for the reader: "look closely here".
+
+</Trap>
+
+<Trap title="A big unsafe block">
+
+An `unsafe` block around twenty lines hides which of them really need it. Put the keyword around the one call, and explain it.
+
+</Trap>
+
+<Trap title="Using unsafe to silence the compiler">
+
+If the borrow checker refuses your code, the code is probably wrong, or the design is. `unsafe` does not help with this (see the lab), and a trick that goes around it moves the problem to run time.
+
+</Trap>
+
+<Trap title="Testing undefined behaviour into correctness">
+
+"It printed the right number" proves nothing. Never judge unsafe code by running it a few times. Judge it by the rule and its comment.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **The standard library**: `Vec`, `String`, `Rc`, `HashMap` and `split_at_mut` are safe doors on unsafe rooms.
+- **Calling C**: any call to a function of a C library is `unsafe`, because Rust cannot see inside it.
+- **Tools**: Miri and sanitisers find many rule breaks. `cargo geiger` counts the unsafe code in your dependencies. These tools need a real computer, and cannot run in this course.
+
+### Interview questions
+
+<Interview q="What does the unsafe keyword do in Rust?">
+It unlocks five operations that the compiler cannot verify: dereferencing a raw pointer, calling an unsafe function, accessing or modifying a mutable static, implementing an unsafe trait, and accessing union fields. It does not disable the borrow checker or type checking. The programmer takes responsibility for the invariants.
+</Interview>
+
+<Interview q="What is undefined behaviour, and how is it different from a panic?">
+UB means the program broke a rule of the language, so the compiler's assumptions are false and the program has no defined meaning: it may crash, give wrong results, or appear to work. A panic is a defined, safe way to stop, with an unwinding and a message.
+</Interview>
+
+<Interview q="How do you design an API around unsafe code?">
+Keep the unsafe code small and local. Check the invariant in a safe function, so that safe callers cannot break it. Document the contract with a Safety section on every unsafe fn, and a SAFETY comment at every unsafe block. Test it with tools such as Miri.
+</Interview>
+
+### What this connects to
+
+You know what `unsafe` is for, and what it is not. The next lesson looks at the most important of the five things: the **raw pointer**, which is what a reference becomes when the compiler stops watching it.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">So `unsafe` is the engineer's signature. The lift still has its brakes.</Say>
+
+<Say who="Halla" role="harbour master">Exactly. And now you know where the signature goes: on a small block, with a sentence about why. The next job is to look at what is behind the signature, where `Vec` keeps its items.</Say>
+
+Every reference you use is, behind the scenes, an address in memory. A **raw pointer** is the same address without any promise: it may be null, it may point at something that has ended, and it may not be aligned for its type.
+
+**Next:** raw pointers.
+
+<Finish />

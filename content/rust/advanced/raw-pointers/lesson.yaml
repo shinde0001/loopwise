@@ -1,0 +1,352 @@
+id: raw-pointers
+title: Raw pointers
+tagline: A raw pointer is an address without any promise. Learn to make one, move it, read through it, and turn it back into a safe reference.
+minutes: 35
+concepts: [raw-pointer, const-and-mut, deref-unsafe, pointer-add, dangling, aliasing, from-raw-parts, box-into-raw]
+requires: [unsafe-basics]
+goals:
+  - Explain how a raw pointer differs from a reference, and what it does not promise
+  - Make a pointer, move it with `add`, and read and write through it inside a small `unsafe` block
+  - "Name the usual ways a raw pointer goes wrong: null, dangling, out of range, aliased"
+  - Write a safe function that uses raw pointers inside, such as `split_mut`
+example:
+  output: |
+    [11, 20] [31, 40, 50]
+    [11, 20, 31, 40, 50]
+  lines:
+    "1": "The module of the standard library that has `from_raw_parts_mut`."
+    "3": "Two borrows `&mut` of two parts of the same list. The borrow checker alone would never allow this: it sees only one list."
+    "4": "The length of the list."
+    "5": "A safe check. If `mid` is too big, the program panics here, and no unsafe code runs."
+    "6": "`as_mut_ptr` gives a raw pointer to the first place of the list. Making a pointer is safe."
+    "7": "The promise in one sentence. Both parts are inside the list, and they do not overlap."
+    "8": "The unsafe block has two jobs, one for each part."
+    "9": "The tuple of the two parts that is given back."
+    "10": "The first part: `mid` places from the start."
+    "11": "The second part starts `mid` places later, with the rest of the places. `add` counts places, not bytes."
+    "12": "The end of the tuple."
+    "13": "The end of the unsafe block."
+    "17": "An array of five seats."
+    "18": "Both parts, as two mutable borrows alive at the same time."
+    "19": "Change a seat in the front part."
+    "20": "Change a seat in the back part."
+    "21": "Both parts are printed together."
+    "22": "The array shows both changes, after the two borrows have ended."
+demos:
+  make-pointers: { output: "same address: true\nnull: false true\naddress is a multiple of 4: true\n" }
+  walk-array: { output: "total 2650\nplace 3 is 12 bytes after place 0\n" }
+  write-through: { output: "read back: 99\n[10, 20, 99, 40, 50]\n" }
+  from-parts: { output: "[20, 30, 40]\n3\n" }
+  box-raw: { output: "the Box is gone, nothing was dropped yet\nthe Box is back: Heron\nHeron leaves the register\n" }
+  two-pointers: { output: "read through the other pointer: 121\n" }
+  write-it: { output: "[1200, 600, 700, 900, 450]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: raw-pointer
+    prompt: "A `Vec<u32>` keeps its items side by side in one block. How can it find item number 3?"
+    options:
+      - { text: "It looks through the block from the start, until it has counted three items", why: "That would make every index slow. There is a faster way, because the items are all of the same size.", mistake: pointer-is-search }
+      - { text: "Address of the block, plus 3 times the size of one item", correct: true }
+      - { text: "It keeps a second list that has the address of every item", why: "That would use more memory than the items themselves.", mistake: pointer-is-search }
+      - { text: "It asks the operating system for item number 3", why: "The operating system does not know about the items.", mistake: pointer-is-search }
+    explain: "An address is a number. With items of one size, the address of item i is the start plus i times the size. `add(i)` on a pointer does this arithmetic for you."
+  - id: ref-or-raw
+    type: choice
+    concept: raw-pointer
+    prompt: "What does a reference `&T` promise that a raw pointer `*const T` does not?"
+    options:
+      - { text: "That it is not null, points at a valid T that lives long enough, and is aligned", correct: true }
+      - { text: "That it is faster", why: "At run time, both are only an address.", mistake: pointer-is-search }
+      - { text: "That it can be copied", why: "Raw pointers are `Copy`, too.", mistake: pointer-is-search }
+      - { text: "That it can point to a number", why: "A raw pointer can point to a number as well.", mistake: pointer-is-search }
+    explain: "A reference is a pointer plus rules, which the compiler checks. A raw pointer is the pointer without the rules. They can be null, dangling, misaligned, or alias another one."
+  - id: safe-to-make
+    type: choice
+    concept: deref-unsafe
+    prompt: "Which of these lines is safe, with no `unsafe` block?"
+    options:
+      - { text: "`let p = &x as *const i32;`", correct: true }
+      - { text: "`let y = *p;`", why: "Reading through the pointer is one of the five.", mistake: pointer-creation-unsafe }
+      - { text: "`let q = p.add(1);`", why: "`add` is an unsafe method: it promises that the result stays inside the same block of memory.", mistake: pointer-creation-unsafe }
+      - { text: "`*p = 5;`", why: "Writing through the pointer is one of the five.", mistake: pointer-creation-unsafe }
+    explain: "Making a pointer is safe, because nothing happens to the memory. Reading, writing and `add` need a promise that the address is good."
+  - id: predict-add
+    type: output
+    concept: pointer-add
+    prompt: "`add(2)` moves by places, and not by bytes. What appears?"
+    code: |
+      fn main() {
+          let list = [5u32, 6, 7, 8];
+          let start = list.as_ptr();
+          let third = unsafe { *start.add(2) };
+          println!("{}", third);
+      }
+    answer: "7"
+    hint: Place 0 holds 5.
+    explain: "`add(2)` moves two places of four bytes each. That is place 2, which holds the third item, 7."
+  - id: predict-write
+    type: output
+    concept: deref-unsafe
+    prompt: "A write through a pointer. What appears?"
+    code: |
+      fn main() {
+          let mut seats = [1, 2, 3];
+          let p = seats.as_mut_ptr();
+          unsafe {
+              *p.add(1) = 20;
+              *p = *p + 10;
+          }
+          println!("{:?}", seats);
+      }
+    answer: "[11, 20, 3]"
+    hint: Two places change. Which ones?
+    explain: "The write through `p.add(1)` sets place 1 to 20. The next line adds 10 to place 0, which holds 1."
+  - id: predict-distance
+    type: output
+    concept: pointer-add
+    prompt: "The distance between two pointers, in bytes. A `u32` has 4 bytes. What appears?"
+    code: |
+      fn main() {
+          let list = [0u32; 6];
+          let start = list.as_ptr();
+          let bytes = unsafe { start.add(3) as usize - start as usize };
+          println!("{}", bytes);
+      }
+    answer: "12"
+    hint: Three places of four bytes each.
+    explain: "A pointer is an address, which is a number. `add(3)` on a `*const u32` moves three places, which is 12 bytes."
+  - id: fill-add
+    type: blank
+    concept: pointer-add
+    prompt: "Fill the gap, so that `p` points at the last of four items."
+    code: |
+      fn main() {
+          let list = [1, 2, 3, 4];
+          let start = list.as_ptr();
+          let last = unsafe { *start.____(3) };
+          println!("{}", last);
+      }
+    accept: ["add"]
+    hint: The method that moves a pointer by a number of places.
+    explain: "`add(3)` moves by three places, to the item that is last of four. The program prints 4."
+  - id: fill-from-parts
+    type: blank
+    concept: from-raw-parts
+    prompt: "Fill the gap, to make a safe slice from a pointer and a length."
+    code: |
+      use std::slice;
+
+      fn main() {
+          let list = [10, 20, 30, 40];
+          let start = list.as_ptr();
+          let part: &[i32] = unsafe { slice::____(start, 3) };
+          println!("{:?}", part);
+      }
+    accept: ["from_raw_parts"]
+    hint: "The name says that the slice is built from raw parts: pointer and length."
+    explain: "`from_raw_parts(pointer, length)` builds a `&[T]`. The caller promises that all places are valid. The program prints [10, 20, 30]."
+  - id: null-ask
+    type: choice
+    concept: dangling
+    prompt: "`let p: *const i32 = std::ptr::null();` and then `p.is_null()`. Which of these is true?"
+    options:
+      - { text: "Making it and calling `is_null` are safe. Reading `*p` is undefined behaviour", correct: true }
+      - { text: "Reading `*p` gives 0", why: "It reads address 0, which does not belong to the program. It gives nothing you can rely on.", mistake: null-reads-zero }
+      - { text: "`is_null` needs an `unsafe` block", why: "It only looks at the address number, and nothing at that address.", mistake: pointer-creation-unsafe }
+      - { text: "Rust refuses to make a null pointer", why: "It is allowed. It is how \"no value\" is written for C code.", mistake: null-reads-zero }
+    explain: "A null pointer is the address 0. Creating it and comparing it are safe. Reading from it breaks the rules."
+  - id: bug-dangling
+    type: bug
+    concept: dangling
+    prompt: "This program reads through a pointer that may no longer point at the item. (It is shown as text and is never run.) Choose the line that makes the pointer dangle."
+    code: |
+      fn main() {
+          let mut v = vec![1, 2, 3];
+          let p = v.as_ptr();
+          v.push(4);
+          let x = unsafe { *p };
+          println!("{}", x);
+      }
+    line: 4
+    hint: Which line may move all items to a new block?
+    explain: "`push` may need more room, and then the Vec moves all its items to a new block and frees the old one. `p` still holds the old address: it dangles. The borrow checker would have stopped a reference here. A raw pointer is not watched."
+  - id: alias-ask
+    type: choice
+    concept: aliasing
+    prompt: "From one `*mut i32`, you make two `&mut i32` with `&mut *p`, and use both. Why is this wrong?"
+    options:
+      - { text: "Rust assumes that a `&mut` is the only way to reach its value. Two at once break that rule, even if no write happens at the same time", correct: true }
+      - { text: "It is fine, because both came from one pointer", why: "Where they came from does not matter. The rule is about the references.", mistake: alias-is-fine }
+      - { text: "It is fine in single-threaded programs", why: "Threads are not the reason. The compiler uses the rule to build faster code.", mistake: alias-is-fine }
+      - { text: "It is a compile error", why: "The compiler cannot see it. That is why it is dangerous.", mistake: alias-is-fine }
+    explain: "This is undefined behaviour. The optimiser may keep a value in a register because no other name can change it. Two `&mut` make this belief false. Use the raw pointers, not references, if two names must exist."
+  - id: box-raw-ask
+    type: choice
+    concept: box-into-raw
+    prompt: "`Box::into_raw(boxed)` gives a `*mut T`. What happens to the value, and who must clean up?"
+    options:
+      - { text: "The value stays alive and is not dropped. You must give it back with `Box::from_raw`, exactly once, or the memory leaks", correct: true }
+      - { text: "The value is dropped at once", why: "In the demo, the drop line appears only at the end.", mistake: box-raw-drops }
+      - { text: "The value is copied, and the Box still owns the original", why: "The Box is consumed. Nobody owns the value until you rebuild a Box.", mistake: box-raw-drops }
+      - { text: "Rust cleans up at the end of the program, as always", why: "Without `from_raw` nobody calls `drop`. The value leaks.", mistake: box-raw-drops }
+    explain: "The pointer takes over the job of the Box without its automatic cleanup. `from_raw` more than once would drop the value twice: undefined behaviour."
+  - id: order-pointer
+    type: order
+    concept: pointer-add
+    prompt: "Build a program that adds 5 to the third seat through a pointer. One line does not belong."
+    lines: ["let mut seats = [10, 20, 30, 40];", "let start = seats.as_mut_ptr();", "unsafe {", "    *start.add(2) += 5;", "}", "println!(\"{:?}\", seats);"]
+    extra: ["    *start.add(4) += 5;"]
+    hint: The array has four seats, numbered from 0.
+    explain: "Place 2 is the third seat. Place 4 is one past the end of an array of four: not a place that you may write to."
+check:
+  - id: c-diff
+    type: choice
+    concept: raw-pointer
+    prompt: "What is a raw pointer?"
+    options:
+      - { text: "An address, without the promises of a reference: it may be null, dangling or misaligned", correct: true }
+      - { text: "A reference that is faster than a normal one", why: "At run time both are only an address.", mistake: pointer-is-search }
+      - { text: "A `Box` that has been dropped", why: "A Box owns a value. A pointer owns nothing.", mistake: pointer-is-search }
+      - { text: "A way to read a value without `unsafe`", why: "Reading through a raw pointer is exactly what needs `unsafe`.", mistake: pointer-creation-unsafe }
+    explain: "The compiler does not watch a raw pointer. It is your job to know that the address is good when you use it."
+  - id: c-output
+    type: output
+    concept: pointer-add
+    prompt: What appears?
+    code: |
+      fn main() {
+          let mut fares = [450, 600, 700, 900];
+          let start = fares.as_mut_ptr();
+          unsafe {
+              start.add(3).write(1000);
+              println!("{}", start.read());
+          }
+          println!("{:?}", fares);
+      }
+    answer: "450\n[450, 600, 700, 1000]"
+    hint: "`read` and `write` take the place that the pointer points at."
+    explain: "The write sets the last place to 1000. The read at the start gives 450. The array shows the change."
+  - id: c-blank
+    type: blank
+    concept: raw-pointer
+    prompt: "Fill the gap, so that the pointer can be written through. The array is changed."
+    code: |
+      fn main() {
+          let mut seats = [1, 2, 3];
+          let p = seats.____();
+          unsafe {
+              *p = 100;
+          }
+          println!("{:?}", seats);
+      }
+    accept: ["as_mut_ptr"]
+    hint: The pointer needs to be a `*mut`.
+    explain: "`as_mut_ptr` gives a `*mut i32`, which can be written through. `as_ptr` would give a `*const i32`. The program prints [100, 2, 3]."
+  - id: c-bug
+    type: bug
+    concept: pointer-add
+    prompt: "The program must read the last of five items, but it reads outside the array. (It is shown as text and is never run.) Choose the line with the mistake."
+    code: |
+      fn main() {
+          let list = [10, 20, 30, 40, 50];
+          let start = list.as_ptr();
+          let last = unsafe { *start.add(list.len()) };
+          println!("{}", last);
+      }
+    line: 4
+    hint: Places are numbered from 0, so what is the number of the last place?
+    explain: "`list.len()` is 5, and place 5 is one past the end. The last place is `list.len() - 1`."
+  - id: c-dangle
+    type: choice
+    concept: dangling
+    prompt: "What does a dangling pointer mean?"
+    options:
+      - { text: "A pointer to memory that has been freed or moved, or whose value has ended", correct: true }
+      - { text: "A pointer with the value 0", why: "That is a null pointer.", mistake: null-reads-zero }
+      - { text: "A pointer to the middle of an array", why: "That is fine, as long as the place is inside the array.", mistake: null-reads-zero }
+      - { text: "A pointer that has been copied", why: "Raw pointers are copied all the time.", mistake: null-reads-zero }
+    explain: "A reference can never dangle, because the compiler checks the lifetime. A raw pointer can, because nobody checks."
+  - id: c-door
+    type: choice
+    concept: from-raw-parts
+    prompt: "What does the author of `split_mut` promise with the `SAFETY:` comment?"
+    options:
+      - { text: "That both parts are inside the list and do not overlap, so two `&mut` cannot reach the same item", correct: true }
+      - { text: "That `mid` is always zero", why: "It can be any number up to the length. The `assert!` ensures this.", mistake: alias-is-fine }
+      - { text: "That the list is never empty", why: "An empty list with `mid` 0 works.", mistake: alias-is-fine }
+      - { text: "That the function is fast", why: "The comment is about validity, and not speed.", mistake: alias-is-fine }
+    explain: "Two `&mut` are fine when they reach different items. The comment tells the reviewer the one thing that must be true, so that it can be checked."
+  - id: c-box
+    type: choice
+    concept: box-into-raw
+    prompt: "What must you do with a pointer from `Box::into_raw`, when you are finished with it?"
+    options:
+      - { text: "Turn it back with `Box::from_raw` exactly once, so that the value is dropped", correct: true }
+      - { text: "Nothing: it cleans up by itself", why: "A raw pointer has no `Drop`. The value would leak.", mistake: box-raw-drops }
+      - { text: "Call `from_raw` as often as you like", why: "Each call makes a Box that will drop the value: twice means a double drop.", mistake: box-raw-drops }
+      - { text: "Call `drop` on the pointer", why: "Dropping a pointer does nothing to the value.", mistake: box-raw-drops }
+    explain: "Exactly once: a leak if never, a double drop (undefined behaviour) if twice."
+exercises:
+  - id: sum-by-pointer
+    title: Walk the Vec with a pointer
+    level: warm-up
+    concept: pointer-add
+    story: "Halla wants you to see what an index really does. Add up the fares of a list by moving a raw pointer, the way `Vec` does inside."
+    task: "The user types the number of fares, then one fare on each line. Take `fares.as_ptr()`, and for each place `i` below the length read `*start.add(i)` in an `unsafe` block. Print `total <sum>`."
+    hints:
+      - "`let start = fares.as_ptr();` is a `*const u32` to place 0."
+      - "In the loop: `total += unsafe { *start.add(i) };`."
+      - "The loop runs for `i` from 0 to `fares.len()` (not including it), so every place is inside the Vec."
+    mustUse:
+      - { pattern: "\\.add\\s*\\(", say: "The output is right. Please move the pointer with `add`." }
+    tests:
+      - { stdin: "3\n450\n600\n700\n", expect: "total 1750", about: "three fares" }
+      - { stdin: "0\n", expect: "total 0", about: "no fares: the pointer is never read" }
+      - { stdin: "1\n99\n", expect: "total 99", hidden: true, about: "one fare" }
+    solutionNotes: "`Vec` indexing without checks is exactly this: the start address plus i places. Because `i` stays below the length, every read is inside the block. The SAFETY comment says so in one sentence."
+  - id: swap-ends
+    title: Swap the first and the last
+    level: core
+    concept: deref-unsafe
+    story: "The departure list must be turned around at the ends: the first boat becomes the last one and the other way round. Pim asks for it without a temporary variable, as C programmers do."
+    task: "The user types the number of items, then one number on each line. Write `swap_ends(list: &mut [u32])`: for fewer than two items nothing changes. Otherwise swap the first and the last with `std::ptr::swap(a, b)` and two raw pointers (`as_mut_ptr` and `add`), inside one `unsafe` block with a `SAFETY:` comment. Print the list with `{:?}`."
+    hints:
+      - "Two different places must exist, so check `list.len() < 2` first."
+      - "`let start = list.as_mut_ptr();` and `start.add(list.len() - 1)` are the two pointers."
+      - "`unsafe { std::ptr::swap(start, start.add(last)); }`."
+    mustUse:
+      - { pattern: "ptr::swap", say: "The output is right. Please swap with `std::ptr::swap` and raw pointers." }
+    tests:
+      - { stdin: "4\n1\n2\n3\n4\n", expect: "[4, 2, 3, 1]", about: "four items" }
+      - { stdin: "1\n9\n", expect: "[9]", about: "one item: nothing to swap" }
+      - { stdin: "0\n", expect: "[]", about: "an empty list" }
+      - { stdin: "2\n5\n6\n", expect: "[6, 5]", hidden: true, about: "two items" }
+    solutionNotes: "The check at the top is what makes the unsafe block correct: with at least two items, place 0 and place len - 1 both exist, and they are different. Without the check, an empty list would make `len() - 1` wrap around, and the pointer would go far outside the list."
+  - id: split-boats
+    title: Two writers on one list
+    level: stretch
+    required: false
+    concept: from-raw-parts
+    story: "The morning boats and the afternoon boats are in one list, but two helpers must change them at the same time: one adds a minute to the morning boats, the other ten to the afternoon ones."
+    task: "The user types the number of items, then one number on each line, then the place `mid`. Write `split_mut(list: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])` with `as_mut_ptr`, `slice::from_raw_parts_mut` and `add`, after `assert!(mid <= len)`. Add 1 to every item before place `mid`, and 10 to every item from place `mid` on. Print the list with `{:?}`."
+    hints:
+      - "The front part has `mid` items, starting at the pointer. The back part has `len - mid` items, starting at `start.add(mid)`."
+      - "`slice::from_raw_parts_mut(start, mid)` and `slice::from_raw_parts_mut(start.add(mid), len - mid)`, both in one `unsafe` block."
+      - "Use `for x in front.iter_mut() { *x += 1; }` for the front part and the same for the back with 10."
+    mustUse:
+      - { pattern: "from_raw_parts_mut", say: "The output is right. Please build the two parts with `from_raw_parts_mut`." }
+    tests:
+      - { stdin: "5\n1\n2\n3\n4\n5\n2\n", expect: "[2, 3, 13, 14, 15]", about: "a split in the middle" }
+      - { stdin: "3\n1\n2\n3\n0\n", expect: "[11, 12, 13]", about: "mid is 0: all items are in the back part" }
+      - { stdin: "3\n1\n2\n3\n3\n", expect: "[2, 3, 4]", about: "mid is the length: all items are in the front part" }
+      - { stdin: "4\n10\n20\n30\n40\n1\n", expect: "[11, 30, 40, 50]", hidden: true, about: "a split after the first item" }
+    solutionNotes: "This is how `split_at_mut` of the standard library works. The two parts are different items, so two `&mut` are fine. The compiler cannot see that, so the author makes the promise, and the `assert!` at the top makes the promise true."
+ownWords:
+  prompt: "Pim asks: \"What is a raw pointer, and why would I ever use one?\" Explain."
+  model: "A raw pointer is an address, like a reference, but without the promises. It may be null, it may point at something that has ended, it may be misaligned, and another name may point at the same value. Making one is safe. Reading or writing through it, and moving it with add, need unsafe, because I promise that the address is good and stays inside the same block. With add I move by places, not bytes. I use raw pointers inside safe functions, for example split_mut, where I build two slices from one with from_raw_parts_mut, and the safe function checks the rule first. The usual failures are null, dangling after the Vec moved, out of range, and two mutable references to one value. I keep the unsafe block small and write the SAFETY comment."
+references:
+  - { title: "The Rustonomicon: Working with Unsafe", url: "https://doc.rust-lang.org/nomicon/working-with-unsafe.html" }
+  - { title: "std::ptr module", url: "https://doc.rust-lang.org/std/ptr/index.html" }
+  - { title: "The Rust Programming Language: Dereferencing a raw pointer", url: "https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html#dereferencing-a-raw-pointer" }
+  - { title: "std::slice::from_raw_parts_mut", url: "https://doc.rust-lang.org/std/slice/fn.from_raw_parts_mut.html" }

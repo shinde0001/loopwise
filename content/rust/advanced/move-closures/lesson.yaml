@@ -1,0 +1,330 @@
+id: move-closures
+title: "Giving data to a thread: move"
+tagline: A thread may live longer than the function that started it, so it must own what it uses. move hands the data over.
+minutes: 30
+concepts: [move-closure, static-bound, borrow-refused, ownership-to-thread, clone-for-thread, give-back]
+requires: [threads]
+goals:
+  - Explain why Rust refuses a thread that only borrows a local value
+  - Write `move` and say what it does for a value that moves and for one that is copied
+  - Give a thread its own part of a list, and keep the rest in main
+  - Get the data back from a thread through `join`
+example:
+  output: |
+    Machine A: 7
+    Machine B: 10
+    Names in main: 4
+  lines:
+    "1": "The thread tools again."
+    "4": "A list of four names. `names` owns the list and the texts in it."
+    "5": "`names[..2]` is a slice of the first two. `to_vec` makes a new list with copies of them. The new list `first` is a second owner of its own data."
+    "6": "The last two names, copied into `second`."
+    "7": "`move` gives `first` to the new thread. The closure adds up the lengths of the names. After this line, main cannot use `first` any more."
+    "8": "The same for the second half. Two threads, each with its own list. They share nothing."
+    "9": "`join` waits for machine A and gives back its sum: Ida (3) and Omar (4) make 7."
+    "10": "Machine B: Kai (3) and Fredrik (7) make 10."
+    "11": "`names` was never moved, because the threads got copies. Main still has all four."
+demos:
+  forgot-move: { fails: needs-move }
+  moved-away: { fails: use-after-move }
+  clone-first: { output: "thread saw 2, main still has 2\n" }
+  copy-stays: { output: "thread: 80, main: 40\n" }
+  borrowed-ref: { fails: does-not-live-long-enough }
+  give-back: { output: "3 bookings: [\"Ida\", \"Omar\", \"Kai\"]\n" }
+  write-it: { output: "first half: 125\nsecond half: 155\nall 6 fares: 280\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: borrow-refused
+    prompt: "The thread only reads the list, and main waits for it with `join`. Rust still refuses with `closure may outlive the current function`. What is Rust afraid of?"
+    options:
+      - { text: "That the thread changes the list", why: "The thread only reads. Rust would say something else about that.", mistake: fear-of-change }
+      - { text: "That the list is too long for a thread", why: "The size of the list plays no part in the message.", mistake: fear-of-size }
+      - { text: "That the thread may still run when the list is gone, because Rust cannot see that main waits", correct: true }
+      - { text: "That two threads read the list at the same time", why: "Reading together is allowed. Look at the word `outlive`.", mistake: fear-of-change }
+    explain: "A closure that is given to `spawn` may run for as long as the program runs. Rust cannot see that you will call `join` soon, so a thread may not borrow anything from the function that starts it."
+  - id: why-refuse
+    type: choice
+    concept: static-bound
+    prompt: "What does `spawn` ask of the closure that it receives?"
+    options:
+      - { text: "That it does not change anything", why: "A thread may change its own data.", mistake: fear-of-change }
+      - { text: "That it owns everything it uses, or uses only data that lives for the whole program", correct: true }
+      - { text: "That it is shorter than ten lines", why: "Length does not matter.", mistake: fear-of-size }
+      - { text: "That it uses no variables from main at all", why: "It may use them, when it owns them. That is the whole point of `move`.", mistake: move-means-no-variables }
+    explain: "The rule is written `'static` in the standard library: the closure must not hold a borrow of something that can end earlier than the thread. Owned values and literals are fine."
+  - id: what-move
+    type: choice
+    concept: move-closure
+    prompt: "What does the word `move` before a closure do?"
+    options:
+      - { text: "It makes the closure run on another thread", why: "It is `spawn` that starts the thread.", mistake: move-starts-thread }
+      - { text: "It moves each variable that the closure uses into the closure, which then owns it", correct: true }
+      - { text: "It makes the closure faster, because it avoids a copy", why: "It does not change the speed of the work.", mistake: move-is-speed }
+      - { text: "It copies every variable, so that main keeps all of them", why: "A value that is not Copy is moved, so main loses it.", mistake: move-copies-all }
+    explain: "A normal closure borrows what it uses. With `move`, the closure takes ownership: the value goes into the closure. For types that are `Copy`, such as numbers, a copy goes in and the original stays."
+  - id: predict-copy
+    type: output
+    concept: move-closure
+    prompt: "A number is moved into a thread. What appears?"
+    code: |
+      use std::thread;
+
+      fn main() {
+          let seats = 40;
+          let handle = thread::spawn(move || seats * 2);
+          let from_thread = handle.join().unwrap();
+          println!("{} {}", from_thread, seats);
+      }
+    answer: "80 40"
+    hint: Numbers are copied, not moved.
+    explain: "A number is `Copy`, so `move` gives the thread its own copy of 40. Main still has its own 40, and the line is `80 40`."
+  - id: predict-moved
+    type: choice
+    concept: ownership-to-thread
+    prompt: "A `Vec<String>` is moved into a thread with `move`. Afterwards main writes `println!(\"{}\", names.len());`. What happens?"
+    options:
+      - { text: "It prints the length, because the thread only reads the list", why: "The thread owns the list now. Reading it makes no difference.", mistake: move-copies-all }
+      - { text: "Rust refuses: borrow of moved value `names`", correct: true }
+      - { text: "It prints 0, because the list was taken away", why: "A moved value does not turn into an empty list. It is simply not usable any more.", mistake: moved-is-empty }
+      - { text: "It panics while the program runs", why: "Rust finds this when building. The program never starts.", mistake: moved-is-empty }
+    explain: "Moving into a thread is an ordinary move: the old name is no longer valid. The refusal comes from the compiler, as with every move."
+  - id: fill-move
+    type: blank
+    concept: move-closure
+    prompt: "Fill the gap, so that the thread owns the text."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let port = String::from("Ash Bay");
+          let handle = thread::spawn(____ || port.len());
+          println!("{}", handle.join().unwrap());
+      }
+    accept: ["move"]
+    hint: One word, in front of the bars.
+    explain: "`move || port.len()` gives the String to the closure. Without it, the closure would only borrow `port`, and the thread might outlive it. The program prints 7."
+  - id: bug-use-after
+    type: bug
+    concept: ownership-to-thread
+    prompt: "Rust refuses: borrow of moved value `fares`. Choose the line with the use that is too late."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let fares = vec![40, 55, 30];
+          let handle = thread::spawn(move || {
+              fares.iter().sum::<u32>()
+          });
+          let sum = handle.join().unwrap();
+          println!("{} fares sum to {}", fares.len(), sum);
+      }
+    line: 9
+    hint: Which line asks for a value that went to the thread?
+    explain: "`fares` was moved into the closure on line 5. Line 9 uses the old name. Clone the list before the thread, or let the thread give its length back."
+  - id: clone-or-move
+    type: choice
+    concept: clone-for-thread
+    prompt: "Main needs `names` again after the thread has used it. What is a good fix?"
+    options:
+      - { text: "Give the thread `names.clone()` in a new variable, and keep the original", correct: true }
+      - { text: "Write `move` twice", why: "A second `move` does not change anything.", mistake: move-copies-all }
+      - { text: "Remove `move` and add `.join()` later", why: "Without `move` the closure only borrows, and Rust refuses that for a thread.", mistake: fear-of-change }
+      - { text: "Make `names` a global", why: "A global would be shared by every thread with no rule. You will meet the safe tools for sharing soon.", mistake: use-global }
+    explain: "A clone is a second list that the thread may own. It costs memory and time for the copy. If the list is big and the thread does not need all of it, copy only the part it needs."
+  - id: order-clone
+    type: order
+    concept: clone-for-thread
+    prompt: "Put the lines in the right order, so that main keeps its list and the thread works on a copy. One line does not belong."
+    lines:
+      - "let names = vec![String::from(\"Ida\"), String::from(\"Omar\")];"
+      - "let copy = names.clone();"
+      - "let handle = std::thread::spawn(move || copy.len());"
+      - "println!(\"{} {}\", handle.join().unwrap(), names.len());"
+    extra:
+      - "let handle = std::thread::spawn(|| copy.len());"
+    hint: The copy must exist before the thread takes it.
+    explain: "The copy is made first, then it moves into the thread, and `names` stays in main. The extra line has no `move`, so Rust would refuse it."
+  - id: predict-back
+    type: output
+    concept: give-back
+    prompt: "The thread takes the list, adds to it, and gives it back. What appears?"
+    code: |
+      use std::thread;
+
+      fn main() {
+          let list = vec![1, 2, 3];
+          let handle = thread::spawn(move || {
+              let mut list = list;
+              list.push(4);
+              list
+          });
+          let list = handle.join().unwrap();
+          println!("{:?}", list);
+      }
+    answer: "[1, 2, 3, 4]"
+    hint: The closure returns the list, and join hands it back to main.
+    explain: "The list goes to the thread, the thread changes it and returns it, and `join` hands it back to main as its new owner. No copy was needed."
+  - id: static-meaning
+    type: choice
+    concept: static-bound
+    prompt: "Which closure may be given to `thread::spawn` without `move`?"
+    options:
+      - { text: "`|| println!(\"{}\", id)`, where `id` is a local number", why: "It borrows `id`, which ends with main's function.", mistake: fear-of-change }
+      - { text: "`|| println!(\"Ash Bay\")`, which uses no local variable", correct: true }
+      - { text: "`|| names.len()`, where `names` is a local Vec", why: "Again a borrow of a local value.", mistake: fear-of-change }
+      - { text: "`|| 5 + total`, where `total` is a local number", why: "It reads `total`, so it borrows it.", mistake: fear-of-change }
+    explain: "A closure that uses no local variable has nothing to outlive. It can run for as long as it wants. As soon as it names a local variable, it needs `move`."
+check:
+  - id: c-why
+    type: choice
+    concept: borrow-refused
+    prompt: "Why does Rust refuse a thread that borrows a local variable?"
+    options:
+      - { text: "Because the thread might run after the function has ended and the variable is gone", correct: true }
+      - { text: "Because threads cannot read variables at all", why: "They can, when they own them.", mistake: move-means-no-variables }
+      - { text: "Because the variable is too big", why: "Size is not the reason.", mistake: fear-of-size }
+      - { text: "Because two threads cannot use one variable", why: "The question is about one thread and one borrow.", mistake: fear-of-change }
+    explain: "Rust cannot know when the thread ends, so a borrow of something local could point to something that no longer exists."
+  - id: c-output
+    type: output
+    concept: ownership-to-thread
+    prompt: "What appears?"
+    code: |
+      use std::thread;
+
+      fn main() {
+          let first = String::from("Ida");
+          let second = String::from("Omar");
+          let handle = thread::spawn(move || format!("{} and {}", first, second));
+          println!("{}", handle.join().unwrap());
+      }
+    answer: "Ida and Omar"
+    hint: Both Strings go into the closure.
+    explain: "`move` takes `first` and `second` into the closure, and the thread builds the text. `join` gives it back."
+  - id: c-copy
+    type: choice
+    concept: move-closure
+    prompt: "After `thread::spawn(move || count + 1)`, where `count` is an `i32`, main writes `println!(\"{}\", count)`. What happens?"
+    options:
+      - { text: "It prints the number, because an i32 is copied into the thread", correct: true }
+      - { text: "Rust refuses, because count moved", why: "Only types that are not Copy are moved. Numbers are copied.", mistake: move-copies-all }
+      - { text: "It prints 0", why: "The original keeps its value.", mistake: moved-is-empty }
+      - { text: "The thread and main now share one count", why: "They have two separate numbers.", mistake: move-copies-all }
+    explain: "A `Copy` type is duplicated by `move`. The thread has its own `count`, and main keeps the first one."
+  - id: c-blank
+    type: blank
+    concept: clone-for-thread
+    prompt: "Fill the gap, so that main keeps `names`."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let names = vec![String::from("Ida")];
+          let mine = names.____();
+          let handle = thread::spawn(move || mine.len());
+          println!("{} {}", handle.join().unwrap(), names.len());
+      }
+    accept: ["clone"]
+    hint: A method that makes a second, independent list.
+    explain: "`clone` makes a second list with its own copy of each text. The thread takes that one, and `names` stays in main. The program prints `1 1`."
+  - id: c-give-back
+    type: choice
+    concept: give-back
+    prompt: "A thread should change a list and main should use the changed list afterwards, without a copy. What do you do?"
+    options:
+      - { text: "Move the list into the thread, return it from the closure, and take it back from `join`", correct: true }
+      - { text: "Borrow the list in the closure and change it there", why: "A thread may not borrow a local value.", mistake: fear-of-change }
+      - { text: "Clone the list twice", why: "That would leave main with the unchanged original.", mistake: move-copies-all }
+      - { text: "Use a loop in main instead", why: "That is a way to avoid the thread, and not an answer to the question.", mistake: use-global }
+    explain: "Ownership can go to the thread and come back with the result. At each moment, one owner only."
+  - id: c-bug
+    type: bug
+    concept: move-closure
+    prompt: "Rust refuses: closure may outlive the current function, but it borrows `limit`. Choose the line to change."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let limit = 50;
+          let handle = thread::spawn(|| {
+              limit + 1
+          });
+          println!("{}", handle.join().unwrap());
+      }
+    line: 5
+    hint: Which line starts the closure that uses `limit`?
+    explain: "Write `move ||`. For a number, a copy goes into the thread and nothing else changes."
+  - id: c-part
+    type: choice
+    concept: clone-for-thread
+    prompt: "Two threads should each work on one half of a big list, and main needs the list afterwards. What costs the least?"
+    options:
+      - { text: "Copy each half with `to_vec`, and move each copy into its thread", correct: true }
+      - { text: "Clone the whole list for each thread", why: "That copies twice as much as needed.", mistake: copy-too-much }
+      - { text: "Move the whole list into the first thread", why: "Then the second thread and main have nothing.", mistake: moved-is-empty }
+      - { text: "Make the list a global", why: "Rust has no safe global that every thread may change.", mistake: use-global }
+    explain: "Each thread gets exactly its part. Together, the copies are as large as the list itself. Soon you will see ways to avoid even this copy."
+exercises:
+  - id: one-name-one-thread
+    title: One name, one thread
+    level: warm-up
+    concept: ownership-to-thread
+    story: "Every booking name must be measured on its own thread, for the width of the ticket print."
+    task: "The user types the number of names, then one name on each line. Start one thread for each name. Give the name to the thread with `move`, and let the thread give back the name together with its number of letters. Print `Ida: 3` and so on, in the order of the input, then `Letters: ...`."
+    hints:
+      - "The thread must own the name. What word in front of the closure does that?"
+      - "The closure may return a pair `(name, letters)`, and `join` gives it back."
+      - "`handles.push(thread::spawn(move || { let letters = name.len(); (name, letters) }));` and later `let (name, letters) = handle.join().unwrap();`."
+    mustUse:
+      - { pattern: "thread\\s*::\\s*spawn", say: "The output is right. Please do the measuring on threads." }
+      - { pattern: "move\\s*\\|\\|", say: "Please give the name to the thread with `move`." }
+    tests:
+      - { stdin: "3\nIda\nOmar\nFredrik\n", expect: "Ida: 3\nOmar: 4\nFredrik: 7\nLetters: 14", about: "three names" }
+      - { stdin: "1\nKai\n", expect: "Kai: 3\nLetters: 3", about: "one name" }
+      - { stdin: "0\n", expect: "Letters: 0", hidden: true, about: "no names at all" }
+    solutionNotes: "The name moves into the thread, so the thread can give it back with the number. Main cannot use `name` after the `spawn`, which is why the pair comes back through `join`."
+  - id: two-halves
+    title: Two halves
+    level: core
+    concept: clone-for-thread
+    story: "A long list of fares is added up by two machines, each taking one half. The office keeps the list for the report."
+    task: "The user types one line of whole numbers. Copy the first half (the first `len / 2` numbers) and the second half into two new lists and give each to a thread, which adds them up. Print `First half: ...`, `Second half: ...` and `Fares: <count>, total <sum>`. The count comes from the original list in main."
+    hints:
+      - "Main must keep the list. What do the threads get instead?"
+      - "`fares[..middle].to_vec()` and `fares[middle..].to_vec()` make the copies."
+      - "`let a = thread::spawn(move || first_part.iter().sum::<u32>());` and the same for the second part. Then `join` both."
+    mustUse:
+      - { pattern: "thread\\s*::\\s*spawn", say: "The output is right. Please add the halves on threads." }
+      - { pattern: "to_vec|clone", say: "Please give each thread its own copy of its half." }
+    tests:
+      - { stdin: "40 55 30 70 25 60\n", expect: "First half: 125\nSecond half: 155\nFares: 6, total 280", about: "six fares" }
+      - { stdin: "10 20 30\n", expect: "First half: 10\nSecond half: 50\nFares: 3, total 60", about: "an odd number of fares" }
+      - { stdin: "\n", expect: "First half: 0\nSecond half: 0\nFares: 0, total 0", hidden: true, about: "an empty list" }
+    solutionNotes: "Each thread owns a copy of exactly its half, so the threads share nothing and need no rules. The cost is a copy of the data, which is small next to the work in a real program. Later lessons show how to share without copying."
+  - id: sorted-and-back
+    title: Sort on a thread and take it back
+    level: stretch
+    required: false
+    concept: give-back
+    story: "Sorting a long list of seat numbers takes time. A helper thread sorts, and main prints. Nothing may be copied."
+    task: "The user types one line of seat numbers. Move the list into a thread that sorts it from the largest to the smallest and returns it. Take the list back with `join` and print `Sorted: [..]` (with `{:?}`) and `Seats: <count>`."
+    hints:
+      - "Who owns the list while the thread sorts? Who owns it afterwards?"
+      - "The closure returns the list as its last expression. A closure that gets the list by `move` may name it again with `let mut seats = seats;`."
+      - "`let handle = thread::spawn(move || { let mut seats = seats; seats.sort(); seats.reverse(); seats });` then `let seats = handle.join().unwrap();`."
+    mustUse:
+      - { pattern: "thread\\s*::\\s*spawn", say: "The output is right. Please sort on a thread." }
+      - { pattern: "move\\s*\\|\\|", say: "Please give the list to the thread with `move`." }
+    tests:
+      - { stdin: "5 9 1\n", expect: "Sorted: [9, 5, 1]\nSeats: 3", about: "three seats" }
+      - { stdin: "7\n", expect: "Sorted: [7]\nSeats: 1", about: "one seat" }
+      - { stdin: "3 3 8 1 8\n", expect: "Sorted: [8, 8, 3, 3, 1]\nSeats: 5", hidden: true, about: "repeated numbers" }
+    solutionNotes: "The list goes to the thread, and comes back as the result of `join`. There is only one list at any time, so nothing was copied. This 'there and back' pattern is the simplest way to let a thread change data that main owns."
+ownWords:
+  prompt: "Halla asks: \"Why do we need move when we give data to a thread, and what happens to the data in main?\" Explain it."
+  model: "A thread can live longer than the function that started it, so it must not borrow local variables. move gives the closure ownership of everything it uses. A value that is not Copy moves, so main cannot use it any more, unless it cloned it first or gets it back from join. A Copy value such as a number is copied, and main keeps its own. A closure that uses no local variable needs no move."
+references:
+  - { title: "The Rust Programming Language: Using move closures with threads", url: "https://doc.rust-lang.org/book/ch16-01-threads.html#using-move-closures-with-threads" }
+  - { title: "std::thread::spawn", url: "https://doc.rust-lang.org/std/thread/fn.spawn.html" }
+  - { title: "Rust by Example: Capturing", url: "https://doc.rust-lang.org/rust-by-example/fn/closures/capture.html" }

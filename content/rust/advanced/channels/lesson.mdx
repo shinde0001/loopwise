@@ -1,0 +1,240 @@
+=== open | A pipe to the office
+
+So far, a thread gave back one result when it ended. Now the ticket machines should report each sale as it happens, while they are still working. The office wants to print every sale at once.
+
+<Say who="Pim" role="ticket window">Three machines, and each one sells all day. I cannot wait for the day to end before the office sees anything.</Say>
+
+<Say who="Halla" role="harbour master">`join` gives one answer, at the very end. We need something that carries many small messages, from many threads, to one place.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Messages instead of shared memory
+
+### A channel
+
+A **channel** is a pipe with two ends. One end sends, the other receives. Whatever goes in at one end comes out at the other, in the same order. The standard library has it in `std::sync::mpsc`. The letters mean **m**ultiple **p**roducers, **s**ingle **c**onsumer: many threads may send, one thread reads.
+
+<Code name="one-sender" title="One machine, one office" edit />
+
+- `mpsc::channel()` gives a pair: `(tx, rx)`, the **sender** and the **receiver**.
+- `tx.send(value)` puts a value into the pipe. It never waits.
+- `for message in rx` takes the messages out as they arrive. If the pipe is empty, it waits.
+
+<Ask id="ends" />
+
+### Many senders: clone
+
+Only one thread can own a value, and a sender is a value. To let several threads send, **clone** the sender: every clone feeds the same pipe.
+
+<Code name="many-senders" title="Four machines, one office" edit />
+
+Look at the line `let tx = tx.clone();` inside the loop. The clone has the same name as the original and hides it, so that the closure with `move` takes the clone. The original `tx` is still alive in main after the loop.
+
+<Ask id="fill-clone" />
+
+### The sender that must be dropped
+
+A receiving loop stops when the pipe is empty **and** no sender is left. The original `tx` in main is a sender too. If main keeps it, the loop waits for it for ever, even though all the threads are long finished.
+
+That is why main writes `drop(tx);` after it has made all the clones. `drop` ends a value on purpose.
+
+<Ask id="forgot-drop" />
+
+<Ask id="bug-no-drop" />
+
+### Sending gives the value away
+
+`send` **moves** the value into the channel. The sender cannot use it after that. The receiver becomes its owner.
+
+<Code name="send-moves" title="A value that was sent is gone" edit />
+
+<Ask id="send-gives" />
+
+This is the strength of channels. At each moment, one thread owns the value. Two threads never touch the same value at the same time, so there is nothing to protect.
+
+### What recv says at the end
+
+When the channel is empty and all senders are gone, `recv` does not wait. It gives back an `Err`. A message that is still in the pipe is delivered first:
+
+<Code name="closed" title="The last message, then the end" edit />
+
+<Ask id="predict-closed" />
+
+### Play with the pipe
+
+Machines send, the office reads. Find out when the office receives something, waits, or learns that it is over:
+
+<ChannelLabRsa />
+
+### The order of arrival
+
+Messages from **one** sender arrive in the order sent. Between different senders, nothing is fixed. If the output must be the same at every run, send the machine number with the message, collect all messages, and sort.
+
+<Ask id="predict-order" />
+
+<Ask id="many-order" />
+
+<Note>
+
+**The idea in three lines**
+
+- A channel carries messages from many senders (clone the sender) to one receiver.
+- `send` moves the value away, and the receiving loop ends only when every sender, also the original, is dropped.
+- Messages from different senders arrive in any order, so collect and sort when the output must be fixed.
+
+</Note>
+
+=== inside | What waits for what
+
+### A queue with a lock
+
+Inside, a channel is a queue of messages with a small lock. `send` adds to the end of the queue and wakes the receiver, if it sleeps. `recv` takes from the front, and sleeps when the queue is empty and a sender still exists. A sleeping thread uses no processor time.
+
+### Three ways to read
+
+| Method | Queue has a message | Queue is empty, a sender lives | Queue is empty, no sender |
+|---|---|---|---|
+| `recv()` | `Ok(message)` | waits | `Err(RecvError)` |
+| `try_recv()` | `Ok(message)` | `Err(Empty)` at once | `Err(Disconnected)` |
+| `for m in rx` | next message | waits | the loop ends |
+
+<Code name="try-recv" title="try_recv never waits" edit />
+
+<Ask id="try-or-recv" />
+
+### When nobody reads
+
+If the receiver is dropped, `send` has nowhere to put the message and gives back an `Err`. That is why the examples call `unwrap` on `send`: it can fail only when the office has gone away.
+
+<Code name="no-reader" title="send to nobody" edit />
+
+### Messages of different kinds
+
+A channel carries one type. To send different things, use an `enum`. A `Done` message can even tell the office that a machine has finished, so the office does not depend on who still holds a sender:
+
+<Code name="done-messages" title="Sales and a Done message" edit />
+
+<Deeper title="For the curious: sync_channel and the size of the pipe">
+
+`mpsc::channel()` has no limit: a fast sender and a slow reader make the queue grow, and with it the memory. `mpsc::sync_channel(n)` makes a pipe with room for `n` messages. When it is full, `send` waits until the reader has taken one. That keeps a fast producer from running far ahead. With `n = 0`, sender and receiver must meet at each message.
+
+Real systems often need this: a pipe that never says "full" is a memory problem waiting for a busy day.
+
+</Deeper>
+
+=== read | Read the office
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Remove the line `drop(tx);` only in your head, and say what the program would do. Then change the 3 machines to 5 and say how long the printed list becomes. Last, change the closure to send `(machine, sale)` and think about what the sort does now.
+
+=== predict | What reaches the office?
+
+<Ask id="order-pipeline" />
+
+=== write | Sales by machine
+
+<Say who="Halla" role="harbour master">Three machines send three sales each. The office adds them up for each machine.</Say>
+
+<Code name="write-it" title="Three machines report" edit />
+
+<Try>
+
+- Make machine 2 send four sales and read the new totals.
+- Print the count of messages as well: use a counter in the loop.
+- Replace `drop(tx);` by a comment and think about what would happen. Do not run it: the program would never end, and you would have to stop it.
+- Send a `String` such as `format!("machine {}", machine)` and change the list to collect them. What does the sort do with texts?
+- Replace `for (machine, amount) in rx` by `while let Ok((machine, amount)) = rx.recv()`. It does the same.
+
+</Try>
+
+=== solve | The office at work
+
+<Exercise id="sales-to-office" />
+
+<Exercise id="office-loop" />
+
+<Exercise id="done-messages" />
+
+=== judge | Use it well
+
+### Channels or something else?
+
+| Situation | Choice |
+|---|---|
+| Threads produce results, one thread collects them | channel |
+| Work flows from step to step (a pipeline) | channel between the steps |
+| One result per thread, at the end | `join` is enough |
+| Many threads must read and change one value | shared state: the next lesson |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Forgetting drop(tx)">
+
+The reading loop never ends, and the program seems to hang. Drop the original sender as soon as all clones are made, or end with an explicit `Done` message.
+
+</Trap>
+
+<Trap title="Printing in the order of arrival">
+
+It looks right on your computer and changes on the next. Collect and sort when the order matters.
+
+</Trap>
+
+<Trap title="Using a value after sending it">
+
+`send` moves it. Print first, send a clone, or send a part.
+
+</Trap>
+
+<Trap title="Sending without limit">
+
+A plain channel has no limit. If the producers are faster than the reader, memory grows. Use `sync_channel` when that can happen.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Logging**: many threads send log lines to one thread that writes the file.
+- **Worker pools**: a queue of jobs, and workers that take the next one.
+- **Other languages**: Go makes channels a core part of the language. Rust's `mpsc` has the same idea, with ownership rules on top.
+
+### Interview questions
+
+<Interview q="What is the difference between channel and sync_channel?">
+`channel()` is unbounded: `send` never blocks and the queue can grow without limit. `sync_channel(n)` has a buffer of `n` messages, and `send` blocks when it is full, which gives back-pressure to a fast producer.
+</Interview>
+
+<Interview q="Why does a for loop over a Receiver sometimes never end?">
+It ends only when all senders are dropped and the queue is empty. If the original sender is still alive in the thread that clones it, the loop waits for it. The fix is to drop that sender after the clones are made.
+</Interview>
+
+<Interview q="How does Rust prevent data races with channels?">
+`send` moves the value, so after sending, only the receiver owns it. Two threads never access the same value at the same time, and the compiler checks this with the ownership rules.
+</Interview>
+
+### What this connects to
+
+Channels pass values from thread to thread, and each value has one owner. Sometimes that is not enough: five machines must all sell from **one** list of free seats. The next lesson shows how threads can share one value safely, with `Arc` and `Mutex`.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">Every machine reports as it sells, and the office prints the same list at each run.</Say>
+
+Then the seat plan of the evening ferry comes up. It has 60 seats, and five machines sell them at the same time. A message for each seat would not help: every machine must **see** which seats are free right now, and take one.
+
+<Say who="Halla" role="harbour master">Messages move a value from one owner to the next. This time the seat plan has to stay in one place, and everyone must read and change it. That needs a lock.</Say>
+
+**Next time:** sharing one value with `Arc` and `Mutex`.
+
+<Finish />

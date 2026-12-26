@@ -1,0 +1,447 @@
+id: error-design
+title: Designing errors for a whole program
+tagline: One error enum for the failures that the caller can tell apart, Display for people, From for the conversions that ? needs, and Box dyn Error where only a message is needed.
+minutes: 35
+concepts: [error-kinds, error-display, error-from, error-box-dyn, error-source, error-choice]
+requires: [builders]
+goals:
+  - Explain why an error as a `String` is not enough for a whole program
+  - Write an error enum, give it `Display`, and make `?` convert other errors into it with `From`
+  - Use `Box<dyn Error>` where only the message matters, and know what it costs
+  - Choose between an own enum and `Box<dyn Error>` for a function, a library and a program
+example:
+  output: |
+    line 1: Heron holds 120
+    line 2: no capacity given
+    line 3: not a number (invalid digit found in string)
+    line 4: capacity 900 is too big
+  lines:
+    "1": "`fmt` has the tools to print values with `{}`."
+    "2": "`ParseIntError` is the error that `parse` gives for a number. Our error will hold one."
+    "4": "`Debug` is required by the `Error` trait that comes below. It prints the type for programmers."
+    "5": "One enum for everything that can go wrong when reading a ferry line."
+    "6": "No second part in the line. This case has no data."
+    "7": "The text is not a number. The variant keeps the original error, so no information is lost."
+    "8": "The number is above the limit, and the variant keeps that number."
+    "11": "`Display` is how an error is shown to a person, with `{}`."
+    "12": "The one method of `Display`. `f` is where the text is written."
+    "13": "One arm for each kind of error."
+    "14": "Missing capacity: a fixed sentence."
+    "15": "Bad number: our own words, and the reason from the standard library in brackets."
+    "16": "Too big: the sentence uses the number that the variant carries."
+    "21": "A promise to the rest of Rust: this type is an error. It needs `Debug` and `Display`, and nothing else here."
+    "23": "A conversion from `ParseIntError` into `FerryError`. This is what `?` will call."
+    "24": "`from` takes the standard error."
+    "25": "It wraps the error inside the variant `BadNumber`."
+    "29": "A function that gives back our own error type."
+    "30": "Split the line at the commas."
+    "31": "Fewer than two parts: no capacity."
+    "32": "Give back that error at once."
+    "34": "`parse` gives a `ParseIntError`. `?` sees the type does not fit `FerryError`, calls `from`, and returns the result."
+    "35": "A rule of our own: at most 500."
+    "36": "Break it, and the number goes into the error."
+    "38": "All good: the name and the capacity."
+    "41": "`main` has four lines of text to try."
+    "42": "A good line, a line with no capacity, a number that is not a number, a number that is too big."
+    "43": "`enumerate` gives the position of each line as well. It starts at 0."
+    "44": "Call the function and look at both cases."
+    "45": "A ferry: print its parts, counting lines from 1."
+    "46": "An error: `{}` prints it with our `Display`."
+demos:
+  kinds: { output: "900 is too big\n1000 is too big\nmissing 3, too big 2\n" }
+  no-from: { fails: question-mark-convert }
+  no-display: { fails: cannot-print }
+  question-in-main: { fails: question-mark-place }
+  box-dyn: { output: "total 120\nstopped: invalid digit found in string\nstopped: capacity 900 is too big\n" }
+  source-chain: { output: "line 3 is wrong\ncaused by: invalid digit found in string\n" }
+  write-it: { output: "Ash Bay is open\nRefused: Old Mill is closed today\nRefused: no port called Atlantis\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: error-kinds
+    prompt: "Every error in the program is a `String`. Halla wants a count of the lines that failed because the capacity was too big, apart from the other failures. What is the trouble?"
+    options:
+      - { text: "None: count the strings that contain the word `big`", why: "A word in the message changes the day somebody rewrites the message.", mistake: errors-as-strings }
+      - { text: "A `String` cannot be printed", why: "It can. That is its only strength here.", mistake: errors-as-strings }
+      - { text: "The program has to read the words of a message to find out what kind of error it is", correct: true }
+      - { text: "`Result` cannot hold a `String`", why: "`Result<T, String>` is common.", mistake: errors-as-strings }
+    explain: "A message is for a person. A program that must act on the kind of failure needs the kind as a value: a variant of an enum."
+  - id: variants
+    type: choice
+    concept: error-kinds
+    prompt: "Why does `TooBig(u32)` carry the number, and `MissingCapacity` carry nothing?"
+    options:
+      - { text: "Rust allows data in only one variant", why: "Every variant may carry data, as `BadNumber` does.", mistake: variants-data }
+      - { text: "Each variant keeps what is needed to explain that failure, and nothing more", correct: true }
+      - { text: "A number is needed to compare errors", why: "Comparing is not the reason. What does the Display message of `TooBig` use?", mistake: variants-data }
+      - { text: "An empty variant takes less time to match", why: "Speed is not the reason.", mistake: variants-data }
+    explain: "A missing capacity needs no explanation beyond its name. A too-big capacity must say how big it was."
+  - id: predict-display
+    type: output
+    concept: error-display
+    prompt: "Two errors are printed with their `Display`. What appears?"
+    code: |
+      use std::fmt;
+
+      enum PortError {
+          Unknown(String),
+          Closed { port: String, hours: u32 },
+      }
+
+      impl fmt::Display for PortError {
+          fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+              match self {
+                  PortError::Unknown(name) => write!(f, "no port called {}", name),
+                  PortError::Closed { port, hours } => write!(f, "{} is closed for {} hours", port, hours),
+              }
+          }
+      }
+
+      fn main() {
+          let a = PortError::Closed { port: String::from("Old Mill"), hours: 6 };
+          let b = PortError::Unknown(String::from("Atlantis"));
+          println!("{}", a);
+          println!("{}", b);
+      }
+    answer: "Old Mill is closed for 6 hours\nno port called Atlantis"
+    hint: Which arm matches `a`?
+    explain: "`{}` calls `fmt` of `Display`, and the `match` picks the arm that fits the variant."
+  - id: no-display-why
+    type: choice
+    concept: error-display
+    prompt: "`println!(\"{}\", error)` is refused: `FerryError` doesn't implement `Display`. The enum has `#[derive(Debug)]`. What is missing?"
+    options:
+      - { text: "`{}` is for text made for people, so you write `impl fmt::Display` with your own words", correct: true }
+      - { text: "A second `derive`, as `#[derive(Display)]`", why: "There is no such derive in the standard library.", mistake: derive-display }
+      - { text: "`{:?}` in the format text, because `{}` is not allowed for enums", why: "`{:?}` works with `Debug`. The question is how to make `{}` work.", mistake: derive-display }
+      - { text: "The enum must be changed into a `struct`", why: "A struct has the same need.", mistake: derive-display }
+    explain: "`Debug` shows the type for programmers. `Display` is the sentence a passenger or an operator reads. Rust cannot guess your wording, so you write it."
+  - id: what-question
+    type: choice
+    concept: error-from
+    prompt: "In `parse_ferry`, `parts[1].parse()?` gives a `ParseIntError`, but the function returns `Result<_, FerryError>`. What makes this work?"
+    options:
+      - { text: "`?` hides the error type", why: "Types are never hidden. They must fit.", mistake: question-no-convert }
+      - { text: "`?` calls `FerryError::from(error)`, which exists because of `impl From<ParseIntError> for FerryError`", correct: true }
+      - { text: "`?` turns every error into a `String`", why: "It converts to the error type of the function, not to `String`.", mistake: question-no-convert }
+      - { text: "`parse` knows the error type of the function", why: "`parse` gives the same error in every function.", mistake: question-no-convert }
+    explain: "`?` does two things: on `Ok` it takes the value, on `Err` it calls `From::from` on the error and returns it. Without the impl, the program is not built."
+  - id: fill-from
+    type: blank
+    concept: error-from
+    prompt: "Fill the gap, so that `?` can turn a `ParseIntError` into `AppError`."
+    code: |
+      use std::num::ParseIntError;
+
+      #[derive(Debug)]
+      enum AppError {
+          BadNumber(ParseIntError),
+      }
+
+      impl ____<ParseIntError> for AppError {
+          fn from(inner: ParseIntError) -> AppError {
+              AppError::BadNumber(inner)
+          }
+      }
+
+      fn read(text: &str) -> Result<u32, AppError> {
+          let n = text.parse::<u32>()?;
+          Ok(n)
+      }
+
+      fn main() {
+          match read("12") {
+              Ok(n) => println!("{}", n),
+              Err(AppError::BadNumber(e)) => println!("{}", e),
+          }
+      }
+    accept: ["From"]
+    hint: The trait with one method called `from`.
+    explain: "`impl From<ParseIntError> for AppError` is the conversion that `?` looks for. The program prints `12`."
+  - id: predict-question
+    type: output
+    concept: error-from
+    prompt: "Three texts go through `?`. What appears?"
+    code: |
+      use std::num::ParseIntError;
+
+      enum Problem {
+          Number(ParseIntError),
+          Odd(u32),
+      }
+
+      impl From<ParseIntError> for Problem {
+          fn from(inner: ParseIntError) -> Problem {
+              Problem::Number(inner)
+          }
+      }
+
+      fn even(text: &str) -> Result<u32, Problem> {
+          let n: u32 = text.parse()?;
+          if n % 2 == 1 {
+              return Err(Problem::Odd(n));
+          }
+          Ok(n)
+      }
+
+      fn main() {
+          for text in ["8", "x", "7"] {
+              match even(text) {
+                  Ok(n) => println!("even {}", n),
+                  Err(Problem::Number(e)) => println!("not a number ({})", e),
+                  Err(Problem::Odd(n)) => println!("{} is odd", n),
+              }
+          }
+      }
+    answer: "even 8\nnot a number (invalid digit found in string)\n7 is odd"
+    hint: "`?` leaves `even` at the first error."
+    explain: "\"8\" passes. \"x\" fails inside `?`, and `From` makes it `Problem::Number`. \"7\" parses, and the own rule gives `Odd(7)`."
+  - id: why-main
+    type: choice
+    concept: error-box-dyn
+    prompt: "`fn main() { let n: u32 = \"12\".parse()?; }` is refused. What is the reason?"
+    options:
+      - { text: "`parse` cannot be used in `main`", why: "It can. Many programs do.", mistake: question-in-unit }
+      - { text: "`?` returns the error from the function, and `main` as written returns `()`, which has no place for an error", correct: true }
+      - { text: "`12` is not a valid number", why: "It is a good number. The error is about `?`.", mistake: question-in-unit }
+      - { text: "`?` works only inside a loop", why: "It works in any function that returns `Result` or `Option`.", mistake: question-in-unit }
+    explain: "`?` needs somewhere to send the error. `fn main() -> Result<(), Box<dyn Error>>` gives it a place, and the error is then printed when the program ends."
+  - id: box-meaning
+    type: choice
+    concept: error-box-dyn
+    prompt: "What does `Result<u32, Box<dyn Error>>` allow that `Result<u32, FerryError>` does not?"
+    options:
+      - { text: "The function may give back errors of different types, as long as each one is an `Error`", correct: true }
+      - { text: "The caller can `match` on the exact kind of error", why: "The kind is hidden behind `dyn`. Only the trait methods are visible.", mistake: box-dyn-sees-kind }
+      - { text: "The error needs no `Display`", why: "`Error` needs both `Debug` and `Display`.", mistake: box-dyn-sees-kind }
+      - { text: "The function can no longer fail", why: "`Result` is still the type of a failure.", mistake: box-dyn-sees-kind }
+    explain: "`Box<dyn Error>` is a box that holds any error (the same `dyn` as in the lesson about trait objects). `?` can put a `ParseIntError` and your own error in it, with no `From` of your own. The price: the caller only gets the message and `source`, not the kind."
+  - id: bug-no-from
+    type: bug
+    concept: error-from
+    prompt: "Rust refuses: `?` couldn't convert the error to `FerryError`. Choose the line that needs fixing."
+    code: |
+      use std::num::ParseIntError;
+
+      #[derive(Debug)]
+      enum FerryError {
+          BadNumber(ParseIntError),
+          TooBig,
+      }
+
+      fn capacity(text: &str) -> Result<u32, FerryError> {
+          let n = text.parse::<u32>()?;
+          if n > 500 {
+              return Err(FerryError::TooBig);
+          }
+          Ok(n)
+      }
+
+      fn main() {
+          println!("{:?}", capacity("12"));
+      }
+    line: 10
+    hint: Which line asks for a conversion that nobody wrote?
+    explain: "Line 10 uses `?` on a `ParseIntError`. Add `impl From<ParseIntError> for FerryError`, or write `.map_err(FerryError::BadNumber)?`."
+  - id: map-err
+    type: choice
+    concept: error-from
+    prompt: "A colleague writes `text.parse::<u32>().map_err(FerryError::BadNumber)?` instead of an `impl From`. Is that right?"
+    options:
+      - { text: "No: `?` only works with `From`", why: "`map_err` turns the error before `?` sees it.", mistake: question-no-convert }
+      - { text: "No: `map_err` cannot take a variant name", why: "A tuple variant is a function. It fits.", mistake: question-no-convert }
+      - { text: "Yes, for a single place; with a `From` impl, every `?` converts by itself", correct: true }
+      - { text: "Yes, and the `From` impl is then forbidden", why: "Nothing forbids both.", mistake: question-no-convert }
+    explain: "`map_err(FerryError::BadNumber)` works and shows the step. If many lines use `?` on a `ParseIntError`, one `From` impl saves writing it each time."
+  - id: library-or-program
+    type: choice
+    concept: error-choice
+    prompt: "A small module of the control system reads ferry lines, and the rest of the program wants to react differently to too big, missing and bad numbers. Which error type fits the module?"
+    options:
+      - { text: "`Box<dyn Error>`, because it accepts everything", why: "Then the rest of the program must read the message to find the kind.", mistake: always-box }
+      - { text: "An own enum with one variant for each failure the caller can handle differently", correct: true }
+      - { text: "`String`, because it is the simplest", why: "That is the open of this lesson.", mistake: errors-as-strings }
+      - { text: "`()`, as nobody cares", why: "Then no reason is given at all.", mistake: always-box }
+    explain: "A module that others call should say what can fail, in a type. At the top of the program, where an error is only printed, `Box<dyn Error>` is enough."
+  - id: source
+    type: choice
+    concept: error-source
+    prompt: "`LineError` holds the `ParseIntError` that caused it and returns it from `source()`. Why?"
+    options:
+      - { text: "So that the cause can be printed as a chain: this line is wrong, caused by this", correct: true }
+      - { text: "So that the program may ignore the inner error", why: "It keeps it, so the cause is still there.", mistake: source-hides }
+      - { text: "Because `source` is needed for `?`", why: "`?` needs `From`, not `source`.", mistake: source-hides }
+      - { text: "To make `Display` shorter", why: "`Display` is separate from `source`.", mistake: source-hides }
+    explain: "An error may be caused by another one. `source` lets a program walk from the outer message to the inner reasons, which is what a log needs."
+check:
+  - id: c-kinds
+    type: choice
+    concept: error-kinds
+    prompt: "Why is an enum a better error type than a `String` for a program with many kinds of failure?"
+    options:
+      - { text: "It is faster to create", why: "Speed is not the point.", mistake: errors-as-strings }
+      - { text: "The code can `match` on the kind, and Rust checks that every kind is handled", correct: true }
+      - { text: "It uses less memory in every case", why: "Not always, and not the reason.", mistake: errors-as-strings }
+      - { text: "It prints nicer messages by itself", why: "You write `Display` yourself.", mistake: derive-display }
+    explain: "The kind is data. The code can count it, handle it, and the compiler tells you when a new kind has no answer yet."
+  - id: c-output
+    type: output
+    concept: error-display
+    prompt: "What appears?"
+    code: |
+      use std::fmt;
+
+      enum Fault {
+          Late(u32),
+          Gone,
+      }
+
+      impl fmt::Display for Fault {
+          fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+              match self {
+                  Fault::Late(m) => write!(f, "{} minutes late", m),
+                  Fault::Gone => write!(f, "gone"),
+              }
+          }
+      }
+
+      fn main() {
+          let faults = [Fault::Gone, Fault::Late(12)];
+          for fault in &faults {
+              println!("{}", fault);
+          }
+      }
+    answer: "gone\n12 minutes late"
+    hint: The list keeps its order.
+    explain: "Each fault is printed with its own `Display` arm."
+  - id: c-blank
+    type: blank
+    concept: error-box-dyn
+    prompt: "Fill the gap, so that the function may give back any error."
+    code: |
+      use std::error::Error;
+
+      fn number(text: &str) -> Result<u32, Box<____ Error>> {
+          let n = text.parse::<u32>()?;
+          Ok(n)
+      }
+
+      fn main() {
+          println!("{}", number("7").unwrap());
+      }
+    accept: ["dyn"]
+    hint: The word for "some type that implements the trait", decided while running.
+    explain: "`Box<dyn Error>` holds any error. `?` converts a `ParseIntError` into it. The program prints `7`."
+  - id: c-from
+    type: choice
+    concept: error-from
+    prompt: "What does `?` do on an `Err(e)` in a function that returns `Result<T, MyError>`?"
+    options:
+      - { text: "It returns `Err(MyError::from(e))` from the function at once", correct: true }
+      - { text: "It prints `e` and goes on", why: "`?` never prints.", mistake: question-no-convert }
+      - { text: "It panics with `e`", why: "That is `unwrap`.", mistake: question-no-convert }
+      - { text: "It replaces `e` by a default value", why: "That is `unwrap_or_default`.", mistake: question-no-convert }
+    explain: "`?` is a short way to write `match` on the result: a good value goes on, an error is converted and returned."
+  - id: c-choice
+    type: choice
+    concept: error-choice
+    prompt: "In which place is `Box<dyn Error>` the best return type?"
+    options:
+      - { text: "A function of a module that other teams call, and handle in different ways", why: "They need the kind. They cannot see it behind `dyn`.", mistake: always-box }
+      - { text: "A function whose errors are only reported to the user, from different sources", correct: true }
+      - { text: "A function that must never fail", why: "Then it does not need a `Result`.", mistake: always-box }
+      - { text: "A function that counts errors by kind", why: "Counting needs the kind.", mistake: box-dyn-sees-kind }
+    explain: "Where the only thing to do with an error is to show it, the kind does not matter, and `Box<dyn Error>` takes every source with no extra code."
+  - id: c-main
+    type: choice
+    concept: error-box-dyn
+    prompt: "How can `main` use `?` in a program?"
+    options:
+      - { text: "`fn main() -> Result<(), Box<dyn Error>>`", correct: true }
+      - { text: "`fn main() -> ?`", why: "That is not Rust.", mistake: question-in-unit }
+      - { text: "It cannot: `main` never uses `?`", why: "It can, with the right return type.", mistake: question-in-unit }
+      - { text: "Put `?` after `main()` in the call", why: "Nobody calls `main` in your code.", mistake: question-in-unit }
+    explain: "Give `main` a `Result` as return type, and `?` has somewhere to send the error. If it is an `Err`, the program prints it and ends with a failure code."
+  - id: c-bug
+    type: bug
+    concept: error-display
+    prompt: "Rust refuses: `PortError` doesn't implement `Display`. Choose the line that causes it."
+    code: |
+      #[derive(Debug)]
+      enum PortError {
+          Closed,
+      }
+
+      fn main() {
+          let error = PortError::Closed;
+          println!("Refused: {}", error);
+      }
+    line: 8
+    hint: Which line asks for text meant for people?
+    explain: "`{}` needs `Display`. Either write `impl fmt::Display for PortError`, or print with `{:?}`, which `Debug` provides."
+exercises:
+  - id: error-kinds
+    title: Count the kinds of failure
+    level: warm-up
+    concept: error-kinds
+    story: "The crew sends lines of name and capacity. Some are wrong, and Halla wants to know how many of each kind."
+    task: "The user types a number, then that many lines such as `Heron,120`. Replace the `String` errors of the starter by an enum `LineError` with `NoComma`, `BadNumber` and `Zero`, and a `Display`. A line must have exactly one comma (`no comma`); the capacity must be a whole number (`not a number`) that is not 0 (`capacity is zero`). Print `line N: Heron has room for 120` or `line N: <error>`. At the end print `Errors: no comma 2, not a number 1, zero 1`, with the real counts, in this order."
+    hints:
+      - "What does the enum need so that the program can count the kinds, and not only print them?"
+      - "Three variants, a `Display` with three arms, and `parse` that gives back `Result<(String, u32), LineError>`."
+      - "Count in main with a second `match error { LineError::NoComma => no_comma += 1, ... }` after printing the message."
+    mustUse:
+      - { pattern: "enum\\s+LineError", say: "The output is right. Please describe the failures with an enum LineError." }
+      - { pattern: "impl\\s+(std::)?fmt::Display\\s+for\\s+LineError|impl\\s+Display\\s+for\\s+LineError", say: "Please write a Display for LineError." }
+    tests:
+      - { stdin: "5\nHeron,120\nSwan\nWren,x\nEgret,0\nA,B,C\n", expect: "line 1: Heron has room for 120\nline 2: no comma\nline 3: not a number\nline 4: capacity is zero\nline 5: no comma\nErrors: no comma 2, not a number 1, zero 1", about: "one of each kind, and a line with two commas" }
+      - { stdin: "2\nA,5\nB,7\n", expect: "line 1: A has room for 5\nline 2: B has room for 7\nErrors: no comma 0, not a number 0, zero 0", about: "no errors" }
+      - { stdin: "3\nA,-4\nB,\n,3\n", expect: "line 1: not a number\nline 2: not a number\nline 3:  has room for 3\nErrors: no comma 0, not a number 2, zero 0", about: "a negative number, an empty number, an empty name" }
+      - { stdin: "4\nA,00\nB,3.5\nC,99999999999\nD,0\n", expect: "line 1: capacity is zero\nline 2: not a number\nline 3: not a number\nline 4: capacity is zero\nErrors: no comma 0, not a number 2, zero 2", hidden: true, about: "00, a decimal, a number that is too large" }
+    solutionNotes: "The counts come from the variants: the program asks the kind, not the text. `Display` is only for the line that a person reads."
+  - id: convert-with-from
+    title: Two errors, one type
+    level: core
+    concept: error-from
+    story: "Departure and arrival times, in minutes after midnight, come as text. Parsing can fail, and so can the order of the two times."
+    task: "The user types a number, then that many lines such as `540,585`. Write an enum `TimeError` with `BadNumber(ParseIntError)`, `Backwards(u32, u32)` and `Missing`, a `Display`, and `impl From<ParseIntError> for TimeError`, so that `?` does the conversion. Print `line N: 45 min`, the arrival minus the departure. The errors print as `line N: bad number: <the message of the ParseIntError>`, `line N: arrival 5 is before departure 10` (for the line `10,5`) or `line N: need two times` (a line that is not exactly two parts)."
+    hints:
+      - "Two different things can fail: the text is not a number, and the order. Which one does `?` handle?"
+      - "`let from: u32 = parts[0].parse()?;` works when `impl From<ParseIntError> for TimeError` exists."
+      - "In `Display`: `TimeError::BadNumber(inner) => write!(f, \"bad number: {}\", inner)`. `Backwards(from, to)` prints `arrival {to} is before departure {from}`."
+    mustUse:
+      - { pattern: "impl\\s+From\\s*<\\s*(std::num::)?ParseIntError\\s*>\\s+for\\s+TimeError", say: "The output is right. Please write impl From<ParseIntError> for TimeError." }
+      - { pattern: "\\?\\s*;", say: "Please let the question mark convert the error of parse." }
+    tests:
+      - { stdin: "4\n540,585\n600,x\n10,5\n7\n", expect: "line 1: 45 min\nline 2: bad number: invalid digit found in string\nline 3: arrival 5 is before departure 10\nline 4: need two times", about: "one of each" }
+      - { stdin: "2\n,5\n5,5\n", expect: "line 1: bad number: cannot parse integer from empty string\nline 2: 0 min", about: "an empty number, and the same time twice" }
+      - { stdin: "2\n-5,10\n1,99999999999\n", expect: "line 1: bad number: invalid digit found in string\nline 2: bad number: number too large to fit in target type", about: "negative and too large" }
+      - { stdin: "3\nx,y\n3,2,1\n100,5\n", expect: "line 1: bad number: invalid digit found in string\nline 2: need two times\nline 3: arrival 5 is before departure 100", hidden: true, about: "the first number is checked first, three parts, backwards" }
+    solutionNotes: "`TimeError` holds the original `ParseIntError`, so the reason from the standard library is still there. One `From` impl turns every `parse()?` into the right variant, and the function stays short."
+  - id: stop-at-first
+    title: Stop at the first bad line
+    level: stretch
+    required: false
+    concept: error-box-dyn
+    story: "Before the nightly report, the program adds up the capacities of the fleet. A single wrong line must stop it, with the number of the line."
+    task: "The user types a number, then that many lines `name,capacity`. Write `fn run(lines: &[String]) -> Result<u32, Box<dyn Error>>`. Your own error enum `FerryError` (with `Display` and `impl Error`) has `Missing` (not exactly two parts: `no capacity given`) and `TooBig(u32)` (above 500: `capacity 900 is too big`). A capacity that is not a whole number gives the message of the `ParseIntError`, converted with `?`. The first wrong line stops the run: print `Stopped at line N: <message>`. Otherwise print `Total: <sum>`."
+    hints:
+      - "Own errors and standard errors share one `Result` here. Which return type holds both?"
+      - "`return Err(Box::new(FerryError::Missing));` for your own, and `parts[1].parse::<u32>()?` for the other: `?` boxes it by itself."
+      - "Put the line number in front in `run`: `Err(error) => return Err(format!(\"line {}: {}\", index + 1, error).into())`."
+    mustUse:
+      - { pattern: "Box\\s*<\\s*dyn\\s+(std::error::)?Error\\s*>", say: "The output is right. Please use Box<dyn Error> as the error type of run." }
+      - { pattern: "impl\\s+(std::error::)?Error\\s+for\\s+FerryError", say: "Please make FerryError an Error with impl Error." }
+    tests:
+      - { stdin: "2\nA,100\nB,20\n", expect: "Total: 120", about: "all good" }
+      - { stdin: "3\nA,100\nB,x\nC,900\n", expect: "Stopped at line 2: invalid digit found in string", about: "a bad number, and a later bad line" }
+      - { stdin: "3\nA,100\nB,501\nC,x\n", expect: "Stopped at line 2: capacity 501 is too big", about: "above the limit" }
+      - { stdin: "3\nA,500\nB\nC,1\n", expect: "Stopped at line 2: no capacity given", hidden: true, about: "exactly 500 is good, then a missing capacity" }
+    solutionNotes: "Own errors and standard errors need no common enum here: `Box<dyn Error>` takes both. The price is that `run` gives back a message and not a kind, which suits a program that only reports it."
+ownWords:
+  prompt: "Halla asks: \"Why not just return a String when something goes wrong? What does a real error type do better?\" Explain it."
+  model: "A String is for a person to read, and a program that must act on the kind of failure would have to read the words. An enum has one variant for each failure the caller can tell apart, and each variant carries what it needs, such as the bad number. Display gives the sentence for people, and impl Error makes it a real error. With impl From, the question mark converts the error of parse or of a file into my own type, so the function stays short. A module that others call should return its own enum. At the top of a program, where an error is only shown, Box<dyn Error> takes any error, but the caller sees only the message and source, not the kind. An error can keep its cause, which source returns, so a log can show the chain."
+references:
+  - { title: "The Rust Programming Language: Recoverable errors with Result", url: "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html" }
+  - { title: "Rust by Example: Defining an error type", url: "https://doc.rust-lang.org/rust-by-example/error/multiple_error_types/define_error_type.html" }
+  - { title: "std::error::Error", url: "https://doc.rust-lang.org/std/error/trait.Error.html" }

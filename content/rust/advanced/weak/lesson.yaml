@@ -1,0 +1,351 @@
+id: weak
+title: "Watching without owning: Weak"
+tagline: A Weak link points to a value but does not keep it alive. It breaks the circles that Rc alone can never free.
+minutes: 40
+concepts: [rc-cycle, weak, downgrade-upgrade, strong-weak-count]
+requires: []
+goals:
+  - Explain how two Rc values that own each other are never dropped
+  - Make a Weak link with `Rc::downgrade` and read it with `upgrade`
+  - Say what `upgrade` gives when the value is already gone
+  - Read `strong_count` and `weak_count`, and say which of them decides when a value is dropped
+example:
+  output: |
+    Heron belongs to Ash Bay
+    port: 1 strong, 1 weak
+  lines:
+    "1": "`RefCell` lets us fill the links after the values exist."
+    "2": "`Rc` for owners, `Weak` for links that do not own."
+    "4": "A port."
+    "5": "Its name."
+    "6": "Its boats: the port **owns** them, through `Rc`."
+    "9": "A boat."
+    "10": "Its name."
+    "11": "Its home port. This link is `Weak<Port>`: it points to the port, but is not an owner. It is in a RefCell so that it can be filled in later."
+    "15": "The port, with one owner and no boats yet."
+    "16": "The boat. `Weak::new()` is a link to nothing, for now."
+    "17": "The port owns the boat. The boat has two owners: `heron` and the port."
+    "18": "`Rc::downgrade(&port)` makes a Weak link to the port. The port still has one owner, so the strong count does not change."
+    "19": "`upgrade()` tries to turn the Weak link into an owner. It gives `Some(owner)` if the port is still alive."
+    "20": "The port is alive, so `home` is an owner for the length of this branch, and we can read its name."
+    "21": "If the port were gone, `upgrade` would give None. We say it politely."
+    "23": "One strong owner (`port`), and one weak link (from the boat)."
+demos:
+  cycle: { output: "port: 2 strong, 0 weak\nboat: 2 strong, 0 weak\nend of main\n" }
+  no-cycle: { output: "port: 1 strong, 1 weak\nboat: 2 strong, 0 weak\nend of main\nAsh Bay closed\nHeron sold\n" }
+  upgrade: { output: "inside: Some(\"Ash Bay\")\nafter: None\n" }
+  counts: { output: "1 strong, 1 weak\n2 strong, 1 weak\nstill there: false\n" }
+  write-it: { output: "Heron is based at Ash Bay\nHeron has no home port\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: rc-cycle
+    prompt: "The port owns the boat (`Rc<Boat>`), and the boat owns the port (`Rc<Port>`). When `main` ends, neither is dropped, and nothing is printed. Why?"
+    options:
+      - { text: "Rc values are only dropped when the program is closed by hand", why: "An Rc is dropped by itself when its count reaches 0.", mistake: rc-manual }
+      - { text: "A RefCell stops anything inside it from being dropped", why: "A RefCell drops its content with itself.", mistake: rc-manual }
+      - { text: "Each one still has an owner, the other one, so neither count reaches 0", correct: true }
+      - { text: "Rust forgets values that are in a circle", why: "Rust does not detect circles. That is exactly the problem.", mistake: rust-detects }
+    explain: "At the end of `main`, the variables `port` and `boat` go. The port still has one owner: the boat. The boat still has one owner: the port. The counts stay at 1, so nothing is dropped, and the memory stays until the program ends. This is a **leak**."
+  - id: fill-downgrade
+    type: blank
+    concept: downgrade-upgrade
+    prompt: "Fill the gap, so that the boat only watches the port, without owning it."
+    code: |
+      use std::rc::{Rc, Weak};
+
+      fn main() {
+          let port = Rc::new(String::from("Ash Bay"));
+          let link: Weak<String> = Rc::____(&port);
+          println!("{:?}", link.upgrade());
+      }
+    accept: ["downgrade"]
+    hint: "The opposite of `upgrade`."
+    explain: "`Rc::downgrade(&port)` makes a Weak link. The program prints `Some(\"Ash Bay\")`."
+  - id: counts
+    type: output
+    concept: strong-weak-count
+    prompt: "Strong owners and weak links. What appears?"
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let port = Rc::new(7);
+          let a = Rc::clone(&port);
+          let w1 = Rc::downgrade(&port);
+          let _w2 = Rc::downgrade(&a);
+          println!("{} {}", Rc::strong_count(&port), Rc::weak_count(&port));
+          drop(a);
+          println!("{} {}", Rc::strong_count(&port), w1.upgrade().is_some());
+      }
+    answer: "2 2\n1 true"
+    hint: "`Rc::clone` adds a strong owner. `Rc::downgrade` adds a weak link."
+    explain: "`port` and `a` are two strong owners, and there are two weak links. After `drop(a)`, one strong owner remains, so the value is alive and `upgrade` gives Some."
+  - id: weak-drop
+    type: choice
+    concept: strong-weak-count
+    prompt: "A value has 1 strong owner and 3 weak links. The strong owner ends. What happens to the value?"
+    options:
+      - { text: "It stays alive, because three links still point to it", why: "Weak links do not keep a value alive. That is their purpose.", mistake: weak-owns }
+      - { text: "It is dropped at once, and the three links now give None", correct: true }
+      - { text: "It is dropped when the last weak link ends", why: "Only the strong count decides.", mistake: weak-owns }
+      - { text: "The program panics, because links are left over", why: "A Weak link to a dropped value is normal. `upgrade` gives None.", mistake: weak-panics }
+    explain: "A value is dropped when the **strong** count reaches 0. The weak links stay valid as values, but `upgrade` on them gives None from then on."
+  - id: upgrade-out
+    type: output
+    concept: downgrade-upgrade
+    prompt: "A link outlives its value. What appears?"
+    code: |
+      use std::rc::{Rc, Weak};
+
+      fn main() {
+          let watcher: Weak<u32>;
+          {
+              let fare = Rc::new(450);
+              watcher = Rc::downgrade(&fare);
+              println!("{:?}", watcher.upgrade());
+          }
+          match watcher.upgrade() {
+              Some(f) => println!("fare {}", f),
+              None => println!("gone"),
+          }
+      }
+    answer: "Some(450)\ngone"
+    hint: "`fare` ends at the closing brace."
+    explain: "Inside the block `fare` lives, so `upgrade` gives `Some(450)`. After the block the only strong owner is gone, and the value is dropped. `upgrade` gives None."
+  - id: why-option
+    type: choice
+    concept: downgrade-upgrade
+    prompt: "Why does `upgrade()` give an `Option<Rc<T>>` and not an `Rc<T>`?"
+    options:
+      - { text: "Because the value may be gone, and Rust makes you handle that case", correct: true }
+      - { text: "Because `Rc::clone` can fail when the count is large", why: "Cloning an Rc always works.", mistake: weak-panics }
+      - { text: "Because a Weak link points to a Box", why: "It points to the same value an Rc owns.", mistake: weak-owns }
+      - { text: "Because Option is the type of every pointer in Rust", why: "A normal Rc or Box is never empty.", mistake: weak-panics }
+    explain: "A Weak link does not keep its value alive, so the value may be gone when you ask. `Some(owner)` means it is still there, and you are now an owner for as long as you hold it."
+  - id: bug-cycle
+    type: bug
+    concept: rc-cycle
+    prompt: "The boat and the port own each other, so they are never dropped. Choose the line to change."
+    code: |
+      use std::cell::RefCell;
+      use std::rc::Rc;
+
+      struct Port {
+          boats: RefCell<Vec<Rc<Boat>>>,
+      }
+
+      struct Boat {
+          home: RefCell<Option<Rc<Port>>>,
+      }
+
+      fn main() {
+          let port = Rc::new(Port { boats: RefCell::new(Vec::new()) });
+          let boat = Rc::new(Boat { home: RefCell::new(None) });
+          port.boats.borrow_mut().push(Rc::clone(&boat));
+          *boat.home.borrow_mut() = Some(Rc::clone(&port));
+      }
+    line: 10
+    hint: "Which link goes from the boat back to the port?"
+    explain: "Make the link back a `RefCell<Weak<Port>>`, set with `Rc::downgrade(&port)`. The port owns its boats, and the boat only watches its port."
+  - id: who-weak
+    type: choice
+    concept: rc-cycle
+    prompt: "A port owns its boats. Each boat knows its port. Which link should be Weak?"
+    options:
+      - { text: "The one from the port to the boats", why: "The port is the one who must keep the boats alive.", mistake: weak-owns }
+      - { text: "Both of them", why: "Then nobody owns anything, and the boats are gone at once.", mistake: weak-owns }
+      - { text: "Neither: a circle is fine with Rc", why: "That is the leak.", mistake: rust-detects }
+      - { text: "The one from a boat back to its port", correct: true }
+    explain: "Choose the direction in which ownership **naturally** goes: the port owns its boats. The link back, from the child to the parent, is only a pointer for looking."
+  - id: order-weak
+    type: order
+    concept: downgrade-upgrade
+    prompt: "Make a Weak link to a number and read it. One line does not belong."
+    lines: ["let n = std::rc::Rc::new(5);", "let w = std::rc::Rc::downgrade(&n);", "println!(\"{:?}\", w.upgrade());"]
+    extra: ["let w = std::rc::Rc::upgrade(&n);"]
+    hint: "To watch without owning, the function is `downgrade`."
+    explain: "The program prints `Some(5)`. `Rc::upgrade` does not exist: `upgrade` is a method of the Weak link."
+  - id: weak-count
+    type: choice
+    concept: strong-weak-count
+    prompt: "Three boats each hold a `Weak<Port>` to the same port. What does `Rc::weak_count(&port)` give?"
+    options:
+      - { text: "0, because weak links are not counted", why: "They have their own count.", mistake: weak-owns }
+      - { text: "1, because they all point to one port", why: "The count is of links, not of ports.", mistake: weak-owns }
+      - { text: "3", correct: true }
+      - { text: "4, three links and the owner", why: "The owner is a strong owner. It is in the other count.", mistake: weak-owns }
+    explain: "Each `Rc::downgrade` adds one weak link. This also gives a way to count how many boats look at a port, without owning it."
+  - id: rc-or-weak
+    type: choice
+    concept: rc-cycle
+    prompt: "A report cache must show a boat if it is still in use, but must never keep the boat alive by itself. Which type for the entry?"
+    options:
+      - { text: "`Rc<Boat>`", why: "Then the cache is an owner and the boat is never dropped while it is in the cache.", mistake: weak-owns }
+      - { text: "`Weak<Boat>`", correct: true }
+      - { text: "`Box<Boat>`", why: "The cache would own a whole second boat.", mistake: weak-owns }
+      - { text: "`&Boat`", why: "A borrow would need a lifetime and an owner that outlives the cache.", mistake: weak-panics }
+    explain: "A Weak entry shows the boat if somebody else still owns it, and gives None otherwise. That is the pattern for caches and observers."
+check:
+  - id: c-what
+    type: choice
+    concept: weak
+    prompt: "What is a `Weak<T>`?"
+    options:
+      - { text: "An owner that is less important than an Rc", why: "A Weak does not own.", mistake: weak-owns }
+      - { text: "A link to a value that does not keep the value alive", correct: true }
+      - { text: "A borrow that lasts for the whole program", why: "A Weak has no lifetime. It is checked by `upgrade`.", mistake: weak-panics }
+      - { text: "A copy of the value that may be out of date", why: "No copy is made.", mistake: rc-manual }
+    explain: "A Weak link points to the value of an Rc. It is not counted as an owner. Use `upgrade` to try to become an owner."
+  - id: c-output
+    type: output
+    concept: strong-weak-count
+    prompt: What appears?
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let boat = Rc::new(String::from("Heron"));
+          let watcher = Rc::downgrade(&boat);
+          let visit = watcher.upgrade().unwrap();
+          println!("{} {}", Rc::strong_count(&boat), Rc::weak_count(&boat));
+          drop(visit);
+          drop(boat);
+          println!("{}", watcher.upgrade().is_none());
+      }
+    answer: "2 1\ntrue"
+    hint: "`upgrade` gives a new strong owner."
+    explain: "`boat` and `visit` are two strong owners, and `watcher` is one weak link. Both owners are then dropped, so the value goes, and `upgrade` gives None."
+  - id: c-cycle
+    type: choice
+    concept: rc-cycle
+    prompt: "What goes wrong when two values hold each other with `Rc`?"
+    options:
+      - { text: "Rust refuses to build the program", why: "It builds without a word.", mistake: rust-detects }
+      - { text: "The program panics when the circle is made", why: "Nothing panics. The values simply stay.", mistake: weak-panics }
+      - { text: "Neither is ever dropped, so the memory is lost until the program ends", correct: true }
+      - { text: "Both are dropped too early", why: "The opposite: they are kept forever.", mistake: rc-manual }
+    explain: "Each value keeps the other alive, so both counts stay above 0. It is a memory leak, not an error, and Rust does not warn."
+  - id: c-blank
+    type: blank
+    concept: downgrade-upgrade
+    prompt: "Fill the gap, so that the program tries to get an owner from the link."
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let port = Rc::new(String::from("Reed Point"));
+          let link = Rc::downgrade(&port);
+          match link.____() {
+              Some(p) => println!("{}", p),
+              None => println!("gone"),
+          }
+      }
+    accept: ["upgrade"]
+    hint: "The method that turns a Weak link into an Option of an Rc."
+    explain: "`upgrade()` gives `Some(owner)` while the value lives. The program prints `Reed Point`."
+  - id: c-count
+    type: choice
+    concept: strong-weak-count
+    prompt: "Which count decides when the value of an Rc is dropped?"
+    options:
+      - { text: "The strong count", correct: true }
+      - { text: "The weak count", why: "Weak links do not keep a value alive.", mistake: weak-owns }
+      - { text: "Strong plus weak", why: "Weak links are not added.", mistake: weak-owns }
+      - { text: "Neither: it is dropped at the end of the program", why: "A value is dropped when its strong count reaches 0.", mistake: rc-manual }
+    explain: "At strong count 0 the value is dropped. The weak count only says how many links remain to a place that may be gone."
+  - id: c-bug
+    type: bug
+    concept: downgrade-upgrade
+    prompt: "Rust says: expected `Weak<Port>`, found `Rc<Port>`. Choose the line to change."
+    code: |
+      use std::rc::{Rc, Weak};
+
+      struct Port {
+          name: String,
+      }
+
+      fn main() {
+          let port = Rc::new(Port { name: String::from("Ash Bay") });
+          let home: Weak<Port> = Rc::clone(&port);
+          println!("{}", port.name);
+          println!("{}", home.upgrade().is_some());
+      }
+    line: 9
+    hint: "Which function makes a Weak link?"
+    explain: "Write `Rc::downgrade(&port)`. `Rc::clone` makes another strong owner, of type `Rc<Port>`."
+  - id: c-when
+    type: choice
+    concept: rc-cycle
+    prompt: "A child must know its parent, and the parent owns its children. Which pair of types fits?"
+    options:
+      - { text: "Parent holds `Vec<Rc<Child>>`, child holds `Weak<Parent>`", correct: true }
+      - { text: "Parent holds `Vec<Weak<Child>>`, child holds `Rc<Parent>`", why: "Then the children own the parent, and nobody owns the children.", mistake: weak-owns }
+      - { text: "Both hold `Rc` of the other", why: "That is a cycle, and a leak.", mistake: rust-detects }
+      - { text: "Both hold `Weak` of the other", why: "Then nobody owns anything.", mistake: weak-owns }
+    explain: "Ownership goes down the tree, and the links up are weak. When the parent goes, its children go with it."
+exercises:
+  - id: home-port
+    title: Does the boat still have a home?
+    level: warm-up
+    concept: downgrade-upgrade
+    story: "A boat knows its home port. When the port closes, the boat must not keep the port alive."
+    task: "The user types the name of a port, then `open` or `closed`. The starter gives the boat an `Rc<Port>`, so the port is never gone. Change the link to a `Weak<Port>`. Print `Heron is based at Ash Bay` if the port is alive, or `Heron has no home port` if it was closed (`drop(port)`)."
+    hints:
+      - "What type must the field `home` have, so that the boat does not own the port?"
+      - "`home: Weak<Port>`, set with `Rc::downgrade(&port)`. To read, use `upgrade()` and a `match`."
+      - "`match heron.home.upgrade() { Some(home) => println!(\"{} is based at {}\", heron.name, home.name), None => println!(\"{} has no home port\", heron.name) }`."
+    mustUse:
+      - { pattern: "Weak\\s*<\\s*Port\\s*>", say: "The output is right. Please make the link a Weak<Port>." }
+      - { pattern: "\\.upgrade\\s*\\(", say: "Please read the link with upgrade." }
+    tests:
+      - { stdin: "Ash Bay\nopen\n", expect: "Heron is based at Ash Bay", about: "the port is open" }
+      - { stdin: "Ash Bay\nclosed\n", expect: "Heron has no home port", about: "the port closed" }
+      - { stdin: "Reed Point\nclosed\n", expect: "Heron has no home port", about: "another port, closed" }
+      - { stdin: "Old Mill\nopen\n", expect: "Heron is based at Old Mill", hidden: true, about: "a port with a space in its name" }
+    solutionNotes: "With a strong link the boat is an owner, so `drop(port)` only lowered the count from 2 to 1, and the port stayed. With a Weak link `drop(port)` ends the last owner, and `upgrade` gives None."
+  - id: base-list
+    title: Boats that watch their ports
+    level: core
+    concept: rc-cycle
+    story: "The office keeps the ports in one list. Boats are made for a port, and ports close in winter. A boat must not keep a closed port alive."
+    task: "Lines are `boat,Heron,Ash Bay` (a new boat with its home port, made when first seen), `close,Ash Bay` (the port is removed from the list of ports) and `where,Heron`. For `where` print `Heron is based at Ash Bay`, `Heron has no home port` if the port is gone, or `No boat Heron`. The starter keeps the home as `Option<Rc<Port>>`, which keeps closed ports alive. Change it to a Weak link."
+    hints:
+      - "Closing a port removes it from `ports`. Who else still owns it in the starter?"
+      - "`home: Weak<Port>`, filled with `Rc::downgrade(&port)`."
+      - "`match boat.home.upgrade() { Some(port) => ..., None => ... }` in the branch for `where`."
+    mustUse:
+      - { pattern: "Rc\\s*::\\s*downgrade", say: "The output is right. Please make the link with Rc::downgrade." }
+      - { pattern: "\\.upgrade\\s*\\(", say: "Please read the link with upgrade." }
+    tests:
+      - { stdin: "7\nboat,Heron,Ash Bay\nboat,Swan,Ash Bay\nboat,Wren,Old Mill\nwhere,Heron\nclose,Ash Bay\nwhere,Swan\nwhere,Wren\n", expect: "Heron is based at Ash Bay\nSwan has no home port\nWren is based at Old Mill", about: "a port closes" }
+      - { stdin: "2\nboat,Heron,Ash Bay\nwhere,Swan\n", expect: "No boat Swan", about: "an unknown boat" }
+      - { stdin: "3\nboat,Heron,Ash Bay\nclose,Reed Point\nwhere,Heron\n", expect: "Heron is based at Ash Bay", about: "closing another port" }
+      - { stdin: "5\nboat,A,X\nclose,X\nboat,B,X\nwhere,A\nwhere,B\n", expect: "A has no home port\nB is based at X", hidden: true, about: "a port with the same name opens again" }
+    solutionNotes: "The list `ports` is the only owner of each port. A boat keeps a Weak link, so closing a port really drops it. The port that opens again with the same name is a new port: the old boat does not find it, because its link is to the old one."
+  - id: boats-count
+    title: How many boats look at a port
+    level: stretch
+    required: false
+    concept: strong-weak-count
+    story: "Halla wants to know how many boats are based at a port, without adding a counter."
+    task: "Start from the starter, which has the `boat`, `close` and `where` lines of the core exercise. Add `count,Ash Bay`: print `Ash Bay: 2 boats` with the number of boats based there, or `No port Reed Point` if the port does not exist (or is closed). Use the count of the Rc, not a counter of your own."
+    hints:
+      - "Each boat holds one Weak link to its port. Which count counts weak links?"
+      - "`Rc::weak_count(port)`."
+      - "`Some(port) => println!(\"{}: {} boats\", port.name, Rc::weak_count(port)),` inside a match on `ports.iter().find(...)`."
+    mustUse:
+      - { pattern: "Rc\\s*::\\s*weak_count", say: "The output is right. Please read the number from Rc::weak_count." }
+    tests:
+      - { stdin: "6\nboat,Heron,Ash Bay\nboat,Swan,Ash Bay\ncount,Ash Bay\ncount,Reed Point\nclose,Ash Bay\ncount,Ash Bay\n", expect: "Ash Bay: 2 boats\nNo port Reed Point\nNo port Ash Bay", about: "a count, an unknown port, a closed port" }
+      - { stdin: "1\ncount,Old Mill\n", expect: "No port Old Mill", about: "nothing yet" }
+      - { stdin: "3\nboat,A,X\nboat,B,Y\ncount,Y\n", expect: "Y: 1 boats", about: "two ports" }
+      - { stdin: "5\nboat,A,X\nboat,B,X\nboat,C,X\nwhere,B\ncount,X\n", expect: "B is based at X\nX: 3 boats", hidden: true, about: "a where line does not change the count" }
+    solutionNotes: "`where` calls `upgrade`, which makes a strong owner for a moment, but a Weak link is not changed by it, so the weak count stays right. The count is the number of boats that look at the port, without owning it."
+ownWords:
+  prompt: "Pim asks: \"Why can a port and its boat not simply hold each other with Rc, and what does Weak do?\" Explain it."
+  model: "If the port owns the boat with an Rc and the boat owns the port with an Rc, then at the end each still has one owner: the other. Neither count reaches 0, so neither value is ever dropped, and the memory is lost until the program ends. Rust does not warn about it. A Weak link points to the value but is not counted as an owner. Rc::downgrade makes one, and upgrade gives Some(owner) while the value still lives, or None when it is gone. Only the strong count decides when a value is dropped. So ownership goes one way, from the port to its boats, and the link back is Weak. Rc::weak_count says how many such links there are."
+references:
+  - { title: "The Rust Programming Language: Reference cycles can leak memory", url: "https://doc.rust-lang.org/book/ch15-06-reference-cycles.html" }
+  - { title: "Standard library: std::rc::Weak", url: "https://doc.rust-lang.org/std/rc/struct.Weak.html" }
+  - { title: "Standard library: Rc::downgrade", url: "https://doc.rust-lang.org/std/rc/struct.Rc.html#method.downgrade" }

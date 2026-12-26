@@ -1,0 +1,580 @@
+id: the-route-graph
+kind: project
+title: The route graph
+tagline: Ports, boats and routes in one network. Boats are shared between ports, delays are written once, and a port that closes is really gone. Box, Rc, RefCell, Weak and Drop in one program.
+minutes: 110
+after: drop
+context:
+- The Lake Line now runs on three lakes, and the office wants the whole network in the program. Ports are served by boats, and one boat may serve several ports. When a boat is late, every port that it serves must show the same delay. When a port closes, it must really be removed, with all that depends on it.
+- 'The program reads commands, one per line, until the line `end`. The starter reads the lines and prints each one. Everything else is yours to design, with the tools of this module: `Rc` for a boat that many ports share, `RefCell` for the delay that changes, `Weak` for the link back to a port, and `Drop` for the message when a port is gone.'
+- Names are text. Each stage keeps what the stage before did, and adds more.
+rules:
+- Every command is one line, parts separated by commas, without spaces around the commas. Names may contain spaces and never contain a comma.
+- The last line is always `end`. Nothing is printed for `port`, `boat`, `home` or `delay` when they work.
+- 'Any line that is not a command, a command with the wrong number of parts, or a name that does not exist, prints `Unknown: <line>`. It never stops the program.'
+- Minutes are whole numbers of zero or more.
+starter: |
+  use std::io;
+
+  fn main() {
+      loop {
+          let line = read_line();
+          if line == "end" {
+              break;
+          }
+          println!("Line: {}", line);
+      }
+  }
+
+  fn read_line() -> String {
+      let mut line = String::new();
+      io::stdin().read_line(&mut line).unwrap();
+      String::from(line.trim())
+  }
+stages:
+- id: boats-in-ports
+  title: One boat, many ports
+  level: warm-up
+  concept: rc
+  story: 'Halla draws the network on the wall: ports, boats, and the boats that serve several ports. Before anything else, the program must hold it, with each boat only once.'
+  task: 'Commands: `port,Ash Bay` makes a port (nothing happens if it exists), `boat,Heron` makes a boat in the fleet (the same), and `serve,Ash Bay,Heron` lets the port serve the boat. Serving the same boat twice adds it only once. Every other line, and a `serve` with an unknown port or boat, prints `Unknown: <line>` at once. `report` prints each port in the order it was made, `Ash Bay: Heron, Swan` (boats in the order of `serve`), or `Ash Bay: no boats`, then each boat of the fleet, `Heron serves ports: 2`. A boat must exist once: every port holds the same boat, as an `Rc`.'
+  hints:
+  - A boat is held by the fleet and by each port that serves it. Which type has many owners?
+  - 'The fleet is a `Vec<Rc<Boat>>`, and a port keeps `Vec<Rc<Boat>>` of clones: `port.boats.push(Rc::clone(boat))`.'
+  - The number of ports is `Rc::strong_count(boat) - 1`, because the fleet holds one owner too.
+  mustUse:
+  - pattern: Rc\s*::\s*clone
+    say: The output is right. Please share each boat with Rc::clone.
+  - pattern: Rc\s*::\s*strong_count
+    say: Please read the number of ports from the count of the Rc.
+  tests:
+  - stdin: |
+      port,Ash Bay
+      port,Old Mill
+      port,Reed Point
+      boat,Heron
+      boat,Swan
+      serve,Ash Bay,Heron
+      serve,Old Mill,Heron
+      serve,Old Mill,Swan
+      serve,Old Mill,Swan
+      serve,Stonehaven,Heron
+      serve,Ash Bay,Wren
+      ferry
+      report
+      end
+    expect: |-
+      Unknown: serve,Stonehaven,Heron
+      Unknown: serve,Ash Bay,Wren
+      Unknown: ferry
+      Ash Bay: Heron
+      Old Mill: Heron, Swan
+      Reed Point: no boats
+      Heron serves ports: 2
+      Swan serves ports: 1
+    about: all commands, and lines that are not valid
+  - stdin: |
+      report
+      end
+    expect: ''
+    about: nothing but a report
+  - stdin: |
+      port,A
+      port,A
+      boat,X
+      boat,X
+      serve,A,X
+      serve,A,X
+      report
+      end
+    expect: |-
+      A: X
+      X serves ports: 1
+    about: the same port, boat and serve line twice
+  - stdin: |
+      boat,X
+      boat,Y
+      port,P
+      port,Q
+      serve,Q,Y
+      serve,P,X
+      serve,P,Y
+      serve,Q,X
+      report
+      report
+      end
+    expect: |-
+      P: X, Y
+      Q: Y, X
+      X serves ports: 2
+      Y serves ports: 2
+      P: X, Y
+      Q: Y, X
+      X serves ports: 2
+      Y serves ports: 2
+    about: the order of the boats in each port, and two reports
+    hidden: true
+  solution: |
+    use std::io;
+    use std::rc::Rc;
+
+    struct Boat {
+        name: String,
+    }
+
+    struct Port {
+        name: String,
+        boats: Vec<Rc<Boat>>,
+    }
+
+    fn main() {
+        let mut ports: Vec<Port> = Vec::new();
+        let mut fleet: Vec<Rc<Boat>> = Vec::new();
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            let parts: Vec<&str> = line.split(',').collect();
+            if parts[0] == "port" && parts.len() == 2 {
+                if !ports.iter().any(|p| p.name == parts[1]) {
+                    ports.push(Port { name: String::from(parts[1]), boats: Vec::new() });
+                }
+            } else if parts[0] == "boat" && parts.len() == 2 {
+                if !fleet.iter().any(|b| b.name == parts[1]) {
+                    fleet.push(Rc::new(Boat { name: String::from(parts[1]) }));
+                }
+            } else if parts[0] == "serve" && parts.len() == 3 {
+                let boat = fleet.iter().find(|b| b.name == parts[2]);
+                let port = ports.iter_mut().find(|p| p.name == parts[1]);
+                match (port, boat) {
+                    (Some(port), Some(boat)) => {
+                        if !port.boats.iter().any(|b| b.name == boat.name) {
+                            port.boats.push(Rc::clone(boat));
+                        }
+                    }
+                    _ => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "report" && parts.len() == 1 {
+                for port in &ports {
+                    if port.boats.is_empty() {
+                        println!("{}: no boats", port.name);
+                    } else {
+                        let names: Vec<&str> = port.boats.iter().map(|b| b.name.as_str()).collect();
+                        println!("{}: {}", port.name, names.join(", "));
+                    }
+                }
+                for boat in &fleet {
+                    println!("{} serves ports: {}", boat.name, Rc::strong_count(boat) - 1);
+                }
+            } else {
+                println!("Unknown: {}", line);
+            }
+        }
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: Rc::strong_count(boat) - 1
+    put: Rc::strong_count(boat)
+    why: the fleet's own owner is counted as a port
+  - find: '                    if !port.boats.iter().any(|b| b.name == boat.name) {'
+    put: '                    if true {'
+    why: a port that serves a boat twice holds it twice
+  - find: '            if !fleet.iter().any(|b| b.name == parts[1]) {'
+    put: '            if true {'
+    why: a boat that is made twice exists twice
+  solutionNotes: The fleet and every port hold the same boat, as an `Rc`. Nothing is copied, and the count of owners is the number of ports plus the fleet's own place. The lists `ports` and `fleet` are separate, so the borrows of `find` and `iter_mut` do not meet.
+- id: delays
+  title: A delay for every port
+  level: core
+  concept: refcell
+  story: The Heron is late, and it is late in every port that serves it. The delay must be written once.
+  task: 'Add `delay,Heron,15`: the minutes are added to the delay of the boat. A boat that does not exist, or minutes that are not a whole number of zero or more, print `Unknown: <line>`. In `report`, each boat in a port line shows its delay, `Old Mill: Heron (25 min), Swan (0 min)`. The rest stays as in stage 1.'
+  hints:
+  - Every port holds the same boat. Where must the delay be, so that one change reaches all ports?
+  - 'Put `delay: RefCell<u32>` in the Boat. `*boat.delay.borrow_mut() += minutes;` changes it, through the Rc.'
+  - Read it with `b.delay.borrow()` in the `format!` of the report. Parse the minutes into a `Result` first, and check the boat and the number together with a `match`.
+  mustUse:
+  - pattern: RefCell
+    say: The output is right. Please keep the delay in a RefCell, inside the shared boat.
+  - pattern: borrow_mut\s*\(
+    say: Please change the delay with borrow_mut.
+  tests:
+  - stdin: |
+      port,Ash Bay
+      port,Old Mill
+      port,Reed Point
+      boat,Heron
+      boat,Swan
+      serve,Ash Bay,Heron
+      serve,Old Mill,Heron
+      serve,Old Mill,Swan
+      serve,Old Mill,Swan
+      serve,Stonehaven,Heron
+      serve,Ash Bay,Wren
+      ferry
+      delay,Heron,15
+      delay,Swan,x
+      delay,Wren,5
+      delay,Heron,10
+      delay,Swan,-3
+      report
+      end
+    expect: |-
+      Unknown: serve,Stonehaven,Heron
+      Unknown: serve,Ash Bay,Wren
+      Unknown: ferry
+      Unknown: delay,Swan,x
+      Unknown: delay,Wren,5
+      Unknown: delay,Swan,-3
+      Ash Bay: Heron (25 min)
+      Old Mill: Heron (25 min), Swan (0 min)
+      Reed Point: no boats
+      Heron serves ports: 2
+      Swan serves ports: 1
+    about: delays on a shared boat, and wrong delay lines
+  - stdin: |
+      port,A
+      boat,X
+      serve,A,X
+      report
+      end
+    expect: |-
+      A: X (0 min)
+      X serves ports: 1
+    about: no delays
+  - stdin: |
+      boat,X
+      delay,X,7
+      port,A
+      serve,A,X
+      report
+      end
+    expect: |-
+      A: X (7 min)
+      X serves ports: 1
+    about: a delay before the boat is in a port
+  - stdin: |
+      port,A
+      port,B
+      boat,X
+      serve,A,X
+      serve,B,X
+      delay,X,0
+      delay,X,30
+      delay,X,30
+      delay,X,1
+      report
+      end
+    expect: |-
+      A: X (61 min)
+      B: X (61 min)
+      X serves ports: 2
+    about: a delay of zero, and delays that add up
+    hidden: true
+  solution: |
+    use std::cell::RefCell;
+    use std::io;
+    use std::rc::Rc;
+
+    struct Boat {
+        name: String,
+        delay: RefCell<u32>,
+    }
+
+    struct Port {
+        name: String,
+        boats: Vec<Rc<Boat>>,
+    }
+
+    fn main() {
+        let mut ports: Vec<Port> = Vec::new();
+        let mut fleet: Vec<Rc<Boat>> = Vec::new();
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            let parts: Vec<&str> = line.split(',').collect();
+            if parts[0] == "port" && parts.len() == 2 {
+                if !ports.iter().any(|p| p.name == parts[1]) {
+                    ports.push(Port { name: String::from(parts[1]), boats: Vec::new() });
+                }
+            } else if parts[0] == "boat" && parts.len() == 2 {
+                if !fleet.iter().any(|b| b.name == parts[1]) {
+                    fleet.push(Rc::new(Boat { name: String::from(parts[1]), delay: RefCell::new(0) }));
+                }
+            } else if parts[0] == "serve" && parts.len() == 3 {
+                let boat = fleet.iter().find(|b| b.name == parts[2]);
+                let port = ports.iter_mut().find(|p| p.name == parts[1]);
+                match (port, boat) {
+                    (Some(port), Some(boat)) => {
+                        if !port.boats.iter().any(|b| b.name == boat.name) {
+                            port.boats.push(Rc::clone(boat));
+                        }
+                    }
+                    _ => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "delay" && parts.len() == 3 {
+                let minutes: Result<u32, _> = parts[2].parse();
+                match (fleet.iter().find(|b| b.name == parts[1]), minutes) {
+                    (Some(boat), Ok(minutes)) => *boat.delay.borrow_mut() += minutes,
+                    _ => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "report" && parts.len() == 1 {
+                for port in &ports {
+                    if port.boats.is_empty() {
+                        println!("{}: no boats", port.name);
+                    } else {
+                        let names: Vec<String> = port.boats.iter().map(|b| format!("{} ({} min)", b.name, b.delay.borrow())).collect();
+                        println!("{}: {}", port.name, names.join(", "));
+                    }
+                }
+                for boat in &fleet {
+                    println!("{} serves ports: {}", boat.name, Rc::strong_count(boat) - 1);
+                }
+            } else {
+                println!("Unknown: {}", line);
+            }
+        }
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: (Some(boat), Ok(minutes)) => *boat.delay.borrow_mut() += minutes,
+    put: (Some(boat), Ok(minutes)) => *boat.delay.borrow_mut() = minutes,
+    why: a new delay replaces the old one instead of adding
+  - find: |2-
+                      _ => println!("Unknown: {}", line),
+                  }
+              } else if parts[0] == "report"
+    put: |2-
+                      _ => {}
+                  }
+              } else if parts[0] == "report"
+    why: a wrong delay line is skipped without a message
+  solutionNotes: 'The boat is shared, so the delay must be changeable through a shared link: `RefCell` inside the `Rc`. One `borrow_mut` writes it, and every port reads the same number, because there is only one boat. The guard ends at the end of each statement, so no two guards meet.'
+- id: closing
+  title: Closing a port
+  level: stretch
+  required: false
+  concept: weak
+  story: A port closes for the winter. Its boats keep sailing from the other ports, and a boat that was based there has no home any more. When a port is closed, it must really be gone.
+  task: 'Add `home,Heron,Ash Bay`, which gives the boat a home port, and `close,Ash Bay`, which removes the port from the network (an unknown port gives `Unknown: <line>`, as does an unknown name in `home`). A port prints `Closed <name>` when it is dropped, so also at the end of the program, for each port that remains, in the order of the list. In `report`, each boat shows `Heron serves ports: 2, home: Ash Bay`, with `home: none` if it has no home or the home is closed. The boat must not keep a closed port alive.'
+  hints:
+  - If the boat owned its home port, would `close` really drop it? Which link does not own?
+  - 'Keep `home: RefCell<Weak<Port>>` in the boat, set with `Rc::downgrade(port)`, and read it with `upgrade()`.'
+  - '`impl Drop for Port` prints `Closed <name>`. The port must be an `Rc<Port>` in `ports`, with its boats in a `RefCell<Vec<Rc<Boat>>>`.'
+  mustUse:
+  - pattern: Weak\s*<\s*Port\s*>
+    say: The output is right. Please keep the home as a Weak<Port>.
+  - pattern: impl\s+Drop\s+for\s+Port
+    say: Please print the closing line from impl Drop for Port.
+  tests:
+  - stdin: |
+      port,Ash Bay
+      port,Old Mill
+      boat,Heron
+      boat,Swan
+      serve,Ash Bay,Heron
+      serve,Old Mill,Heron
+      serve,Old Mill,Swan
+      delay,Heron,20
+      home,Heron,Ash Bay
+      home,Swan,Reed Point
+      report
+      close,Ash Bay
+      close,Reed Point
+      report
+      end
+    expect: |-
+      Unknown: home,Swan,Reed Point
+      Ash Bay: Heron (20 min)
+      Old Mill: Heron (20 min), Swan (0 min)
+      Heron serves ports: 2, home: Ash Bay
+      Swan serves ports: 1, home: none
+      Closed Ash Bay
+      Unknown: close,Reed Point
+      Old Mill: Heron (20 min), Swan (0 min)
+      Heron serves ports: 1, home: none
+      Swan serves ports: 1, home: none
+      Closed Old Mill
+    about: homes, a port that closes, and an unknown port
+  - stdin: |
+      port,A
+      boat,X
+      serve,A,X
+      home,X,A
+      report
+      end
+    expect: |-
+      A: X (0 min)
+      X serves ports: 1, home: A
+      Closed A
+    about: no port ever closes
+  - stdin: |
+      port,A
+      boat,X
+      serve,A,X
+      report
+      end
+    expect: |-
+      A: X (0 min)
+      X serves ports: 1, home: none
+      Closed A
+    about: a boat without a home
+  - stdin: |
+      port,A
+      boat,X
+      serve,A,X
+      home,X,A
+      close,A
+      port,A
+      report
+      end
+    expect: |-
+      Closed A
+      A: no boats
+      X serves ports: 0, home: none
+      Closed A
+    about: a closed port opens again as a new port
+    hidden: true
+  solution: |
+    use std::cell::RefCell;
+    use std::io;
+    use std::rc::{Rc, Weak};
+
+    struct Boat {
+        name: String,
+        delay: RefCell<u32>,
+        home: RefCell<Weak<Port>>,
+    }
+
+    struct Port {
+        name: String,
+        boats: RefCell<Vec<Rc<Boat>>>,
+    }
+
+    impl Drop for Port {
+        fn drop(&mut self) {
+            println!("Closed {}", self.name);
+        }
+    }
+
+    fn main() {
+        let mut ports: Vec<Rc<Port>> = Vec::new();
+        let mut fleet: Vec<Rc<Boat>> = Vec::new();
+        loop {
+            let line = read_line();
+            if line == "end" {
+                break;
+            }
+            let parts: Vec<&str> = line.split(',').collect();
+            if parts[0] == "port" && parts.len() == 2 {
+                if !ports.iter().any(|p| p.name == parts[1]) {
+                    ports.push(Rc::new(Port { name: String::from(parts[1]), boats: RefCell::new(Vec::new()) }));
+                }
+            } else if parts[0] == "boat" && parts.len() == 2 {
+                if !fleet.iter().any(|b| b.name == parts[1]) {
+                    fleet.push(Rc::new(Boat { name: String::from(parts[1]), delay: RefCell::new(0), home: RefCell::new(Weak::new()) }));
+                }
+            } else if parts[0] == "serve" && parts.len() == 3 {
+                let boat = fleet.iter().find(|b| b.name == parts[2]);
+                let port = ports.iter().find(|p| p.name == parts[1]);
+                match (port, boat) {
+                    (Some(port), Some(boat)) => {
+                        let known = port.boats.borrow().iter().any(|b| b.name == boat.name);
+                        if !known {
+                            port.boats.borrow_mut().push(Rc::clone(boat));
+                        }
+                    }
+                    _ => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "delay" && parts.len() == 3 {
+                let minutes: Result<u32, _> = parts[2].parse();
+                match (fleet.iter().find(|b| b.name == parts[1]), minutes) {
+                    (Some(boat), Ok(minutes)) => *boat.delay.borrow_mut() += minutes,
+                    _ => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "home" && parts.len() == 3 {
+                match (fleet.iter().find(|b| b.name == parts[1]), ports.iter().find(|p| p.name == parts[2])) {
+                    (Some(boat), Some(port)) => *boat.home.borrow_mut() = Rc::downgrade(port),
+                    _ => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "close" && parts.len() == 2 {
+                match ports.iter().position(|p| p.name == parts[1]) {
+                    Some(i) => {
+                        ports.remove(i);
+                    }
+                    None => println!("Unknown: {}", line),
+                }
+            } else if parts[0] == "report" && parts.len() == 1 {
+                for port in &ports {
+                    let boats = port.boats.borrow();
+                    if boats.is_empty() {
+                        println!("{}: no boats", port.name);
+                    } else {
+                        let names: Vec<String> = boats.iter().map(|b| format!("{} ({} min)", b.name, b.delay.borrow())).collect();
+                        println!("{}: {}", port.name, names.join(", "));
+                    }
+                }
+                for boat in &fleet {
+                    let home = match boat.home.borrow().upgrade() {
+                        Some(port) => port.name.clone(),
+                        None => String::from("none"),
+                    };
+                    println!("{} serves ports: {}, home: {}", boat.name, Rc::strong_count(boat) - 1, home);
+                }
+            } else {
+                println!("Unknown: {}", line);
+            }
+        }
+    }
+
+    fn read_line() -> String {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        String::from(line.trim())
+    }
+  wrong:
+  - find: |2
+                          ports.remove(i);
+    put: |2
+                          let _ = i;
+    why: the port is never removed
+  - find: Rc::strong_count(boat) - 1, home
+    put: Rc::strong_count(boat), home
+    why: the fleet's own owner is counted as a port
+  - find: |2
+              println!("Closed {}", self.name);
+    put: ''
+    why: the port says nothing when it is dropped
+  - find: None => String::from("none"),
+    put: None => String::from("closed"),
+    why: the wrong word for a boat without a home
+  solutionNotes: 'Ownership goes one way: the list `ports` owns each port, each port owns its boats, and a boat only watches its home through a Weak link. So `close` really ends the port: its Drop prints at that moment, its boats lose one owner, and `upgrade` gives None from then on. With an `Rc` as the link back, the port would have stayed alive, and its Drop would only have printed at the end of the program, if at all.'
+debrief:
+  idea: 'The network has **owners and watchers**. The fleet owns the boats, and every port owns a share of the boats that it serves, through an `Rc`. The delay is a `RefCell` inside the boat, so that one write reaches all owners. The list `ports` owns the ports, and a boat only watches its home through a `Weak` link. So each value has a clear owner, and the end of a value is visible: the `Closed` line comes at the moment the last owner goes.'
+  cost: 'Each boat is on the heap with two counters. Each `borrow` and `borrow_mut` checks a number, and a mistake in the order of guards is a panic and not an error when building. For twelve boats and five ports, this costs nothing you could measure. The real price is in reading: you must always ask who owns what, and where the guards end.'
+  other:
+  - title: Indexes instead of Rc
+    text: 'Keep all boats in one `Vec<Boat>` and let ports hold the index of a boat (a number). No Rc, no RefCell, no Weak. A delay is `fleet[i].delay += 15`. This is often the simplest and fastest design. Its price: an index does not stop you from using a boat that was removed, so you must keep that in order yourself.'
+  - title: Ownership only from the top
+    text: The `main` function owns the fleet and the ports, and functions get `&mut` of both. A port holds only the **name** of a boat, and looks it up in the fleet. The borrow checker does all the work. This needs a lookup for each use.
+  - title: Arc and Mutex
+    text: If the ticket machines must read the delays from several threads, `Rc<RefCell<T>>` is refused. The same design with `Arc<Mutex<T>>` is the next module.
+  mistakes:
+  - 'Giving the boat a strong link to its home port: `close` then removes the port from the list, but it is not dropped, and its message never appears in time.'
+  - 'Keeping a `borrow()` guard in a `let` while calling `borrow_mut` on the same boat: the program panics with `already borrowed`.'
+  - Counting `Rc::strong_count` as the number of ports, and forgetting that the fleet holds an owner too.
+  - 'Calling `upgrade().unwrap()` on a home that may be closed: the program stops at the first closed port.'
+  spot: 'Everything that has shared, changing objects with a life of their own looks like this: the windows of a desktop program, the nodes of a scene, the sessions of a server. Now you can see who owns what in their code, and where the watchers are.'

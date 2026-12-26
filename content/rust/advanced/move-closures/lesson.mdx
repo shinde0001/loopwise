@@ -1,0 +1,221 @@
+=== open | The list that belongs to main
+
+Each machine thread should check the list of bookings of its port. The list lives in main. The thread only reads it, and main waits with `join`. It looks harmless:
+
+<Code name="forgot-move" title="A thread that borrows the list" edit />
+
+Rust refuses: `closure may outlive the current function, but it borrows bookings`.
+
+<Say who="Pim" role="ticket window">But main waits for the thread! The list cannot go away before the thread has finished.</Say>
+
+<Say who="Halla" role="harbour master">You know that. Rust does not. All it sees is a thread that may run for as long as it likes. We have to tell Rust who owns the list.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Who owns what the thread uses
+
+### A thread may outlive its parent
+
+A normal closure **borrows** the variables it uses, if borrowing is enough. That is fine when the closure ends before the variable does. A thread is different: after `spawn`, the new thread runs on its own, and Rust cannot see when it will end. It could still be running after the function that started it has returned, and all its local variables are gone.
+
+So `spawn` makes a rule: the closure must not hold a borrow of anything local. It must **own** what it needs. In the standard library this is written `'static`, which means "needs nothing that ends earlier than the program".
+
+<Ask id="why-refuse" />
+
+### move gives the data away
+
+The word `move` before the bars changes how the closure takes its variables: it does not borrow them, it takes them in.
+
+<Code name="moved-away" title="After move, the name is gone" edit />
+
+- A value that is **not Copy**, such as a `Vec` or a `String`, moves into the closure. The old name is no longer valid, and Rust refuses any later use.
+- A value that is **Copy**, such as a number, is copied into the closure. The old name stays valid.
+
+<Code name="copy-stays" title="A number is copied" edit />
+
+<Ask id="what-move" />
+
+<Ask id="fill-move" />
+
+<Ask id="predict-copy" />
+
+<Ask id="predict-moved" />
+
+### A try for each case
+
+Choose a way to give the list of bookings to the thread. Predict what Rust says before you look.
+
+<MoveLabRsa />
+
+### Four ways to keep what you need
+
+When the thread needs data that main also needs, you have these choices:
+
+| Way | When | Cost |
+|---|---|---|
+| `move`, and main never uses it again | main is finished with the data | nothing |
+| `clone` first, and move the clone | main needs the original, and the data is small | a copy |
+| `to_vec` of the part that the thread needs | the thread needs only a slice | a copy of the part |
+| move it in, return it from the closure | the thread changes the data and main wants it back | nothing |
+
+<Code name="clone-first" title="Clone first, then move" edit />
+
+<Code name="give-back" title="There and back again" edit />
+
+<Ask id="clone-or-move" />
+
+<Note>
+
+**The idea in three lines**
+
+- A thread may live longer than the function that starts it, so it must own what it uses.
+- `move` takes the variables into the closure: a value moves, a number is copied.
+- To keep data in main, clone it, copy the part you need, or take it back from `join`.
+
+</Note>
+
+=== inside | What move really does
+
+### A closure is a small struct
+
+Every closure is a small value that holds the variables it captured. Without `move`, it holds references to them. With `move`, it holds the values themselves. When you give such a closure to `spawn`, the whole struct goes to the new thread. A closure that holds references would carry pointers to the stack of main into a thread that may outlive that stack. That is the danger that Rust stops.
+
+### Not only the compiler message
+
+A borrow that you made yourself is refused too, even with `move`. This closure moves only the reference `look`, not the list behind it, and the list still belongs to main:
+
+<Code name="borrowed-ref" title="Moving a borrow is not enough" edit />
+
+The message now is `bookings does not live long enough`: the same fear, said another way.
+
+<Ask id="static-meaning" />
+
+<Deeper title="For the curious: what 'static really means">
+
+`'static` does not say "lives forever". It says "does not borrow anything that can end earlier". A `String` owned by the closure is `'static` in this sense, although it is freed when the thread ends. A text literal such as `"Ash Bay"` is stored in the program itself and is also `'static`. A reference to a local variable is not.
+
+This is why `thread::spawn(|| println!("Ash Bay"))` works without `move`: nothing local is used.
+
+</Deeper>
+
+=== read | Read the two halves
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Replace `to_vec()` for the first half by a borrow `&names[..2]` and read the message. Then put `println!("{}", first.len());` after the first `spawn` and read that message too.
+
+=== predict | What does Rust say?
+
+<Ask id="bug-use-after" />
+
+<Ask id="order-clone" />
+
+<Ask id="predict-back" />
+
+=== write | Two halves of the fares
+
+<Say who="Halla" role="harbour master">Split the list of fares, let two threads add the halves, and keep the whole list in main for the report.</Say>
+
+<Code name="write-it" title="Two threads, two halves" edit />
+
+<Try>
+
+- Split into three parts instead of two: `fares[..2]`, `fares[2..4]`, `fares[4..]`.
+- Remove one `to_vec()` and write `&fares[..3]`. Read the message.
+- Write `main` so that it prints `fares.len()` before joining. Does it still work?
+- Return the half together with its sum from the thread, as a pair, and print both.
+
+</Try>
+
+=== solve | Owning at work
+
+<Exercise id="one-name-one-thread" />
+
+<Exercise id="two-halves" />
+
+<Exercise id="sorted-and-back" />
+
+=== judge | Use it well
+
+### Which way to choose?
+
+| You want | Use |
+|---|---|
+| a number or a small Copy value in the thread | `move`, the original stays |
+| main is done with the data | `move`, nothing else |
+| main needs the data and it is small | clone, then `move` the clone |
+| each thread works on its own part of a big list | `to_vec` of each part |
+| a thread changes data that main wants back | move in, return, `join` |
+| many threads read the same big data | not yet: the next lessons show how to share |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Writing move and then using the value">
+
+`move` is a promise that the thread owns the value. A later use in main is refused. Read the message `borrow of moved value`: it points to the line where the move happened.
+
+</Trap>
+
+<Trap title="Cloning a huge list for each thread">
+
+A clone of 100 MB for each of eight threads is 800 MB. Copy only the part that each thread needs, or learn to share (coming up).
+
+</Trap>
+
+<Trap title="Moving a reference and expecting it to work">
+
+`let look = &list;` followed by `move || look.len()` moves only the reference. The list stays in main, and Rust still says it does not live long enough.
+
+</Trap>
+
+<Trap title="Forgetting that the loop variable is borrowed">
+
+In `for id in 1..=3`, a closure without `move` borrows `id`, which ends with each round of the loop. The thread would outlive it. Always write `move` in a loop that spawns.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web servers**: each connection is moved into a thread or a task, which owns it until the answer is sent.
+- **Pipelines**: a thread takes a batch, processes it and gives the result back.
+- **Other languages**: in Java or Python, a thread may use any variable, and a mistake shows up only when the program runs. In Rust, this is checked while building.
+
+### Interview questions
+
+<Interview q="Why does thread::spawn require a 'static closure?">
+The new thread may outlive the function that spawned it, and Rust does not know when it ends. A borrow of a local variable could then point to freed stack memory. `'static` means the closure holds no borrow that can end earlier, which in practice means it owns its data or uses only static data.
+</Interview>
+
+<Interview q="What does move do to a Copy type, and to a Vec?">
+A `Copy` type is copied into the closure, and the original stays usable. A `Vec` is moved: the closure becomes its owner and the old binding can no longer be used.
+</Interview>
+
+<Interview q="How can main use data again after a thread has used it?">
+Clone the data first and move the clone, or move only a copy of the part that is needed, or move the data into the thread, return it from the closure and take it back from the join handle. Sharing without copying needs `Arc`, which comes later.
+</Interview>
+
+### What this connects to
+
+Every thread so far got its data at the start and gave one result at the end. The next lesson lets threads send results while they work, with **channels**. After that comes real sharing, with `Arc` and `Mutex`.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">Each machine gets its own list, and main still has the whole one for the report.</Say>
+
+A new wish comes from the ticket hall. The machines should not wait until the end of the day to report. Each sale should arrive at the office as it happens, while the machines keep working.
+
+<Say who="Halla" role="harbour master">A result that comes back through `join` arrives once, at the end. We need a pipe that carries many small messages from many threads to one reader.</Say>
+
+**Next time:** sending messages between threads with channels.
+
+<Finish />

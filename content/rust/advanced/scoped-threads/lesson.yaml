@@ -1,0 +1,347 @@
+id: scoped-threads
+title: Scoped threads and Send and Sync
+tagline: "A scoped thread cannot outlive its block, so it may borrow. Send and Sync are the two promises that decide what a thread may carry or share."
+minutes: 35
+concepts: [scoped-thread, scope-join, borrow-in-thread, chunks-mut, send, sync, auto-trait]
+requires: [mutex-and-arc]
+goals:
+  - Start threads with `thread::scope` that borrow data from the function, without `Arc` and without copies
+  - Give each scoped thread its own part of a list to change, with `chunks_mut`
+  - Explain `Send` (may move to another thread) and `Sync` (may be shared between threads)
+  - Predict which types Rust accepts in a thread, and which it refuses, and say why
+example:
+  output: |
+    195 + 180 = 375
+    Fares in main: 8
+  lines:
+    "1": "The thread tools."
+    "4": "A list of eight fares. It stays in main, and it is never cloned."
+    "5": "`split_at` cuts the list into two borrowed parts: the first four fares and the last four. Nothing is copied."
+    "6": "`thread::scope` opens a block with a handle `s`. Every thread started with `s.spawn` inside it is joined automatically before the block ends. The block gives back a value: here the pair of sums."
+    "7": "The first thread borrows `left` and adds it up. There is no `move`, and there is no `Arc`, because this thread cannot outlive the block."
+    "8": "The second thread does the same with `right`. They run side by side."
+    "9": "Wait for both and give back their sums. This pair is the value of the whole `scope` block."
+    "10": "The scope ends here. At this point, all threads of the scope are finished, so the borrows are over."
+    "11": "Prints the two sums and their total."
+    "12": "main never lost the list, because only borrows were made."
+demos:
+  borrow-many: { output: "North Pier: 40\nAsh Bay: 55\nOld Mill: 30\n3 ports are still in main\n" }
+  chunks-mut: { output: "[50, 65, 40, 80, 35, 70]\n" }
+  two-mut-refused: { fails: two-mutable-borrows }
+  cell-refused: { fails: not-sync }
+  scope-mutex: { output: "200\n" }
+  send-not-sync: { output: "2\n" }
+  write-it: { output: "highest of each part: [55, 70, 80]\nhighest of all: 80\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: scoped-thread
+    prompt: "Four threads must read one big list of fares in main, and all of them are finished long before main ends. What do you want from Rust?"
+    options:
+      - { text: "A way to tell Rust that the threads end before the list does, so they may simply borrow it", correct: true }
+      - { text: "A copy of the list for each thread, always", why: "That works, and costs memory and time. Is there no way to avoid it?", mistake: always-copy }
+      - { text: "A global variable for the list", why: "A global could be changed by anyone, at any time. Rust offers a better tool.", mistake: use-global }
+      - { text: "No threads: reading a list is too small a job", why: "The question is about a big list. Threads help when the pieces are big.", mistake: always-copy }
+    explain: "That is a **scoped thread**: it is started inside a block, and the block waits for it. Inside the block, the borrow is safe."
+  - id: what-scope
+    type: choice
+    concept: scoped-thread
+    prompt: "What does `thread::scope(|s| { ... })` guarantee?"
+    options:
+      - { text: "All threads started with `s.spawn` are finished when the call returns", correct: true }
+      - { text: "The threads run one after another", why: "They run side by side. The scope only waits for them at the end.", mistake: scope-sequential }
+      - { text: "The threads cannot read anything from main", why: "Reading main's data is exactly what scoped threads are for.", mistake: scope-sequential }
+      - { text: "The threads can outlive the function", why: "That would need `'static` data. A scoped thread cannot outlive its scope.", mistake: scope-sequential }
+    explain: "Because the scope joins everything at its end, nothing a thread borrowed can be gone before the thread is finished. That is why Rust allows borrows here."
+  - id: fill-scope
+    type: blank
+    concept: scoped-thread
+    prompt: "Fill the gap, so that the thread may borrow `fares` without `move`."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let fares = vec![40, 55, 30];
+          let total = thread::____(|s| {
+              s.spawn(|| fares.iter().sum::<u32>()).join().unwrap()
+          });
+          println!("{} of {}", total, fares.len());
+      }
+    accept: ["scope"]
+    hint: The function that opens a block in which threads may borrow.
+    explain: "`thread::scope` runs the closure, joins all threads at its end, and gives back the closure's value. The program prints `125 of 3`."
+  - id: predict-scope
+    type: output
+    concept: borrow-in-thread
+    prompt: "Two scoped threads read the same list. What appears?"
+    code: |
+      use std::thread;
+
+      fn main() {
+          let seats = vec![12, 7, 20, 3];
+          let (small, big) = thread::scope(|s| {
+              let a = s.spawn(|| seats.iter().min().unwrap());
+              let b = s.spawn(|| seats.iter().max().unwrap());
+              (a.join().unwrap(), b.join().unwrap())
+          });
+          println!("{} {} {}", small, big, seats.len());
+      }
+    answer: "3 20 4"
+    hint: Both threads only read. The list is still whole afterwards.
+    explain: "Reading the same list from two threads is fine, because a shared borrow `&` may exist many times at once. The threads give back the smallest (3) and the largest (20), and main still has four items."
+  - id: scope-ends
+    type: choice
+    concept: scope-join
+    prompt: "A scoped thread is started with `s.spawn(...)`, and its handle is thrown away without `join`. The scope block ends. What happens to the thread?"
+    options:
+      - { text: "It is stopped at once, like a thread in main", why: "That is what happens with `thread::spawn` when main ends. A scope waits.", mistake: scope-sequential }
+      - { text: "The scope waits for it automatically before the call returns", correct: true }
+      - { text: "Rust refuses to build the program", why: "Not joining is allowed in a scope.", mistake: scope-sequential }
+      - { text: "It goes on running after the scope", why: "A scoped thread cannot outlive its scope.", mistake: scope-sequential }
+    explain: "A scope joins what you did not join. If a scoped thread panics, `scope` itself panics after all threads have ended."
+  - id: bug-two-mut
+    type: bug
+    concept: borrow-in-thread
+    prompt: "Rust refuses: cannot borrow `sold` as mutable more than once at a time. Choose the line that makes the second borrow."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let mut sold = 0;
+          thread::scope(|s| {
+              s.spawn(|| sold += 1);
+              s.spawn(|| sold += 1);
+          });
+          println!("{}", sold);
+      }
+    line: 7
+    hint: The first thread already holds the only `&mut`.
+    explain: "Two threads changing one number at the same time is a data race, and the borrow rules stop it as always. Use a `Mutex` (`sold` becomes a `Mutex<i32>`), or give each thread its own part."
+  - id: fill-chunks
+    type: output
+    concept: chunks-mut
+    prompt: "Each thread changes its own part of the list. What appears?"
+    code: |
+      use std::thread;
+
+      fn main() {
+          let mut seats = vec![1, 2, 3, 4, 5];
+          thread::scope(|s| {
+              for part in seats.chunks_mut(2) {
+                  s.spawn(move || {
+                      for seat in part.iter_mut() {
+                          *seat *= 10;
+                      }
+                  });
+              }
+          });
+          println!("{:?}", seats);
+      }
+    answer: "[10, 20, 30, 40, 50]"
+    hint: "Three threads: the parts are [1, 2], [3, 4] and [5]."
+    explain: "`chunks_mut(2)` cuts the list into non-overlapping parts, each lent for changing to one thread. No two threads touch the same item, so the borrow rules are satisfied without a lock."
+  - id: send-meaning
+    type: choice
+    concept: send
+    prompt: "What does it mean that a type is `Send`?"
+    options:
+      - { text: "A value of the type may be moved to another thread", correct: true }
+      - { text: "The type has a method called send", why: "`Send` is a promise, not a method.", mistake: send-is-method }
+      - { text: "The type may be put into a channel only", why: "Channels are one use. `thread::spawn` needs it too.", mistake: send-is-method }
+      - { text: "A reference to the value may be shared by several threads", why: "That is the other trait, `Sync`.", mistake: send-sync-same }
+    explain: "`Send`: the owner may change from one thread to another. Most types are Send. `Rc` is not, because its count is not safe across threads."
+  - id: sync-meaning
+    type: choice
+    concept: sync
+    prompt: "What does it mean that a type is `Sync`?"
+    options:
+      - { text: "A shared reference `&T` may be used by several threads at the same time", correct: true }
+      - { text: "The type waits for other threads", why: "That would be a lock. `Sync` is a promise about sharing a borrow.", mistake: send-is-method }
+      - { text: "A value of the type may be moved to another thread", why: "That is `Send`.", mistake: send-sync-same }
+      - { text: "The type is always the same in every thread", why: "Not a thing in Rust. It says that reading through `&` from many threads is safe.", mistake: send-sync-same }
+    explain: "`Sync`: `&T` is `Send`, so a borrow may go to another thread. `Mutex<i32>` is Sync, and `Cell<i32>` is not, because two threads could call `set` through the same `&Cell` at once."
+  - id: which-refused
+    type: choice
+    concept: sync
+    prompt: "Two scoped threads both use `&counter`. Which `counter` does Rust refuse?"
+    options:
+      - { text: "`Mutex::new(0)`", why: "A Mutex is made for being shared.", mistake: send-sync-same }
+      - { text: "`Cell::new(0)`", correct: true }
+      - { text: "`AtomicU32::new(0)`", why: "An atomic is changed in single steps, so sharing is safe.", mistake: send-sync-same }
+      - { text: "`0`", why: "Two threads may read the same number.", mistake: send-sync-same }
+    explain: "`Cell` changes its value through a shared reference, with no protection. If two threads did that, it would be a data race, so Cell is not Sync. Rust says `Cell<i32> cannot be shared between threads safely`."
+  - id: order-scoped
+    type: order
+    concept: scoped-thread
+    prompt: "Put the lines in the right order, so that a scoped thread adds up a list that main keeps. One line does not belong."
+    lines:
+      - "let fares = vec![30, 40];"
+      - "let total = std::thread::scope(|s| s.spawn(|| fares.iter().sum::<u32>()).join().unwrap());"
+      - "println!(\"{} {}\", total, fares.len());"
+    extra:
+      - "let total = std::thread::spawn(|| fares.iter().sum::<u32>()).join().unwrap();"
+    hint: The list must exist before the thread borrows it.
+    explain: "The list is made first, then the scope borrows it, and main prints with the list still in hand. The extra line uses a plain `spawn`, which Rust refuses for a borrowed list."
+check:
+  - id: c-scope
+    type: choice
+    concept: scoped-thread
+    prompt: "Why may a scoped thread borrow a local variable, when a thread from `thread::spawn` may not?"
+    options:
+      - { text: "The scope joins the thread before the variable can end", correct: true }
+      - { text: "Scoped threads copy the variable", why: "They borrow it. Nothing is copied.", mistake: always-copy }
+      - { text: "Scoped threads are faster", why: "Speed is not the reason.", mistake: scope-sequential }
+      - { text: "Scoped threads run in the main thread", why: "They are real threads.", mistake: scope-sequential }
+    explain: "The borrow cannot outlive the thread, because the thread cannot outlive the scope, and the scope is inside the function."
+  - id: c-output
+    type: output
+    concept: borrow-in-thread
+    prompt: "What appears?"
+    code: |
+      use std::thread;
+
+      fn main() {
+          let names = vec!["Ida", "Omar"];
+          let count = thread::scope(|s| {
+              let handle = s.spawn(|| names.len());
+              handle.join().unwrap()
+          });
+          println!("{} {}", count, names.len());
+      }
+    answer: "2 2"
+    hint: The thread only borrows `names`.
+    explain: "The thread reads `names.len()`, which is 2, and main still has its list: `2 2`."
+  - id: c-blank
+    type: blank
+    concept: chunks-mut
+    prompt: "Fill the gap, so that each thread may change its own part."
+    code: |
+      use std::thread;
+
+      fn main() {
+          let mut fares = vec![10, 20, 30, 40];
+          thread::scope(|s| {
+              for part in fares.____(2) {
+                  s.spawn(move || {
+                      for fare in part.iter_mut() {
+                          *fare += 1;
+                      }
+                  });
+              }
+          });
+          println!("{:?}", fares);
+      }
+    accept: ["chunks_mut"]
+    hint: A method that cuts a list into parts that may be changed.
+    explain: "`chunks_mut(2)` gives non-overlapping `&mut` parts of the list. The program prints `[11, 21, 31, 41]`."
+  - id: c-send
+    type: choice
+    concept: send
+    prompt: "Which of these is not `Send`?"
+    options:
+      - { text: "`String`", why: "A String can go to another thread.", mistake: send-sync-same }
+      - { text: "`Rc<i32>`", correct: true }
+      - { text: "`Arc<i32>`", why: "Arc is the thread-safe version of Rc.", mistake: send-sync-same }
+      - { text: "`Vec<u32>`", why: "A Vec of numbers can go to another thread.", mistake: send-sync-same }
+    explain: "`Rc` counts its owners without protection. Two threads holding clones of the same Rc could damage the count, so Rust refuses to send it."
+  - id: c-sync
+    type: choice
+    concept: sync
+    prompt: "`RefCell<i32>` can be moved into a thread, but two scoped threads cannot share `&RefCell<i32>`. Why?"
+    options:
+      - { text: "It is Send but not Sync: its borrow flag is not protected against two threads at once", correct: true }
+      - { text: "It is Sync but not Send", why: "It is the other way round.", mistake: send-sync-same }
+      - { text: "It is neither, so it cannot go into any thread", why: "Moving it into a thread works: it is Send.", mistake: send-sync-same }
+      - { text: "Because i32 is not Sync", why: "i32 is both Send and Sync.", mistake: send-sync-same }
+    explain: "A `RefCell` checks its borrows with a plain counter. Alone in one thread, that is safe. Shared by two threads, it is not."
+  - id: c-auto
+    type: choice
+    concept: auto-trait
+    prompt: "You write a struct with two fields: a `String` and a `u32`. Do you have to write `impl Send for Machine`?"
+    options:
+      - { text: "No: Rust gives Send and Sync to a struct when all of its fields have them", correct: true }
+      - { text: "Yes, always", why: "Then no program would compile by default. These traits are given automatically.", mistake: send-is-method }
+      - { text: "Yes, but only for structs with a String", why: "There is no such rule.", mistake: send-is-method }
+      - { text: "No, because a struct is never Send", why: "A struct of Send fields is Send.", mistake: send-sync-same }
+    explain: "`Send` and `Sync` are **auto traits**: the compiler works them out from the fields. One field of an `Rc` is enough to make the whole struct not Send."
+  - id: c-bug
+    type: bug
+    concept: sync
+    prompt: "Rust refuses: `Cell<i32>` cannot be shared between threads safely. Choose the line with the type that is the cause."
+    code: |
+      use std::cell::Cell;
+      use std::thread;
+
+      fn main() {
+          let sold = Cell::new(0);
+          thread::scope(|s| {
+              s.spawn(|| sold.set(sold.get() + 1));
+          });
+          println!("{}", sold.get());
+      }
+    line: 5
+    hint: Which line makes the value that the thread borrows?
+    explain: "Make `sold` an `AtomicI32` or a `Mutex<i32>`. The cause is the choice of the type, not the thread."
+exercises:
+  - id: halves-borrowed
+    title: Two halves, no copies
+    level: warm-up
+    concept: scoped-thread
+    story: "The long list of fares stays in main. Two threads add up its halves without copying anything."
+    task: "The user types one line of whole numbers. Cut the list in two with `split_at(len / 2)`, and add the two parts on two scoped threads. Print `Left: ...`, `Right: ...` and `Total: ...`."
+    hints:
+      - "The threads end before the list does. Which function says so to Rust?"
+      - "`thread::scope(|s| { ... })`, and `s.spawn(|| left.iter().sum::<u32>())` for each part."
+      - "Join the handles at the end of the block and give back the pair `(first.join().unwrap(), second.join().unwrap())`."
+    mustUse:
+      - { pattern: "thread\\s*::\\s*scope", say: "The output is right. Please use `thread::scope`, so that the threads may borrow." }
+      - { pattern: "\\.spawn\\s*\\(", say: "Please add the halves on threads with `s.spawn`." }
+    tests:
+      - { stdin: "40 55 30 70 25 60 15 80\n", expect: "Left: 195\nRight: 180\nTotal: 375", about: "eight fares" }
+      - { stdin: "10 20 30\n", expect: "Left: 10\nRight: 50\nTotal: 60", about: "an odd number of fares" }
+      - { stdin: "\n", expect: "Left: 0\nRight: 0\nTotal: 0", hidden: true, about: "an empty list" }
+    solutionNotes: "No clone, no Arc and no move: the threads only read, and the scope joins them before `fares` can end. `split_at` makes two borrowed parts of one list, so nothing is copied."
+  - id: fare-chunks
+    title: The highest fare of each part
+    level: core
+    concept: borrow-in-thread
+    story: "Halla wants the highest fare of every group of three fares, and the highest of all, each part on its own thread."
+    task: "The user types one line of whole numbers (possibly none). Cut it into parts of three with `chunks(3)`, and find the highest of each part on its own scoped thread. Print `Part 1: highest 70` and so on in order, then `Highest: ...`. For an empty list print `Highest: none`."
+    hints:
+      - "A thread for each part, and the results in the order of the parts. What keeps the order?"
+      - "Collect the handles in a `Vec` inside the scope, and join them in order. `part.iter().max().unwrap()` is the highest of a part."
+      - "`handles.push(s.spawn(move || *part.iter().max().unwrap()));` and `highs.iter().max()` gives an `Option` for the overall highest."
+    mustUse:
+      - { pattern: "thread\\s*::\\s*scope", say: "The output is right. Please use `thread::scope`." }
+      - { pattern: "chunks\\s*\\(", say: "Please cut the list with `chunks`." }
+    tests:
+      - { stdin: "40 55 30 70 25 60 15 80 45\n", expect: "Part 1: highest 55\nPart 2: highest 70\nPart 3: highest 80\nHighest: 80", about: "three full parts" }
+      - { stdin: "9 4\n", expect: "Part 1: highest 9\nHighest: 9", about: "one short part" }
+      - { stdin: "\n", expect: "Highest: none", hidden: true, about: "an empty list" }
+    solutionNotes: "Each part is a borrowed slice of the same list, so each thread gets its piece without any copy. The handles are joined in the order they were made, so the output has a fixed order even though the threads finished in any order."
+  - id: raise-fares
+    title: Raise the fares in parallel
+    level: stretch
+    required: false
+    concept: chunks-mut
+    story: "At the start of the season, every fare rises. Each thread raises its own part of the list in place."
+    task: "The user types one line of fares and then one line with the rise. Cut the list with `chunks_mut(2)`, and add the rise to every fare of a part on its own scoped thread. Print `Fares: [..]` with `{:?}`."
+    hints:
+      - "Every thread needs the right to change its part, and no two parts overlap. Which method gives such parts?"
+      - "`fares.chunks_mut(2)` inside `thread::scope`, one `s.spawn(move || ...)` for each part."
+      - "In the thread: `for fare in part.iter_mut() { *fare += rise; }`. `rise` is a number, so `move` copies it."
+    mustUse:
+      - { pattern: "chunks_mut", say: "The output is right. Please give each thread its own part with `chunks_mut`." }
+      - { pattern: "thread\\s*::\\s*scope", say: "Please use `thread::scope`." }
+    tests:
+      - { stdin: "40 55 30\n10\n", expect: "Fares: [50, 65, 40]", about: "three fares" }
+      - { stdin: "5\n0\n", expect: "Fares: [5]", about: "a rise of zero" }
+      - { stdin: "1 2 3 4 5 6 7\n3\n", expect: "Fares: [4, 5, 6, 7, 8, 9, 10]", hidden: true, about: "an odd number of fares" }
+    solutionNotes: "Several threads change one list without a lock, because each of them holds a `&mut` to a different, non-overlapping part. The borrow rules are checked by the compiler, and the scope makes sure that all threads are done before main uses the list again."
+ownWords:
+  prompt: "Pim asks: \"Why can the threads in a scope simply borrow the list, and what do Send and Sync mean?\" Explain it."
+  model: "A scope joins all its threads before it ends, so a scoped thread cannot outlive the data it borrows. That is why it needs no move, no Arc and no copy. Several threads may read one list, and chunks_mut gives each thread its own part to change. Send means that a value may be moved to another thread, and Sync means that a shared reference may be used by several threads. Rust gives both automatically to a struct whose fields have them. Rc is not Send, and Cell and RefCell are not Sync, so Rust refuses them in threads."
+references:
+  - { title: "std::thread::scope", url: "https://doc.rust-lang.org/std/thread/fn.scope.html" }
+  - { title: "The Rust Programming Language: Extensible concurrency with Sync and Send", url: "https://doc.rust-lang.org/book/ch16-04-extensible-concurrency-sync-and-send.html" }
+  - { title: "The Rustonomicon: Send and Sync", url: "https://doc.rust-lang.org/nomicon/send-and-sync.html" }

@@ -1,0 +1,393 @@
+id: measuring
+title: "Measuring before changing"
+tagline: Find out where the time goes before you touch any code, and count steps when time is too noisy to trust.
+minutes: 35
+concepts: [measure-first, profile, steps-not-time, debug-vs-release, noise, black-box]
+requires: [complexity]
+goals:
+  - Explain why you measure before you change code, and name the three ways to measure
+  - Count steps in a program and read the share of each stage
+  - Explain why timings are noisy, and why a debug build says little about a release build
+  - Use `Instant` and `black_box` correctly, and say what the numbers do and do not prove
+example:
+  output: |
+    linear: 1000 steps
+    binary: 9 steps
+  lines:
+    "1": "`linear` looks at the list from the start and gives back how many items it looked at."
+    "2": "`steps` counts the looks. It is our measuring tool: a plain number."
+    "3": "Look at the items one by one."
+    "4": "One more look."
+    "5": "Is this the booking we want?"
+    "6": "Then stop: the work is done."
+    "9": "The number of looks is the answer of the function."
+    "12": "`binary` needs a list that is sorted."
+    "13": "It keeps the part `low..high` where the booking may still be. At the start, that is the whole list."
+    "14": "The end of that part: one place after the last item."
+    "15": "Again a counter for the looks."
+    "16": "As long as some part of the list is left."
+    "17": "One more look."
+    "18": "The middle of the part that is left."
+    "19": "Found it?"
+    "20": "Then stop."
+    "22": "If the middle is too small, the booking is in the upper half."
+    "23": "Throw away the lower half, and the middle with it."
+    "24": "Otherwise the middle is too big."
+    "25": "Keep only the lower half."
+    "28": "Give back the number of looks."
+    "32": "A list of 1000 booking numbers, sorted."
+    "33": "The loop that fills the list."
+    "34": "The bookings are 0, 3, 6 and so on."
+    "36": "The last booking, which is the worst case for the linear search."
+    "37": "The same search over the same list. It needs 1000 looks in one and 9 in the other."
+demos:
+  stages: { output: "check:    1000 steps (0%)\nsort:    11066 steps (9%)\nsearch:  99711 steps (89%)\nfound 198 of 200\n" }
+  timing: { output: "answer 599994\n5 runs, fastest is not slower than slowest: true\nthe numbers themselves change at every run\n" }
+  black-box: { output: "found 10\n" }
+  steps-test: { output: "all step counts are as expected\n" }
+  write-it: { output: "0: linear 1, binary 10\n1500: linear 501, binary 1\n2997: linear 1000, binary 9\n5: linear 1000, binary 10\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: measure-first
+    prompt: "The search takes too long. The three stages of the booking program are check, sort and search. Which one do you change first?"
+    options:
+      - { text: "Search, because it sounds like the slow one", why: "That is a guess. It may be right, but how would you know, and how would you know the change helped?", mistake: guess-the-slow-part }
+      - { text: "The one with the most lines of code", why: "Many lines can be fast, and one line can be slow. Lines are not time.", mistake: guess-the-slow-part }
+      - { text: "None yet: first find out how much work each stage does", correct: true }
+      - { text: "Sort, because sorting is always slow", why: "Sorting 1000 items is little work. Always is a risky word in performance.", mistake: guess-the-slow-part }
+    explain: "Guessing is how a week of work is lost on a stage that took 1% of the time. Measure first, then change the part that carries the weight."
+  - id: share
+    type: choice
+    concept: profile
+    prompt: "In the run above, search did 99711 of about 111800 steps. Sort did 11066. What is the most useful thing to do next?"
+    options:
+      - { text: "Make sort twice as fast: it is the most interesting code", why: "Twice as fast saves about 5000 steps. Compare that with the 99711 of search.", mistake: tune-the-wrong-part }
+      - { text: "Make search faster, then measure again", correct: true }
+      - { text: "Make check faster, because it runs first", why: "Check does 1000 steps. The order of the stages does not matter, their weight does.", mistake: tune-the-wrong-part }
+      - { text: "Change all three at once to save time", why: "Then you cannot tell which change helped, or which one made things worse.", mistake: many-changes-at-once }
+    explain: "Search is nearly nine tenths of the work, so only a faster search can make a real difference. Then measure again: the picture changes after each fix."
+  - id: fill-instant
+    type: blank
+    concept: measure-time
+    prompt: "Fill the gap: take the time before the work starts."
+    code: |
+      use std::time::Instant;
+
+      fn main() {
+          let start = ____::now();
+          let mut total = 0u64;
+          for i in 0..1000u64 {
+              total += i;
+          }
+          let _took = start.elapsed();
+          println!("{}", total);
+      }
+    accept: ["Instant"]
+    hint: The type of the `use` line at the top.
+    explain: "`Instant::now()` is a point in time. `start.elapsed()` later gives the time that passed since then. The program prints 499500."
+  - id: predict-linear
+    type: output
+    concept: steps-not-time
+    prompt: "Count the looks. What appears?"
+    code: |
+      fn main() {
+          let ports = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+          let want = "Stonehaven";
+          let mut steps = 0;
+          let mut at = 99;
+          for i in 0..ports.len() {
+              steps += 1;
+              if ports[i] == want {
+                  at = i;
+                  break;
+              }
+          }
+          println!("{} {}", at, steps);
+      }
+    answer: "3 4"
+    hint: Positions start at 0, but the first look is already one step.
+    explain: "Stonehaven stands at position 3, and it takes four looks to get there: positions 0, 1, 2 and 3."
+  - id: predict-binary
+    type: output
+    concept: steps-not-time
+    prompt: "A binary search in a sorted list. What appears?"
+    code: |
+      fn main() {
+          let list = [2, 4, 6, 8, 10, 12, 14, 16];
+          let want = 14;
+          let mut low = 0;
+          let mut high = list.len();
+          let mut steps = 0;
+          while low < high {
+              steps += 1;
+              let mid = (low + high) / 2;
+              if list[mid] == want {
+                  break;
+              }
+              if list[mid] < want {
+                  low = mid + 1;
+              } else {
+                  high = mid;
+              }
+          }
+          println!("{}", steps);
+      }
+    answer: "2"
+    hint: The first middle is position 4. What is there?
+    explain: "Position 4 holds 10, which is too small, so low becomes 5. The next middle is position 6, which holds 14. Two looks. The linear search would need seven."
+  - id: noise
+    type: choice
+    concept: noise
+    prompt: "You time the same search five times: 12, 9, 9, 31 and 10 milliseconds. What do you write in your notes?"
+    options:
+      - { text: "31, the slowest, to be safe", why: "The slow runs are mostly other programs on the machine. They say little about your code.", mistake: trust-one-run }
+      - { text: "The average, 14.2", why: "One slow run pulls the average up. Is that your code, or a busy machine?", mistake: trust-one-run }
+      - { text: "The first one, 12, because it was run first", why: "The first run is often slower than the others: nothing is warm yet. It is one random sample.", mistake: trust-one-run }
+      - { text: "The smallest (9), or the middle one (10), and the setup of the test", correct: true }
+    explain: "Noise only ever adds time: other programs, a cold start, a busy disk. The smallest run is closest to what your code really costs. Write down the machine and the build too, or the number means nothing."
+  - id: amdahl
+    type: choice
+    concept: profile
+    prompt: "A stage takes 10% of the total time. You make it infinitely fast, so it takes no time at all. What is the best result for the whole program?"
+    options:
+      - { text: "10% faster at most: the other 90% is still there", correct: true }
+      - { text: "Infinitely fast, because one part vanished", why: "Is the rest of the program gone?", mistake: tune-the-wrong-part }
+      - { text: "Half as fast as before", why: "Where would the other 40% come from?", mistake: tune-the-wrong-part }
+      - { text: "The same, because speed cannot be added up", why: "Time can be added up. The stages run one after the other.", mistake: tune-the-wrong-part }
+    explain: "The time saved can never be more than the share of the part. That is why you look for the part that carries most of the weight."
+  - id: black-box-ask
+    type: choice
+    concept: black-box
+    prompt: "A release build of your timing loop takes 0 nanoseconds, but its result is never used. What most likely happened?"
+    options:
+      - { text: "The computer is extremely fast", why: "Not even a fast computer finishes work in zero time. What may the compiler do with work nobody uses?", mistake: trust-one-run }
+      - { text: "The optimiser saw that the result is unused and removed the work", correct: true }
+      - { text: "Instant is broken in release builds", why: "Instant works the same in every build.", mistake: trust-one-run }
+      - { text: "Rust cached the result of the last run", why: "Rust does not remember results between runs of a program.", mistake: trust-one-run }
+    explain: "The optimiser may delete work whose result nobody reads. `std::hint::black_box(value)` tells it to treat the value as used, so the work stays."
+  - id: bug-counter
+    type: bug
+    concept: steps-not-time
+    prompt: "The program must print how many looks the search needed, but it always prints 1. Choose the line with the mistake."
+    code: |
+      fn main() {
+          let list = [4, 8, 15, 16, 23, 42];
+          let want = 42;
+          let mut steps = 0;
+          for item in list {
+              if item == want {
+                  break;
+              }
+          }
+          steps += 1;
+          println!("{}", steps);
+      }
+    line: 10
+    hint: Where is the counter raised, inside the loop or after it?
+    explain: "The counter must go up for each look, so `steps += 1;` belongs inside the loop. After the loop it counts the whole search as one step."
+  - id: order-count
+    type: order
+    concept: steps-not-time
+    prompt: "Build a program that counts the looks of a linear search. One line does not belong."
+    lines: ["let list = [4, 8, 15, 16];", "let want = 15;", "let mut steps = 0;", "for item in list {", "    steps += 1;", "    if item == want {", "        break;", "    }", "}", "println!(\"{}\", steps);"]
+    extra: ["let steps = 0;"]
+    hint: A counter that grows must be mutable.
+    explain: "The counter is declared before the loop, raised in each round, and printed after the loop. `let steps = 0;` could not be raised."
+  - id: why-steps
+    type: choice
+    concept: steps-not-time
+    prompt: "Why is a test that checks the number of steps better than a test that checks the time?"
+    options:
+      - { text: "Steps are the same on every machine and every run, so the test never fails by chance", correct: true }
+      - { text: "Steps are always more important than time", why: "Time is what the user feels. Steps are only a stand-in that is stable.", mistake: steps-replace-time }
+      - { text: "The time cannot be measured in Rust", why: "It can: Instant. It is just noisy.", mistake: steps-replace-time }
+      - { text: "A test cannot call functions that take time", why: "Tests run all kinds of code.", mistake: steps-replace-time }
+    explain: "A step count is a plain number that the same code gives every time. A time limit in a test fails on a busy build machine, and teaches the team to ignore failures."
+  - id: where-to-time
+    type: choice
+    concept: debug-vs-release
+    prompt: "You want the real speed of the booking search for the customers. Which build do you time?"
+    options:
+      - { text: "The debug build, because it is the one you run all day", why: "The debug build keeps every check and turns the optimiser off. The customers will not run it.", mistake: time-the-debug-build }
+      - { text: "The release build, made with `cargo build --release`", correct: true }
+      - { text: "Either: the build does not change the speed", why: "In the example, 200 searches took 75 ms in debug and 3.4 ms in release.", mistake: time-the-debug-build }
+      - { text: "The one that compiles fastest", why: "Compile time is not run time.", mistake: time-the-debug-build }
+    explain: "A release build is optimised, like the one your customers get. Debug builds can be ten to a hundred times slower, and not evenly so: some code suffers more than other code."
+  - id: one-change
+    type: choice
+    concept: measure-first
+    prompt: "You changed the search, the sort and the list type in one go, and the program is 30% faster. What do you know?"
+    options:
+      - { text: "That all three changes were good", why: "One of them may have made it slower, hidden by a bigger gain from another.", mistake: many-changes-at-once }
+      - { text: "That the program is faster, but not which change did it", correct: true }
+      - { text: "That the search change did the most, because it came first", why: "The order in which you typed things is not a measurement.", mistake: many-changes-at-once }
+      - { text: "Nothing: a change of 30% is noise", why: "30% is far above the usual noise. The trouble is another one.", mistake: trust-one-run }
+    explain: "One change, then measure, then the next. Otherwise you carry the useless changes (and the harmful ones) into the code forever."
+  - id: tool
+    type: choice
+    concept: profile
+    prompt: "You have a big program and no idea where the time goes. What do you use first?"
+    options:
+      - { text: "A profiler, a tool that shows where a running program spends its time", correct: true }
+      - { text: "Print statements with `Instant` in every function", why: "That works for a small part, but it changes the program, and you must already know where to look.", mistake: guess-the-slow-part }
+      - { text: "Rewrite the biggest function", why: "Biggest is not slowest.", mistake: guess-the-slow-part }
+      - { text: "Switch to unsafe code", why: "Unsafe does not make code faster by itself, and removes the checks that protect you.", mistake: guess-the-slow-part }
+    explain: "A profiler (perf, or a flame graph made from its data) samples the running program many times a second and shows which functions were on top. It points to the weight without guessing."
+check:
+  - id: c-why
+    type: choice
+    concept: measure-first
+    prompt: "Why do you measure before you change code for speed?"
+    options:
+      - { text: "To find the part that carries the weight, and to know later whether a change helped", correct: true }
+      - { text: "Because Rust refuses to compile unmeasured code", why: "The compiler knows nothing about your measurements.", mistake: guess-the-slow-part }
+      - { text: "Because measuring makes the program faster", why: "Measuring only gives information.", mistake: guess-the-slow-part }
+      - { text: "Because every program is slow in one place only", why: "Many programs have several slow places, or none.", mistake: guess-the-slow-part }
+    explain: "Without a number before and a number after, you only have an opinion."
+  - id: c-output
+    type: output
+    concept: steps-not-time
+    prompt: What appears?
+    code: |
+      fn main() {
+          let queue = [7, 3, 9, 1, 5];
+          let want = 1;
+          let mut steps = 0;
+          for item in queue {
+              steps += 1;
+              if item == want {
+                  break;
+              }
+          }
+          println!("{} steps", steps);
+      }
+    answer: "4 steps"
+    hint: The 1 stands in fourth place.
+    explain: "The loop looks at 7, 3, 9 and 1, and then it stops."
+  - id: c-blank
+    type: blank
+    concept: black-box
+    prompt: "Fill the gap, so that the optimiser must keep the work."
+    code: |
+      use std::hint::black_box;
+
+      fn main() {
+          let list: Vec<u32> = (0..10).collect();
+          let hit = list.contains(&____(7));
+          println!("{}", hit);
+      }
+    accept: ["black_box"]
+    hint: The function that is imported at the top.
+    explain: "`black_box(7)` hides the 7 from the optimiser, so it cannot work out the answer at build time. The program prints true."
+  - id: c-bug
+    type: bug
+    concept: steps-not-time
+    prompt: "The search needs three looks, but the program prints 2. Choose the line with the mistake."
+    code: |
+      fn main() {
+          let list = [3, 6, 9, 12];
+          let want = 9;
+          let mut steps = 0;
+          for item in list {
+              if item == want {
+                  break;
+              }
+              steps += 1;
+          }
+          println!("{}", steps);
+      }
+    line: 9
+    hint: Is the look that finds the item counted?
+    explain: "The counter is raised after the test, so the look that finds the item is never counted. Raise it at the top of the loop, before the test."
+  - id: c-share
+    type: choice
+    concept: profile
+    prompt: "A program does 900 steps in stage A and 100 steps in stage B. You make B ten times faster. What is the best the whole program can get?"
+    options:
+      - { text: "About 9% less work: 10 steps instead of 100", correct: true }
+      - { text: "Ten times faster in total", why: "Only B became ten times faster. A is the same.", mistake: tune-the-wrong-part }
+      - { text: "Half the work", why: "Stage B was only a tenth of the work.", mistake: tune-the-wrong-part }
+      - { text: "No change at all", why: "B has fewer steps now, so the total is lower.", mistake: tune-the-wrong-part }
+    explain: "Before: 1000 steps. After: 900 + 10 = 910. A saving of 90 steps, which is 9%."
+  - id: c-debug
+    type: choice
+    concept: debug-vs-release
+    prompt: "A friend says: \"I timed my program in the debug build, and it needs 4 seconds. Rust is slow.\" What is wrong with this?"
+    options:
+      - { text: "The debug build is not optimised, so its time says little about the release build", correct: true }
+      - { text: "Rust programs are never slower than 1 second", why: "Some programs need hours. The question is which build was timed.", mistake: time-the-debug-build }
+      - { text: "Instant cannot measure more than one second", why: "Instant can measure long times.", mistake: time-the-debug-build }
+      - { text: "Nothing is wrong: debug builds are the real speed", why: "The debug build keeps checks and skips the optimiser.", mistake: time-the-debug-build }
+    explain: "Optimisation is the largest part of Rust's speed. Time the release build, and say which one you timed."
+  - id: c-noise
+    type: choice
+    concept: noise
+    prompt: "Why do two runs of the same program give different times?"
+    options:
+      - { text: "Other programs, the state of the memory and the processor, and the first-run cost all add time", correct: true }
+      - { text: "Rust changes the program a little at each run", why: "The compiled program is the same file every time.", mistake: trust-one-run }
+      - { text: "Time is random in computers", why: "It is not random. Many small outside things add to it.", mistake: trust-one-run }
+      - { text: "Because the answers are different each time", why: "The answer is the same. Only the time differs.", mistake: trust-one-run }
+    explain: "Nothing about the code changes, but the machine around it does. This is why you repeat, and take the smallest or the middle value."
+exercises:
+  - id: count-steps
+    title: Count the looks
+    level: warm-up
+    concept: steps-not-time
+    story: "Pim is sure that the booking search is slow. Halla wants a number first: how many looks does it take to find a booking?"
+    task: "The user types the number of bookings, then one booking number on each line, then the number to look for. Look at the list from the start. Print `found at <position> after <k> steps` (positions start at 0), or `missing after <n> steps` when the number is not in the list."
+    hints:
+      - "A step is one look at one item. When do you raise the counter: before the test or after it?"
+      - "A loop over the positions, `steps += 1;` first, then the test. Remember the position in an `Option<usize>`."
+      - "`match at { Some(i) => println!(\"found at {} after {} steps\", i, steps), None => println!(\"missing after {} steps\", steps) }`."
+    tests:
+      - { stdin: "4\n9\n4\n7\n4\n4\n", expect: "found at 1 after 2 steps", about: "an item near the start" }
+      - { stdin: "3\n9\n4\n7\n5\n", expect: "missing after 3 steps", about: "an item that is not in the list" }
+      - { stdin: "5\n1\n2\n3\n4\n5\n5\n", expect: "found at 4 after 5 steps", about: "the last item" }
+      - { stdin: "0\n8\n", expect: "missing after 0 steps", hidden: true, about: "an empty list" }
+    solutionNotes: "The step count says how the work grows. 5 items: at most 5 looks. 1000 items: at most 1000. No timer needed, and the answer is the same on every machine."
+  - id: binary-steps
+    title: Half the list at every look
+    level: core
+    concept: steps-not-time
+    story: "The bookings are sorted by number. Halla asks: how many looks does the search need when it can throw half of the list away each time?"
+    task: "The user types the number of bookings, the bookings in sorted order (one per line), and the number to look for. Keep the part `low..high` where the number may still be. Look at the middle, and throw half away. Print `found at <position> after <k> steps`, or `missing after <k> steps`."
+    hints:
+      - "Start with `low = 0` and `high = list.len()`. The loop runs while `low < high`."
+      - "`mid = (low + high) / 2`. If the middle is too small, `low = mid + 1`. If it is too big, `high = mid`."
+      - "Raise the counter at the top of the loop. When `list[mid] == want`, remember `Some(mid)` and break."
+    mustUse:
+      - { pattern: "\\(\\s*low\\s*\\+\\s*high\\s*\\)\\s*/\\s*2", say: "The output is right. Please look at the middle of the part that is left, `(low + high) / 2`." }
+    tests:
+      - { stdin: "8\n2\n4\n6\n8\n10\n12\n14\n16\n14\n", expect: "found at 6 after 2 steps", about: "an item found on the second look" }
+      - { stdin: "8\n2\n4\n6\n8\n10\n12\n14\n16\n5\n", expect: "missing after 3 steps", about: "an item that is not in the list" }
+      - { stdin: "1\n7\n7\n", expect: "found at 0 after 1 steps", about: "a list of one" }
+      - { stdin: "16\n2\n4\n6\n8\n10\n12\n14\n16\n18\n20\n22\n24\n26\n28\n30\n32\n32\n", expect: "found at 15 after 4 steps", hidden: true, about: "the last item of a longer list" }
+      - { stdin: "0\n5\n", expect: "missing after 0 steps", hidden: true, about: "an empty list" }
+    solutionNotes: "16 items need at most 5 looks, 1000 items at most 10, a million items at most 20. Each look halves what is left. That is the whole difference between a linear and a binary search, shown by counting."
+  - id: biggest-stage
+    title: Where does the weight lie
+    level: stretch
+    required: false
+    concept: profile
+    story: "Halla has the step counts of every stage of the nightly job. Before anybody changes code, she wants to know which stage is the heavy one, and how much it would save."
+    task: "The user types the number of stages, then one line for each: a name, a space and the number of steps. Print `slowest: <name> <p>%`, where p is the share of that stage in the total, rounded down to a whole number. On the second line print `twice as fast saves: <q>%`, where q is `(steps / 2) * 100 / total` with whole-number division. If two stages tie, the first one wins."
+    hints:
+      - "First the total of all steps. Then find the position of the largest one."
+      - "Keep the position of the biggest so far, and replace it only when you see a strictly larger number."
+      - "`steps[big] * 100 / total` and `(steps[big] / 2) * 100 / total`. All numbers are u32."
+    tests:
+      - { stdin: "3\ncheck 1000\nsort 11066\nsearch 99711\n", expect: "slowest: search 89%\ntwice as fast saves: 44%", about: "the search is the heavy stage" }
+      - { stdin: "2\nload 50\nsave 50\n", expect: "slowest: load 50%\ntwice as fast saves: 25%", about: "a tie" }
+      - { stdin: "1\nonly 9\n", expect: "slowest: only 100%\ntwice as fast saves: 44%", about: "one stage, and an odd number of steps" }
+      - { stdin: "4\na 10\nb 5\nc 80\nd 5\n", expect: "slowest: c 80%\ntwice as fast saves: 40%", hidden: true, about: "the heavy stage is in the middle" }
+    solutionNotes: "Even with a tenfold faster search, the other stages stay. A profile tells you which stage deserves your time, and the second number tells you whether the work is worth it before you start."
+ownWords:
+  prompt: "Pim says: \"The search is slow, so let's rewrite it.\" Halla says: \"Measure first.\" Explain why Halla is right, and how you would measure."
+  model: "Guessing where a program is slow is often wrong, and a rewrite of the wrong part costs a week and changes nothing. First I measure. A profiler shows where the time goes. I can also count steps, which gives the same number on every machine, so I can compare before and after and even put it into a test. If I use time, I time a release build, repeat the run several times, and take the smallest or the middle value, because noise only adds time. I use black_box so that the optimiser does not delete the work I want to measure. I change one thing at a time and measure again. The share of a stage limits the gain: making a stage that takes 10% of the time infinitely fast saves at most 10%."
+references:
+  - { title: "The Rust Performance Book: Benchmarking", url: "https://nnethercote.github.io/perf-book/benchmarking.html" }
+  - { title: "The Rust Performance Book: Profiling", url: "https://nnethercote.github.io/perf-book/profiling.html" }
+  - { title: "std::hint::black_box", url: "https://doc.rust-lang.org/std/hint/fn.black_box.html" }
+  - { title: "std::time::Instant", url: "https://doc.rust-lang.org/std/time/struct.Instant.html" }

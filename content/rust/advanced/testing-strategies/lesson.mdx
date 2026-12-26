@@ -1,0 +1,292 @@
+=== open | Did we break it?
+
+The control system is nearly ready. This week, `next` from the state machine changed three times, the builder got a new rule, and the error type got a new variant. Each change was small. Nobody knows whether last week's rules still hold, and the only way to find out is to run the program by hand, with a list of cases in somebody's head.
+
+<Say who="Pim" role="ticket window">Yesterday a child paid the full fare at my window. Nobody changed the fare code. Or did they?</Say>
+
+<Say who="Halla" role="harbour master">We need the cases written down, with the right answers, and a button that asks them all.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A test is a question with a known answer
+
+### The smallest test
+
+A **test** calls a piece of code with a chosen input, and compares what comes out with the answer that you know to be right. If they differ, it says so, and says which case, what you wanted and what you got.
+
+<Code name="example" title="A table of fare cases" edit />
+
+Rust has a runner for this built in. In a real project, you mark a function with `#[test]`, and `cargo test` runs it. The sandbox of this course has no Cargo, so the runner in the example is `main`. The ideas are the same.
+
+<Ask id="predict-check" />
+
+### Where the bugs are: the borders
+
+Bugs sit at borders. "Under 12" and "12 or older" differ by one character, `<` against `<=`, and a test with ages 5 and 30 passes either way. Choose cases on both sides of each border, and a normal one in the middle.
+
+<Code name="catch-bug" title="Only the border finds this bug" edit />
+
+<Ask id="edges" />
+
+### The assert macros
+
+Real tests rarely print `ok`. They use **assert macros**, which do nothing when all is well and panic when not:
+
+- `assert!(condition)`: the condition must be true.
+- `assert_eq!(left, right)`: the two values must be equal. If not, the panic shows both.
+- `assert_ne!(left, right)`: the two values must differ.
+
+Each takes an optional message after the values, as in `assert_eq!(fare(12), 300, "a twelve-year-old pays the full fare")`.
+
+<Code name="assert-fails" title="A failing assert_eq" edit />
+
+<Ask id="fill-assert" />
+
+<Ask id="assert-stops" />
+
+### Think of the checklist of a pilot
+
+Before every flight, a pilot goes through the same list, in the same order, with the same answers: flaps, fuel, instruments. The list does not depend on how the pilot feels, or how many times they have flown. It is boring on purpose. When something changes, a line is added, and every pilot gets it.
+
+- The **list** is the test suite.
+- **Every item** is one case with a known answer.
+- **Running it before each flight** is running the tests after each change.
+
+<Note>
+
+**The idea in three lines**
+
+- A test calls code with a chosen input and compares the result with the answer you know to be right.
+- Put cases at the borders, the last good value and the first bad one, because that is where bugs live.
+- `assert_eq!` stops with both values when they differ, and `cargo test` runs every test and reports all failures.
+
+</Note>
+
+=== inside | Tests for a whole system
+
+### Keep the logic apart
+
+A function that reads the keyboard, calculates and prints is hard to test: the test would have to type and read the screen. Split it in two. The **core** takes values and gives values. A thin **shell** reads and prints, and calls the core.
+
+<Code name="pure-core" title="A core that takes a slice of lines" edit />
+
+<Ask id="pure-core-why" />
+
+<Ask id="predict-core" />
+
+### Fakes for the outside world
+
+Some answers come from outside: the clock, a file, a network. A test cannot choose them. Let the code take a **trait**, and pass the real thing in the program and a **fake** in the test. The fake is a small type that always gives the same answer:
+
+<Code name="fake-clock" title="A clock that says what the test needs" edit />
+
+<Ask id="fake-why" />
+
+### Test the failures too
+
+Most of a real program is the bad paths: a missing capacity, a number that is too big. If the error enum has no `PartialEq`, check its shape with `matches!`:
+
+<Code name="error-kind" title="Checking the kind of an error" edit />
+
+<Ask id="error-test" />
+
+### Checks that hold for any input
+
+Some rules are not about one case but about every case: "the deck never holds more than ten". A check can run many steps, made from a fixed seed so that they can be repeated, and test the rule after each:
+
+<Code name="invariant" title="1000 steps, one rule" edit />
+
+A sentence that must always be true is an **invariant**. The seed is fixed, so a failure can be run again and fixed. The big libraries for this (`proptest`, `quickcheck`) use real random numbers and cut a failing list down to the shortest one. They need Cargo, which is not here.
+
+<Ask id="invariant-why" />
+
+### Try it
+
+Choose a wrong version of `fare`, and switch tests on and off. A test list is good when every wrong version fails at least one test.
+
+<TestLabRsa />
+
+### How a real project is laid out
+
+In a Cargo project, tests live in three places. This is real `cargo test` output, shown as text, because Cargo cannot run in the sandbox:
+
+```text
+running 3 tests
+test tests::child_pays_150 ... ok
+test tests::senior_pays_200 ... ok
+test tests::day_they_turn_12 ... FAILED
+
+failures:
+
+---- tests::day_they_turn_12 stdout ----
+thread 'tests::day_they_turn_12' (28107) panicked at src/lib.rs:21:9:
+assertion `left == right` failed
+  left: 150
+ right: 300
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+The numbers and the exact words change a little from one version to the next. What stays is: each test runs on its own, a failure shows both values, and the last line counts.
+
+| Place | What it is | What it sees |
+|---|---|---|
+| `#[cfg(test)] mod tests` in the same file | **unit tests** | the private items of the file too |
+| a file in the folder `tests/` | **integration tests**, one program per file | only what the crate makes `pub` |
+| an example in a `///` comment | **doc tests**, run by `cargo test` | only the public parts, like a user |
+
+The attribute `#[cfg(test)]` means "build this only for `cargo test`", so the tests do not end up in the real program.
+
+<Ask id="layout" />
+
+<Deeper title="For the curious: what a test needs in Rust">
+
+A function marked `#[test]` takes no parameters and gives back `()` or a `Result`. It passes when it ends, and fails when it panics, or when it gives back an `Err`. `#[should_panic]` turns it around: the test passes only if the code panics. `cargo test` runs the tests on several threads, in no fixed order, so tests must never depend on each other.
+
+</Deeper>
+
+=== read | Read the test runner
+
+Say aloud what each part does. Which line decides if a case has failed?
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a case for a bug that you invent yourself: make `age >= 65` into `age > 65`, and find the case that sees it.
+
+=== predict | Which test sees the bug?
+
+<Ask id="survivor" />
+
+<Ask id="bug-no-debug" />
+
+=== write | Write the cases for a fee
+
+<Say who="Halla" role="harbour master">A boat that is more than 15 minutes late pays a fee of 10 for every minute after the fifteenth. Write the cases, before you change the code.</Say>
+
+<Code name="write-it" title="Cases for the late fee" edit />
+
+<Try>
+
+- Change `minutes <= 15` to `minutes < 15` in `late_fee`, and see which case fails.
+- Add the cases 14 and 17, and one for 0 minutes.
+- Change the table to hold a name for each case, and print it in the `FAIL` line.
+- Add a case that you are sure is wrong, and read the message. Is it clear enough for somebody who did not write it?
+- Turn the loop into a function `run_cases() -> usize` that gives back the number of failures.
+
+</Try>
+
+=== solve | Tests at work
+
+<Exercise id="check-fares" />
+
+<Exercise id="fake-clock" />
+
+<Exercise id="invariant-run" />
+
+=== judge | Use it well
+
+### What to test, and how much
+
+| You have | Test it with |
+|---|---|
+| a function that takes values and gives values | a table of cases, borders first |
+| code that reads or prints | a thin shell, tested a few times by hand, and the core tested well |
+| code that asks the clock, a file or the network | a trait and a fake |
+| a rule that must always hold | an invariant check over many repeatable steps |
+| the whole program, as a user sees it | an integration test with a real input and the expected output |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Tests that only test the good path">
+
+A test list with only normal inputs passes for a program that breaks on the first bad line. For every rule, ask what the program does when it is broken.
+
+</Trap>
+
+<Trap title="Cases that all look alike">
+
+Ten ages of 30 find the same bugs as one. Spread the cases: one on each side of every border, an empty input, the biggest value.
+
+</Trap>
+
+<Trap title="Tests that depend on each other or on the clock">
+
+A test that needs another to run first, or a test that fails at midnight, soon stops being trusted. Each test makes what it needs, and takes the time from a fake.
+
+</Trap>
+
+<Trap title="Changing the test until it passes">
+
+When a test fails, first ask whether the code or the test is wrong. If you change the expected value only to make the line green, the test no longer asks anything.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every Rust library**: the standard library and every crate on crates.io ship with their tests.
+- **Continuous integration**: a server runs `cargo test` on every change, before anybody can merge it.
+- **Bug reports**: a good fix starts with a test that fails for the report, and ends when it passes.
+- **Other languages**: the same ideas are called unit tests, mocks and property tests in Java, Python and C++.
+
+### Interview questions
+
+<Interview q="How do you structure code so that it is easy to test?">
+Keep the logic in pure functions that take values and return values, and put input and output in a thin layer around them. Pass anything the outside decides, such as time, files or network, through parameters, often as traits, so a test can supply a fake.
+</Interview>
+
+<Interview q="What is the difference between unit and integration tests in Rust?">
+Unit tests live in the same file under cfg(test) and can use private items. Integration tests live in the tests directory, each file is a separate crate that depends on your library, and they can use only the public API.
+</Interview>
+
+<Interview q="What is property-based testing?">
+Instead of fixed examples, you state a property that must hold for all inputs, such as an invariant, and the library generates many random inputs, then shrinks a failing input to a minimal one. Crates such as proptest and quickcheck do this.
+</Interview>
+
+### What this connects to
+
+You now have the four parts of a safe design: states that cannot be wrong, values that are built whole, errors that say what happened, and tests that ask every time. The project of this module, **The ferry control system**, puts all four into one program. After it, you know what this course teaches.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to finish the module.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">The cases are on the screen, with their answers. If somebody changes the fare, the list tells us in a second.</Say>
+
+The four lessons of this module give you the tools. The project, **The ferry control system**, asks you to use them together: a fleet of ferries that obey a state machine, are made with a builder, report errors that can be counted, and give answers that you can test.
+
+**Next time:** the project **The ferry control system**. It is the last one of this course.
+
+### Looking back at the whole course
+
+- **Beginner:** you learned to say things to a computer: values, decisions, loops, functions, and the rule that every value has one owner and borrows are lent.
+- **Intermediate:** you learned to organise a program: your own types, traits and generics, collections, closures and iterators, lifetimes, errors with `?`, files and modules.
+- **Advanced:** you learned to trust a program: shared ownership with `Rc` and `RefCell`, threads and locks that cannot race, the cost of an algorithm, measuring before you change, what `unsafe` allows, and in this module the design that makes wrong states impossible to write.
+
+<Say who="Halla" role="harbour master">Beginner taught you to write the code. Intermediate taught you to organise it. Advanced taught you to trust it.</Say>
+
+### What this course leaves out, plainly
+
+- **`async` and `await`** and the runtimes that run them, such as Tokio. Many network programs are written this way.
+- **Macros that you write yourself**: `macro_rules!` and the procedural macros behind `#[derive(...)]`.
+- **The crates.io world**: `serde`, `clap`, `rayon`, `thiserror`, `anyhow` and the rest. This course had no network and no Cargo, so you saw `Cargo.toml` and `cargo` as text.
+- **Calling C** and being called from C (FFI), `no_std` programs for small chips, and WebAssembly.
+- **The hardest parts of the type system**: const generics in depth, generic associated types, and lifetimes in higher-ranked bounds.
+- **Real tools for measuring**: profilers and benchmark libraries.
+- **Reading a big codebase**, and working with other people on it, which no course can give you.
+
+### What to learn next
+
+1. **Install Rust and Cargo on your own computer**, and redo one project of this course as a real Cargo project, with `cargo test`.
+2. **Read** *The Rust Programming Language* (doc.rust-lang.org/book) for the parts that you only touched, then **the Rustonomicon** if `unsafe` interested you, and the **Async Book** if you want to write network programs.
+3. **Practise in small steps** with Rustlings and the Rust track of Exercism, both free.
+4. **Build something that you will use**: a command-line tool with `clap`, a small web service, a tool that reads your own files. Read other people's code in the standard library and in small crates, and send a small fix to a project that you use.
+
+<Finish />

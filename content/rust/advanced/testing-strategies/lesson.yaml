@@ -1,0 +1,406 @@
+id: testing-strategies
+title: Testing a whole system
+tagline: Small tests with edge cases for each part, logic kept apart from input and output, fakes for the outside world, and checks that hold for any input.
+minutes: 35
+concepts: [why-test, test-edges, assert-macros-adv, pure-core, fakes, test-errors, invariant-check, test-layout]
+requires: [error-design]
+goals:
+  - Write checks with known answers, and choose edge cases that find the bugs
+  - Keep the logic apart from input and output, so that a test can call it with plain values
+  - Use a fake for a clock or a file, so that a test does not depend on the outside world
+  - Say what unit tests, integration tests and invariant checks each find, and show real `cargo test` output
+example:
+  output: |
+    ok   adult, no bags
+    ok   child
+    ok   senior
+    ok   first bag is free
+    ok   two bags
+    ok   the day they turn 12
+    0 of 6 failed
+  lines:
+    "1": "The fare of one passenger: an age and a number of bags."
+    "2": "The base fare depends on the age. Under 12 pays a child fare."
+    "3": "The child fare."
+    "4": "From 65 on, the senior fare."
+    "5": "The senior fare."
+    "6": "Everybody else."
+    "7": "The adult fare."
+    "8": "End of the `if` chain: `base` is now one of the three fares."
+    "9": "Add 50 for every bag after the first. `saturating_sub` gives 0 instead of an error when there are no bags."
+    "12": "A check: it compares what the code gave with what we know to be right."
+    "13": "Same: say ok."
+    "14": "Print the name of the case."
+    "15": "Give back true, so that the caller can count."
+    "16": "Different: this is a failure."
+    "17": "Say which case, what we wanted and what we got. A good failure message names all three."
+    "18": "Give back false."
+    "22": "`main` is the test runner. Real Rust has one built in, and you meet it below."
+    "23": "A table of cases: a name, the age, the bags and the right answer."
+    "24": "The simplest passenger."
+    "25": "A child."
+    "26": "The first age that is a senior. A border."
+    "27": "One bag: free."
+    "28": "Two bags: one is paid."
+    "29": "The day they turn 12: the last border of the child fare."
+    "30": "End of the table."
+    "31": "Count the failures."
+    "32": "Take the cases one by one."
+    "33": "Run `fare`, and let `check` compare. A failure adds 1."
+    "34": "Count it."
+    "37": "The last line says how many cases failed."
+demos:
+  catch-bug: { output: "ok   adult, no bags\nok   child\nFAIL the day they turn 12: wanted 300, got 150\n" }
+  assert-fails: { fails: panic }
+  no-debug-assert: { fails: no-debug }
+  pure-core: { output: "busiest: three checks passed\n" }
+  fake-clock: { output: "late: three checks passed\n" }
+  error-kind: { output: "errors: three checks passed\n" }
+  invariant: { output: "1000 steps, the deck never passed 10, 399 refused\n" }
+  write-it: { output: "ok   0 minutes\nok   15 minutes\nok   16 minutes\nok   60 minutes\n0 failed\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: why-test
+    prompt: "The `next` function has changed three times this week, and last week's rules must still hold. What is the cheapest way to know that nothing broke?"
+    options:
+      - { text: "Read the whole program again after every change", why: "That works once. Who does it the tenth time, on a Friday?", mistake: read-instead }
+      - { text: "Write down, once, cases with the right answers, and let the computer run them after every change", correct: true }
+      - { text: "Trust the compiler: if it builds, it is right", why: "The compiler checks types. It cannot know that the senior fare is 200.", mistake: compiler-is-test }
+      - { text: "Wait for a passenger to report a problem", why: "That is a test, with the passengers as the computer.", mistake: read-instead }
+    explain: "A test is a question with a known answer, asked by the computer in a second, every time. The compiler checks that the program is well formed, and the tests check that it does the right thing."
+  - id: predict-check
+    type: output
+    concept: why-test
+    prompt: "A bug has slipped into `fare` (a child is now `age <= 12`). Three cases run. What appears?"
+    code: |
+      fn fare(age: u32) -> u32 {
+          if age <= 12 {
+              150
+          } else {
+              300
+          }
+      }
+
+      fn main() {
+          let cases = [(30, 300), (11, 150), (12, 300)];
+          for (age, want) in cases {
+              let got = fare(age);
+              if got == want {
+                  println!("ok {}", age);
+              } else {
+                  println!("FAIL {}: wanted {}, got {}", age, want, got);
+              }
+          }
+      }
+    answer: "ok 30\nok 11\nFAIL 12: wanted 300, got 150"
+    hint: Which age sits on the border?
+    explain: "30 and 11 are far from the border, so the bug does not show. Age 12 sits exactly on it, and finds it."
+  - id: edges
+    type: choice
+    concept: test-edges
+    prompt: "A child under 12 pays 150, everybody else 300. Which three ages find the most bugs?"
+    options:
+      - { text: "30, 40, 50", why: "Three ages of the same kind. They would all pass with a wrong border.", mistake: same-kind-cases }
+      - { text: "1, 2, 3", why: "All children. The border is not visited.", mistake: same-kind-cases }
+      - { text: "0, 11 and 12", correct: true }
+      - { text: "20, 30, 100", why: "All adults. A wrong border passes.", mistake: same-kind-cases }
+    explain: "Bugs live at the borders: `<` against `<=`, 0 against 1, the last and the first. Choose cases on both sides of each border, and a normal one in the middle."
+  - id: fill-assert
+    type: blank
+    concept: assert-macros-adv
+    prompt: "Fill the gap with the macro that stops the program when the two values differ."
+    code: |
+      fn fare(age: u32) -> u32 {
+          if age < 12 {
+              150
+          } else {
+              300
+          }
+      }
+
+      fn main() {
+          ____!(fare(30), 300);
+          println!("fares are right");
+      }
+    accept: ["assert_eq"]
+    hint: Its name says "assert" and "equal", with an underscore.
+    explain: "`assert_eq!(left, right)` does nothing if they are equal, and panics with both values if not. The program prints `fares are right`."
+  - id: assert-stops
+    type: choice
+    concept: assert-macros-adv
+    prompt: "In `main`, three `assert_eq!` lines follow one another, and the first one fails. What happens to the other two?"
+    options:
+      - { text: "They run, and all failures are reported at the end", why: "A panic does not wait for the next line.", mistake: assert-continues }
+      - { text: "They are skipped, because the first panic ends `main`", correct: true }
+      - { text: "They run, but their failures are ignored", why: "They never run.", mistake: assert-continues }
+      - { text: "Rust asks whether to go on", why: "A panic never asks.", mistake: assert-continues }
+    explain: "A failed `assert_eq!` panics, and the panic ends the thread. That is why `cargo test` runs every test in its own thread: one failure does not hide the others."
+  - id: pure-core-why
+    type: choice
+    concept: pure-core
+    prompt: "The first version read lines from the keyboard and printed the answer inside one big function. Why is `fn busiest(lines: &[&str]) -> String` easier to test?"
+    options:
+      - { text: "It is shorter", why: "Length is not the reason.", mistake: pure-is-short }
+      - { text: "A test can call it with plain values and compare the result, with no keyboard and no screen", correct: true }
+      - { text: "It cannot fail", why: "It can give a wrong answer. That is what the test looks for.", mistake: pure-is-short }
+      - { text: "It runs faster", why: "Speed is not the reason.", mistake: pure-is-short }
+    explain: "Logic that takes values and gives values is easy to ask questions. Reading and printing stay in a thin layer around it, and need only a few tests of their own."
+  - id: predict-core
+    type: output
+    concept: pure-core
+    prompt: "The logic is a function that takes a slice of lines. What appears?"
+    code: |
+      fn total(lines: &[&str]) -> u32 {
+          let mut sum = 0;
+          for line in lines {
+              if let Ok(n) = line.parse::<u32>() {
+                  sum += n;
+              }
+          }
+          sum
+      }
+
+      fn main() {
+          println!("{}", total(&["10", "x", "5"]));
+          println!("{}", total(&[]));
+          println!("{}", total(&["-3", "7"]));
+      }
+    answer: "15\n0\n7"
+    hint: A line that is not a whole number of zero or more is skipped.
+    explain: "\"x\" and \"-3\" do not parse as `u32`, so they add nothing. An empty list gives 0."
+  - id: fake-why
+    type: choice
+    concept: fakes
+    prompt: "`minutes_late` asks a clock for the time. How can a test check \"15 minutes late\" without waiting for a real quarter of an hour?"
+    options:
+      - { text: "Run the test at the right time of day", why: "Then it passes once a day, if you are there.", mistake: wait-for-real }
+      - { text: "Let `minutes_late` take any `Clock`, and give it a fake clock that always says the same time", correct: true }
+      - { text: "Remove the check for lateness", why: "Then the bug that matters is never tested.", mistake: wait-for-real }
+      - { text: "Use `sleep` for 15 minutes in the test", why: "A test that takes a quarter of an hour is run by nobody.", mistake: wait-for-real }
+    explain: "What the outside world decides (time, files, the network) must come in through a parameter, usually a trait. The program passes the real thing, and a test passes a fake that answers what the test needs."
+  - id: error-test
+    type: choice
+    concept: test-errors
+    prompt: "How do you check that `capacity(\"900\")` gives the error `TooBig(900)`, when the error enum has `#[derive(Debug)]` but no `PartialEq`?"
+    options:
+      - { text: "`assert_eq!(capacity(\"900\"), Err(FerryError::TooBig(900)))`", why: "`assert_eq!` needs `PartialEq` to compare.", mistake: assert-needs-eq }
+      - { text: "`assert!(matches!(capacity(\"900\"), Err(FerryError::TooBig(900))))`", correct: true }
+      - { text: "`assert!(capacity(\"900\") == \"too big\")`", why: "A `Result` is not a `&str`.", mistake: assert-needs-eq }
+      - { text: "Print the error and look at it", why: "A test must decide by itself.", mistake: assert-needs-eq }
+    explain: "`matches!` checks the shape of a value with a pattern and needs no `PartialEq`. Test the bad paths as carefully as the good ones: they are where programs fail."
+  - id: bug-no-debug
+    type: bug
+    concept: assert-macros-adv
+    prompt: "Rust refuses: `Ticket` doesn't implement `Debug`. Choose the line that must change."
+    code: |
+      #[derive(PartialEq)]
+      struct Ticket {
+          fare: u32,
+      }
+
+      fn main() {
+          let a = Ticket { fare: 300 };
+          let b = Ticket { fare: 300 };
+          assert_eq!(a, b);
+      }
+    line: 1
+    hint: The macro needs two derives. Which is missing?
+    explain: "`assert_eq!` prints both values when they differ, so the type needs `Debug`, and it compares them, so it needs `PartialEq`. Write `#[derive(Debug, PartialEq)]`."
+  - id: survivor
+    type: choice
+    concept: test-edges
+    prompt: "A wrong version of `fare` passes all 12 tests. What does that tell you?"
+    options:
+      - { text: "The wrong version is in fact right", why: "It is wrong: you know that. The tests did not notice.", mistake: tests-prove }
+      - { text: "The tests are missing a case that tells the right version from the wrong one", correct: true }
+      - { text: "Twelve is enough tests for any function", why: "The number does not matter. The cases do.", mistake: tests-prove }
+      - { text: "Tests can never find bugs", why: "They find the bugs that they ask about.", mistake: tests-prove }
+    explain: "Tests prove only what they ask. A wrong version that survives is a hole in the list. Add the case that fails on the wrong version, and it will fail for the next person too."
+  - id: invariant-why
+    type: choice
+    concept: invariant-check
+    prompt: "The deck demo runs a thousand steps with a fixed seed, and checks after every step that the deck never holds more than 10. What kind of check is that?"
+    options:
+      - { text: "A check of one chosen case", why: "The steps are not chosen by hand.", mistake: invariant-is-case }
+      - { text: "A check of a rule that must hold after every step, whatever the steps are", correct: true }
+      - { text: "A check of speed", why: "Nothing is measured.", mistake: invariant-is-case }
+      - { text: "A check of the screen", why: "The assert looks at a value, not at the screen.", mistake: invariant-is-case }
+    explain: "An **invariant** is a sentence that is always true, such as \"never more than 10\". Running many steps and checking it each time finds the odd sequence that nobody thought of. The seed is fixed, so a failure can be repeated."
+  - id: layout
+    type: choice
+    concept: test-layout
+    prompt: "In a Cargo project, where do the integration tests go?"
+    options:
+      - { text: "In a folder `tests` next to `src`, each file a separate test program that uses the crate like an outside user", correct: true }
+      - { text: "In a `mod tests` at the bottom of `main.rs`", why: "That is the place for unit tests, which see private items.", mistake: layout-mixed }
+      - { text: "In `Cargo.toml`", why: "That file holds settings, not code.", mistake: layout-mixed }
+      - { text: "In the comments of the functions", why: "Doc comments can hold examples (doc tests), but those are a third kind.", mistake: layout-mixed }
+    explain: "Unit tests sit next to the code in `#[cfg(test)] mod tests` and may see private functions. Integration tests sit in `tests/` and use only the public parts. `cargo test` runs both, and the doc tests too."
+check:
+  - id: c-purpose
+    type: choice
+    concept: why-test
+    prompt: "What does a test give you that the compiler cannot?"
+    options:
+      - { text: "Proof that the types fit", why: "The compiler does that.", mistake: compiler-is-test }
+      - { text: "A check that the program does what you meant, with known answers, repeated at every change", correct: true }
+      - { text: "A faster program", why: "Tests do not change the speed of the program.", mistake: compiler-is-test }
+      - { text: "A list of all warnings", why: "Warnings come from the compiler.", mistake: compiler-is-test }
+    explain: "The compiler checks the form of the program. Only a case with a known answer checks the meaning."
+  - id: c-output
+    type: output
+    concept: test-edges
+    prompt: "What appears?"
+    code: |
+      fn late_fee(minutes: u32) -> u32 {
+          if minutes < 15 {
+              0
+          } else {
+              (minutes - 15) * 10
+          }
+      }
+
+      fn main() {
+          for (minutes, want) in [(14, 0), (15, 0), (16, 10)] {
+              let got = late_fee(minutes);
+              if got == want {
+                  println!("ok");
+              } else {
+                  println!("FAIL {}", minutes);
+              }
+          }
+      }
+    answer: "ok\nok\nok"
+    hint: At 15 minutes, `(15 - 15) * 10` is also 0.
+    explain: "A wrong border here does not change the answer at 15, because the fee grows from 0. Such a border is harmless, but you only know it by trying 14, 15 and 16."
+  - id: c-blank
+    type: blank
+    concept: pure-core
+    prompt: "Fill the gap, so that the logic takes plain values and can be called by a test."
+    code: |
+      fn double(n: u32) -> u32 {
+          n * 2
+      }
+
+      fn main() {
+          let line = String::from("21");
+          let n: u32 = line.parse().unwrap();
+          println!("{}", ____(n));
+      }
+    accept: ["double"]
+    hint: The name of the function above.
+    explain: "The reading is in `main`, and the logic is in `double`, which gets a number and gives one. A test calls `double(21)` and compares with 42."
+  - id: c-edges
+    type: choice
+    concept: test-edges
+    prompt: "A rule says: a ferry holds at most 500 people. Which values must the tests try?"
+    options:
+      - { text: "100, 200, 300", why: "All far from the border.", mistake: same-kind-cases }
+      - { text: "499, 500, 501", correct: true }
+      - { text: "Only 500", why: "Both sides of the border are needed.", mistake: same-kind-cases }
+      - { text: "Only 1000", why: "Far past the border proves little.", mistake: same-kind-cases }
+    explain: "The last good value and the first bad value, with one more on each side, find `<` against `<=` and off-by-one mistakes."
+  - id: c-fake
+    type: choice
+    concept: fakes
+    prompt: "What is a fake in a test?"
+    options:
+      - { text: "A copy of the real code that is allowed to be wrong", why: "A fake is simple, but it is not wrong. It answers what the test needs.", mistake: fake-is-wrong }
+      - { text: "A simple stand-in for something outside, such as the clock, that gives the answers the test needs", correct: true }
+      - { text: "A test that always passes", why: "That test is of no use.", mistake: fake-is-wrong }
+      - { text: "A function that hides the errors", why: "A fake does not hide anything.", mistake: fake-is-wrong }
+    explain: "The code under test asks a trait for the time. In the program the trait is the real clock, in the test it is a fake that always says 555."
+  - id: c-layout
+    type: choice
+    concept: test-layout
+    prompt: "What is the difference between a unit test and an integration test in Rust?"
+    options:
+      - { text: "A unit test is next to the code and may use private items, an integration test lives in `tests/` and uses only the public parts", correct: true }
+      - { text: "A unit test runs faster, an integration test slower, and that is all", why: "Speed is a result, not the difference.", mistake: layout-mixed }
+      - { text: "A unit test needs `unsafe`", why: "It needs nothing special.", mistake: layout-mixed }
+      - { text: "An integration test can only test `main`", why: "It tests the public functions of the crate.", mistake: layout-mixed }
+    explain: "The two kinds answer different questions: does this part work, and do the parts work together as a user sees them."
+  - id: c-bug
+    type: bug
+    concept: test-edges
+    prompt: "The fare of a twelve-year-old is wrong, and no test noticed. Choose the line with the mistake."
+    code: |
+      fn fare(age: u32) -> u32 {
+          if age <= 12 {
+              150
+          } else {
+              300
+          }
+      }
+
+      fn main() {
+          assert_eq!(fare(5), 150);
+          assert_eq!(fare(30), 300);
+          println!("fares are right");
+      }
+    line: 2
+    hint: The test lines are fine. They just never ask about 12.
+    explain: "A child is under 12, so the condition is `age < 12`. Line 2 is the mistake. The two checks avoid the border, which is why they pass."
+exercises:
+  - id: check-fares
+    title: Run the fare cases
+    level: warm-up
+    concept: why-test
+    story: "Pim has a list of cases that the office keeps in a drawer: an age, the bags, and the fare that Halla says is right."
+    task: "The user types a number, then that many lines such as `30,2,350`: the age, the bags and the expected fare. The function `fare` is in the starter. Print `ok N` when `fare(age, bags)` equals the expected value, and `FAIL N: wanted X, got Y` when it does not, with N counting from 1. Last print `K of N passed`."
+    hints:
+      - "Each line holds three numbers. How do you get them out of the text?"
+      - "`let parts: Vec<u32> = line.split(',').map(|p| p.parse().unwrap()).collect();` gives the age, the bags and the expected fare."
+      - "Compare `fare(parts[0], parts[1])` with `parts[2]`. Count the ones that match, and print the count after the loop."
+    mustUse: []
+    tests:
+      - { stdin: "4\n30,2,350\n11,0,150\n12,0,100\n70,3,300\n", expect: "ok 1\nok 2\nFAIL 3: wanted 100, got 300\nok 4\n3 of 4 passed", about: "one wrong expectation" }
+      - { stdin: "2\n65,0,200\n64,0,300\n", expect: "ok 1\nok 2\n2 of 2 passed", about: "the border of the senior fare" }
+      - { stdin: "1\n0,0,0\n", expect: "FAIL 1: wanted 0, got 150\n0 of 1 passed", about: "a failing case, and no ok" }
+      - { stdin: "3\n30,1,300\n30,0,250\n5,4,300\n", expect: "ok 1\nFAIL 2: wanted 250, got 300\nok 3\n2 of 3 passed", hidden: true, about: "one bag is free, and three bags are paid for a child" }
+    solutionNotes: "The program is a small test runner: a table of cases, a comparison, a message that names the case, the wanted value and the value that came out. `cargo test` does the same for functions marked with `#[test]`."
+  - id: fake-clock
+    title: Late, with a fake clock
+    level: core
+    concept: fakes
+    story: "The real clock of the control room cannot be set to 9:15 for a test. The logic must not care where the time comes from."
+    task: "The user types a number, then that many lines `scheduled,now`, both in minutes after midnight. Write `trait Clock` with `fn now(&self) -> u32`, a `FakeClock` that holds a minute, and `fn minutes_late(clock: &dyn Clock, scheduled: u32) -> u32`, which gives 0 when the boat is early or on time. In `main`, make a `FakeClock` from `now` of each line. Print `Boat N: 15 minutes late` or `Boat N: on time`, with N counting from 1."
+    hints:
+      - "Which part decides what time it is? Which part only asks?"
+      - "`impl Clock for FakeClock { fn now(&self) -> u32 { self.minute } }`, and `clock.now().saturating_sub(scheduled)` cannot go below 0."
+      - "In main: `let clock = FakeClock { minute: parts[1] };` and then `minutes_late(&clock, parts[0])`."
+    mustUse:
+      - { pattern: "trait\\s+Clock", say: "The output is right. Please describe the clock with a trait Clock." }
+      - { pattern: "impl\\s+Clock\\s+for\\s+FakeClock", say: "Please write impl Clock for FakeClock." }
+    tests:
+      - { stdin: "3\n540,555\n540,540\n600,590\n", expect: "Boat 1: 15 minutes late\nBoat 2: on time\nBoat 3: on time", about: "late, on time, early" }
+      - { stdin: "1\n0,1\n", expect: "Boat 1: 1 minutes late", about: "one minute after midnight" }
+      - { stdin: "2\n1439,1439\n0,0\n", expect: "Boat 1: on time\nBoat 2: on time", about: "the end and the start of the day" }
+      - { stdin: "3\n100,1000\n1000,100\n7,8\n", expect: "Boat 1: 900 minutes late\nBoat 2: on time\nBoat 3: 1 minutes late", hidden: true, about: "very late, very early, one minute" }
+    solutionNotes: "`minutes_late` never says where the time comes from. In the real program a `SystemClock` would implement `Clock` too, and nothing in the logic would change. The test chooses the time, and so the test never waits."
+  - id: invariant-run
+    title: A rule that always holds
+    level: stretch
+    required: false
+    concept: invariant-check
+    story: "Leila's question: after any sequence of events, can the car deck ever hold more than ten cars? Run a long, repeatable list of events, and check the rule after every one."
+    task: "The first line is a seed, the second a number of steps. Start with `seed` as a `u64` and an empty deck. At every step: `seed = (seed * 1103515245 + 12345) % 2147483648`, then `pick = (seed >> 16) % 6`. A pick of 0 empties the deck. Any other pick means that many cars try to drive on: they do if the deck would hold ten or fewer afterwards, and are refused if not (the deck stays as it was). After every step check that the deck holds at most 10. If it does not, print `Invariant broken at step N` and stop. At the end print `Steps: N, refused: M, cars on deck: D` and then `Invariant held`."
+    hints:
+      - "Everything that makes the sequence is fixed by the seed. What does that give a test?"
+      - "Use `u64` for the seed so that the multiplication does not overflow. `(seed >> 16) % 6` is the pick."
+      - "Keep a counter `refused`. After the pick is handled, `if deck > 10 { println!(...); return; }`."
+    mustUse: []
+    tests:
+      - { stdin: "7\n20\n", expect: "Steps: 20, refused: 9, cars on deck: 10\nInvariant held", about: "a short run" }
+      - { stdin: "7\n0\n", expect: "Steps: 0, refused: 0, cars on deck: 0\nInvariant held", about: "no steps" }
+      - { stdin: "123\n1000\n", expect: "Steps: 1000, refused: 417, cars on deck: 0\nInvariant held", about: "a long run" }
+      - { stdin: "0\n1\n", expect: "Steps: 1, refused: 0, cars on deck: 0\nInvariant held", hidden: true, about: "seed 0" }
+    solutionNotes: "The same seed gives the same list of events, so a failure can be repeated and fixed. A thousand events that nobody wrote by hand are a cheap way to find the sequence nobody thought of. Libraries such as proptest and quickcheck do this with real random numbers and shrink a failing list to the shortest one."
+ownWords:
+  prompt: "Halla asks: \"How do we know the control system still works after every change, and how do you test the parts that read files or the clock?\" Explain it."
+  model: "I write down cases with known answers and let the computer run them after every change, so a bug shows within a second. The best cases sit at the borders: the last good value and the first bad one. I keep the logic in functions that take plain values and give values, so that a test can call them without a keyboard or a screen, and keep the reading and printing in a thin layer. For things the outside decides, such as the clock or a file, the logic takes a trait, and the test gives it a fake. I test the errors as carefully as the good paths, with matches! when the error has no PartialEq. Unit tests sit next to the code and see private items, integration tests live in the tests folder and use only the public parts. For a rule that must always hold, I run many repeatable steps and check it after each one. If a wrong version still passes, the tests have a hole."
+references:
+  - { title: "The Rust Programming Language: Writing automated tests", url: "https://doc.rust-lang.org/book/ch11-00-testing.html" }
+  - { title: "The Rust Programming Language: Test organization", url: "https://doc.rust-lang.org/book/ch11-03-test-organization.html" }
+  - { title: "The Cargo Book: cargo test", url: "https://doc.rust-lang.org/cargo/commands/cargo-test.html" }

@@ -68,6 +68,11 @@ import { DeriveLabRsi, ErrorLabRsi, JudgeLabRsi, NewLabRsi, ParseLabRsi, Pattern
 import { BorrowTimeLabRsi, CaptureLabRsi, ConsumeLabRsi, DepartLabRsi, LifetimeLabRsi, NextLabRsi, PipeLabRsi, ViewLabRsi } from "@/components/lesson/rsiiter";
 import { AssertLabRsi, FileReadLabRsi, FileWriteLabRsi, PathLabRsi, RecordLabRsi, VersionLabRsi } from "@/components/lesson/rsifiles";
 import { BoundLabRsi, DispatchLabRsi, GroupLabRsi, ImplLabRsi, MonoLabRsi, OrderLabRsi, QueueLabRsi, SetLabRsi, SliceLabRsi, SortLabRsi } from "@/components/lesson/rsitraits";
+import { BuilderLabRsa, ErrorLabRsa, StateLabRsa, TestLabRsa } from "@/components/lesson/rsadesign";
+import { IncludeLabCpp } from "@/components/lesson/cppilibs";
+import { BfsLabRsa, ChannelLabRsa, DijkstraLabRsa, LockLabRsa, MoveLabRsa, ScheduleLabRsa, SendLabRsa, StepsLabRsa, TableLabRsa } from "@/components/lesson/rsaconc";
+import { BoxChainLabRsa, CellBorrowLabRsa, ConvertLabRsa, DropOrderLabRsa, OperatorLabRsa, RcCountLabRsa, WeakLinkLabRsa } from "@/components/lesson/rsasmart";
+import { CountLabRsa, GrowLabRsa, PassLabRsa, PickLabRsa, UnsafeLabRsa, PointerLabRsa, LayoutLabRsa } from "@/components/lesson/rsaperf";
 import { DoorLabCpp, LetterLabCpp, PatternLabCpp, StepSheetCpp, StopLabCpp } from "@/components/lesson/cpprepeating";
 import { HalveLabPy, HintLabPy, MutantLabPy, RefactorLabPy } from "@/components/lesson/pyilasting";
 import { DoorLabPy, HashLabPy, LayerLabPy, LookupLabPy, MemoryLabPy, PropertyLabPy, ReviewLabPy, SemverLabPy, SpeedupLabPy, TokenLabPy } from "@/components/lesson/pyalasting";
@@ -149,6 +154,11 @@ const components = {
   BorrowTimeLabRsi, CaptureLabRsi, ConsumeLabRsi, DepartLabRsi, LifetimeLabRsi, NextLabRsi, PipeLabRsi, ViewLabRsi,
   AssertLabRsi, FileReadLabRsi, FileWriteLabRsi, PathLabRsi, RecordLabRsi, VersionLabRsi,
   BoundLabRsi, DispatchLabRsi, GroupLabRsi, ImplLabRsi, MonoLabRsi, OrderLabRsi, QueueLabRsi, SetLabRsi, SliceLabRsi, SortLabRsi,
+  BuilderLabRsa, ErrorLabRsa, StateLabRsa, TestLabRsa,
+  IncludeLabCpp,
+  BfsLabRsa, ChannelLabRsa, DijkstraLabRsa, LockLabRsa, MoveLabRsa, ScheduleLabRsa, SendLabRsa, StepsLabRsa, TableLabRsa,
+  BoxChainLabRsa, CellBorrowLabRsa, ConvertLabRsa, DropOrderLabRsa, OperatorLabRsa, RcCountLabRsa, WeakLinkLabRsa,
+  CountLabRsa, GrowLabRsa, PassLabRsa, PickLabRsa, UnsafeLabRsa, PointerLabRsa, LayoutLabRsa,
   CharLabCpp, DeduceCpp, FitLabCpp, JoinLabCpp, NumberLabCpp,
   BoardLabCpp, InputLabCpp, LineLabCpp,
   GetoptsLabSh, SettingLabSh, SourceLabSh, StreamLabSh,

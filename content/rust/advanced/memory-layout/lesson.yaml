@@ -1,0 +1,391 @@
+id: memory-layout
+title: How values lie in memory
+tagline: Every type has a size and an alignment. Learn where the gaps in a struct come from, why field order can change its size, and what repr(C) promises.
+minutes: 35
+concepts: [size-of, align-of, padding, field-order, repr-c, niche, zero-sized, offset-of]
+requires: [raw-pointers]
+goals:
+  - Say what the size and the alignment of a type are, and read them with `size_of` and `align_of`
+  - Work out where the padding in a struct comes from, and where each field starts
+  - Explain that a normal Rust struct may be reordered, and what `repr(C)` promises instead
+  - Use the niche idea to explain why `Option<&T>` is as small as `&T`
+example:
+  output: |
+    size 24, align 8
+    minutes at 0
+    seats at 2
+    fare at 8
+    open at 16
+  lines:
+    "1": "`size_of` and `align_of` give the size and the alignment of a type, `offset_of` the place where a field starts."
+    "3": "A note for the compiler: do not warn that nobody reads the fields. We only measure the struct here."
+    "4": "`repr(C)`: lay out the fields in the order that I wrote them, with the rules of C. A normal Rust struct may be reordered."
+    "5": "The struct of one crossing."
+    "6": "A `u16` takes 2 bytes. It starts at 0."
+    "7": "A `u8` takes 1 byte. It starts at 2, right after the `u16`."
+    "8": "A `u64` takes 8 bytes and must start at a multiple of 8. The next such place after 3 is 8, so 5 bytes stay empty."
+    "9": "A `bool` takes 1 byte. It starts at 16, right after the `u64`."
+    "13": "The size of the whole struct, and its alignment. The size is rounded up to a multiple of 8, so that an array of crossings keeps every `u64` aligned."
+    "14": "The first field is at 0."
+    "15": "`seats` is at 2."
+    "16": "`fare` is at 8, after 5 bytes of padding."
+    "17": "`open` is at 16. The struct ends at 17, and 7 more bytes of padding make 24."
+demos:
+  primitive-sizes: { output: "u8   size 1 align 1\nu16  size 2 align 2\nu32  size 4 align 4\nu64  size 8 align 8\nbool size 1 align 1\nchar size 4 align 4\n" }
+  padding: { output: "the fields add up to 7 bytes\nsize_of::<Ticket>() is 12\nclass starts at 0\nseat starts at 4\ndeck starts at 8\n" }
+  reorder: { output: "repr(C), as written:  12\nrepr(C), big first:   8\nnormal Rust struct:   8\n" }
+  niche: { output: "u32: 4, Option<u32>: 8\n&u32: 8, Option<&u32>: 8\nBox<u32>: 8, Option<Box<u32>>: 8\nbool: 1, Option<bool>: 1\n" }
+  enum-size: { output: "Direction: 1\nReport: 8\n" }
+  zero-sized: { output: "(): 0\nMarker: 0\n[u32; 0]: 0\n[u16; 5]: 10\n" }
+  bytes-view: { output: "[42, 0, 2, 1]\ntrue\n[2, 1]\n" }
+  packed: { output: "size 7 align 1\n2 4711 3\n" }
+  write-it: { output: "size 16\nfare at 0\nminutes at 8\nseats at 10\nopen at 11\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: padding
+    prompt: "The fields of `Ticket` are a `u8` (1 byte), a `u32` (4 bytes) and a `u16` (2 bytes). Together 7 bytes. The program says that the struct is 12 bytes. Why?"
+    options:
+      - { text: "Rust adds a hidden header to every struct", why: "No header exists. Try `struct Marker;`: its size is 0.", mistake: hidden-header }
+      - { text: "Each field starts at a multiple of its own alignment, so gaps stay empty (padding)", correct: true }
+      - { text: "The compiler counts every field as 4 bytes", why: "Then the sum would be 12, but a struct of three `u8` is 3 bytes, not 12.", mistake: hidden-header }
+      - { text: "The struct is stored twice, for safety", why: "Nothing is stored twice.", mistake: hidden-header }
+    explain: "A processor reads a `u32` best from an address that is a multiple of 4. So the compiler starts the `u32` at 4, and leaves 3 bytes empty after the `u8`. The `u16` goes to 8, and the struct is rounded up to a multiple of 4: 12."
+  - id: align-meaning
+    type: choice
+    concept: align-of
+    prompt: "A type has alignment 4. What does that mean?"
+    options:
+      - { text: "Its address must be a multiple of 4", correct: true }
+      - { text: "It takes 4 bytes", why: "Size and alignment are different things. A struct of five `u8` has size 5 and alignment 1.", mistake: align-is-size }
+      - { text: "It has 4 fields", why: "The alignment says nothing about the number of fields.", mistake: align-is-size }
+      - { text: "It may be copied 4 times", why: "Alignment is about the address.", mistake: align-is-size }
+    explain: "The alignment is a rule for the address. For the simple number types it is the same as the size, but a struct has the alignment of its most demanding field."
+  - id: predict-size
+    type: output
+    concept: padding
+    prompt: "A `repr(C)` struct with the fields in this order. What appears?"
+    code: |
+      use std::mem::size_of;
+
+      #[allow(dead_code)]
+      #[repr(C)]
+      struct Fare {
+          zone: u16,
+          class: u8,
+          cents: u32,
+      }
+
+      fn main() {
+          println!("{}", size_of::<Fare>());
+      }
+    answer: "8"
+    hint: "`zone` is at 0..2, `class` at 2, and `cents` must start at a multiple of 4."
+    explain: "`zone` fills bytes 0 and 1, `class` byte 2. `cents` needs a multiple of 4, so it starts at 4 and ends at 8. One byte of padding stays at 3."
+  - id: predict-offset
+    type: output
+    concept: offset-of
+    prompt: "Where does each field start? What appears?"
+    code: |
+      use std::mem::offset_of;
+
+      #[allow(dead_code)]
+      #[repr(C)]
+      struct Boat {
+          seats: u8,
+          crew: u16,
+          fare: u32,
+      }
+
+      fn main() {
+          println!("{} {} {}", offset_of!(Boat, seats), offset_of!(Boat, crew), offset_of!(Boat, fare));
+      }
+    answer: "0 2 4"
+    hint: A `u16` starts at a multiple of 2. A `u32` starts at a multiple of 4.
+    explain: "`seats` is at 0 and ends at 1. `crew` needs a multiple of 2: that is 2. It ends at 4. `fare` needs a multiple of 4, and 4 is one."
+  - id: reorder-choice
+    type: choice
+    concept: field-order
+    prompt: "A `repr(C)` struct has the fields `u8`, `u64`, `u8`, `u32` in this order, and its size is 24. Which order of the same fields gives the smallest size?"
+    options:
+      - { text: "`u8`, `u64`, `u32`, `u8`, which gives 24", why: "The `u64` starts at 8 and ends at 16, the `u32` ends at 20, and the last `u8` at 21. Rounded up to 8, that is 24 again.", mistake: order-by-size }
+      - { text: "`u64`, `u32`, `u8`, `u8`, which gives 16", correct: true }
+      - { text: "`u32`, `u8`, `u64`, `u8`, which gives 24", why: "The `u64` must wait until 8, and the last `u8` stands at 16. The total is 17, rounded to 24.", mistake: order-by-size }
+      - { text: "No order changes the size of a repr(C) struct", why: "Try the lab, and watch the offsets.", mistake: order-ignored }
+    explain: "Biggest alignment first leaves no gaps between the fields: 8 + 4 + 1 + 1 = 14, rounded up to 16. Only the end can need padding."
+  - id: normal-struct
+    type: choice
+    concept: field-order
+    prompt: "A normal struct (without `repr`) has the fields `u8`, `u32`, `u16` in this order. What does Rust promise about its layout?"
+    options:
+      - { text: "Nothing: the compiler may reorder the fields, so only its size and alignment can be asked for", correct: true }
+      - { text: "That the fields are in the order I wrote them", why: "That is what `repr(C)` is for.", mistake: order-ignored }
+      - { text: "That its size is the sum of its fields", why: "Padding may add bytes. Reordering reduces them, but the size is rounded up to the alignment.", mistake: order-ignored }
+      - { text: "That its layout is the same as in C", why: "Only with `repr(C)`.", mistake: order-ignored }
+    explain: "Today the compiler sorts the fields to waste little room, and the size is 8. But Rust does not promise this. If a program must know the order (C code, a file, hardware), it must say `repr(C)`."
+  - id: repr-c-when
+    type: choice
+    concept: repr-c
+    prompt: "When do you need `#[repr(C)]`?"
+    options:
+      - { text: "When another language, a file or hardware must read the struct bytes exactly in the written order", correct: true }
+      - { text: "Always, to make the program faster", why: "A reordered struct may be smaller, and smaller is often faster.", mistake: repr-c-always }
+      - { text: "When the struct has more than three fields", why: "The number of fields does not matter.", mistake: repr-c-always }
+      - { text: "When the fields are numbers", why: "Numbers need no special treatment.", mistake: repr-c-always }
+    explain: "`repr(C)` gives a layout that C and every other tool can know. It costs you the freedom of the compiler to reorder."
+  - id: predict-niche
+    type: output
+    concept: niche
+    prompt: "A reference is never null. What appears?"
+    code: |
+      use std::mem::size_of;
+
+      fn main() {
+          println!("{}", size_of::<Option<&u32>>() == size_of::<&u32>());
+          println!("{}", size_of::<Option<u32>>() == size_of::<u32>());
+      }
+    answer: "true\nfalse"
+    hint: Where could `None` hide inside a reference? Where could it hide in a `u32`?
+    explain: "A reference is never 0, so `None` can be written as 0 and no extra byte is needed. This is called a **niche**. Every bit pattern of a `u32` is a number, so `Option<u32>` needs a tag next to it."
+  - id: option-u32
+    type: choice
+    concept: niche
+    prompt: "Why is `Option<u32>` 8 bytes, when `u32` is only 4?"
+    options:
+      - { text: "It needs a tag for `Some` or `None`, and the `u32` must stay aligned, so the tag takes 4 bytes with padding", correct: true }
+      - { text: "`Option` always doubles the size", why: "`Option<&u32>` is no larger than `&u32`.", mistake: option-doubles }
+      - { text: "The `None` case needs 4 bytes of zeros", why: "`None` needs no payload. Its tag says everything.", mistake: option-doubles }
+      - { text: "Because `u32` is signed", why: "`u32` is unsigned.", mistake: option-doubles }
+    explain: "A `u32` uses all of its 2 to the power 32 patterns, so no pattern is free to mean `None`. A tag is needed, and alignment makes it 4 bytes wide."
+  - id: enum-size-ask
+    type: choice
+    concept: size-of
+    prompt: "`enum Report { Quit, Delay(u32), Closed(u8) }` has the size 8 today. Why at least the size of the largest variant?"
+    options:
+      - { text: "One variant is in memory at a time, so the enum needs room for the biggest one, plus a tag", correct: true }
+      - { text: "The size is the sum of all variants", why: "Then it would be 5, plus the tag, and variants do not exist at the same time.", mistake: enum-sum }
+      - { text: "The size is always 8", why: "`enum Direction { Out, Back }` is 1 byte.", mistake: enum-sum }
+      - { text: "The size depends on the order of the variants", why: "The order of variants does not change the size.", mistake: enum-sum }
+    explain: "The enum is a tag, and the room for the biggest payload. `Delay(u32)` needs 4, the tag needs 1, and alignment makes the total 8."
+  - id: zero-sized-ask
+    type: choice
+    concept: zero-sized
+    prompt: "`struct Marker;` has the size 0. What does that mean?"
+    options:
+      - { text: "It carries no data, so it needs no memory at all. A `Vec` of them needs no room for items", correct: true }
+      - { text: "It cannot be created", why: "`let m = Marker;` works.", mistake: zero-size-useless }
+      - { text: "It always sits at address 0", why: "Its address is not important, and it is not 0.", mistake: zero-size-useless }
+      - { text: "It is the same as `null`", why: "`null` is a pointer value, not a type.", mistake: zero-size-useless }
+    explain: "Types of size 0 (`()`, unit structs, empty arrays) are free. Rust uses them as markers, and an `Option<()>` is as small as a flag."
+  - id: bug-padding
+    type: bug
+    concept: padding
+    prompt: "The protocol says that this header is exactly 8 bytes. The program prints 12. Choose the field that must move, so that the size becomes 8."
+    code: |
+      use std::mem::size_of;
+
+      #[allow(dead_code)]
+      #[repr(C)]
+      struct Header {
+          version: u8,
+          length: u32,
+          flags: u16,
+      }
+
+      fn main() {
+          println!("{}", size_of::<Header>());
+      }
+    line: 6
+    hint: Which field sits before the field that needs the biggest alignment?
+    explain: "The `u8` at the start leaves 3 bytes empty before the `u32`. Put `length` first, then `flags`, then `version`: 4 + 2 + 1 = 7, rounded up to 8."
+  - id: fill-size
+    type: blank
+    concept: size-of
+    prompt: "Fill the gap, so that the program prints 8."
+    code: |
+      use std::mem::size_of;
+
+      fn main() {
+          println!("{}", size_of::<____>());
+      }
+    accept: ["u64", "i64", "f64"]
+    hint: Eight bytes make 64 bits.
+    explain: "`u64`, `i64` and `f64` all take 8 bytes. `u32` takes 4 and `u16` 2."
+  - id: fill-align
+    type: blank
+    concept: align-of
+    prompt: "Fill the gap, to ask for the alignment of a `u32`."
+    code: |
+      use std::mem::{align_of, size_of};
+
+      fn main() {
+          println!("{} {}", size_of::<u32>(), ____::<u32>());
+      }
+    accept: ["align_of"]
+    hint: The function next to `size_of` in the `use` line.
+    explain: "`align_of::<u32>()` is 4. The program prints `4 4`."
+  - id: packed-ask
+    type: choice
+    concept: repr-c
+    prompt: "`#[repr(C, packed)]` removes all padding, so the struct is the sum of its fields. What is the price?"
+    options:
+      - { text: "Fields may be misaligned, so a reference to such a field is refused, and reading is slower on some processors", correct: true }
+      - { text: "The struct cannot be copied", why: "Packed structs can be copied. You just take field values by copy.", mistake: packed-free }
+      - { text: "The struct needs `unsafe` to be created", why: "Creating it is safe.", mistake: packed-free }
+      - { text: "No price: it is always better", why: "A misaligned field is a rule of the processor. The compiler needs extra work to read it.", mistake: packed-free }
+    explain: "Packing is for matching an external format byte by byte. For your own structs, let the compiler choose the layout."
+check:
+  - id: c-padding
+    type: choice
+    concept: padding
+    prompt: "What is padding?"
+    options:
+      - { text: "Unused bytes between fields, or at the end of a struct, that keep every field aligned", correct: true }
+      - { text: "Extra data that Rust adds for safety checks", why: "Rust adds nothing like that. Padding holds no data.", mistake: hidden-header }
+      - { text: "The bytes that hold the name of the struct", why: "Names are not stored at run time.", mistake: hidden-header }
+      - { text: "The space before the first field", why: "The first field starts at 0.", mistake: hidden-header }
+    explain: "Padding is the cost of alignment. The sum of the fields is only a lower limit for the size."
+  - id: c-output
+    type: output
+    concept: padding
+    prompt: What appears?
+    code: |
+      use std::mem::{offset_of, size_of};
+
+      #[allow(dead_code)]
+      #[repr(C)]
+      struct Stop {
+          open: bool,
+          wait: u32,
+      }
+
+      fn main() {
+          println!("{} {}", offset_of!(Stop, wait), size_of::<Stop>());
+      }
+    answer: "4 8"
+    hint: The `u32` starts at the next multiple of 4 after the `bool`.
+    explain: "`open` takes byte 0. `wait` starts at 4 and ends at 8. The size is 8, a multiple of 4."
+  - id: c-blank
+    type: blank
+    concept: field-order
+    prompt: "Fill the gap, so that the compiler must keep the fields in the order that is written."
+    code: |
+      use std::mem::size_of;
+
+      #[allow(dead_code)]
+      #[____(C)]
+      struct Stop {
+          open: bool,
+          wait: u32,
+      }
+
+      fn main() {
+          println!("{}", size_of::<Stop>());
+      }
+    accept: ["repr"]
+    hint: The word is short for representation.
+    explain: "`#[repr(C)]` asks for the layout of C. The program prints 8."
+  - id: c-bug
+    type: bug
+    concept: niche
+    prompt: "The author expects `Option<u32>` to be 4 bytes, like `u32`. The check says 8, and fails. Choose the line with the wrong belief."
+    code: |
+      use std::mem::size_of;
+
+      fn main() {
+          let a = size_of::<u32>();
+          let b = size_of::<Option<u32>>();
+          assert_eq!(a, b);
+      }
+    line: 6
+    hint: Which line compares two sizes that are not equal?
+    explain: "A `u32` has no spare pattern to mean `None`, so `Option<u32>` needs a tag. `Option<&u32>` or `Option<Box<u32>>` would pass."
+  - id: c-niche
+    type: choice
+    concept: niche
+    prompt: "What is a niche?"
+    options:
+      - { text: "A bit pattern that a type never uses, which an enum can use to mean another case, such as `None`", correct: true }
+      - { text: "A hidden field that every struct has", why: "No hidden field exists.", mistake: hidden-header }
+      - { text: "A part of the heap that is reserved for `Option`", why: "The heap is not involved.", mistake: hidden-header }
+      - { text: "A kind of padding at the end of an array", why: "Padding is something else.", mistake: hidden-header }
+    explain: "A reference is never 0, and a `bool` is only 0 or 1. Such unused patterns save the tag."
+  - id: c-order
+    type: choice
+    concept: field-order
+    prompt: "In a `repr(C)` struct, what ordering of fields wastes the least room, in general?"
+    options:
+      - { text: "The fields with the biggest alignment first", correct: true }
+      - { text: "The smallest fields first", why: "Small fields first can leave gaps before the big ones.", mistake: order-by-size }
+      - { text: "Alphabetical order", why: "Names do not matter to the layout.", mistake: order-ignored }
+      - { text: "The order does not matter", why: "In `repr(C)` it does. In a normal struct, the compiler does this for you.", mistake: order-ignored }
+    explain: "Biggest alignment first leaves no gaps between the fields, so only the end can need padding."
+  - id: c-zero
+    type: choice
+    concept: zero-sized
+    prompt: "What is the size of `[u16; 5]`, and of `[u16; 0]`?"
+    options:
+      - { text: "10 and 0", correct: true }
+      - { text: "5 and 0", why: "Each item takes 2 bytes.", mistake: zero-size-useless }
+      - { text: "10 and 2", why: "An array of zero items takes no room.", mistake: zero-size-useless }
+      - { text: "5 and 2", why: "Check both: items times size, and zero items.", mistake: zero-size-useless }
+    explain: "An array has no padding between its items. The size is the number of items times the size of one item."
+exercises:
+  - id: smaller-struct
+    title: A smaller message
+    level: warm-up
+    concept: field-order
+    story: "A message with four fields is sent a million times a day. It is a `repr(C)` struct, and it takes 24 bytes where 16 are possible."
+    task: "Reorder the fields of `Message`, so that `size_of::<Message>()` is 16. The program must still build a `Message` with all four fields, and print `size 16` on the last line. Do not remove a field or change a type."
+    hints:
+      - "The sizes are 1, 8, 1 and 4: 14 bytes of data. Where do the gaps come from?"
+      - "Put the field with the biggest alignment first."
+      - "`id: u64`, `count: u32`, `kind: u8`, `flag: u8`: 8 + 4 + 1 + 1 = 14, rounded up to 16."
+    mustUse:
+      - { pattern: "repr\\s*\\(\\s*C\\s*\\)", say: "The output is right. Please keep `#[repr(C)]`: the layout is the point." }
+    tests:
+      - { stdin: "", expect: "1 2 3 4\nsize 16", about: "the message of four fields" }
+    solutionNotes: "The data did not change, only the order. Biggest alignment first leaves no gap inside, and only the last 2 bytes are padding. A normal struct (without repr(C)) would have been 16 bytes without any help, because the compiler reorders it."
+  - id: layout-size
+    title: Lay out a struct by hand
+    level: core
+    concept: padding
+    story: "Halla asks for a small tool for the protocol team: given the types of a `repr(C)` struct, tell its size, alignment and padding without compiling anything."
+    task: "The user types the number of fields, then one type on each line: `u8`, `bool`, `u16`, `u32`, `char`, `u64` or `f64`. Lay the fields out in this order with the rules of `repr(C)`: each field starts at the next multiple of its alignment. The size is rounded up to the biggest alignment (1 for no fields). Print `size <s>, align <a>, padding <p>`, where p is the size minus the sum of the field sizes. The sizes and alignments are as in the table of the lesson."
+    hints:
+      - "Keep a running `offset`. For each field: round it up to the alignment, and then add the size."
+      - "`round_up(n, to) = (n + to - 1) / to * to`. Keep the largest alignment seen, starting at 1."
+      - "At the end: `size = round_up(offset, widest)`, and `padding = size - sum_of_sizes`."
+    tests:
+      - { stdin: "3\nu8\nu32\nu16\n", expect: "size 12, align 4, padding 5", about: "the ticket of the lesson" }
+      - { stdin: "0\n", expect: "size 0, align 1, padding 0", about: "no fields" }
+      - { stdin: "4\nu8\nu64\nu8\nu32\n", expect: "size 24, align 8, padding 10", about: "a u64 behind a u8" }
+      - { stdin: "5\nu16\nu8\nu32\nbool\nu64\n", expect: "size 24, align 8, padding 8", hidden: true, about: "five fields, with padding in the middle and at the end" }
+      - { stdin: "3\nbool\nbool\nbool\n", expect: "size 3, align 1, padding 0", hidden: true, about: "bytes only: no padding" }
+    solutionNotes: "This is the whole algorithm of a C compiler for struct layout. The final rounding is what lets an array of the struct keep every field aligned: the second item starts at a multiple of the biggest alignment."
+  - id: best-order
+    title: The best order
+    level: stretch
+    required: false
+    concept: field-order
+    story: "Now the protocol team wants to know how much they could save by reordering the fields."
+    task: "Same input as before. Print `as written: <s>, best order: <b>`: the size of the `repr(C)` layout in the given order, and the size after sorting the fields by alignment, biggest first (the sort must keep equal fields in the order they came)."
+    hints:
+      - "Write a function `layout(fields: &[(u32, u32)]) -> u32` from the core exercise, and call it twice."
+      - "`fields.sort_by(|a, b| b.1.cmp(&a.1))` sorts by alignment, biggest first, and is stable."
+      - "Take the layout before you sort, and again after."
+    tests:
+      - { stdin: "3\nu8\nu32\nu16\n", expect: "as written: 12, best order: 8", about: "four bytes saved" }
+      - { stdin: "1\nu64\n", expect: "as written: 8, best order: 8", about: "nothing to save" }
+      - { stdin: "4\nu8\nu64\nu8\nu32\n", expect: "as written: 24, best order: 16", about: "a big saving" }
+      - { stdin: "4\nu8\nu16\nu8\nu16\n", expect: "as written: 8, best order: 6", hidden: true, about: "small types" }
+      - { stdin: "0\n", expect: "as written: 0, best order: 0", hidden: true, about: "no fields" }
+    solutionNotes: "Biggest alignment first leaves padding only at the end. This is also what the Rust compiler does for a normal struct, which is why you rarely need to think about it, unless you use `repr(C)`."
+ownWords:
+  prompt: "Pim asks: \"The fields of my struct add up to 7 bytes, so why is it 12?\" Explain size, alignment and padding, and what Rust promises."
+  model: "Every type has a size and an alignment. The alignment is a rule for the address: a u32 must start at a multiple of 4. In a struct, each field starts at the next multiple of its own alignment, so unused bytes, called padding, may stand between fields. At the end, the size is rounded up to the biggest alignment, so that an array of the struct stays aligned. So 1, 4 and 2 bytes in the order u8, u32, u16 need 12 bytes. The biggest alignment first needs 8. A normal Rust struct may be reordered by the compiler, and nothing is promised about its layout, but repr(C) keeps the order and the rules of C, for talking to other languages or files. Some types have a niche, a pattern that is never used, so Option of a reference is as small as the reference. size_of, align_of and offset_of show all of this."
+references:
+  - { title: "The Rust Reference: Type layout", url: "https://doc.rust-lang.org/reference/type-layout.html" }
+  - { title: "The Rustonomicon: Data Layout", url: "https://doc.rust-lang.org/nomicon/data.html" }
+  - { title: "std::mem::offset_of", url: "https://doc.rust-lang.org/std/mem/macro.offset_of.html" }
+  - { title: "std::mem::size_of", url: "https://doc.rust-lang.org/std/mem/fn.size_of.html" }

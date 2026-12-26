@@ -1,0 +1,388 @@
+id: conversions
+title: "From, Into and TryFrom"
+tagline: "`From` converts when nothing can go wrong, `TryFrom` when something can, and `as` hides the difference. The traits also power `into()` and the `?` operator."
+minutes: 40
+concepts: [from-trait, into-free, try-from, as-pitfalls, error-from, from-str]
+requires: []
+goals:
+  - Implement `From` for your own type, and use `from` and `into`
+  - Say why `as` can silently give a wrong number, and use `try_from` instead
+  - Implement `TryFrom` with an error type, and use `try_into`
+  - Make `?` convert an error with `impl From<OtherError> for MyError`
+example:
+  output: |
+    450 300
+    80 seats
+    error: 300 is too many
+    error: not a number: invalid digit found in string
+  lines:
+    "1": "The error that `parse` gives for a whole number."
+    "3": "A fare in cents."
+    "5": "A seat count that fits in a `u8`, 0 to 255."
+    "7": "Our own error type for a booking: an enum with the two things that can go wrong."
+    "8": "The text was not a number. It keeps the original error."
+    "9": "The number was too large. It keeps the number."
+    "12": "`From<u32> for Cents`: a Cents can be made from a u32, and this can never fail."
+    "13": "The method of the trait."
+    "14": "Wrap the number."
+    "18": "`TryFrom<i32> for Seats`: a Seats can be made from an i32, but **may** be refused."
+    "19": "The type of the error, an associated type, as in the lesson before."
+    "21": "The method gives a `Result`, never a panic."
+    "22": "0 to 200 are allowed seat counts. `contains` checks the range."
+    "23": "It fits: wrap it. `n as u8` is safe here, because we checked the range."
+    "24": "The other case: the number is outside the range."
+    "25": "It does not fit: an error with the number."
+    "30": "`From<ParseIntError> for BookingError`: an error of `parse` can be turned into ours."
+    "31": "The method of the trait."
+    "32": "Keep the original error inside the variant."
+    "36": "`Display` for the error, so that it can be printed with `{}`."
+    "37": "The method for printing."
+    "38": "A match on the kind of error."
+    "39": "The text of a failed parse comes from `ParseIntError` itself."
+    "40": "The text for a number that is too large."
+    "45": "A function that reads a seat count from text and gives a Result of our own error type."
+    "46": "`parse()?` can fail with a ParseIntError. Because of `From<ParseIntError>`, the `?` turns it into a BookingError and returns it."
+    "47": "`try_from` returns the Result, as it is."
+    "50": "A helper that prints a result in a short form."
+    "51": "Look at the result."
+    "52": "Success: print the seats."
+    "53": "Failure: print the error text."
+    "57": "Now the use."
+    "58": "`450.into()` is the other side of `From<u32> for Cents`: it came free, with the type on the left telling Rust which `From` to use."
+    "59": "`Cents::from(300)` is the same call in the long form."
+    "60": "A good count."
+    "61": "A count that is too large."
+    "62": "Text that is not a number."
+demos:
+  as-pitfalls: { output: "44\n4294967295\n3\nErr(TryFromIntError(PosOverflow))\ntrue\n" }
+  no-from: { fails: trait-missing }
+  into-free: { output: "Minutes(95)\nMinutes(15)\nMinutes(45)\n" }
+  no-convert: { fails: question-mark-convert }
+  from-str: { output: "7 h 45 min\nerror: no colon\nerror: bad minute\ntrue\n" }
+  write-it: { output: "40 percent\nerror: 140 is more than 100\ntrue\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: as-pitfalls
+    prompt: "A scanner gives the number of seats as an `i32`. The program stores it in a `u8` with `seats as u8`. The scanner sends 300. What is in the `u8`?"
+    options:
+      - { text: "300, because `as` keeps the number", why: "A `u8` cannot hold 300.", mistake: as-checks }
+      - { text: "255, the largest `u8`", why: "That is what `as` does for a float, not for whole numbers.", mistake: as-checks }
+      - { text: "44, and nobody is told", correct: true }
+      - { text: "The program stops with a panic", why: "`as` never panics for whole numbers.", mistake: as-checks }
+    explain: "`as` for whole numbers cuts off the high part: 300 is 256 + 44, so the result is 44. There is no warning. Rust has a better tool: `u8::try_from(300)` gives an `Err`."
+  - id: fill-from
+    type: blank
+    concept: from-trait
+    prompt: "Fill the gap, so that `Cents::from(450)` works."
+    code: |
+      struct Cents(u32);
+
+      impl ____<u32> for Cents {
+          fn from(n: u32) -> Cents {
+              Cents(n)
+          }
+      }
+
+      fn main() {
+          let fare = Cents::from(450);
+          println!("{}", fare.0);
+      }
+    accept: ["From"]
+    hint: "The trait with the method `from`."
+    explain: "`impl From<u32> for Cents` says that a Cents can be made from a u32. The program prints 450."
+  - id: into-free
+    type: choice
+    concept: into-free
+    prompt: "You wrote `impl From<u32> for Cents`. Which line works now, without any more code?"
+    options:
+      - { text: "`let c: Cents = 450.into();`", correct: true }
+      - { text: "`let c: u32 = Cents(450).into();`", why: "That is a conversion the other way, and it needs its own `From<Cents> for u32`.", mistake: into-both }
+      - { text: "`let c = Cents::try_from(450);`", why: "`TryFrom` is implemented for every `From`, but gives a Result: `c` is not a Cents.", mistake: into-both }
+      - { text: "`let c: Cents = 450 as Cents;`", why: "`as` works only for plain number types.", mistake: as-checks }
+    explain: "The standard library has `impl<T, U: From<T>> Into<U> for T`. When you implement `From`, you get `Into` for free. Always write `From`, and use `into()` where the type is known."
+  - id: as-out
+    type: output
+    concept: as-pitfalls
+    prompt: "Three `as` conversions, and one `try_from`. What appears?"
+    code: |
+      fn main() {
+          let a: i32 = 258;
+          let b: i32 = -2;
+          let c: f64 = 7.9;
+          println!("{} {} {}", a as u8, b as u8, c as i32);
+          println!("{}", u8::try_from(a).is_err());
+      }
+    answer: "2 254 7\ntrue"
+    hint: "258 is 256 + 2. -2 wraps from the top of u8."
+    explain: "`258 as u8` keeps the low 8 bits: 2. `-2 as u8` wraps around to 254. `7.9 as i32` cuts the fraction: 7. `u8::try_from(258)` is an Err, because 258 does not fit."
+  - id: try-from
+    type: output
+    concept: try-from
+    prompt: "A conversion that can fail. What appears?"
+    code: |
+      struct Seats(u8);
+
+      impl TryFrom<i32> for Seats {
+          type Error = String;
+
+          fn try_from(n: i32) -> Result<Seats, String> {
+              if (1..=200).contains(&n) {
+                  Ok(Seats(n as u8))
+              } else {
+                  Err(format!("{} refused", n))
+              }
+          }
+      }
+
+      fn main() {
+          for n in [80, 0, 201] {
+              match Seats::try_from(n) {
+                  Ok(s) => println!("ok {}", s.0),
+                  Err(e) => println!("{}", e),
+              }
+          }
+      }
+    answer: "ok 80\n0 refused\n201 refused"
+    hint: "The range is 1 to 200, including both."
+    explain: "80 is in the range. 0 and 201 are outside, so they give `Err`. The program never panics: the caller decides what to do."
+  - id: question-from
+    type: choice
+    concept: error-from
+    prompt: "`let n = text.parse::<u32>()?;` in a function that returns `Result<u32, BookingError>`. What must exist for this to compile?"
+    options:
+      - { text: "`impl From<ParseIntError> for BookingError`", correct: true }
+      - { text: "`impl Into<BookingError> for u32`", why: "The error to convert is a `ParseIntError`, not the number.", mistake: question-same }
+      - { text: "Nothing: `?` converts every error by itself", why: "`?` converts only through a `From` impl.", mistake: question-same }
+      - { text: "`impl Display for BookingError`", why: "Display is for printing. `?` needs a conversion.", mistake: question-same }
+    explain: "`?` returns early with `Err(From::from(error))`. If the error types are the same, `From` is the identity. If not, you must write the `From` impl."
+  - id: bug-as
+    type: bug
+    concept: try-from
+    prompt: "A fare of 300 must not become 44. Choose the line to change, so that a number that does not fit gives an error."
+    code: |
+      fn main() {
+          let scanned: i32 = 300;
+          let seats = scanned as u8;
+          println!("{}", seats);
+      }
+    line: 3
+    hint: "Which function checks that the number fits?"
+    explain: "Write `let seats = u8::try_from(scanned).unwrap_or(0);`, or match on the `Result`. `try_from` gives `Err` for 300."
+  - id: try-into
+    type: choice
+    concept: try-from
+    prompt: "You have `impl TryFrom<i32> for Seats`. Which line gives a `Result<Seats, _>`?"
+    options:
+      - { text: "`let s: Result<Seats, _> = 80.try_into();`", correct: true }
+      - { text: "`let s: Seats = 80.try_into();`", why: "`try_into` gives a Result, not the value.", mistake: into-both }
+      - { text: "`let s: Result<Seats, _> = 80.into();`", why: "`into` is for `From`, which cannot fail.", mistake: into-both }
+      - { text: "`let s: Seats = 80 as Seats;`", why: "`as` is only for number types.", mistake: as-checks }
+    explain: "`try_into` is to `TryFrom` what `into` is to `From`. It gives a `Result`, and Rust needs the target type to be written."
+  - id: from-either
+    type: choice
+    concept: from-trait
+    prompt: "Which of these conversions can never fail, and so should be a `From`?"
+    options:
+      - { text: "From `u8` to `u32`", correct: true }
+      - { text: "From `u32` to `u8`", why: "300 does not fit in a `u8`.", mistake: into-both }
+      - { text: "From `&str` to a number", why: "The text may not be a number.", mistake: into-both }
+      - { text: "From `i32` to `u32`", why: "A negative number does not fit.", mistake: into-both }
+    explain: "Every `u8` fits in a `u32`. Rust implements `From<u8> for u32` for this reason. Where a number may not fit, there is `TryFrom`."
+  - id: order-from
+    type: order
+    concept: try-from
+    prompt: "Check whether 300 fits in a `u8`, and print the answer. One line does not belong."
+    lines: ["let big: i32 = 300;", "let small = u8::try_from(big);", "println!(\"{}\", small.is_err());"]
+    extra: ["let small = u8::from(big);"]
+    hint: "Which conversion can say no?"
+    explain: "The program prints `true`: 300 does not fit. `u8::from(big)` is refused when building: there is no `From<i32> for u8`, because it could fail."
+  - id: from-str
+    type: choice
+    concept: from-str
+    prompt: "`\"07:45\".parse::<Time>()` works for your own `Time` type. What must exist?"
+    options:
+      - { text: "`impl FromStr for Time`, with `type Err` and `fn from_str`", correct: true }
+      - { text: "`impl From<&str> for Time`", why: "That would make `Time::from(\"07:45\")` possible, but not `parse`.", mistake: into-both }
+      - { text: "`impl Parse for Time`", why: "There is no such trait.", mistake: into-both }
+      - { text: "Nothing: `parse` works for every struct", why: "It works for types with `FromStr`.", mistake: question-same }
+    explain: "`str::parse` calls `FromStr::from_str`. It is the `TryFrom` for text, and it gives its own error type `Err`."
+  - id: which-trait
+    type: choice
+    concept: try-from
+    prompt: "A text must become a `Percent` that is 0 to 100. Which tool is the best fit?"
+    options:
+      - { text: "`TryFrom<u32> for Percent`, after the text is parsed", correct: true }
+      - { text: "`From<u32> for Percent`, with a panic for numbers above 100", why: "`From` is a promise that nothing can go wrong.", mistake: into-both }
+      - { text: "`as` from `u32`", why: "`as` does not check anything and does not work for your own type.", mistake: as-checks }
+      - { text: "A function `percent()` that returns 100 for large numbers", why: "That hides the mistake: 140 becomes 100.", mistake: as-checks }
+    explain: "A conversion that can be refused must tell so: `TryFrom` gives a Result. The panic in `From` would be a surprise to every caller."
+check:
+  - id: c-what
+    type: choice
+    concept: from-trait
+    prompt: "What is the difference between `From` and `TryFrom`?"
+    options:
+      - { text: "`From` cannot fail, and `TryFrom` gives a `Result`", correct: true }
+      - { text: "`From` is for numbers and `TryFrom` for text", why: "Both work for any types.", mistake: into-both }
+      - { text: "`TryFrom` is faster", why: "Speed is not the difference.", mistake: into-both }
+      - { text: "`From` panics, and `TryFrom` does not", why: "`From` does not panic by design.", mistake: into-both }
+    explain: "`From` is a promise of success. `TryFrom` has `type Error` and returns `Result<Self, Self::Error>`."
+  - id: c-output
+    type: output
+    concept: into-free
+    prompt: What appears?
+    code: |
+      struct Minutes(u32);
+
+      impl From<(u32, u32)> for Minutes {
+          fn from(time: (u32, u32)) -> Minutes {
+              Minutes(time.0 * 60 + time.1)
+          }
+      }
+
+      fn main() {
+          let a: Minutes = (2, 5).into();
+          let b = Minutes::from((0, 30));
+          println!("{} {}", a.0, b.0);
+      }
+    answer: "125 30"
+    hint: "Hours times 60, plus minutes."
+    explain: "`into()` came from the `From` impl. Two hours and 5 minutes is 125 minutes."
+  - id: c-blank
+    type: blank
+    concept: error-from
+    prompt: "Fill the gap, so that `?` can turn a `ParseIntError` into `MyError`."
+    code: |
+      use std::num::ParseIntError;
+
+      struct MyError(String);
+
+      impl From<____> for MyError {
+          fn from(e: ParseIntError) -> MyError {
+              MyError(e.to_string())
+          }
+      }
+
+      fn number(text: &str) -> Result<u32, MyError> {
+          let n = text.parse::<u32>()?;
+          Ok(n)
+      }
+
+      fn main() {
+          match number("x") {
+              Ok(n) => println!("{}", n),
+              Err(e) => println!("{}", e.0),
+          }
+      }
+    accept: ["ParseIntError"]
+    hint: "The error that `parse` gives for a whole number."
+    explain: "`impl From<ParseIntError> for MyError` is what `?` uses. The program prints `invalid digit found in string`."
+  - id: c-as
+    type: choice
+    concept: as-pitfalls
+    prompt: "What does `-1i32 as u32` give?"
+    options:
+      - { text: "4294967295, the number that has the same bits", correct: true }
+      - { text: "An error", why: "`as` never gives an error.", mistake: as-checks }
+      - { text: "0", why: "`as` for whole numbers does not stop at the border.", mistake: as-checks }
+      - { text: "1", why: "The sign is not simply dropped.", mistake: as-checks }
+    explain: "`as` keeps the bits and reads them in the new type. `u32::try_from(-1)` would be an Err."
+  - id: c-bug
+    type: bug
+    concept: error-from
+    prompt: "Rust says: `?` couldn't convert the error to `BookingError`. Choose the line to change."
+    code: |
+      use std::num::ParseIntError;
+
+      enum BookingError {
+          NotANumber(ParseIntError),
+      }
+
+      fn seats(text: &str) -> Result<u32, BookingError> {
+          let n = text.trim().parse::<u32>()?;
+          Ok(n)
+      }
+
+      fn main() {
+          if let Err(BookingError::NotANumber(e)) = seats("x") {
+              println!("{}", e);
+          }
+      }
+    line: 8
+    hint: "Without a `From`, you must say how to convert the error yourself."
+    explain: "Write `text.trim().parse::<u32>().map_err(BookingError::NotANumber)?;`, or write `impl From<ParseIntError> for BookingError`. The impl lets every `?` do it."
+  - id: c-try
+    type: choice
+    concept: try-from
+    prompt: "What does `u8::try_from(200i32)` give?"
+    options:
+      - { text: "`Ok(200)`", correct: true }
+      - { text: "`Err(...)`, because `i32` is larger than `u8`", why: "The size of the type does not matter. 200 fits.", mistake: as-checks }
+      - { text: "`200`, as a plain number", why: "It gives a Result.", mistake: into-both }
+      - { text: "A panic", why: "`try_from` never panics.", mistake: as-checks }
+    explain: "`try_from` checks the value. 200 fits in a `u8`, so it is `Ok(200)`. 300 would be an `Err`."
+exercises:
+  - id: from-time
+    title: Hours and minutes in one
+    level: warm-up
+    concept: from-trait
+    story: "Times of day arrive as a pair of numbers, hours and minutes. The program wants one number: minutes."
+    task: "The user types the number of times, then `7,30` (hours, minutes) for each. The starter calls `(hours, minutes).into()`, but `from` always gives 0. Write `from`, so that the output is `450 minutes`."
+    hints:
+      - "`time` is a pair. `time.0` is the hours and `time.1` the minutes."
+      - "An hour has 60 minutes."
+      - "`Minutes(time.0 * 60 + time.1)`."
+    mustUse:
+      - { pattern: "time\\s*\\.\\s*0\\s*\\*\\s*60", say: "The output is right. Please multiply the hours by 60." }
+    tests:
+      - { stdin: "2\n7,30\n0,45\n", expect: "450 minutes\n45 minutes", about: "two times" }
+      - { stdin: "0\n", expect: "", about: "no times" }
+      - { stdin: "1\n24,0\n", expect: "1440 minutes", about: "a full day" }
+      - { stdin: "3\n1,0\n0,59\n10,10\n", expect: "60 minutes\n59 minutes\n610 minutes", hidden: true, about: "different sizes" }
+    solutionNotes: "You wrote only `From`. The `into()` in `main` is the free other side of it, and the type on the left of the `let` tells Rust which `From` to use."
+  - id: seat-count
+    title: A seat count that can be refused
+    level: core
+    concept: try-from
+    story: "The gate scanner sends a number of seats as an `i32`. A negative number or one above 200 is a mistake, and must not turn into some other number."
+    task: "The user types the number of lines, then one per line. The starter parses each line, and then calls `Seats::try_from`, but the impl accepts everything and cuts the number with `as`. Write `try_from`, so that it accepts 0 to 200 and gives an error text `300 is not between 0 and 200` for the rest. The output is `ok: 80`, `refused: 300 is not between 0 and 200`, or `not a number: many`."
+    hints:
+      - "Check the range first. Which method asks whether a number is in a range?"
+      - "`(0..=200).contains(&n)` is true when `n` is allowed."
+      - "`if (0..=200).contains(&n) { Ok(Seats(n as u8)) } else { Err(format!(\"{} is not between 0 and 200\", n)) }`."
+    mustUse:
+      - { pattern: "Err\\s*\\(", say: "The output is right. Please refuse a bad number with Err." }
+    tests:
+      - { stdin: "4\n80\n300\n-4\nmany\n", expect: "ok: 80\nrefused: 300 is not between 0 and 200\nrefused: -4 is not between 0 and 200\nnot a number: many", about: "good, too large, negative, no number" }
+      - { stdin: "0\n", expect: "", about: "no lines" }
+      - { stdin: "3\n0\n200\n201\n", expect: "ok: 0\nok: 200\nrefused: 201 is not between 0 and 200", about: "the borders" }
+      - { stdin: "2\n256\n1\n", expect: "refused: 256 is not between 0 and 200\nok: 1", hidden: true, about: "256 would be 0 with as" }
+    solutionNotes: "The check comes before `as`, so `as` can no longer hurt: the number is known to fit. The caller gets a `Result`, and decides itself what to do with a refused number. With `as` alone, 256 would have been a valid-looking 0."
+  - id: error-from
+    title: One question mark for every error
+    level: stretch
+    required: false
+    concept: error-from
+    story: "A function reads a seat count. Parsing can fail, and a count can be too large. The caller should get one error type."
+    task: "The user types the number of lines, then one text per line. The starter has `BookingError` with `Display`, and `seats`, which uses `?` on `parse`. Rust says that `?` cannot turn the `ParseIntError` into a `BookingError`. Write the `From` impl that makes it work. The output is `ok: 80`, `error: 300 is too many`, or `error: not a number: invalid digit found in string`."
+    hints:
+      - "`?` returns `Err(From::from(error))`. Which impl is missing?"
+      - "`impl From<ParseIntError> for BookingError`, with the method `from`."
+      - "`fn from(e: ParseIntError) -> BookingError { BookingError::NotANumber(e) }`."
+    mustUse:
+      - { pattern: "impl\\s+From\\s*<\\s*ParseIntError\\s*>\\s+for\\s+BookingError", say: "The output is right. Please implement From<ParseIntError> for BookingError." }
+    tests:
+      - { stdin: "4\n80\n300\n-4\nmany\n", expect: "ok: 80\nerror: 300 is too many\nerror: not a number: invalid digit found in string\nerror: not a number: invalid digit found in string", about: "good, too large, negative, no number" }
+      - { stdin: "0\n", expect: "", about: "no lines" }
+      - { stdin: "2\n200\n201\n", expect: "ok: 200\nerror: 201 is too many", about: "the border" }
+      - { stdin: "2\n 7 \n\n", expect: "ok: 7\nerror: not a number: cannot parse integer from empty string", hidden: true, about: "spaces, and an empty line" }
+    solutionNotes: "The impl is short, and it works for every `?` on a ParseIntError in the whole program. A function can have the error types of three libraries behind one `?`, as long as each has its `From`."
+    broken: true
+ownWords:
+  prompt: "Pim asks: \"Why not just use as to change a number into another type?\" Explain it."
+  model: "For whole numbers, as does not check anything: 300 as u8 is 44, and -1 as u32 is 4294967295, and nobody is told. Rust has two traits for conversions that tell the truth. From is for conversions that can never fail, such as u8 to u32. If I implement From for my type, I get into() for free. TryFrom is for conversions that can fail, and gives a Result with its own error type, and try_into() comes with it, so a number that does not fit is an Err and not a wrong number. The question mark uses From as well: it converts the error with From::from, so a From impl for my error type lets one question mark turn the errors of parse and others into mine."
+references:
+  - { title: "Standard library: std::convert::From", url: "https://doc.rust-lang.org/std/convert/trait.From.html" }
+  - { title: "Standard library: std::convert::TryFrom", url: "https://doc.rust-lang.org/std/convert/trait.TryFrom.html" }
+  - { title: "The Rust Programming Language: Propagating errors with ?", url: "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html#a-shortcut-for-propagating-errors-the--operator" }

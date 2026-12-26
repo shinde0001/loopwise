@@ -1,0 +1,422 @@
+id: associated-types
+title: Associated types
+tagline: A trait can name a type that each implementation chooses. That is how `Iterator` says what it hands out, and how you can say it for your own traits.
+minutes: 35
+concepts: [associated-type, self-item, generic-trait-vs-assoc, assoc-bound]
+requires: []
+goals:
+  - Write a trait with `type Output;` and implement it for two types with different outputs
+  - Use `Self::Output` in a trait and `P::Output` in a function
+  - Say when a trait should use an associated type, and when a generic parameter
+  - "Write a bound such as `P: Parser<Output = u32>`"
+example:
+  output: |
+    Some(15)
+    Some("Ash Bay")
+  lines:
+    "1": "A promise: a parser reads one line."
+    "2": "`type Output;` is a gap in the trait. Each type that implements it fills the gap with one type."
+    "3": "`parse` gives `Option<Self::Output>`: the output type of **this** parser, whatever it is."
+    "6": "A parser for delay lines. It has no fields."
+    "7": "A parser for port lines."
+    "9": "The delay parser keeps the promise."
+    "10": "It fills the gap: its output is a number."
+    "12": "The method with the real type, `Option<u32>`, in place of `Option<Self::Output>`."
+    "13": "`strip_prefix` gives the rest of the line after `delay,`, or None. `?` stops with None if there is no prefix. `parse().ok()` gives None for a bad number."
+    "17": "The port parser keeps the promise too."
+    "18": "Its output is a String."
+    "20": "The method gives `Option<String>`."
+    "21": "The rest of the line after `port,`, as a String, or None."
+    "25": "A function for any parser. Its result is `Option<P::Output>`: the output type of the parser that is passed in."
+    "26": "Go through the lines."
+    "27": "Let the parser try the line."
+    "28": "The first line that works ends the search."
+    "31": "No line worked."
+    "35": "Three lines of different kinds."
+    "36": "With the delay parser, the first working line is `delay,15`, and the type is `Option<u32>`."
+    "37": "With the port parser, the first working line is `port,Ash Bay`, and the type is `Option<String>`."
+demos:
+  generic-trait: { output: "450 and 450 cents\n" }
+  ambiguous: { fails: needs-type }
+  wrong-output: { fails: mismatched-types }
+  equal-bound: { output: "delays 20\nwind 22\n" }
+  iterator-item: { output: "[3, 2, 1]\n" }
+  write-it: { output: "Some((\"Heron\", 80))\nNone\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: associated-type
+    prompt: "Halla wants one trait for parsers. A delay parser gives a number, a port parser gives text. What should the trait say about the type that `parse` gives back?"
+    options:
+      - { text: "Nothing: `parse` always gives a String, and the caller converts it", why: "Then every caller must convert, and a wrong conversion is found only while running.", mistake: always-string }
+      - { text: "That each implementation chooses the type, and the function that uses the parser can name it", correct: true }
+      - { text: "That all parsers give the same type", why: "Then a port parser and a delay parser could not both exist.", mistake: always-string }
+      - { text: "That `parse` gives a `Box<dyn Any>` that is checked later", why: "A mistake would then appear only while the program runs.", mistake: assoc-dyn }
+    explain: "The trait leaves a gap, `type Output;`. Each parser fills it with its own type, and the compiler checks every use."
+  - id: fill-type
+    type: blank
+    concept: associated-type
+    prompt: "Fill the gap, so that the trait has a type that every implementation chooses."
+    code: |
+      trait Parser {
+          ____ Output;
+          fn parse(&self, line: &str) -> Option<Self::Output>;
+      }
+
+      struct Wind;
+
+      impl Parser for Wind {
+          type Output = u32;
+
+          fn parse(&self, line: &str) -> Option<u32> {
+              line.parse().ok()
+          }
+      }
+
+      fn main() {
+          println!("{:?}", Wind.parse("22"));
+      }
+    accept: ["type"]
+    hint: "The same word that the impl uses: `type Output = u32;`."
+    explain: "`type Output;` declares the gap, and `type Output = u32;` fills it. The program prints `Some(22)`."
+  - id: predict-first
+    type: output
+    concept: self-item
+    prompt: "Two parsers, one function. What appears?"
+    code: |
+      trait Parser {
+          type Output;
+          fn parse(&self, line: &str) -> Option<Self::Output>;
+      }
+
+      struct Minutes;
+      struct Name;
+
+      impl Parser for Minutes {
+          type Output = u32;
+
+          fn parse(&self, line: &str) -> Option<u32> {
+              line.strip_prefix("m,")?.parse().ok()
+          }
+      }
+
+      impl Parser for Name {
+          type Output = String;
+
+          fn parse(&self, line: &str) -> Option<String> {
+              line.strip_prefix("n,").map(String::from)
+          }
+      }
+
+      fn first<P: Parser>(parser: &P, lines: &[&str]) -> Option<P::Output> {
+          for line in lines {
+              if let Some(found) = parser.parse(line) {
+                  return Some(found);
+              }
+          }
+          None
+      }
+
+      fn main() {
+          let lines = ["n,Heron", "m,x", "m,12", "m,30"];
+          println!("{:?}", first(&Minutes, &lines));
+          println!("{:?}", first(&Name, &lines));
+      }
+    answer: "Some(12)\nSome(\"Heron\")"
+    hint: "`m,x` does not parse as a number."
+    explain: "The minutes parser skips `n,Heron`, fails on `m,x` (None), and stops at `m,12`. The name parser stops at the first line."
+  - id: assoc-or-generic
+    type: choice
+    concept: generic-trait-vs-assoc
+    prompt: "When is a generic parameter, as in `trait Convert<T>`, better than an associated type?"
+    options:
+      - { text: "When one type should be able to implement the trait several times, for different T", correct: true }
+      - { text: "When the trait must be faster", why: "Both are checked when building, and have the same cost.", mistake: assoc-faster }
+      - { text: "When the trait has more than one method", why: "The number of methods does not matter.", mistake: assoc-faster }
+      - { text: "Never: associated types can do everything", why: "An associated type allows only one implementation for each type.", mistake: assoc-only }
+    explain: "With `Convert<T>`, `Fare` can implement `Convert<u32>` and `Convert<String>`. With an associated type there is exactly one `Output` for each implementing type. Use the associated type when the output is decided by the implementing type, and a parameter when the caller chooses."
+  - id: ambiguous
+    type: choice
+    concept: generic-trait-vs-assoc
+    prompt: "`Fare` implements both `Convert<u32>` and `Convert<String>`. Then `let result = fare.convert();` is written. What does Rust say?"
+    options:
+      - { text: "It uses the first impl that was written", why: "Rust never picks by the order of the file.", mistake: assoc-only }
+      - { text: "It refuses: type annotations needed, because it cannot tell which Convert is meant", correct: true }
+      - { text: "It uses the impl that has the shorter name", why: "Names are not compared.", mistake: assoc-only }
+      - { text: "It picks one by chance at run time", why: "Nothing is chosen while running.", mistake: assoc-dyn }
+    explain: "With a generic trait the caller must say which one, for example `let result: u32 = fare.convert();`. With an associated type there is only one answer, so no annotation is needed."
+  - id: self-output
+    type: choice
+    concept: self-item
+    prompt: "In `trait Parser { type Output; fn parse(&self, line: &str) -> Option<Self::Output>; }`, what is `Self::Output`?"
+    options:
+      - { text: "The `Output` type of whichever type implements the trait here", correct: true }
+      - { text: "A type called Output that is defined in the standard library", why: "It is defined by each impl.", mistake: assoc-only }
+      - { text: "Always `u32`", why: "Each impl chooses.", mistake: always-string }
+      - { text: "The type `Self`, renamed", why: "`Self` is the implementing type. `Self::Output` is a type inside it.", mistake: assoc-only }
+    explain: "`Self` is the type that implements the trait. `Self::Output` is the type that this impl gave to the gap. In a function, `P::Output` is the same, for the type parameter `P`."
+  - id: bound-equal
+    type: choice
+    concept: assoc-bound
+    prompt: "A function must accept only parsers whose output is a number. How does it say so?"
+    options:
+      - { text: "`fn total<P: Parser>(p: &P)` and check the type with `if`", why: "The type is known when building. A check while running is not the way.", mistake: assoc-dyn }
+      - { text: "`fn total<P: Parser<u32>>(p: &P)`", why: "`Parser` has no type parameter. Its type is named with a name.", mistake: assoc-only }
+      - { text: "`fn total<P: Parser<Output = u32>>(p: &P)`", correct: true }
+      - { text: "`fn total<P: Parser>(p: &P) -> u32`", why: "The return type does not limit P.", mistake: assoc-only }
+    explain: "`Parser<Output = u32>` is a bound that also fixes the associated type. With it the function can add the outputs as numbers."
+  - id: iterator-item
+    type: choice
+    concept: associated-type
+    prompt: "`impl Iterator for Countdown { type Item = u32; ... }`. What does `type Item = u32;` say?"
+    options:
+      - { text: "That this iterator hands out numbers of type u32", correct: true }
+      - { text: "That the iterator has an item that is called u32", why: "`Item` is the type, not a field.", mistake: assoc-only }
+      - { text: "That all iterators in the program hand out u32", why: "Each iterator chooses its own Item.", mistake: always-string }
+      - { text: "That the iterator has exactly 32 items", why: "u32 is a number type.", mistake: always-string }
+    explain: "This is the same idea as `Parser::Output`. `Iterator` has one associated type, `Item`, and `next` gives `Option<Self::Item>`. You have used it since the lesson on iterators."
+  - id: bug-wrong-type
+    type: bug
+    concept: associated-type
+    prompt: "Rust says: mismatched types, expected `Option<u32>`. Choose the line to change."
+    code: |
+      trait Parser {
+          type Output;
+          fn parse(&self, line: &str) -> Option<Self::Output>;
+      }
+
+      struct DelayParser;
+
+      impl Parser for DelayParser {
+          type Output = u32;
+
+          fn parse(&self, line: &str) -> Option<u32> {
+              Some(String::from(line))
+          }
+      }
+
+      fn main() {
+          println!("{:?}", DelayParser.parse("15"));
+      }
+    line: 12
+    hint: "The impl said that the output is a number."
+    explain: "The impl chose `type Output = u32`, so `parse` must give `Option<u32>`. Write `line.parse().ok()`, for example."
+  - id: order-assoc
+    type: order
+    concept: associated-type
+    prompt: "Write a trait with an associated type, and an impl for a unit struct. One line does not belong."
+    lines: ["trait Source {", "    type Record;", "}", "struct Seats;", "impl Source for Seats {", "    type Record = u32;", "}"]
+    extra: ["    type Record: u32;"]
+    hint: "In the impl, the type is filled in with `=`."
+    explain: "The trait declares `type Record;`, and the impl fills it with `type Record = u32;`. The line with a colon would be a bound, which is not a value."
+  - id: path-name
+    type: choice
+    concept: self-item
+    prompt: "In `fn first<P: Parser>(parser: &P, lines: &[&str]) -> Option<P::Output>`, why is the result written as `P::Output`?"
+    options:
+      - { text: "Because the output type depends on which parser is passed in", correct: true }
+      - { text: "Because `Output` is a field of P", why: "It is a type, not a field.", mistake: assoc-only }
+      - { text: "To tell Rust to choose the output at run time", why: "Everything is decided when building.", mistake: assoc-dyn }
+      - { text: "Because `Output` alone would be a name clash with the trait", why: "It would simply be unknown: there is no type of that name in the function.", mistake: assoc-only }
+    explain: "The function works for any parser. Its answer type is the answer type of the parser that is given. For `DelayParser` it is `Option<u32>`, for `PortParser` it is `Option<String>`."
+  - id: why-not-generic
+    type: choice
+    concept: generic-trait-vs-assoc
+    prompt: "If `Iterator` were written `trait Iterator<T>`, which would be a problem?"
+    options:
+      - { text: "Every function that takes an iterator would need to name T as well, and a type could be an iterator of several things", correct: true }
+      - { text: "Iterators could no longer be used in `for` loops", why: "The loop works with any design that gives the next item.", mistake: assoc-only }
+      - { text: "Rust would not allow a trait with a parameter", why: "Traits may have parameters, as `From<T>` has.", mistake: assoc-only }
+      - { text: "Nothing: the two forms are the same", why: "The second form would need `T` everywhere and would allow many impls on one type.", mistake: assoc-faster }
+    explain: "A counter is an iterator of `u32` and of nothing else. An associated type says that, and keeps the signatures short: `I: Iterator<Item = u32>` instead of `I: Iterator<u32>` plus a free T."
+check:
+  - id: c-what
+    type: choice
+    concept: associated-type
+    prompt: "What is `type Output;` inside a trait?"
+    options:
+      - { text: "A gap for a type, which each implementation fills in", correct: true }
+      - { text: "A variable that holds a value of any type", why: "It is a type, not a value.", mistake: assoc-only }
+      - { text: "A default type for all implementations", why: "There is no default. Each impl writes its own.", mistake: always-string }
+      - { text: "A function that returns a type", why: "It is a name for a type.", mistake: assoc-only }
+    explain: "The trait uses `Self::Output` in its methods. Each impl says what `Output` is for that type."
+  - id: c-output
+    type: output
+    concept: self-item
+    prompt: What appears?
+    code: |
+      trait Size {
+          type Unit;
+          fn size(&self) -> Self::Unit;
+      }
+
+      struct Boat;
+      struct Cabin;
+
+      impl Size for Boat {
+          type Unit = u32;
+
+          fn size(&self) -> u32 {
+              80
+          }
+      }
+
+      impl Size for Cabin {
+          type Unit = String;
+
+          fn size(&self) -> String {
+              String::from("small")
+          }
+      }
+
+      fn main() {
+          println!("{} {}", Boat.size() + 1, Cabin.size());
+      }
+    answer: "81 small"
+    hint: "The unit of Boat is a number, so you can add 1."
+    explain: "`Boat.size()` is a `u32`, so `+ 1` works and gives 81. `Cabin.size()` is a `String`."
+  - id: c-blank
+    type: blank
+    concept: assoc-bound
+    prompt: "Fill the gap, so that the function takes only parsers that give numbers."
+    code: |
+      trait Parser {
+          type Output;
+          fn parse(&self, line: &str) -> Option<Self::Output>;
+      }
+
+      fn sum<P: Parser<____ = u32>>(parser: &P, lines: &[&str]) -> u32 {
+          let mut total = 0;
+          for line in lines {
+              total += parser.parse(line).unwrap_or(0);
+          }
+          total
+      }
+
+      struct Minutes;
+
+      impl Parser for Minutes {
+          type Output = u32;
+
+          fn parse(&self, line: &str) -> Option<u32> {
+              line.parse().ok()
+          }
+      }
+
+      fn main() {
+          println!("{}", sum(&Minutes, &["5", "x", "7"]));
+      }
+    accept: ["Output"]
+    hint: "The name of the associated type of Parser."
+    explain: "`Parser<Output = u32>` limits the function to parsers that give numbers. The program prints 12."
+  - id: c-which
+    type: choice
+    concept: generic-trait-vs-assoc
+    prompt: "A type should convert to a `u32` and to a `String`, using the same method name. Which design fits?"
+    options:
+      - { text: "A generic trait: `trait Convert<T>`, implemented twice", correct: true }
+      - { text: "A trait with an associated type, implemented twice", why: "An associated type allows one impl per type.", mistake: assoc-only }
+      - { text: "Two types with the same name", why: "That is a name clash.", mistake: assoc-only }
+      - { text: "A trait with no types, and a `dyn Any`", why: "That moves the check to run time.", mistake: assoc-dyn }
+    explain: "With `Convert<u32>` and `Convert<String>`, the type implements the trait twice, and the caller picks by writing the type."
+  - id: c-bug
+    type: bug
+    concept: self-item
+    prompt: "Rust says: cannot find type `Output` in this scope. Choose the line to change."
+    code: |
+      trait Parser {
+          type Output;
+          fn parse(&self, line: &str) -> Option<Self::Output>;
+      }
+
+      fn first<P: Parser>(parser: &P, line: &str) -> Option<Output> {
+          parser.parse(line)
+      }
+
+      fn main() {}
+    line: 6
+    hint: "Whose Output is meant?"
+    explain: "Write `Option<P::Output>`. `Output` alone is not a type in the function."
+  - id: c-impl
+    type: choice
+    concept: associated-type
+    prompt: "An impl of `Parser` forgets to write `type Output = ...;`. What happens?"
+    options:
+      - { text: "Rust refuses: not all trait items are implemented", correct: true }
+      - { text: "Rust uses `()` as the output", why: "There is no default.", mistake: always-string }
+      - { text: "Rust finds the type from the method", why: "It checks that they agree, but the type must be written.", mistake: assoc-only }
+      - { text: "The program panics when `parse` is called", why: "This is found when building.", mistake: assoc-dyn }
+    explain: "The associated type is a required item of the trait, like a method without a body."
+  - id: c-iter
+    type: choice
+    concept: associated-type
+    prompt: "In `fn total<I: Iterator<Item = u32>>(items: I) -> u32`, what does `Item = u32` do?"
+    options:
+      - { text: "It accepts only iterators that hand out u32", correct: true }
+      - { text: "It turns every item into u32", why: "Nothing is converted.", mistake: always-string }
+      - { text: "It makes the iterator faster", why: "It only restricts the type.", mistake: assoc-faster }
+      - { text: "It names the function", why: "It is a bound on the type I.", mistake: assoc-only }
+    explain: "The bound lets the function add the items as numbers."
+exercises:
+  - id: delay-parser
+    title: A parser for delay lines
+    level: warm-up
+    concept: associated-type
+    story: "The first parser of the office reads delay lines. The trait is ready; the delay parser must keep its promise."
+    task: "The user types the number of lines, then the lines. The starter has `trait Parser` and `DelayParser`, whose `parse` finds nothing. Make `parse` read a line `delay,15` and give `Some(15)`. Any other line, or minutes that are not a number, give None. The output is `total: 55` and `skipped: 3`."
+    hints:
+      - "A line has the form `delay,` and a number. Which method cuts off a start?"
+      - "`line.strip_prefix(\"delay,\")` gives an Option of the rest. Then parse the rest."
+      - "`line.strip_prefix(\"delay,\")?.parse().ok()` as the last expression of `parse`."
+    mustUse:
+      - { pattern: "strip_prefix", say: "The output is right. Please cut the start of the line with strip_prefix." }
+    tests:
+      - { stdin: "5\ndelay,15\nwind,22\nclosed,Ash Bay\ndelay,x\ndelay,40\n", expect: "total: 55\nskipped: 3", about: "good lines and bad lines" }
+      - { stdin: "0\n", expect: "total: 0\nskipped: 0", about: "no lines" }
+      - { stdin: "2\ndelay,0\ndelay,-5\n", expect: "total: 0\nskipped: 1", about: "zero and a negative number" }
+      - { stdin: "3\ndelay,1\ndelay,2\ndelay,3\n", expect: "total: 6\nskipped: 0", hidden: true, about: "all lines good" }
+    solutionNotes: "The impl fills the gap with `type Output = u32;`, so `parse` must give `Option<u32>`. The `?` after `strip_prefix` turns a wrong start into None, and `ok()` turns a bad number into None."
+  - id: collect-all
+    title: Everything a parser can read
+    level: core
+    concept: self-item
+    story: "One function must collect every result of any parser, whatever type it gives."
+    task: "The user types the number of lines, then the lines. The starter has two parsers: delays (numbers) and closed ports (`closed,Ash Bay`, text). Complete `collect_all`, which gives a Vec of all the outputs that the parser could read, in the order of the lines. The output is `delays: [15, 40]` and `closed: [\"Ash Bay\"]`."
+    hints:
+      - "The Vec holds `P::Output`. What does the Vec start as?"
+      - "Loop over the lines, call `parser.parse(line)`, and push when it is Some."
+      - "`let mut found = Vec::new(); for line in lines { if let Some(item) = parser.parse(line) { found.push(item); } } found`."
+    mustUse:
+      - { pattern: "\\.parse\\s*\\(\\s*line\\s*\\)", say: "The output is right. Please let the parser read each line with parser.parse(line)." }
+    tests:
+      - { stdin: "5\ndelay,15\nwind,22\nclosed,Ash Bay\ndelay,x\ndelay,40\n", expect: "delays: [15, 40]\nclosed: [\"Ash Bay\"]", about: "both parsers find something" }
+      - { stdin: "0\n", expect: "delays: []\nclosed: []", about: "no lines" }
+      - { stdin: "3\nclosed,Old Mill\nclosed,Reed Point\nclosed,Old Mill\n", expect: "delays: []\nclosed: [\"Old Mill\", \"Reed Point\", \"Old Mill\"]", about: "text only, with a repeat" }
+      - { stdin: "4\ndelay,3\nclosed,A B\ndelay,2\ndelay,1\n", expect: "delays: [3, 2, 1]\nclosed: [\"A B\"]", hidden: true, about: "the order of the lines is kept" }
+    solutionNotes: "`collect_all` never says which type it collects. `P::Output` is whatever the parser says: `u32` for delays and `String` for closed ports. The compiler writes the right version for each call."
+  - id: largest
+    title: The largest number of any parser
+    level: stretch
+    required: false
+    concept: assoc-bound
+    story: "Halla wants the longest delay, and the strongest wind. Both parsers give numbers, so one function can do both."
+    task: "The user types the number of lines, then the lines. Complete `largest`, which gives the largest number that the parser can read, or None. Its bound is `P: Parser<Output = u32>`, which lets you compare the outputs. The output is `longest delay: 40` and `strongest wind: 22`, or `none` for a parser that found nothing."
+    hints:
+      - "Keep the best number so far, as an `Option<u32>`."
+      - "For each number n that the parser reads, replace the best if there is none yet or n is larger."
+      - "`if best.map_or(true, |b| n > b) { best = Some(n); }` inside the loop."
+    mustUse:
+      - { pattern: "\\.parse\\s*\\(\\s*line\\s*\\)", say: "The output is right. Please let the parser read each line with parser.parse(line)." }
+    tests:
+      - { stdin: "5\ndelay,15\nwind,22\nclosed,Ash Bay\ndelay,x\ndelay,40\n", expect: "longest delay: 40\nstrongest wind: 22", about: "one of each" }
+      - { stdin: "0\n", expect: "longest delay: none\nstrongest wind: none", about: "no lines" }
+      - { stdin: "3\nwind,5\nwind,50\nwind,7\n", expect: "longest delay: none\nstrongest wind: 50", about: "only wind" }
+      - { stdin: "3\ndelay,0\ndelay,0\nwind,0\n", expect: "longest delay: 0\nstrongest wind: 0", hidden: true, about: "zero is a number too" }
+    solutionNotes: "Because of `Output = u32`, the function knows that the outputs can be compared with `>`. Without the bound, `n > b` would be refused: Rust cannot compare an unknown type."
+ownWords:
+  prompt: "Pim asks: \"Why does the Parser trait have `type Output`, and why not just write the type in the method?\" Explain it."
+  model: "A parser for delays gives a number, and a parser for ports gives text, so the trait cannot name one type. An associated type, type Output;, is a gap in the trait that each impl fills with its own type. The methods say Self::Output, and a function for any parser says P::Output, so every use is checked when the program is built. A bound can fix it: P: Parser<Output = u32> accepts only parsers that give numbers. Iterator works the same way with its type Item. An associated type allows one choice for each implementing type. If one type must implement the trait several times, for different types, a generic parameter like Convert<T> is the right tool, and the caller names the type it wants."
+references:
+  - { title: "The Rust Programming Language: Advanced traits, associated types", url: "https://doc.rust-lang.org/book/ch20-02-advanced-traits.html" }
+  - { title: "Rust by Example: Associated types", url: "https://doc.rust-lang.org/rust-by-example/generics/assoc_items/types.html" }
+  - { title: "The Rust Reference: Associated items", url: "https://doc.rust-lang.org/reference/items/associated-items.html" }

@@ -1,0 +1,209 @@
+=== open | The delay that cannot be written
+
+A delay comes in: the Heron is 15 minutes late. Both ports hold the Heron through an `Rc`, so one change should be seen in both. Pim tries it:
+
+<Code name="no-assign" title="A change through an Rc" edit />
+
+<Say who="Pim" role="ticket window">cannot assign to data in an `Rc`. But it is the same boat in every port, so the change is meant for everybody!</Say>
+
+<Say who="Halla" role="harbour master">That is exactly why. Many owners could change it at the same moment, or one could read while another writes. We need a way in that Rust watches.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A door with a counter
+
+### RefCell
+
+A `RefCell<T>` holds a value of type `T`. It lets you **borrow** the value while you only have `&` access to the RefCell itself. Two methods give the access:
+
+- `borrow()` gives a guard for **reading**. It works like `&T`.
+- `borrow_mut()` gives a guard for **writing**. It works like `&mut T`.
+
+<Code name="basics" title="Borrowing from a RefCell" edit />
+
+The rule is the one you know: **many readers, or one writer**. The difference: normal borrows are checked when the program is built. A RefCell keeps a small count of the guards that are alive, and checks the rule **each time you ask**, while the program runs.
+
+<Ask id="fill-borrow-mut" />
+
+### Think of the cabin key at the harbour office
+
+The office has one key for each cabin, and a sign on the hook. Many people may look into the cabin at the same time, with the sign saying "viewing". But to rearrange the cabin, one person takes the key, and the sign says "in use": nobody may look or change anything. The sign is the count in the RefCell. If you ask for the key while the sign says "viewing", the office does not wait. It stops the whole programme: a panic.
+
+<Ask id="output-basic" />
+
+### Rc and RefCell together
+
+An Rc gives many owners, and a RefCell gives changes. Together, `Rc<RefCell<Boat>>` is a boat that many ports own, and any of them may change, one at a time:
+
+<Code name="example" title="One delay, seen in two ports" edit />
+
+<Ask id="which-cell" />
+
+<Note>
+
+**The idea in three lines**
+
+- A `RefCell` lets you change a value through a shared link, with `borrow()` for reading and `borrow_mut()` for writing.
+- The rule is the same, many readers or one writer, but it is checked while the program runs, and a break is a panic.
+- `Rc<RefCell<T>>` is a value with many owners that every owner can change.
+
+</Note>
+
+=== inside | When the check is made
+
+### A guard lives as long as its variable
+
+`borrow_mut()` gives back a guard. Used in one statement, `*delay.borrow_mut() += 5;` the guard ends at the semicolon. Stored in a `let`, it lives to the end of the block. That is the usual way to meet the panic:
+
+<Code name="panics" title="A reader that is still alive" edit />
+
+Try all four orders of two borrows. Then use `try_` and see the same clash handled without a panic.
+
+<CellBorrowLabRsa />
+
+<Ask id="when-checked" />
+
+<Ask id="panic-which" />
+
+### Keep the guard short
+
+The fix is nearly always the same: take what you need out of the guard, and let it go.
+
+<Code name="guard-ends" title="Only the number is kept" edit />
+
+<Ask id="guard-life" />
+
+### Asking politely
+
+`try_borrow` and `try_borrow_mut` give a `Result`. An Err means: the right is not free now. The program can decide:
+
+<Code name="try-borrow" title="try_borrow_mut" edit />
+
+<Ask id="try-borrow" />
+
+<Deeper title="For the curious: Cell for small values">
+
+For a plain number or another value that is copied, `Cell<T>` is even simpler. It has no guards: `get` copies the value out and `set` puts a new one in. It cannot panic, and it cannot lend a reference to the inside.
+
+<Code name="cell" title="A counter in a Cell" edit />
+
+
+</Deeper>
+
+<Ask id="cell-or-refcell" />
+
+=== read | Read the delay board
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a third port, Reed Point, with the Heron. Then print the delay of the boat in `main` itself, with `heron.borrow().delay`.
+
+=== predict | What does the cell do?
+
+<Ask id="bug-guard" />
+
+<Ask id="order-delay" />
+
+=== write | Delays for a shared boat
+
+<Say who="Halla" role="harbour master">Write a function that adds minutes to a boat. Each port calls it for the boat that it holds. I want to see one boat with all the minutes.</Say>
+
+<Code name="write-it" title="Late, in any port" edit />
+
+<Try>
+
+- Add a third entry to `board` and call `late` for it.
+- Print the guard twice in one `println!`, as the code does, and explain why it does not panic.
+- Write `let a = boat.borrow_mut(); let b = boat.borrow();` in the loop and read the panic.
+- Change `late` so that it takes `&RefCell<Boat>`, and call it with `&board[0]`.
+- Replace `borrow_mut()` by `try_borrow_mut()` and handle the Err.
+
+</Try>
+
+=== solve | Shared boats that change
+
+<Exercise id="add-delay" />
+
+<Exercise id="delay-board" />
+
+<Exercise id="reset-limit" />
+
+=== judge | Use it well
+
+### RefCell, Cell or something else?
+
+| You have | Use |
+|---|---|
+| one owner who changes a value | a plain `let mut` |
+| a copied number shared and changed | `Cell<T>` |
+| a bigger value shared by many owners and changed by them | `Rc<RefCell<T>>` |
+| shared and changed between threads | `Arc<Mutex<T>>`, in the concurrency module |
+| a value that is shared and never changes | `Rc<T>` alone |
+
+### Mistakes nearly everyone makes
+
+<Trap title="A guard in a let">
+
+`let boat = port.borrow();` keeps the guard alive to the end of the block. If any code in the block, or a function called from it, asks for `borrow_mut` on the same RefCell, the program panics. Keep the guards short.
+
+</Trap>
+
+<Trap title="RefCell to make the compiler quiet">
+
+Rust refused a change, and you wrap everything in `Rc<RefCell<...>>` to make it go away. Now the same mistakes show up as panics, in the middle of a run, and maybe only on some inputs. First ask whether one owner and a `&mut` is enough.
+
+</Trap>
+
+<Trap title="Holding a guard across a call">
+
+A function that is called while you hold a guard may borrow the same RefCell again. The panic then happens far from the line that holds the guard. Read the message: it names the line that asked too late.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Graphs and trees**: nodes that share children and can be changed.
+- **Observers and callbacks**: a shared state that several closures update.
+- **Tests**: a fake object that records the calls made to it.
+
+### Interview questions
+
+<Interview q="What is interior mutability?">
+Changing a value through a shared reference. Cell and RefCell offer it by moving the borrow check: Cell copies values in and out, RefCell hands out guards and checks the borrow rules at run time.
+</Interview>
+
+<Interview q="What happens if you call borrow_mut twice on a RefCell at the same time?">
+The second call panics with already borrowed, because the first guard is still alive. try_borrow_mut returns an Err instead.
+</Interview>
+
+<Interview q="Why is Rc<RefCell<T>> not Send?">
+Neither `Rc` nor `RefCell` is thread-safe. Rc uses a non-atomic counter, and RefCell has a non-atomic borrow flag. The thread-safe pair is `Arc<Mutex<T>>` or `Arc<RwLock<T>>`.
+</Interview>
+
+### What this connects to
+
+You can now build a network where many ports share boats that change. The next lesson solves what happens when the links form a circle: a boat that knows its home port, and a port that holds the boat.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">One delay, written once, and every port shows it.</Say>
+
+Halla now wants a boat to know its home port, so that the ticket window can say "this boat belongs to Ash Bay". The port holds its boats. If the boat holds its port back with an `Rc`, each owns the other. Nobody can ever let go.
+
+<Say who="Halla" role="harbour master">Then neither is ever dropped, and the memory is lost until the program ends. We need a link that does not own.</Say>
+
+**Next time:** `Weak`, a link that watches without owning.
+
+<Finish />

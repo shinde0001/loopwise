@@ -935,6 +935,51 @@ const cppFileRules: Rule[] = [
  * the name of its warning (unused_variables) or "rustc" in `option`; gcc's options all begin with -W.
  */
 const rustRules: Rule[] = [
+  [/^closure may outlive the current function/, () => ({
+    mistake: "needs-move", title: "The thread may run longer than the function that started it",
+    why: "A spawned thread can still be running after the function has ended. If the closure only borrows a local value, that value could be gone by then.",
+    fix: "Write move before the closure, so that it takes its own copy or the value itself: thread::spawn(move || ...).",
+  })],
+  [/cannot be sent between threads safely/, () => ({
+    mistake: "not-send", title: "This type may not travel to another thread",
+    why: "Some types, such as Rc, count their owners in a way that is not safe when two threads use it at once. Rust marks them as not Send.",
+    fix: "Use the thread-safe twin: Arc instead of Rc, Mutex instead of RefCell.",
+  })],
+  [/cannot be shared between threads safely/, () => ({
+    mistake: "not-sync", title: "Two threads may not look at this type at the same time",
+    why: "Types such as Cell and RefCell change inside without any lock. Two threads doing that together would break each other.",
+    fix: "Use a Mutex, an RwLock or an atomic type, which are made for sharing between threads.",
+  })],
+  [/^recursive type `[^`]+` has infinite size/, () => ({
+    mistake: "infinite-size", title: "This type would contain itself, so it could never end",
+    why: "A struct or enum that holds a value of its own type inside itself needs an endless amount of space.",
+    fix: "Put the inner one behind a Box (Box<Type>) or a reference. A Box has a fixed size: it is only an address.",
+  })],
+  [/^cannot (?:borrow data in an `Rc` as mutable|assign to data in an `Rc`)/, () => ({
+    mistake: "rc-no-mutate", title: "A value inside an Rc cannot be changed directly",
+    why: "An Rc is shared by many owners, and shared values may only be read. Changing one would surprise the others.",
+    fix: "Put the value in a RefCell: Rc<RefCell<T>>, and change it with .borrow_mut().",
+  })],
+  [/^explicit use of destructor method/, () => ({
+    mistake: "explicit-drop", title: "You cannot call .drop() yourself",
+    why: "Rust calls drop() by itself, once, when the value goes away. A second call by hand would clean up twice.",
+    fix: "To end a value early, write drop(value) (the function from the standard library), not value.drop().",
+  })],
+  [/^`[^`]+` is not an iterator/, () => ({
+    mistake: "not-iterator", title: "This type cannot be used in a for loop yet",
+    why: "A for loop needs a type that can give its items one by one: it must implement Iterator, or turn into one.",
+    fix: "Implement Iterator (with fn next) for it, or loop over a field that is already a Vec or a slice.",
+  })],
+  [/^`if` and `else` have incompatible types/, () => ({
+    mistake: "if-else-types", title: "Both branches of the if must give the same type",
+    why: "When an if is used as a value, Rust must know one type for the result. The two branches give different ones.",
+    fix: "Make both branches give the same type, for example both numbers, or convert one of them.",
+  })],
+  [/requires unsafe (?:function or )?block/, () => ({
+    mistake: "needs-unsafe", title: "This step is allowed only inside an unsafe block",
+    why: "Some steps, such as calling an unsafe function or reading a raw pointer, are promises that only you can check. Rust wants you to mark them.",
+    fix: "Write unsafe { ... } around the step, and add a comment that says why it is safe.",
+  })],
   [/^missing lifetime specifier/, () => ({
     mistake: "missing-lifetime", title: "Rust cannot tell how long this borrow lasts",
     why: "A function or struct that holds or returns a borrow must say which value the borrow comes from. With two or more places to borrow from, Rust cannot guess.",

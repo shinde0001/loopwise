@@ -1,0 +1,222 @@
+=== open | The gate that must be closed
+
+Every port has a gate. When a gate closes, a line must go into the log, and a lamp must go off. In the old program, `close_gate()` is called by hand at the end of each function. One day, an early `return` skips it: the lamp stays on all night.
+
+<Say who="Pim" role="ticket window">I wrote the call at the end of every function. But the function that found an error left in the middle.</Say>
+
+<Say who="Halla" role="harbour master">Anything that must happen "at the end" needs a place that is always reached. In Rust that place is the end of a value's life.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Code that runs when a value ends
+
+### The Drop trait
+
+You have seen that a value ends when its owner ends. The trait `Drop` lets a type run its own code at that moment:
+
+```
+impl Drop for Gate {
+    fn drop(&mut self) {
+        // the clean-up
+    }
+}
+```
+
+The method is called `drop`. Rust calls it, once, just before the value is removed. You never call it yourself.
+
+<Code name="example" title="A gate that says goodbye" edit />
+
+<Ask id="when-runs" />
+
+<Ask id="fill-drop" />
+
+### Think of the last person leaving the ferry
+
+When the last passenger leaves, the crew checks the benches, turns off the lights and locks the door. They do not wait for someone to remember. The ferry cannot leave the quay without it. The crew's checklist is your `drop`. It runs on every ending: a normal one, or one in a hurry.
+
+### The order
+
+Values end in a fixed order:
+
+- **Locals** end in the reverse order of their making.
+- A **struct** ends first: its own `drop` runs, then its fields are dropped in the order in which they are written.
+- A **Vec** drops its items from the first to the last.
+- A value that was **moved** is dropped by its new owner, not by the old one, and only once.
+
+<Code name="order" title="Locals, a struct and its fields" edit />
+
+<Ask id="order-locals" />
+
+<Ask id="order-vec" />
+
+<Note>
+
+**The idea in three lines**
+
+- `impl Drop` holds the clean-up of a type, and Rust runs it once when the value ends, so it cannot be forgotten.
+- Locals end in reverse order, a struct before its fields, a Vec from the first to the last.
+- To end a value early, move it into `drop(value)`. Calling `value.drop()` is refused.
+
+</Note>
+
+=== inside | When exactly
+
+### Moves change who drops
+
+A value is dropped by its **last owner**. When you pass it to a function, the function owns it, and drops it at its closing brace:
+
+<Code name="moved" title="The function ends the gate" edit />
+
+<Ask id="moved-value" />
+
+Try it. Close some of the gates early with `drop(...)` and read the order again. The ones you did not close wait for the end of `main`.
+
+<DropOrderLabRsa />
+
+### A name decides
+
+A value that is not given a name ends at once. A value with a name, even one that starts with `_`, lives to the end of its block:
+
+<Code name="underscore" title="_ and _two" edit />
+
+<Ask id="underscore" />
+
+### drop by hand is refused
+
+`drop(gate)` is allowed, `gate.drop()` is not. The second would run the clean-up, and then Rust would run it again at the end of the block.
+
+<Code name="by-hand" title="gate.drop()" edit />
+
+<Ask id="explicit" />
+
+### Shared values
+
+An `Rc` drops its value when the last owner ends:
+
+<Code name="rc-drop" title="Drop with Rc" edit />
+
+<Ask id="rc-last" />
+
+<Deeper title="For the curious: when the program panics">
+
+When a thread panics, Rust unwinds: it goes back through the functions and drops every value on the way, so `drop` still runs. That is why a Drop can be trusted to release a lock or close a file even after a mistake. Two cases are exceptions: a program that is stopped by the system, and one that calls `std::process::exit`, do not run the drops.
+
+</Deeper>
+
+=== read | Read the gates
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Add a fourth gate before `drop(north)` and predict the output before you run it. Then move `drop(north)` to the end of `main` and look at the order again.
+
+=== predict | In which order?
+
+<Ask id="field-order" />
+
+<Ask id="bug-drop" />
+
+<Ask id="order-session" />
+
+=== write | A session that ends itself
+
+<Say who="Halla" role="harbour master">A ticket window session must write how many tickets it sold when it ends, at whatever moment it ends. Without anybody calling it.</Say>
+
+<Code name="write-it" title="A session with a Drop" edit />
+
+<Try>
+
+- Add a third session in its own block, and predict the order.
+- Call `drop(window);` before the last line, and read the new order.
+- Store the sessions in a Vec and see the order of the Vec.
+- Add a field `open: bool` and print it in `drop`.
+- Move `window` into a function `fn finish(s: Session)` and read where the message appears.
+
+</Try>
+
+=== solve | Clean-ups at work
+
+<Exercise id="close-order" />
+
+<Exercise id="booking" />
+
+<Exercise id="gate-stack" />
+
+=== judge | Use it well
+
+### When to write a Drop
+
+| The type owns | Drop does |
+|---|---|
+| a file, a socket, a lock | closes or releases it, and the standard library already does it for you |
+| a log or a counter | writes the last line |
+| a pending action | cancels it, unless it was confirmed |
+| only memory (String, Vec, Box) | nothing: you never write Drop for this |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Expecting a Drop to be a safe place for hard work">
+
+`drop` cannot return an error, and a panic in it while the program is already panicking stops everything. Keep it short and simple. If the clean-up can fail, give the type a normal `close()` method that returns a Result, and let `drop` do the last, quiet attempt.
+
+</Trap>
+
+<Trap title="Forgetting that a name keeps the value">
+
+`let _ = Gate(...)` ends the value at once. `let _gate = Gate(...)` keeps it. A lock or guard that you want to hold needs a real name.
+
+
+</Trap>
+
+<Trap title="Copying a type with Drop">
+
+A type with `Drop` cannot be `Copy`. A copy would be dropped twice. Rust refuses the combination, and that is right.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Files**: a file is closed when its value ends.
+- **Locks**: in the module about concurrency, a lock is released when its guard ends. You have already seen the same in the RefCell: the guard of `borrow_mut` ends, and the count goes down.
+- **Rc**: the count goes down by a Drop, and the value goes with the last one.
+
+### Interview questions
+
+<Interview q="What is RAII?">
+Resource acquisition is initialization: a resource is owned by a value, and released when the value ends. In Rust it is built into ownership and the Drop trait, so files, locks and memory are cleaned up on every path, including early returns and panics.
+</Interview>
+
+<Interview q="In which order are values dropped?">
+Locals in reverse order of declaration. For a struct, its own Drop runs first, then its fields in declaration order. A Vec drops its elements from first to last. Values that were moved are dropped by their new owner.
+</Interview>
+
+<Interview q="Why can't you call x.drop() yourself?">
+It would run the destructor, and then Rust would run it again at the end of the scope: a double free. Use `std::mem::drop(x)`, which takes ownership, so the value cannot be used again and is dropped exactly once.
+</Interview>
+
+### What this connects to
+
+You now own the whole life of a value: where it lives (Box), who owns it (Rc, Weak), how it changes (RefCell) and what happens when it ends (Drop). The project of this module, **The route graph**, uses all of them in one program.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">The gate closes by itself, in the right order, and nobody has to remember.</Say>
+
+The smart pointers are done. The office can now hold a whole network in memory: ports that share boats, boats that change, and a clean-up that runs. Halla has a plan for it.
+
+<Say who="Halla" role="harbour master">Ports, boats and routes, all in one program. Build the route graph, then we move on to making your own types behave like part of the language.</Say>
+
+**Next:** the project **The route graph**, and then the module about advanced traits, starting with associated types.
+
+<Finish />

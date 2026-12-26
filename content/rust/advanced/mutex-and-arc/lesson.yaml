@@ -1,0 +1,370 @@
+id: mutex-and-arc
+title: "Shared state: Arc and Mutex"
+tagline: "Arc gives several threads one value to own together, and Mutex lets only one of them change it at a time."
+minutes: 35
+concepts: [mutex, lock-guard, arc, arc-mutex, lost-update, short-lock, atomic]
+requires: [channels]
+goals:
+  - Explain why two threads that read, change and write one number can lose a change
+  - Use `Mutex` so that only one thread works with a value at a time, and say when the lock is released
+  - Share one value between threads with `Arc`, and say why `Rc` is refused
+  - Keep a lock short, and say what happens when it is held too long
+example:
+  output: |
+    Free seats: 0
+  lines:
+    "1": "`Arc` is the shared owner, and `Mutex` is the lock. Both come from `std::sync`."
+    "2": "The thread tools."
+    "5": "The free seats of the ferry: the number 100 inside a `Mutex`, inside an `Arc`. The `Mutex` protects the number, and the `Arc` lets many threads own the whole thing."
+    "6": "A list for the handles."
+    "7": "Five machines. The name starts with an underscore, because the loop does not use it."
+    "8": "`Arc::clone` makes another owner of the same value. It does not copy the number, it only counts one owner more. The new `free` hides the old one inside the loop."
+    "9": "Start a thread and give it its own owner (its Arc) with `move`."
+    "10": "Each machine sells 20 seats."
+    "11": "`lock` waits until no other thread holds the lock, then gives back a **guard**. `unwrap` is for the case that another thread panicked while holding the lock. While `seats` exists, this thread is the only one that can reach the number."
+    "12": "`*seats` is the number behind the guard. Subtract one."
+    "14": "Ends the closure and the call of `spawn`. The guard `seats` ended with each round of the loop at its brace, and the lock opened again."
+    "16": "Wait for each machine."
+    "17": "`join` waits for it. `unwrap` is for a thread that panicked."
+    "19": "Lock once more in main to read the number. 5 machines times 20 seats are 100, so none is left: always 0, never 1 or 2."
+demos:
+  own-copies: { output: "a machine sees 9 free seats\na machine sees 9 free seats\na machine sees 9 free seats\nmain sees 10 free seats\n" }
+  mutex-alone: { output: "6\n" }
+  rc-refused: { fails: not-send }
+  arc-mutex: { output: "[10, 20, 30]\n" }
+  strong-count: { output: "owners at the start: 1\nowners after a clone: 2\nowners after the thread: 1\n" }
+  atomic-counter: { output: "sold 1000\n" }
+  short-lock: { output: "[20, 35, 50]\n" }
+  write-it: { output: "taken: 12\nmachine 1: 3 seats\nmachine 2: 3 seats\nmachine 3: 3 seats\nmachine 4: 3 seats\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: arc-mutex
+    prompt: "Three threads each get the number 10 with `move` and subtract one. Afterwards main still sees 10. What is the reason?"
+    options:
+      - { text: "The threads ran too late to change it", why: "They ran, and each changed something. What did they change?", mistake: late-threads }
+      - { text: "`move` gave each thread its own copy of the number", correct: true }
+      - { text: "Subtracting does not work inside threads", why: "Arithmetic works everywhere. Look at which number was changed.", mistake: late-threads }
+      - { text: "`join` restored the old value", why: "`join` does not touch values.", mistake: late-threads }
+    explain: "A number is Copy, so each thread got its own 10 and changed that. To change **one** number from several threads, all of them need a way to reach the same one."
+  - id: what-lost
+    type: choice
+    concept: lost-update
+    prompt: "Two machines each sell a seat. Each one does three steps: read the free seats, subtract one, write the result back. Both read 10 before either writes. What do the free seats show at the end?"
+    options:
+      - { text: "8, because both sold one", why: "Both wrote the result of their own read. What did each read?", mistake: no-lost-update }
+      - { text: "9, because the second write replaced the first", correct: true }
+      - { text: "10, because the writes cancel each other", why: "Each write is 9, not 10.", mistake: no-lost-update }
+      - { text: "It is different every time, but never wrong", why: "It is wrong: two seats were sold and only one was counted.", mistake: no-lost-update }
+    explain: "This is a **lost update**: two sales happened and one was forgotten. A seat could be sold twice. The cure is to make the three steps one indivisible step."
+  - id: what-lock
+    type: choice
+    concept: mutex
+    prompt: "What does a `Mutex` do?"
+    options:
+      - { text: "It lets only one thread at a time work with the value inside", correct: true }
+      - { text: "It copies the value for each thread", why: "There is one value, and it is not copied.", mistake: mutex-copies }
+      - { text: "It makes the value read-only", why: "The thread that holds the lock may change it.", mistake: mutex-copies }
+      - { text: "It starts a thread for the value", why: "A mutex starts nothing.", mistake: mutex-copies }
+    explain: "The name comes from \"mutual exclusion\". A thread that wants the value asks for the lock, waits if somebody else has it, and gets a guard. Other threads wait until the guard is gone."
+  - id: predict-mutex
+    type: output
+    concept: lock-guard
+    prompt: "A Mutex in one thread. What appears?"
+    code: |
+      use std::sync::Mutex;
+
+      fn main() {
+          let free = Mutex::new(10);
+          {
+              let mut guard = free.lock().unwrap();
+              *guard -= 3;
+          }
+          let guard = free.lock().unwrap();
+          println!("{}", *guard);
+      }
+    answer: "7"
+    hint: The first guard ends at the closing brace.
+    explain: "The first guard subtracts 3 and ends at its brace, which releases the lock. The second `lock` finds it free and reads 7. Without the inner braces, the second `lock` would wait for the first guard for ever."
+  - id: guard-when
+    type: choice
+    concept: lock-guard
+    prompt: "When does the thread give the lock back?"
+    options:
+      - { text: "When it calls `unlock()`", why: "There is no such method. Something else ends.", mistake: manual-unlock }
+      - { text: "When the guard ends, at the closing brace of its block or when it is dropped", correct: true }
+      - { text: "When the thread ends", why: "That is far too late if the thread does more work.", mistake: manual-unlock }
+      - { text: "After one second", why: "There are no timers in a lock.", mistake: manual-unlock }
+    explain: "The guard is a value, and `Drop` of the guard unlocks the mutex. You can never forget to unlock, and you cannot unlock too early either, because the value is only reachable through the guard."
+  - id: why-arc
+    type: choice
+    concept: arc
+    prompt: "Why do the machines need an `Arc` around the `Mutex`?"
+    options:
+      - { text: "Because a Mutex can only be used with an Arc", why: "A Mutex works alone, as the example in this lesson shows.", mistake: arc-needed-for-mutex }
+      - { text: "Because several threads must own the same Mutex, and an Arc counts the owners", correct: true }
+      - { text: "Because Arc makes the Mutex faster", why: "It does not change the speed of the lock.", mistake: arc-needed-for-mutex }
+      - { text: "Because the number would be copied without it", why: "A number inside a Mutex is not copied. The problem is who owns the Mutex.", mistake: arc-needed-for-mutex }
+    explain: "A value has one owner. `Arc` (atomically counted reference) allows several, and frees the value when the last owner is gone. `move` can then give each thread its own Arc."
+  - id: fill-clone
+    type: blank
+    concept: arc
+    prompt: "Fill the gap, so that the thread gets its own owner of the same counter."
+    code: |
+      use std::sync::{Arc, Mutex};
+      use std::thread;
+
+      fn main() {
+          let counter = Arc::new(Mutex::new(0));
+          let mine = Arc::____(&counter);
+          let handle = thread::spawn(move || {
+              *mine.lock().unwrap() += 5;
+          });
+          handle.join().unwrap();
+          println!("{}", *counter.lock().unwrap());
+      }
+    accept: ["clone"]
+    hint: The function that makes another owner and counts it.
+    explain: "`Arc::clone(&counter)` makes a second owner of the same Mutex. It does not copy the number. The thread adds 5 and main reads 5."
+  - id: why-not-rc
+    type: choice
+    concept: arc
+    prompt: "A program uses `Rc` for the shared value, and Rust says `Rc<..> cannot be sent between threads safely`. Why?"
+    options:
+      - { text: "Rc counts its owners without any protection, so two threads could damage the count", correct: true }
+      - { text: "Rc is too slow for threads", why: "The reason is not speed.", mistake: rc-is-slow }
+      - { text: "Rc may only hold numbers", why: "Rc holds any type.", mistake: rc-is-slow }
+      - { text: "Rc can only be used in main", why: "Rc works in any function. It is the threads that are the problem.", mistake: rc-is-slow }
+    explain: "`Arc` counts with an **atomic** operation: one step that cannot be cut in the middle. `Rc` uses a plain addition, which is faster but breaks when two threads add at the same time. Rust sees the difference and refuses `Rc` in a thread."
+  - id: predict-count
+    type: output
+    concept: arc
+    prompt: "How many owners does the Arc have at each line? What appears?"
+    code: |
+      use std::sync::Arc;
+
+      fn main() {
+          let value = Arc::new(5);
+          let second = Arc::clone(&value);
+          let third = Arc::clone(&second);
+          println!("{}", Arc::strong_count(&value));
+          drop(third);
+          println!("{}", Arc::strong_count(&value));
+      }
+    answer: "3\n2"
+    hint: Every clone is one owner more, every drop one less.
+    explain: "`value`, `second` and `third` own the 5 together: 3. After `drop(third)`, two remain. When the last owner is gone, the 5 is freed."
+  - id: bug-long-lock
+    type: bug
+    concept: short-lock
+    prompt: "The program is correct, but it runs no faster than without threads. Choose the line that holds the lock far too long."
+    code: |
+      use std::sync::{Arc, Mutex};
+      use std::thread;
+
+      fn slow_sales_count(machine: u32) -> u32 {
+          machine * 10
+      }
+
+      fn main() {
+          let total = Arc::new(Mutex::new(0));
+          let mut handles = Vec::new();
+          for machine in 1..=4 {
+              let total = Arc::clone(&total);
+              handles.push(thread::spawn(move || {
+                  let mut guard = total.lock().unwrap();
+                  *guard += slow_sales_count(machine);
+              }));
+          }
+          for handle in handles {
+              handle.join().unwrap();
+          }
+          println!("{}", *total.lock().unwrap());
+      }
+    line: 14
+    hint: Which line takes the lock before the slow work has been done?
+    explain: "The lock is taken on line 14, and the slow work runs while the lock is held, so the other threads wait. Do the slow work first (`let part = slow_sales_count(machine);`), then lock and add."
+  - id: order-arc
+    type: order
+    concept: arc-mutex
+    prompt: "Put the lines in the right order, so that one thread adds 1 to a shared counter and main prints 1. One line does not belong."
+    lines:
+      - "let counter = std::sync::Arc::new(std::sync::Mutex::new(0));"
+      - "let mine = std::sync::Arc::clone(&counter);"
+      - "let handle = std::thread::spawn(move || { *mine.lock().unwrap() += 1; });"
+      - "handle.join().unwrap();"
+      - "println!(\"{}\", *counter.lock().unwrap());"
+    extra:
+      - "let mine = std::rc::Rc::clone(&counter);"
+    hint: The clone must exist before the thread takes it.
+    explain: "The Arc is made, a second owner is cloned, the thread gets it with `move`, main waits and reads. `Rc::clone` of an Arc would not even fit."
+check:
+  - id: c-arcmutex
+    type: choice
+    concept: arc-mutex
+    prompt: "What does `Arc<Mutex<i32>>` mean?"
+    options:
+      - { text: "An i32 that several threads own together, and that one thread at a time may change", correct: true }
+      - { text: "An i32 that is copied for each thread", why: "Nothing is copied. All threads reach the same i32.", mistake: mutex-copies }
+      - { text: "A list of i32 values", why: "It is a single number.", mistake: mutex-copies }
+      - { text: "An i32 that no thread may change", why: "Mutex is exactly what allows changing it safely.", mistake: mutex-copies }
+    explain: "`Arc` is the shared ownership, `Mutex` the one-at-a-time access, and `i32` the value inside."
+  - id: c-output
+    type: output
+    concept: arc-mutex
+    prompt: "What appears?"
+    code: |
+      use std::sync::{Arc, Mutex};
+      use std::thread;
+
+      fn main() {
+          let total = Arc::new(Mutex::new(0));
+          let mut handles = Vec::new();
+          for n in 1..=4 {
+              let total = Arc::clone(&total);
+              handles.push(thread::spawn(move || {
+                  *total.lock().unwrap() += n;
+              }));
+          }
+          for handle in handles {
+              handle.join().unwrap();
+          }
+          println!("{}", *total.lock().unwrap());
+      }
+    answer: "10"
+    hint: 1 + 2 + 3 + 4, in any order.
+    explain: "Each thread adds its own number under the lock. The order of the additions does not matter, and no addition is lost: 10."
+  - id: c-lock-end
+    type: choice
+    concept: lock-guard
+    prompt: "In `let mut g = m.lock().unwrap(); *g += 1; println!(\"done\");`, when is the lock released?"
+    options:
+      - { text: "Right after `*g += 1;`, because it was the last use", why: "A guard lives until its block ends, not until its last use.", mistake: manual-unlock }
+      - { text: "When `g` ends, at the closing brace of its block", correct: true }
+      - { text: "When the thread ends", why: "It is released earlier, when the block of the guard ends.", mistake: manual-unlock }
+      - { text: "Never, until `unlock` is called", why: "There is no `unlock`. The guard unlocks when it ends.", mistake: manual-unlock }
+    explain: "The guard lives to the end of its block. If more slow work follows in the same block, put the lock into a smaller block, or call `drop(g)` early."
+  - id: c-blank
+    type: blank
+    concept: lock-guard
+    prompt: "Fill the gap, so that the lock is released before the slow work."
+    code: |
+      use std::sync::Mutex;
+
+      fn main() {
+          let sold = Mutex::new(0);
+          let mut guard = sold.lock().unwrap();
+          *guard += 1;
+          ____(guard);
+          let again = sold.lock().unwrap();
+          println!("{}", *again);
+      }
+    accept: ["drop"]
+    hint: The function that ends a value on purpose.
+    explain: "`drop(guard)` ends the guard, and the lock opens. Without it, the second `lock` in the same thread would wait for ever. The program prints 1."
+  - id: c-why-arc
+    type: choice
+    concept: arc
+    prompt: "What does `Arc::clone(&x)` copy?"
+    options:
+      - { text: "Only the pointer and the count of owners, not the value", correct: true }
+      - { text: "The whole value", why: "That is `x.clone()` on the value inside. `Arc::clone` is cheap.", mistake: arc-copies }
+      - { text: "Nothing: the old Arc stays the only owner", why: "The number of owners goes up by one.", mistake: arc-copies }
+      - { text: "The Mutex only, not the value", why: "There is one Mutex and one value.", mistake: arc-copies }
+    explain: "Cloning an Arc is cheap: one atomic addition. The data stays in one place and is freed when the last Arc is dropped."
+  - id: c-bug
+    type: bug
+    concept: arc
+    prompt: "Rust refuses: `Rc<Mutex<i32>>` cannot be sent between threads safely. Choose the line with the cause."
+    code: |
+      use std::rc::Rc;
+      use std::sync::Mutex;
+      use std::thread;
+
+      fn main() {
+          let total = Rc::new(Mutex::new(0));
+          let mine = Rc::clone(&total);
+          let handle = thread::spawn(move || {
+              *mine.lock().unwrap() += 1;
+          });
+          handle.join().unwrap();
+          println!("{}", *total.lock().unwrap());
+      }
+    line: 6
+    hint: Which line chooses the owner type? (Line 7 repeats it.)
+    explain: "Change `Rc` to `Arc`, in both lines and in the `use`. `Rc` is for one thread only."
+  - id: c-sync
+    type: choice
+    concept: lost-update
+    prompt: "Why can Rust not show a lost update in a safe program that uses `Mutex`?"
+    options:
+      - { text: "The value can only be reached through the guard, so the read, change and write happen while the lock is held", correct: true }
+      - { text: "The compiler runs the threads one after another", why: "They run side by side.", mistake: no-lost-update }
+      - { text: "A Mutex makes every operation faster than a thread switch", why: "Speed is not the reason.", mistake: no-lost-update }
+      - { text: "Threads are not allowed to change numbers", why: "They are, through a lock.", mistake: no-lost-update }
+    explain: "The lock makes read, change and write one step. No other thread can get in between."
+exercises:
+  - id: shared-counter
+    title: One counter for all machines
+    level: warm-up
+    concept: arc-mutex
+    story: "Each machine sells 25 tickets. The starter gives every machine its own copy of the counter, so main always sees 0."
+    task: "The user types the number of machines. Every machine adds 1 to a shared counter, 25 times. Use an `Arc<Mutex<..>>` and print `Sold: <total>`."
+    hints:
+      - "A number is copied by `move`. What lets all threads reach one number?"
+      - "`let sold = Arc::new(Mutex::new(0));` and a clone for each thread."
+      - "In the thread: `*sold.lock().unwrap() += 1;`. In main, after the joins: `*sold.lock().unwrap()`."
+    mustUse:
+      - { pattern: "Arc", say: "The output is right. Please share the counter with an Arc." }
+      - { pattern: "Mutex", say: "Please protect the counter with a Mutex." }
+    tests:
+      - { stdin: "3\n", expect: "Sold: 75", about: "three machines" }
+      - { stdin: "1\n", expect: "Sold: 25", about: "one machine" }
+      - { stdin: "8\n", expect: "Sold: 200", hidden: true, about: "eight machines" }
+    solutionNotes: "The counter exists once. Each thread owns a clone of the Arc and takes the lock for each addition. No addition is lost, so the total is always the number of machines times 25."
+  - id: seat-plan
+    title: The seat plan
+    level: core
+    concept: short-lock
+    story: "The evening ferry has a limited number of seats. Every machine tries to sell four seats, taking the first free seat each time. No seat may be sold twice."
+    task: "The user types the number of seats, then the number of machines. Every machine tries four times: if a seat is free, it takes the first free one, else the sale is refused. Each machine gives back, through `join`, how many sales it had to refuse. Print `Sold: ...`, `Refused: ...` and `Free: ...`."
+    hints:
+      - "The plan is one list for all machines. How do you share it, and how do you protect it?"
+      - "`Arc<Mutex<Vec<bool>>>`. Take the lock for one try at a time: finding a free seat and taking it must happen under the same lock."
+      - "`let mut plan = plan.lock().unwrap(); match plan.iter().position(|taken| !taken) { Some(free) => plan[free] = true, None => refused += 1 }`."
+    mustUse:
+      - { pattern: "Arc", say: "The output is right. Please share the plan with an Arc." }
+      - { pattern: "Mutex", say: "Please protect the plan with a Mutex." }
+      - { pattern: "thread\\s*::\\s*spawn", say: "Please let the machines work on threads." }
+    tests:
+      - { stdin: "10\n2\n", expect: "Sold: 8\nRefused: 0\nFree: 2", about: "enough seats" }
+      - { stdin: "5\n3\n", expect: "Sold: 5\nRefused: 7\nFree: 0", about: "more wishes than seats" }
+      - { stdin: "0\n2\n", expect: "Sold: 0\nRefused: 8\nFree: 0", hidden: true, about: "no seats at all" }
+    solutionNotes: "Finding a free seat and taking it is one decision, so both stay under one lock. If you locked to look, unlocked, and locked again to write, two machines could look at the same seat and both sell it. The totals do not depend on the order of the machines, so the output is always the same."
+  - id: port-map
+    title: Sales by port
+    level: stretch
+    required: false
+    concept: arc-mutex
+    story: "Sales lines arrive as `port,amount`. Each line is handled by its own thread, and all threads add to one table of totals."
+    task: "The user types the number of lines, then the lines, such as `Ash Bay,40`. Start one thread for each line. Each thread adds its amount to a shared `BTreeMap` from port to total. After the joins, print `Ash Bay: 70` for each port in the order of the map, then `Total: <sum>`."
+    hints:
+      - "A map that every thread changes is shared state again. Which two types do you wrap it in?"
+      - "`Arc<Mutex<BTreeMap<String, u32>>>`. Give each thread a clone of the Arc and its own line."
+      - "`*totals.lock().unwrap().entry(String::from(port)).or_insert(0) += amount;`."
+    mustUse:
+      - { pattern: "Arc", say: "The output is right. Please share the map with an Arc." }
+      - { pattern: "Mutex", say: "Please protect the map with a Mutex." }
+      - { pattern: "thread\\s*::\\s*spawn", say: "Please handle each line on its own thread." }
+    tests:
+      - { stdin: "3\nAsh Bay,40\nOld Mill,10\nAsh Bay,30\n", expect: "Ash Bay: 70\nOld Mill: 10\nTotal: 80", about: "two ports" }
+      - { stdin: "1\nReed Point,5\n", expect: "Reed Point: 5\nTotal: 5", about: "one line" }
+      - { stdin: "6\nStonehaven,1\nNorth Pier,2\nStonehaven,3\nReed Point,4\nNorth Pier,5\nStonehaven,6\n", expect: "North Pier: 7\nReed Point: 4\nStonehaven: 10\nTotal: 21", hidden: true, about: "four ports in mixed order" }
+    solutionNotes: "The map is sorted by port, so the output does not depend on which thread was first. The lock is held for one `entry` and one addition, which is short. The parsing happens before the lock, and the threads that do it can run side by side."
+ownWords:
+  prompt: "Pim asks: \"Why did my five machines each count their own seats, and how do they share one number safely?\" Explain it."
+  model: "move gives each thread its own copy of a number, so nothing is shared. To share one value, wrap it in a Mutex, which lets one thread at a time work with it through a guard, and put the Mutex in an Arc, which lets several threads own it together. Each thread gets its own clone of the Arc. The lock is released when the guard ends, so keep the guard in a small block and do the slow work outside it. Rc is refused in threads, because its count is not safe when two threads change it."
+references:
+  - { title: "The Rust Programming Language: Shared-state concurrency", url: "https://doc.rust-lang.org/book/ch16-03-shared-state.html" }
+  - { title: "std::sync::Mutex", url: "https://doc.rust-lang.org/std/sync/struct.Mutex.html" }
+  - { title: "std::sync::Arc", url: "https://doc.rust-lang.org/std/sync/struct.Arc.html" }

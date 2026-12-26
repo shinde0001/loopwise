@@ -1,0 +1,400 @@
+id: operator-overloading
+title: "Your own + and =="
+tagline: Every operator is a trait in std::ops or std::cmp. Implement it for your type, and the operator works on it.
+minutes: 40
+concepts: [operator-trait, add-output, rhs-type, add-assign, partial-eq-ord, index-trait]
+requires: []
+goals:
+  - Implement `Add`, `Sub` and `Mul<u32>` for your own type, and use `+`, `-` and `*`
+  - Say why `a + b` moves `a` and `b`, and when `Copy` fixes it
+  - Implement `AddAssign` for `+=`, and derive or write `PartialEq` and `PartialOrd` for `==` and `<`
+  - Implement `Index` so that `table["adult"]` works
+example:
+  output: |
+    Cents(1200)
+    true
+    true
+  lines:
+    "1": "The operator traits are in `std::ops`."
+    "3": "`Debug` prints it, `Clone` and `Copy` let it be used twice, `PartialEq` and `PartialOrd` give `==` and `<`."
+    "4": "A fare in cents, in a tuple struct with one number."
+    "6": "`a + b` is a call of the method `add` of the trait `Add`."
+    "7": "`Output` is the type of the result. Here `Cents + Cents` gives `Cents`."
+    "9": "`add` takes both values **by value**: `self` and `other`."
+    "10": "Add the numbers, and wrap them in a new Cents."
+    "14": "A second impl: `Mul<u32>` means \"Cents times a u32\". The type after `Mul` is the right-hand side."
+    "15": "The result of `Cents * u32` is a Cents."
+    "17": "`times` is the right-hand side, a plain number."
+    "18": "Multiply the inside, and wrap it again."
+    "23": "A fare of 450 cents."
+    "24": "A bike fare."
+    "25": "`(ticket + bike) * 2` calls `add`, then `mul`. The result is 1200 cents."
+    "26": "`{:?}` prints `Cents(1200)`, which `Debug` made."
+    "27": "`>` works because of `PartialOrd`. It compares the number inside."
+    "28": "`==` works because of `PartialEq`."
+demos:
+  no-operator: { fails: mismatched-types }
+  moves: { fails: use-after-move }
+  assign: { output: "Cents(1050)\nCents(1050) Cents(1100)\n" }
+  other-side: { fails: mismatched-types }
+  compare: { output: "true true false\na b c\n" }
+  index: { output: "North Pier then Ash Bay\n" }
+  write-it: { output: "Minutes(35)\nMinutes(15)\ntrue\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: operator-trait
+    prompt: "`ticket + bike` is refused for `Cents`: cannot add `Cents` to `Cents`. How does `+` work for a number?"
+    options:
+      - { text: "`+` is built into the compiler, and works only for numbers", why: "Then `String + &str` could not exist, and it does.", mistake: operator-builtin }
+      - { text: "`+` calls the method `add` of the trait `Add`, and the number types implement it", correct: true }
+      - { text: "`+` works for every type that has a field `0`", why: "Rust does not look at fields to find an operator.", mistake: operator-builtin }
+      - { text: "`+` is a function that you must import from a crate", why: "It is in the standard library, as a trait.", mistake: operator-builtin }
+    explain: "Every operator is a trait: `Add` for `+`, `Sub` for `-`, `Mul` for `*`, `PartialEq` for `==`, `PartialOrd` for `<`. Write the impl, and the operator works."
+  - id: fill-add
+    type: blank
+    concept: operator-trait
+    prompt: "Fill the gap, so that `a + b` works for two Cents."
+    code: |
+      use std::ops::Add;
+
+      #[derive(Debug)]
+      struct Cents(u32);
+
+      impl ____ for Cents {
+          type Output = Cents;
+
+          fn add(self, other: Cents) -> Cents {
+              Cents(self.0 + other.0)
+          }
+      }
+
+      fn main() {
+          println!("{:?}", Cents(300) + Cents(150));
+      }
+    accept: ["Add"]
+    hint: "The trait whose method is `add`."
+    explain: "`impl Add for Cents` makes `+` work. The program prints `Cents(450)`."
+  - id: predict-ops
+    type: output
+    concept: add-output
+    prompt: "Two operators on your own type. What appears?"
+    code: |
+      use std::ops::{Add, Mul};
+
+      #[derive(Debug, Clone, Copy)]
+      struct Cents(u32);
+
+      impl Add for Cents {
+          type Output = Cents;
+
+          fn add(self, other: Cents) -> Cents {
+              Cents(self.0 + other.0)
+          }
+      }
+
+      impl Mul<u32> for Cents {
+          type Output = Cents;
+
+          fn mul(self, times: u32) -> Cents {
+              Cents(self.0 * times)
+          }
+      }
+
+      fn main() {
+          let a = Cents(100);
+          let b = Cents(40);
+          println!("{:?}", a + b * 2);
+          println!("{:?}", (a + b) * 2);
+      }
+    answer: "Cents(180)\nCents(280)"
+    hint: "`*` binds tighter than `+`, as for numbers."
+    explain: "The rules of precedence do not change. `b * 2` is 80, so `a + 80` is 180. The second line adds first: 140 times 2."
+  - id: moves-operands
+    type: choice
+    concept: operator-trait
+    prompt: "`Cents` is not `Copy`. After `let total = ticket + bike;`, can `ticket` be used?"
+    options:
+      - { text: "Yes: `+` only reads its operands", why: "`add(self, other)` takes both by value.", mistake: operator-borrows }
+      - { text: "No: `add` took `ticket` by value, so it moved", correct: true }
+      - { text: "Yes, but only for reading", why: "A moved value cannot be used at all.", mistake: operator-borrows }
+      - { text: "Only if `Cents` is a reference", why: "That would need an impl for `&Cents`, which is a different impl.", mistake: operator-borrows }
+    explain: "`self` in `fn add(self, other)` is by value, so both operands move. For a small value like `Cents`, the fix is `#[derive(Clone, Copy)]`: a copy goes in, and the original stays. For a large type, implement `Add for &Type`."
+  - id: rhs
+    type: choice
+    concept: rhs-type
+    prompt: "`impl Mul<u32> for Cents` is written. Which expression compiles?"
+    options:
+      - { text: "`Cents(450) * 3`", correct: true }
+      - { text: "`3 * Cents(450)`", why: "That would need `impl Mul<Cents> for u32`, a different impl.", mistake: rhs-order }
+      - { text: "`Cents(450) * Cents(3)`", why: "The right-hand side must be a u32.", mistake: rhs-order }
+      - { text: "`Cents(450) * 3.5`", why: "3.5 is not a u32.", mistake: rhs-order }
+    explain: "The type in `Mul<Rhs>` is the right-hand side. Here `u32`. The order matters: a number on the left needs its own impl."
+  - id: add-assign
+    type: output
+    concept: add-assign
+    prompt: "`+=` with its own trait. What appears?"
+    code: |
+      use std::ops::AddAssign;
+
+      #[derive(Debug)]
+      struct Cents(u32);
+
+      impl AddAssign for Cents {
+          fn add_assign(&mut self, other: Cents) {
+              self.0 += other.0;
+          }
+      }
+
+      fn main() {
+          let mut total = Cents(0);
+          for fare in [450, 150, 50] {
+              total += Cents(fare);
+          }
+          println!("{:?}", total);
+      }
+    answer: "Cents(650)"
+    hint: "`+=` changes `total` itself."
+    explain: "`+=` calls `add_assign`, which takes `&mut self`, and changes the value in place. It does not need `Add`."
+  - id: eq-ord
+    type: choice
+    concept: partial-eq-ord
+    prompt: "`a < b` for your own struct. What must be there?"
+    options:
+      - { text: "`PartialOrd`, and with it `PartialEq`", correct: true }
+      - { text: "`Ord` only", why: "`Ord` needs `PartialOrd` and `Eq` first.", mistake: eq-only }
+      - { text: "`Add`, because it is arithmetic", why: "`<` is a comparison, in `std::cmp`.", mistake: eq-only }
+      - { text: "Nothing: Rust compares the fields", why: "It does only after `derive(PartialOrd)`.", mistake: operator-builtin }
+    explain: "`==` is `PartialEq`. `<`, `>`, `<=` and `>=` are `PartialOrd`, which builds on `PartialEq`. `derive` writes them by comparing the fields in order."
+  - id: derive-or-write
+    type: choice
+    concept: partial-eq-ord
+    prompt: "A `Fare` has `cents` and a `note`. Two fares are equal when the cents are equal, whatever the note. What do you do?"
+    options:
+      - { text: "`derive(PartialEq)`, because it is shorter", why: "Derive compares all the fields, so different notes would make the fares different.", mistake: eq-only }
+      - { text: "Write `impl PartialEq` that compares only `cents`", correct: true }
+      - { text: "Remove the note", why: "The program needs it.", mistake: eq-only }
+      - { text: "Write `fn equal(&self, ...)` and call it by name", why: "`==` would still not work.", mistake: operator-builtin }
+    explain: "Derive compares everything. When some fields do not count, write the impl yourself, and make `PartialOrd` agree with it."
+  - id: index
+    type: choice
+    concept: index-trait
+    prompt: "`route[0]` for your own `Route` struct needs which impl?"
+    options:
+      - { text: "`impl Index<usize> for Route`, with `type Output` and a method `index`", correct: true }
+      - { text: "`impl Add<usize> for Route`", why: "`[ ]` has nothing to do with `+`.", mistake: eq-only }
+      - { text: "`impl Iterator for Route`", why: "An iterator gives the next item. It does not use `[ ]`.", mistake: eq-only }
+      - { text: "Nothing: `[ ]` works for every struct", why: "It works for arrays, slices and types with an `Index` impl.", mistake: operator-builtin }
+    explain: "`route[i]` means `*route.index(i)`. The method gives a **borrow** of the item, `&Self::Output`."
+  - id: bug-order
+    type: bug
+    concept: rhs-type
+    prompt: "Rust says: cannot multiply `{integer}` by `Cents`. Choose the line to change."
+    code: |
+      use std::ops::Mul;
+
+      #[derive(Debug, Clone, Copy)]
+      struct Cents(u32);
+
+      impl Mul<u32> for Cents {
+          type Output = Cents;
+
+          fn mul(self, times: u32) -> Cents {
+              Cents(self.0 * times)
+          }
+      }
+
+      fn main() {
+          let ticket = Cents(450);
+          println!("{:?}", 3 * ticket);
+      }
+    line: 17
+    hint: "The impl has `Cents` on the left."
+    explain: "Write `ticket * 3`. The impl is for Cents on the left. To also allow `3 * ticket`, add `impl Mul<Cents> for u32`."
+  - id: order-add
+    type: order
+    concept: add-output
+    prompt: "`String` implements `Add` too. Join two port names with `+`, and print the result. One line does not belong."
+    lines: ["let a = String::from(\"Ash\");", "let b = String::from(\" Bay\");", "let both = a + &b;", "println!(\"{}\", both);"]
+    extra: ["let both = a + b;"]
+    hint: "The right-hand side of `String + ...` is a `&str`."
+    explain: "The program prints `Ash Bay`. `impl Add<&str> for String` has `&str` on the right, so `b` must be borrowed. `a + b` would be refused: expected `&str`, found `String`. Also, `a` is moved by the `+`."
+  - id: output-diff
+    type: choice
+    concept: add-output
+    prompt: "Why does `Add` have `type Output` and not simply return `Self`?"
+    options:
+      - { text: "Because the result may be another type, for example a distance plus a distance may give a total of another kind", correct: true }
+      - { text: "Because `Self` cannot be used in a trait", why: "`Self` is used in many traits.", mistake: eq-only }
+      - { text: "To make the operators slower on purpose", why: "There is no such reason.", mistake: operator-builtin }
+      - { text: "Because `+` always gives a number", why: "`String + &str` gives a String.", mistake: operator-builtin }
+    explain: "`Output` is an associated type, as in the last lesson. For `Cents + Cents` it is `Cents`. For other types it may differ, for example `Instant - Instant` gives a `Duration`."
+check:
+  - id: c-what
+    type: choice
+    concept: operator-trait
+    prompt: "What happens when you write `a - b` for two values of your own type?"
+    options:
+      - { text: "Rust calls the method `sub` of the trait `Sub`, if the type implements it", correct: true }
+      - { text: "Rust subtracts the fields one by one", why: "It never looks inside your type.", mistake: operator-builtin }
+      - { text: "Rust converts both to numbers", why: "There is no such conversion.", mistake: operator-builtin }
+      - { text: "Rust calls any method called `minus`", why: "It looks for the trait.", mistake: operator-builtin }
+    explain: "`a - b` is the same as `Sub::sub(a, b)`."
+  - id: c-output
+    type: output
+    concept: add-output
+    prompt: What appears?
+    code: |
+      use std::ops::Sub;
+
+      #[derive(Debug, Clone, Copy)]
+      struct Minutes(u32);
+
+      impl Sub for Minutes {
+          type Output = Minutes;
+
+          fn sub(self, other: Minutes) -> Minutes {
+              Minutes(self.0 - other.0)
+          }
+      }
+
+      fn main() {
+          let a = Minutes(50);
+          let b = Minutes(20);
+          let c = a - b - Minutes(5);
+          println!("{:?} {:?}", c, a);
+      }
+    answer: "Minutes(25) Minutes(50)"
+    hint: "`a` is Copy, so it is still there."
+    explain: "`a - b` is 30, and then 30 - 5 is 25. Because Minutes is Copy, `a` is not moved, and still has 50."
+  - id: c-blank
+    type: blank
+    concept: add-assign
+    prompt: "Fill the gap, so that `+=` works."
+    code: |
+      use std::ops::AddAssign;
+
+      struct Count(u32);
+
+      impl ____ for Count {
+          fn add_assign(&mut self, other: Count) {
+              self.0 += other.0;
+          }
+      }
+
+      fn main() {
+          let mut c = Count(1);
+          c += Count(2);
+          println!("{}", c.0);
+      }
+    accept: ["AddAssign"]
+    hint: "The method is `add_assign`."
+    explain: "`impl AddAssign for Count` makes `+=` work. The program prints 3."
+  - id: c-copy
+    type: choice
+    concept: operator-trait
+    prompt: "Why do small types such as `Cents` usually derive `Copy`?"
+    options:
+      - { text: "Because `a + b` moves both operands, and Copy lets them stay usable", correct: true }
+      - { text: "Because Copy makes the program faster", why: "It is about moves, not speed.", mistake: operator-borrows }
+      - { text: "Because operators only work with Copy types", why: "They work with any type that has the impl.", mistake: operator-borrows }
+      - { text: "Because Debug needs it", why: "Debug has no need of Copy.", mistake: operator-borrows }
+    explain: "Operators take their operands by value. Without Copy, each use of a value in an expression would use it up."
+  - id: c-bug
+    type: bug
+    concept: partial-eq-ord
+    prompt: "Rust says: binary operation `==` cannot be applied to type `Cents`. Choose the line to change."
+    code: |
+      struct Cents(u32);
+
+      fn main() {
+          let a = Cents(450);
+          let b = Cents(450);
+          println!("{}", a == b);
+      }
+    line: 1
+    hint: "Which trait gives `==`?"
+    explain: "Write `#[derive(PartialEq)]` before the struct, or write `impl PartialEq for Cents`."
+  - id: c-index
+    type: choice
+    concept: index-trait
+    prompt: "What does `fn index(&self, i: usize) -> &String` give?"
+    options:
+      - { text: "A borrow of the item, so that `route[0]` can be read without moving it", correct: true }
+      - { text: "A copy of the item", why: "The method returns a borrow, not a copy.", mistake: operator-borrows }
+      - { text: "The position of the item", why: "It gives the item itself.", mistake: operator-borrows }
+      - { text: "A new Route", why: "It gives one item.", mistake: operator-borrows }
+    explain: "`route[i]` is `*route.index(i)`, a place that can be read or borrowed. A `String` item is not moved out."
+  - id: c-order
+    type: choice
+    concept: rhs-type
+    prompt: "Which trait is needed for `Cents(100) * 3`?"
+    options:
+      - { text: "`Mul<u32> for Cents`", correct: true }
+      - { text: "`Mul<Cents> for u32`", why: "That is for a number on the left.", mistake: rhs-order }
+      - { text: "`Add<u32> for Cents`", why: "`*` is `Mul`.", mistake: rhs-order }
+      - { text: "`Mul for u32`", why: "The impl is for Cents.", mistake: rhs-order }
+    explain: "The type that implements the trait is the one on the left. The type in the angle brackets is the one on the right."
+exercises:
+  - id: add-fares
+    title: Add the fares
+    level: warm-up
+    concept: operator-trait
+    story: "The ticket window sums the fares of the day. The `Cents` type has an `Add`, but it does not add yet."
+    task: "The user types the number of fares, then one fare in cents on each line. The starter adds them with `total + fare`, but `add` gives back only the left side. Make `add` really add. The output is `total: 1050 cents`."
+    hints:
+      - "`add` gets `self` and `other`, both Cents. What number must the new Cents hold?"
+      - "`Cents(self.0 + other.0)`."
+      - "Replace the body of `add` by `Cents(self.0 + other.0)`."
+    mustUse:
+      - { pattern: "self\\s*\\.\\s*0\\s*\\+\\s*other\\s*\\.\\s*0", say: "The output is right. Please add the two numbers inside, self.0 + other.0." }
+    tests:
+      - { stdin: "3\n450\n450\n150\n", expect: "total: 1050 cents", about: "three fares" }
+      - { stdin: "0\n", expect: "total: 0 cents", about: "no fares" }
+      - { stdin: "1\n99\n", expect: "total: 99 cents", about: "one fare" }
+      - { stdin: "4\n1\n10\n100\n1000\n", expect: "total: 1111 cents", hidden: true, about: "different sizes" }
+    solutionNotes: "`total = total + fare` is `total = Add::add(total, fare)`. Because Cents is Copy, both operands stay usable after the call."
+  - id: fare-math
+    title: Fares times people
+    level: core
+    concept: add-assign
+    story: "Each line of the day's list says how many tickets of one kind were sold. The total needs `*` and `+=`, and the biggest line needs `>`."
+    task: "The user types the number of lines, then `adult,2` or `child,5` or `bike,1` (kind, count; other kinds are skipped). Prices: adult 450, child 200, bike 150. The starter multiplies and adds up with `*` and `+=`, but both impls do nothing useful. Write `mul` and `add_assign`. The output is `total: 2050 cents` and `biggest line: child` (the first of equal lines; `none` if no line counts)."
+    hints:
+      - "`mul` gets the price and a plain number. `add_assign` changes `self`."
+      - "`Cents(self.0 * times)` for `mul`, and `self.0 += other.0;` for `add_assign`."
+      - "Replace the two bodies, and keep the rest of the starter."
+    mustUse:
+      - { pattern: "self\\s*\\.\\s*0\\s*\\+=\\s*other\\s*\\.\\s*0", say: "The output is right. Please add into self.0 in add_assign." }
+    tests:
+      - { stdin: "3\nadult,2\nchild,5\nbike,1\n", expect: "total: 2050 cents\nbiggest line: child", about: "three kinds" }
+      - { stdin: "0\n", expect: "total: 0 cents\nbiggest line: none", about: "no lines" }
+      - { stdin: "3\nferry,9\nadult,1\nplane,2\n", expect: "total: 450 cents\nbiggest line: adult", about: "kinds that are skipped" }
+      - { stdin: "2\nchild,3\nadult,2\n", expect: "total: 1500 cents\nbiggest line: adult", hidden: true, about: "the larger sum wins" }
+    solutionNotes: "`each * count` is `Mul::mul(each, count)`, `total += sum` is `AddAssign::add_assign(&mut total, sum)`, and `sum > biggest` is `PartialOrd`, which was derived. Three operators, three traits, one small type."
+  - id: fare-table
+    title: A table you can index
+    level: stretch
+    required: false
+    concept: index-trait
+    story: "The fare table is a struct with two lists. Halla wants `table[\"adult\"]` to give the price."
+    task: "The user types the number of names, then the names. The table has the prices adult 450, child 200 and bike 150. The starter prints `adult: 450` for a known name, `unknown: ferry` for another one, but `Index<&str>` always gives the first price. Write `index` so that it finds the position of the name and gives a borrow of its price."
+    hints:
+      - "There are two lists. The name and the price are at the same position."
+      - "`self.names.iter().position(|n| *n == name)` gives an Option. In this program, the name is known before you index."
+      - "`let position = ...unwrap(); &self.cents[position]`."
+    mustUse:
+      - { pattern: "position\\s*\\(", say: "The output is right. Please find the place of the name with position." }
+    tests:
+      - { stdin: "3\nbike\nferry\nadult\n", expect: "bike: 150\nunknown: ferry\nadult: 450", about: "known and unknown names" }
+      - { stdin: "0\n", expect: "", about: "no names" }
+      - { stdin: "2\nchild\nchild\n", expect: "child: 200\nchild: 200", about: "the same name twice" }
+      - { stdin: "3\nAdult\nadult\nbike\n", expect: "unknown: Adult\nadult: 450\nbike: 150", hidden: true, about: "capital letters are another name" }
+    solutionNotes: "`index` gives a borrow into the table, so that nothing is copied or moved. A lookup that can fail, such as an unknown name, is better as a method that gives an Option: `[ ]` is for places that must exist, and may panic."
+ownWords:
+  prompt: "Pim asks: \"How can a + work on my own Cents type, when it is not a number?\" Explain it."
+  model: "Every operator is a trait in the standard library. + is Add with the method add, - is Sub, * is Mul, += is AddAssign, == is PartialEq, < is PartialOrd, and [ ] is Index. If my type implements the trait, the operator works on it. Add has an associated type Output for the type of the result, and the right-hand side is a type parameter, so Mul<u32> for Cents allows Cents * 3 but not 3 * Cents. The operands are taken by value, so a type that is not Copy is moved by a + b. For small types I derive Copy. PartialEq and PartialOrd can be derived, and I write them myself when some fields should not count."
+references:
+  - { title: "The Rust Programming Language: Operator overloading and default type parameters", url: "https://doc.rust-lang.org/book/ch20-02-advanced-traits.html#default-generic-type-parameters-and-operator-overloading" }
+  - { title: "Standard library: std::ops", url: "https://doc.rust-lang.org/std/ops/index.html" }
+  - { title: "Rust by Example: Operator overloading", url: "https://doc.rust-lang.org/rust-by-example/trait/ops.html" }

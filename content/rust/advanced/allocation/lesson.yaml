@@ -1,0 +1,332 @@
+id: allocation
+title: Fewer allocations
+tagline: Every new String and every growing Vec asks the system for memory. Learn where these requests hide and how to ask less often.
+minutes: 35
+concepts: [allocation, capacity, with-capacity, reuse-buffer, borrow-not-clone, counting-allocations]
+requires: [measuring, box]
+goals:
+  - Name the places where a Rust program asks the heap for memory
+  - Explain the difference between the length and the capacity of a Vec or a String
+  - Use `with_capacity`, `clear` and borrowing to ask for memory less often
+  - Count allocations to prove that a change helped
+example:
+  output: |
+    empty:     len 0, room for 0
+    one item:  len 1, room for 4
+    five items: len 5, room for 8
+    planned:   len 5, room is enough: true
+    cleared:   len 0, room kept: true
+  lines:
+    "2": "An empty Vec. It has asked for no memory yet."
+    "3": "`capacity` is the room that the Vec has reserved. For an empty Vec it is 0."
+    "5": "The first push needs room, so the Vec asks the heap for memory."
+    "6": "It did not ask for room for one item. It asked for room for four."
+    "8": "Four more items. The fifth one does not fit into the room for four."
+    "9": "At the fifth push, the Vec asks for more memory and moves its items there."
+    "11": "Five items, and room for eight. The Vec doubled its room (today's standard library does it this way)."
+    "13": "`with_capacity(5)` asks for room for five items at once, before the first push."
+    "14": "Fill the list."
+    "15": "Each push finds room, so there is no new request."
+    "17": "The room is at least five, so no growth was needed. `>=` is the promise of the library."
+    "19": "`clear` removes the items, but keeps the room."
+    "20": "No items, but the room is still there for the next time."
+demos:
+  growth: { output: "start: len 0, capacity 0\nafter  1 pushes: capacity 4\nafter  5 pushes: capacity 8\nafter  9 pushes: capacity 16\nafter 17 pushes: capacity 32\nafter 33 pushes: capacity 64\n" }
+  counting: { output: "Vec::new, 1000 pushes: 9 asks\nwith_capacity(1000):   1 ask\n" }
+  naive-join: { output: "same text: true\nwith format!: 200 asks\nwith push_str: 1 ask\n" }
+  own-or-borrow: { output: "total 2000\nasking for a String: 100 asks\nborrowing a &str:    0 asks\n" }
+  reuse-buffer: { output: "longest line 16\na new String each time: 1000 asks\none buffer, cleared:    1 ask\n" }
+  write-it: { output: "North Pier;Ash Bay;Old Mill;Stonehaven;Reed Point;\nthe text did not grow the String: true\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: allocation
+    prompt: "A profile of the booking program shows that 40% of the time goes into asking for memory. Which change helps most?"
+    options:
+      - { text: "Make the program ask for memory less often, for example by reusing buffers", correct: true }
+      - { text: "Add more memory to the machine", why: "The program is not out of memory. It is busy asking for it.", mistake: more-memory-helps }
+      - { text: "Use fewer variables", why: "A variable on its own is cheap. Asking the heap is the cost.", mistake: variables-cost }
+      - { text: "Call `drop` on every value", why: "Giving memory back is also work. Why add more of it?", mistake: more-memory-helps }
+    explain: "The cost is in the requests, not in the amount. A program that asks a thousand times for a little costs more than a program that asks once for a lot."
+  - id: what-alloc
+    type: choice
+    concept: allocation
+    prompt: "Which of these lines asks the heap for memory?"
+    options:
+      - { text: "`let seats = 120u32;`", why: "A number lives in the small, fast place of the function, the stack.", mistake: everything-allocates }
+      - { text: "`let name = \"Ash Bay\";`", why: "A text in quotes is part of the program itself. Nothing is asked for.", mistake: everything-allocates }
+      - { text: "`let name = String::from(\"Ash Bay\");`", correct: true }
+      - { text: "`let view = &name[0..3];`", why: "A borrow only points at text that is already there.", mistake: everything-allocates }
+    explain: "A `String` keeps its text on the heap, so it must ask for room. Numbers, `&str` and borrows do not."
+  - id: predict-capacity
+    type: output
+    concept: capacity
+    prompt: "The standard library of today doubles the room, starting at four. What appears?"
+    code: |
+      fn main() {
+          let mut v: Vec<u32> = Vec::new();
+          for i in 0..5 {
+              v.push(i);
+          }
+          println!("{} {}", v.len(), v.capacity());
+      }
+    answer: "5 8"
+    hint: The room is four after the first push. What happens at the fifth?
+    explain: "Five items do not fit into the room for four, so the Vec asks for room for eight. Rust does not promise these exact numbers, but today it works like this."
+  - id: predict-with-capacity
+    type: output
+    concept: with-capacity
+    prompt: "The Vec reserves room for ten. Three items are pushed. What appears?"
+    code: |
+      fn main() {
+          let mut v: Vec<u32> = Vec::with_capacity(10);
+          v.push(1);
+          v.push(2);
+          v.push(3);
+          println!("{} {}", v.len(), v.capacity() >= 10);
+      }
+    answer: "3 true"
+    hint: "`len` counts items, `capacity` counts room."
+    explain: "Three items, and room for at least ten that was asked for at the start. The three pushes asked for nothing."
+  - id: predict-clear
+    type: output
+    concept: reuse-buffer
+    prompt: "A String is emptied, and filled again with a shorter text. What appears?"
+    code: |
+      fn main() {
+          let mut line = String::from("North Pier");
+          let room = line.capacity();
+          line.clear();
+          line.push_str("Ash Bay");
+          println!("{} {}", line, line.capacity() == room);
+      }
+    answer: "Ash Bay true"
+    hint: Does `clear` give the room back?
+    explain: "`clear` empties the text but keeps the room. The new text, shorter than the old, fits into it, so there is no new request and the capacity stays the same."
+  - id: fill-with-capacity
+    type: blank
+    concept: with-capacity
+    prompt: "Fill the gap, so that the Vec asks for room for 100 items once."
+    code: |
+      fn main() {
+          let mut fares: Vec<u32> = Vec::____(100);
+          for i in 0..100 {
+              fares.push(i * 5);
+          }
+          println!("{}", fares.len());
+      }
+    accept: ["with_capacity"]
+    hint: The name says what you give to the Vec.
+    explain: "`Vec::with_capacity(100)` reserves room before the first push. The program prints 100."
+  - id: bug-format
+    type: bug
+    concept: allocation
+    prompt: "The text is right, but this program asks for new memory in every round of the loop. Choose the line that does it."
+    code: |
+      fn main() {
+          let ports = ["North Pier", "Ash Bay", "Old Mill"];
+          let mut label = String::new();
+          for p in ports {
+              label = format!("{}{};", label, p);
+          }
+          println!("{}", label);
+      }
+    line: 5
+    hint: Which line makes a new String again and again?
+    explain: "`format!` makes a new String every time, copies the old text into it, and throws the old one away. `label.push_str(p); label.push(';');` changes the same String."
+  - id: order-join
+    type: order
+    concept: with-capacity
+    prompt: "Build a program that joins three names with one request for memory. One line does not belong."
+    lines: ["let names = [\"Heron\", \"Swan\", \"Wren\"];", "let mut list = String::with_capacity(32);", "for name in names {", "    list.push_str(name);", "    list.push(' ');", "}", "println!(\"{}\", list.len());"]
+    extra: ["    list.push_str(&name.to_string());"]
+    hint: One line makes a new String, only to copy it into another one.
+    explain: "`push_str(name)` copies the text into the room that is already there. `name.to_string()` would first build a second String, an extra request for nothing."
+  - id: borrow-choice
+    type: choice
+    concept: borrow-not-clone
+    prompt: "`fn length(name: String)` and `fn length(name: &str)` both count letters. What does each call cost, if the caller owns a `String`?"
+    options:
+      - { text: "The same: Rust moves a String for free", why: "A move is free, but then the caller has lost the String. To keep it, the caller must clone it first.", mistake: clone-is-free }
+      - { text: "The first needs a clone if the caller wants to keep the String. The second needs only a borrow", correct: true }
+      - { text: "The second asks for memory, because & makes a copy", why: "A borrow is only a pointer, with a length.", mistake: clone-is-free }
+      - { text: "Neither: strings never cost anything", why: "Making a String asks the heap.", mistake: everything-allocates }
+    explain: "Parameters of the type `&str` let the caller lend its text. A `String` parameter takes the text away, or forces a clone."
+  - id: reuse-choice
+    type: choice
+    concept: reuse-buffer
+    prompt: "A program reads one million lines, one by one. How do you ask for the least memory?"
+    options:
+      - { text: "Make a new `String` for each line", why: "That is one million requests, and one million returns of memory.", mistake: new-buffer-each-time }
+      - { text: "Make one `String` before the loop, and `clear` it at the start of each round", correct: true }
+      - { text: "Read all lines into one `Vec<String>`, and drop it at the end", why: "Each line is its own String, so that is still a million requests, and all the lines stay in memory.", mistake: new-buffer-each-time }
+      - { text: "Call `shrink_to_fit` after each line", why: "That gives room back, so the next line must ask for it again.", mistake: new-buffer-each-time }
+    explain: "A buffer made once and cleared keeps its room. After a few lines it is big enough for all of them, and then it asks for nothing more."
+  - id: growth-count
+    type: choice
+    concept: capacity
+    prompt: "A `Vec<u32>` starts empty, and you push 100 numbers. About how often does it ask for memory?"
+    options:
+      - { text: "100 times, once for each push", why: "The room grows in big steps, so most pushes find room already.", mistake: every-push-allocates }
+      - { text: "Never: a Vec lives on the stack", why: "The items of a Vec live on the heap.", mistake: everything-allocates }
+      - { text: "About 6 times: the room goes 4, 8, 16, 32, 64, 128", correct: true }
+      - { text: "Exactly once, at the first push", why: "At the first push the room is 4. The fifth push needs more.", mistake: every-push-allocates }
+    explain: "Growing by doubling means that n pushes need only about log2(n) requests. It is cheap per item, but `with_capacity(100)` would need just one."
+  - id: too-much
+    type: choice
+    concept: with-capacity
+    prompt: "Your list has between 3 and 10 items. A colleague writes `Vec::with_capacity(1_000_000)`. What do you say?"
+    options:
+      - { text: "Good: more room is always better", why: "The room is memory that the program holds even if it never uses it.", mistake: too-much-room }
+      - { text: "It will not compile", why: "It compiles, and runs. That is the trouble.", mistake: too-much-room }
+      - { text: "Reserve about what you need. A million places for ten items waste memory", correct: true }
+      - { text: "It is the same as `Vec::new()` for such small lists", why: "It reserves the full room at once.", mistake: too-much-room }
+    explain: "`with_capacity` is a guess about the size. A good guess saves requests. A huge guess wastes memory, and for small lists the saving is too small to notice."
+check:
+  - id: c-what
+    type: choice
+    concept: allocation
+    prompt: "What is an allocation?"
+    options:
+      - { text: "A request to the system for a piece of heap memory", correct: true }
+      - { text: "A variable that has a value", why: "Variables exist without any request.", mistake: variables-cost }
+      - { text: "A copy of a number", why: "Copying a number needs no new memory.", mistake: everything-allocates }
+      - { text: "A function that cannot fail", why: "It has nothing to do with failing.", mistake: variables-cost }
+    explain: "A Box, a String or a Vec asks the heap for room. Each request takes some time, and the memory must be given back later."
+  - id: c-output
+    type: output
+    concept: capacity
+    prompt: What appears?
+    code: |
+      fn main() {
+          let mut v: Vec<u8> = Vec::with_capacity(20);
+          for i in 0..6 {
+              v.push(i);
+          }
+          v.clear();
+          println!("{} {}", v.len(), v.capacity() >= 20);
+      }
+    answer: "0 true"
+    hint: "`clear` removes items, and not room."
+    explain: "The Vec has no items after `clear`, but it keeps its room for twenty."
+  - id: c-blank
+    type: blank
+    concept: reuse-buffer
+    prompt: "Fill the gap, so that the buffer is emptied but keeps its room."
+    code: |
+      fn main() {
+          let mut line = String::with_capacity(40);
+          for port in ["Ash Bay", "Old Mill"] {
+              line.____();
+              line.push_str(port);
+              println!("{}", line);
+          }
+      }
+    accept: ["clear"]
+    hint: The method that empties a String without giving its room back.
+    explain: "`clear` sets the length to 0 and leaves the capacity as it is. The program prints Ash Bay and Old Mill."
+  - id: c-bug
+    type: bug
+    concept: borrow-not-clone
+    prompt: "The program works, but it copies the whole list of names at every call. Choose the line that does the copying."
+    code: |
+      fn count_long(names: Vec<String>) -> usize {
+          names.iter().filter(|n| n.len() > 6).count()
+      }
+
+      fn main() {
+          let names = vec![String::from("Ash Bay"), String::from("Stonehaven")];
+          for _ in 0..3 {
+              println!("{}", count_long(names.clone()));
+          }
+      }
+    line: 8
+    hint: Which line makes a copy of every String in the list?
+    explain: "`names.clone()` copies the Vec and every String in it. If `count_long` took `&[String]`, the call would be `count_long(&names)` and nothing would be copied."
+  - id: c-growth
+    type: choice
+    concept: capacity
+    prompt: "What is the difference between `len` and `capacity` of a Vec?"
+    options:
+      - { text: "`len` is the number of items, `capacity` is the number of items that fit before more room is needed", correct: true }
+      - { text: "`len` is in bytes, `capacity` is in items", why: "Both count items.", mistake: capacity-is-len }
+      - { text: "They are always equal", why: "After the first push, `len` is 1 and `capacity` is 4.", mistake: capacity-is-len }
+      - { text: "`capacity` is the largest number a Vec may ever hold", why: "A Vec can grow without a fixed upper limit, apart from memory.", mistake: capacity-is-len }
+    explain: "`len` is what you stored. `capacity` is the room that is reserved. A Vec is full when they are equal, and the next push asks for more room."
+  - id: c-counting
+    type: choice
+    concept: counting-allocations
+    prompt: "Why do big projects count allocations in tests, and not only measure time?"
+    options:
+      - { text: "The count never changes by chance, so a test can fail when someone adds hidden allocations", correct: true }
+      - { text: "Time cannot be measured for allocations", why: "It can, but it is noisy.", mistake: steps-replace-time }
+      - { text: "Allocations are the only thing that costs time", why: "Many other things cost time, too.", mistake: steps-replace-time }
+      - { text: "The compiler requires a count", why: "No such rule exists.", mistake: steps-replace-time }
+    explain: "As with step counts: a number that is the same at every run can be checked in a test, and nobody must argue about noise."
+  - id: c-tradeoff
+    type: choice
+    concept: with-capacity
+    prompt: "When does `with_capacity` help most?"
+    options:
+      - { text: "When you know roughly how many items will come, and there will be many of them", correct: true }
+      - { text: "When the list will probably stay empty", why: "Then the room is reserved for nothing.", mistake: too-much-room }
+      - { text: "When the number of items is unknown", why: "Then a guess may be far too high, or too low.", mistake: too-much-room }
+      - { text: "It always helps, so use it everywhere", why: "Too much room is wasted memory, and too little is no help.", mistake: too-much-room }
+    explain: "A good estimate saves the growth steps. Without an estimate, `Vec::new()` is fine: doubling is cheap."
+exercises:
+  - id: growth-changes
+    title: How often does it grow
+    level: warm-up
+    concept: capacity
+    story: "Halla asks how often a list of seat numbers must ask for more room while it fills up."
+    task: "The user types a number n. Make an empty `Vec<u32>` and push the numbers 0 to n-1. Count how often `capacity()` is different after a push than before it. Print `<n> pushes, capacity changed <k> times`."
+    hints:
+      - "Keep the last capacity you saw in a variable. When is the new one different?"
+      - "After each push: `if seats.capacity() != room { room = seats.capacity(); changes += 1; }`."
+      - "Start with `let mut room = seats.capacity();`, so that the first push (from 0 to 4) counts as a change."
+    tests:
+      - { stdin: "5\n", expect: "5 pushes, capacity changed 2 times", about: "five numbers" }
+      - { stdin: "1\n", expect: "1 pushes, capacity changed 1 times", about: "one number" }
+      - { stdin: "100\n", expect: "100 pushes, capacity changed 6 times", about: "a hundred numbers" }
+      - { stdin: "0\n", expect: "0 pushes, capacity changed 0 times", hidden: true, about: "no numbers" }
+    solutionNotes: "About log2(n) changes for n pushes: 100 pushes need only 6 requests, not 100. Growing in big steps makes the cost of one push small."
+  - id: no-regrowth
+    title: One request for the whole text
+    level: core
+    concept: with-capacity
+    story: "The harbour hall board shows all port names in one line. The names are known before the line is built, so the line needs no growing."
+    task: "The user types the number of names, then one name on each line. Work out the length of the final text first (each name is followed by one `;`). Make the String with `String::with_capacity`, push every name and the `;`, and print the text. On the next line print `grew: <true or false>`, where true means that the capacity changed while the text was built."
+    hints:
+      - "How many bytes will the whole text have? Add up `name.len() + 1` for each name."
+      - "`let mut text = String::with_capacity(total);` before the loop that pushes."
+      - "Compare `text.capacity()` with the value that you saved before the loop. With enough room, it never changes."
+    mustUse:
+      - { pattern: "with_capacity", say: "The output is right. Please reserve the room first with `String::with_capacity`." }
+    tests:
+      - { stdin: "3\nAsh Bay\nOld Mill\nReed Point\n", expect: "Ash Bay;Old Mill;Reed Point;\ngrew: false", about: "three names" }
+      - { stdin: "1\nStonehaven\n", expect: "Stonehaven;\ngrew: false", about: "one name" }
+      - { stdin: "5\nNorth Pier\nAsh Bay\nOld Mill\nStonehaven\nReed Point\n", expect: "North Pier;Ash Bay;Old Mill;Stonehaven;Reed Point;\ngrew: false", hidden: true, about: "five names, a longer text" }
+    solutionNotes: "`String::new()` would have asked for room several times while the text grew. Knowing the length first, you ask once. This works whenever the size can be worked out cheaply before the loop."
+  - id: capacity-list
+    title: Watch the room grow
+    level: stretch
+    required: false
+    concept: capacity
+    story: "Pim does not believe that a planned list never grows. Halla asks for both sequences, side by side."
+    task: "The user types a number n (at least 1). Push 0 to n-1 into an empty `Vec<u32>`. On the first line print every capacity that was seen, each only once, in order, separated by single spaces. Then do the same with `Vec::with_capacity(n)` and print `with_capacity(<n>): <k> changes`, where k counts how often the capacity changed during the pushes."
+    hints:
+      - "Collect the capacities as text in a `Vec<String>`, and add one only when it is different from the last one."
+      - "`seen.join(\" \")` makes the first line."
+      - "For the second list, save `planned.capacity()` before the loop. It is large enough, so it should not change."
+    tests:
+      - { stdin: "9\n", expect: "4 8 16\nwith_capacity(9): 0 changes", about: "nine numbers" }
+      - { stdin: "1\n", expect: "4\nwith_capacity(1): 0 changes", about: "one number" }
+      - { stdin: "40\n", expect: "4 8 16 32 64\nwith_capacity(40): 0 changes", hidden: true, about: "forty numbers" }
+    solutionNotes: "Doubling in action: 4, 8, 16, 32, 64. A planned list does not change at all. The exact numbers belong to today's standard library, not to the language, so a program must never depend on them. Use them to understand, not to rely on."
+ownWords:
+  prompt: "Pim asks: \"Why does it matter how often a Vec grows, if it grows automatically?\" Explain what happens, and what you can do."
+  model: "A Vec keeps its items on the heap, in a block of room that is called its capacity. When the room is full, the next push asks the system for a bigger block and moves all items into it. Today the room doubles, so n pushes need about log n requests, but each request and each move costs time. If I know about how many items will come, Vec::with_capacity asks once. The same is true for a String. A String or Vec that I clear and reuse keeps its room, so a loop does not need a new one in each round. I can also avoid requests by borrowing a str instead of cloning a String, and I can count the requests with a counting allocator to prove that a change helped."
+references:
+  - { title: "The Rust Performance Book: Heap Allocations", url: "https://nnethercote.github.io/perf-book/heap-allocations.html" }
+  - { title: "std::vec::Vec: Capacity and reallocation", url: "https://doc.rust-lang.org/std/vec/struct.Vec.html#capacity-and-reallocation" }
+  - { title: "std::alloc::GlobalAlloc", url: "https://doc.rust-lang.org/std/alloc/trait.GlobalAlloc.html" }

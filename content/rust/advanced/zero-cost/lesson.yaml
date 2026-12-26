@@ -1,0 +1,372 @@
+id: zero-cost
+title: "Iterators and zero-cost abstractions"
+tagline: A chain of iterator steps reads like a sentence, makes no list in between, and costs no more than the loop you would write by hand.
+minutes: 35
+concepts: [lazy-iterator, consumer, early-stop, zero-cost, impl-iterator, collect-late]
+requires: [allocation, iterator-trait]
+goals:
+  - Explain that iterator steps are lazy, and that a consumer such as sum or collect starts the work
+  - Say how an iterator chain works item by item, and why it needs no list between its steps
+  - Explain what "zero-cost" promises, and what it does not
+  - Choose between a for loop, a chain, `impl Iterator` and `Box<dyn Iterator>`
+example:
+  output: |
+    late: ["Heron", "Wren"]
+    passengers: 460
+    busiest: Wren
+    nobody an hour late: true
+  lines:
+    "1": "A trip of one ferry: its name, its passengers and its delay."
+    "2": "The name of the ferry. A text in quotes lives as long as the program."
+    "3": "The passengers on board."
+    "4": "The delay in minutes."
+    "7": "The program starts here."
+    "8": "Four trips in an array."
+    "9": "Heron: 120 passengers, 15 minutes late."
+    "10": "Swan: 80 passengers, on time."
+    "11": "Wren: 200 passengers, 40 minutes late."
+    "12": "Egret: 60 passengers, 5 minutes late."
+    "13": "The end of the array."
+    "15": "The names of the late ferries, collected into a Vec of texts."
+    "16": "`iter` borrows the trips, one after the other."
+    "17": "`filter` lets pass only the trips that are 15 minutes late or more."
+    "18": "`map` turns each trip that passed into its ferry name."
+    "19": "`collect` is the **consumer**: it asks for items until none are left, and builds the Vec. Without it, nothing would run."
+    "21": "The same idea, with `sum` as the consumer: add up all passengers."
+    "22": "`max_by_key` finds the trip with the most passengers. `unwrap` is safe here, because the array is not empty."
+    "23": "`all` is true if every trip passes the test. It stops at the first trip that fails."
+    "25": "A Vec of texts, printed with the debug form."
+    "26": "The total."
+    "27": "The ferry with the most passengers."
+    "28": "The answer of `all`."
+demos:
+  three-lists: { output: "same answer: true\nthree lists: 10 asks\none chain:   0 asks\n" }
+  lazy: { output: "the chain is built\n" }
+  item-by-item: { output: "filter 80\nfilter 120\nmap 120\nfilter 200\nmap 200\ntotal 160\n" }
+  early-stop: { output: "[120, 200] after 4 looks of 10\n" }
+  same-answer: { output: "loop 11768, chain 11768, equal: true\n" }
+  impl-iterator: { output: "[120, 200] [120, 200]\n" }
+  windows: { output: "6 to 8: gap 2\n8 to 9: gap 1\n9 to 14: gap 5\n14 to 15: gap 1\nHeron has 40 seats\nSwan has 25 seats\nWren has 60 seats\n" }
+  write-it: { output: "total 235 after 5 looks\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: zero-cost
+    prompt: "Pim says: \"Iterator chains with closures must be slower than a plain loop. All those little functions!\" What is the best answer?"
+    options:
+      - { text: "Pim is right: closures are always slower", why: "In a release build the compiler puts the closure body into the loop. Where does the cost come from, then?", mistake: iterators-are-slow }
+      - { text: "Measure it in a release build, and count the allocations. The chain is usually as fast, and makes no list in between", correct: true }
+      - { text: "Speed does not matter in Rust", why: "It does. That is why you ask.", mistake: iterators-are-slow }
+      - { text: "Chains are faster by magic, so never write a loop", why: "Neither is always better. You choose by clarity, and you check by measuring.", mistake: iterators-are-fast-always }
+    explain: "Rust promises that an abstraction costs nothing at run time that you would not pay when writing the code by hand. A claim like that is worth checking, so measure, and then you know."
+  - id: lazy-ask
+    type: output
+    concept: lazy-iterator
+    prompt: "A chain is built with a map that prints. Nothing consumes it. What appears?"
+    code: |
+      fn main() {
+          let fares = [80, 120, 60];
+          let _chain = fares.iter().map(|f| {
+              println!("map {}", f);
+              f / 2
+          });
+          println!("done");
+      }
+    answer: "done"
+    hint: Which part of a chain asks for the items?
+    explain: "`map` only describes the work. Without a consumer, such as `sum`, `collect`, `count` or a `for` loop, nothing is ever asked for, so nothing runs."
+  - id: which-consumer
+    type: choice
+    concept: consumer
+    prompt: "Which of these four calls really starts the work?"
+    options:
+      - { text: "`.iter()`", why: "`iter` only gives the iterator. It looks at nothing yet.", mistake: adapters-run }
+      - { text: "`.filter(|f| *f > 100)`", why: "`filter` is an adapter. It says how to choose, and waits to be asked.", mistake: adapters-run }
+      - { text: "`.map(|f| f / 2)`", why: "`map` is an adapter, too. It is lazy.", mistake: adapters-run }
+      - { text: "`.sum::<u32>()`", correct: true }
+    explain: "A consumer asks the chain for items until it has what it wants: `sum`, `count`, `collect`, `max`, `find`, `all`, `any`, or a `for` loop. Adapters like `map` and `filter` only wrap the iterator."
+  - id: item-order
+    type: output
+    concept: lazy-iterator
+    prompt: "Two stages, each prints. In which order do the lines appear?"
+    code: |
+      fn main() {
+          let fares = [80, 120, 200];
+          let total: u32 = fares
+              .iter()
+              .filter(|&&f| {
+                  println!("filter {}", f);
+                  f > 100
+              })
+              .map(|&f| {
+                  println!("map {}", f);
+                  f / 2
+              })
+              .sum();
+          println!("total {}", total);
+      }
+    answer: "filter 80\nfilter 120\nmap 120\nfilter 200\nmap 200\ntotal 160"
+    hint: Each fare goes all the way through the chain before the next one starts.
+    explain: "The chain works one item at a time. 80 fails the filter and never reaches map. 120 goes through both. Then 200. No list of the passed fares is ever made."
+  - id: predict-take
+    type: output
+    concept: early-stop
+    prompt: "How often does the closure of `filter` run? What appears?"
+    code: |
+      fn main() {
+          let fares = [50, 150, 20, 250, 300, 10];
+          let mut looks = 0;
+          let n = fares
+              .iter()
+              .filter(|&&f| {
+                  looks += 1;
+                  f > 100
+              })
+              .take(2)
+              .count();
+          println!("{} found after {} looks", n, looks);
+      }
+    answer: "2 found after 4 looks"
+    hint: "`take(2)` stops as soon as it has two items."
+    explain: "The second fare over 100 is the 250, in fourth place. After that, `take` asks for nothing more, so 300 and 10 are never looked at."
+  - id: fill-sum
+    type: blank
+    concept: consumer
+    prompt: "Fill the gap with the consumer that adds all items."
+    code: |
+      fn main() {
+          let seats = [40, 25, 60];
+          let total: u32 = seats.iter().____();
+          println!("{}", total);
+      }
+    accept: ["sum"]
+    hint: The result is a number made of all the items.
+    explain: "`sum` is a consumer. It asks for every item and adds them. The program prints 125."
+  - id: fill-windows
+    type: blank
+    concept: lazy-iterator
+    prompt: "Fill the gap, so that the loop looks at each pair of neighbours."
+    code: |
+      fn main() {
+          let hours = [6, 8, 9, 14];
+          for pair in hours.windows(____) {
+              println!("{}", pair[1] - pair[0]);
+          }
+      }
+    accept: ["2"]
+    hint: A pair is how many items?
+    explain: "`windows(2)` slides a window of two items along the array: (6, 8), (8, 9), (9, 14). It borrows the array and copies nothing. The program prints 2, 1 and 5."
+  - id: bug-collect
+    type: bug
+    concept: collect-late
+    prompt: "The answer is right, but one line makes a list that is only used once, in the next line. Choose that line."
+    code: |
+      fn main() {
+          let fares = vec![80, 120, 60, 200];
+          let big: Vec<u32> = fares.iter().filter(|&&f| f > 100).cloned().collect();
+          let total: u32 = big.iter().map(|f| f / 2).sum();
+          println!("{}", total);
+      }
+    line: 3
+    hint: Which line asks the heap for a Vec that the next line could do without?
+    explain: "The `collect` makes a Vec that the next line walks through once. Write one chain: `fares.iter().filter(|&&f| f > 100).map(|f| f / 2).sum()`."
+  - id: order-chain
+    type: order
+    concept: lazy-iterator
+    prompt: "Build one chain that adds up the fares over 100. One line does not belong."
+    lines: ["let fares = [80, 120, 60, 200];", "let total: u32 = fares", "    .iter()", "    .filter(|&&f| f > 100)", "    .sum();", "println!(\"{}\", total);"]
+    extra: ["    .collect()"]
+    hint: What do you want at the end of the chain, a list or a number?
+    explain: "`collect` would build a list, but the chain must end in a number. `sum` is the consumer here."
+  - id: zero-meaning
+    type: choice
+    concept: zero-cost
+    prompt: "What does \"zero-cost abstraction\" promise?"
+    options:
+      - { text: "That you pay at run time no more than for the same code written by hand", correct: true }
+      - { text: "That the program compiles in zero seconds", why: "Compile time is another cost. Abstractions with generics often make it longer.", mistake: zero-means-free }
+      - { text: "That a debug build is as fast as a release build", why: "Zero-cost is about what the optimiser can remove. The debug build has no optimiser.", mistake: zero-means-free }
+      - { text: "That nobody has to learn anything to use it", why: "It is a promise about the speed of the program, and not about the learning.", mistake: zero-means-free }
+    explain: "The name is about the run time of a release build. The cost moves to the compiler, which has to build and optimise the generic code."
+  - id: debug-iter
+    type: choice
+    concept: zero-cost
+    prompt: "In a debug build, a chain over ten million numbers needs 78 ms, and the plain loop 61 ms. In a release build both need about 8 ms. What do you learn?"
+    options:
+      - { text: "Chains are slower than loops", why: "Only in the build that has no optimiser. The release build is the one that counts.", mistake: iterators-are-slow }
+      - { text: "The gap exists only where the optimiser is off, so judge the speed in a release build", correct: true }
+      - { text: "Release builds are always ten times faster", why: "Here it is 8 times for the loop and 10 times for the chain. Other programs give other numbers.", mistake: iterators-are-fast-always }
+      - { text: "The numbers are too different to mean anything", why: "Such numbers are normal. It matters which build you timed.", mistake: time-the-debug-build }
+    explain: "In a debug build each step of the chain is a real function call. In a release build the compiler puts them into the loop. (These are numbers from one machine: yours differ.)"
+  - id: impl-or-box
+    type: choice
+    concept: impl-iterator
+    prompt: "A function gives back a chain of filter and map. Which return type costs the least?"
+    options:
+      - { text: "`Box<dyn Iterator<Item = u32>>`", why: "It works, but each item needs a lookup in a table, and the box lives on the heap.", mistake: box-everywhere }
+      - { text: "`Vec<u32>`", why: "That makes the list that a chain is meant to avoid.", mistake: box-everywhere }
+      - { text: "`impl Iterator<Item = u32>`", correct: true }
+      - { text: "`&dyn Iterator`", why: "A borrow of something that this function just created cannot be given back.", mistake: box-everywhere }
+    explain: "`impl Iterator` hides the long type of the chain but keeps it known to the compiler, so it can still put everything into one loop. Use `Box<dyn Iterator>` only when the kinds really differ at run time."
+  - id: loop-better
+    type: choice
+    concept: lazy-iterator
+    prompt: "When is a plain `for` loop the better choice?"
+    options:
+      - { text: "When the body has several steps, changes more than one variable, or leaves early with `return`", correct: true }
+      - { text: "Never: chains are always better", why: "A long chain with big closures can be harder to read than a loop.", mistake: iterators-are-fast-always }
+      - { text: "Always, because loops are faster", why: "In a release build they are about the same.", mistake: iterators-are-slow }
+      - { text: "When the list has fewer than 10 items", why: "The size does not decide. Clarity does.", mistake: iterators-are-fast-always }
+    explain: "Clarity decides, because the speed is the same. A chain is best when each step is one clear idea: select, change, collect, add."
+check:
+  - id: c-lazy
+    type: choice
+    concept: lazy-iterator
+    prompt: "What does it mean that iterator adapters are lazy?"
+    options:
+      - { text: "They do nothing until a consumer asks for items", correct: true }
+      - { text: "They run slowly", why: "Lazy is not slow. It means that the work waits to be asked for.", mistake: adapters-run }
+      - { text: "They skip every second item", why: "That is what `step_by(2)` does.", mistake: adapters-run }
+      - { text: "They run on another thread", why: "Nothing runs on another thread.", mistake: adapters-run }
+    explain: "`map`, `filter` and `take` only describe work. `sum`, `collect`, `count` or a `for` loop starts it."
+  - id: c-output
+    type: output
+    concept: lazy-iterator
+    prompt: What appears?
+    code: |
+      fn main() {
+          let seats = [10, 0, 30, 0, 50];
+          let mut looks = 0;
+          let taken: Vec<u32> = seats
+              .iter()
+              .filter(|&&s| {
+                  looks += 1;
+                  s > 0
+              })
+              .take(2)
+              .cloned()
+              .collect();
+          println!("{:?} {}", taken, looks);
+      }
+    answer: "[10, 30] 3"
+    hint: The second non-zero seat count is in third place.
+    explain: "10 and 30 are the first two that pass. Three looks were needed, and then `take` stopped the chain."
+  - id: c-blank
+    type: blank
+    concept: consumer
+    prompt: "Fill the gap with the consumer that tells how many items the chain gives."
+    code: |
+      fn main() {
+          let fares = [80, 120, 60, 200];
+          let big = fares.iter().filter(|&&f| f > 100).____();
+          println!("{}", big);
+      }
+    accept: ["count"]
+    hint: The result is a number, and it is not the total of the fares.
+    explain: "`count` asks for every item and counts them. The program prints 2."
+  - id: c-bug
+    type: bug
+    concept: collect-late
+    prompt: "The program prints the right number, but it makes two lists that the chain does not need. Choose the first line that makes an unneeded list."
+    code: |
+      fn main() {
+          let fares = vec![80, 120, 60, 200];
+          let big: Vec<u32> = fares.into_iter().filter(|&f| f > 100).collect();
+          let n = big.len();
+          println!("{}", n);
+      }
+    line: 3
+    hint: The question is only how many items pass. Does that need a list?
+    explain: "`fares.iter().filter(|&&f| f > 100).count()` gives the number with no list at all."
+  - id: c-zero
+    type: choice
+    concept: zero-cost
+    prompt: "Why can the compiler turn an iterator chain into a loop that is as fast as a hand-written one?"
+    options:
+      - { text: "Every chain has its own exact type, so the compiler sees all of it and can put the closures into the loop", correct: true }
+      - { text: "Because a chain is run by a special part of the operating system", why: "The operating system knows nothing about iterators.", mistake: zero-means-free }
+      - { text: "Because closures never need any time", why: "They run like any code. The point is that the call itself can disappear.", mistake: zero-means-free }
+      - { text: "Because iterators skip checks", why: "The checks that a loop needs are still there.", mistake: zero-means-free }
+    explain: "This is the same idea as generics: one copy of the code for each type, with every type known when the program is built. Nothing is looked up while the program runs."
+  - id: c-box
+    type: choice
+    concept: impl-iterator
+    prompt: "What does `Box<dyn Iterator<Item = u32>>` cost, compared with `impl Iterator<Item = u32>`?"
+    options:
+      - { text: "A heap request for the box, and a table lookup for each item", correct: true }
+      - { text: "Nothing: they are the same", why: "One is known to the compiler, the other is looked up while running.", mistake: box-everywhere }
+      - { text: "It does not compile", why: "It compiles. It is the way to give back different kinds of iterator from the same function.", mistake: box-everywhere }
+      - { text: "It makes the list longer", why: "The number of items is not changed.", mistake: box-everywhere }
+    explain: "`dyn` means a lookup in a table for each call to `next`. Use it when you must, for example if the function gives back one of two different chains, depending on its input."
+  - id: c-early
+    type: choice
+    concept: early-stop
+    prompt: "A list holds a million fares. You need to know whether any fare is over 500. Which is the best code?"
+    options:
+      - { text: "`fares.iter().any(|&f| f > 500)`", correct: true }
+      - { text: "`fares.iter().filter(|&&f| f > 500).count() > 0`", why: "It works, but it looks at every fare even after the first one is found.", mistake: no-early-stop }
+      - { text: "`let big: Vec<_> = fares.iter().filter(|&&f| f > 500).collect(); !big.is_empty()`", why: "It builds a list only to ask whether it is empty.", mistake: no-early-stop }
+      - { text: "Sort the list and look at the last fare", why: "Sorting needs far more work than one look at each fare.", mistake: no-early-stop }
+    explain: "`any` stops at the first match. The other versions look at all the fares, or even build a list."
+exercises:
+  - id: lazy-count
+    title: Count the filter
+    level: warm-up
+    concept: early-stop
+    story: "Halla wants to see for herself that the pipe stops early. She asks for the two first big fares, and how many fares were looked at."
+    task: "The user types the number of fares, then one fare on each line. Use one chain: keep the fares over 100, halve each of them (whole-number division), take the first 2, and add them up. Count with a variable how often the closure of `filter` runs. Print `sum <total>, filter ran <k> times`."
+    hints:
+      - "The counter must be changed inside the closure of `filter`. Declare it before the chain, with `let mut`."
+      - "`.filter(|&&f| { calls += 1; f > 100 })`, then `.map(|&f| f / 2)`, `.take(2)` and `.sum()`."
+      - "Print after the chain has ended. Then the closure has given back its borrow of `calls`."
+    mustUse:
+      - { pattern: "\\.take\\s*\\(\\s*2\\s*\\)", say: "The output is right. Please use `take(2)` in the chain." }
+    tests:
+      - { stdin: "6\n80\n120\n60\n200\n150\n90\n", expect: "sum 160, filter ran 4 times", about: "two big fares, in the middle of the list" }
+      - { stdin: "3\n10\n20\n30\n", expect: "sum 0, filter ran 3 times", about: "no big fare, so every fare is looked at" }
+      - { stdin: "3\n500\n50\n300\n", expect: "sum 400, filter ran 3 times", about: "two big fares, with a small one between" }
+      - { stdin: "4\n101\n102\n103\n104\n", expect: "sum 101, filter ran 2 times", hidden: true, about: "the pipe stops after the second fare" }
+    solutionNotes: "The counter proves what the lesson says: when `take(2)` has two items, nobody asks the filter again. A loop with `break` does the same, but the chain says it in one line."
+  - id: late-ferries
+    title: Give back a pipe
+    level: core
+    concept: impl-iterator
+    story: "The harbour hall board and the mail to the office both need the names of the late ferries. Halla wants one function that gives them, without making a list."
+    task: "The user types the number of rows, then rows like `Heron,15` (a ferry and its minutes late). Change `late` so that it returns `impl Iterator<Item = &'a str> + 'a` and is made of `filter` and `map`: the ferries that are 15 minutes late or more. In `main`, print `late: <name>` for each one with a `for` loop, then `<k> of <n> are late`."
+    hints:
+      - "The return type is the iterator itself, not a Vec. The body of the function is just the chain, without `collect`."
+      - "`rows.iter().filter(|r| r.1 >= 15).map(|r| r.0.as_str())`."
+      - "In main: `for name in late(&rows) { println!(\"late: {}\", name); count += 1; }`."
+    mustUse:
+      - { pattern: "impl\\s+Iterator", say: "The output is right. Please let `late` return `impl Iterator`." }
+    tests:
+      - { stdin: "4\nHeron,15\nSwan,0\nWren,40\nEgret,5\n", expect: "late: Heron\nlate: Wren\n2 of 4 are late", about: "two late ferries" }
+      - { stdin: "1\nSwan,3\n", expect: "0 of 1 are late", about: "nobody is late" }
+      - { stdin: "3\nA,15\nB,14\nC,16\n", expect: "late: A\nlate: C\n2 of 3 are late", hidden: true, about: "the border at 15" }
+    solutionNotes: "`late` does no work when it is called: it only builds the pipe. The work happens in the `for` loop, one ferry at a time, and no list is made. The caller can still `collect` it, `count` it or `take` the first one."
+  - id: first-gap
+    title: The first long wait
+    level: stretch
+    required: false
+    concept: lazy-iterator
+    story: "The departure hours of a day are sorted. Pim wants to know the first place where passengers must wait more than 10 hours for the next boat."
+    task: "The user types the number of hours, then one hour (a sorted whole number) on each line. Find the first two neighbours whose difference is more than 10. Print `gap between <a> and <b>`, or `no gap`. Use `windows(2)`."
+    hints:
+      - "`windows(2)` gives you slices of two neighbours."
+      - "`hours.windows(2).find(|w| w[1] - w[0] > 10)` stops at the first pair that passes."
+      - "`find` gives an `Option` of the slice. Use `match` for `Some(w)` and `None`."
+    mustUse:
+      - { pattern: "windows\\s*\\(\\s*2\\s*\\)", say: "The output is right. Please look at neighbours with `windows(2)`." }
+    tests:
+      - { stdin: "5\n6\n8\n9\n20\n22\n", expect: "gap between 9 and 20", about: "one big gap" }
+      - { stdin: "3\n1\n5\n11\n", expect: "no gap", about: "no gap bigger than 10" }
+      - { stdin: "1\n1\n", expect: "no gap", about: "a single number has no neighbours" }
+      - { stdin: "4\n1\n12\n13\n30\n", expect: "gap between 1 and 12", hidden: true, about: "two gaps: the first one wins" }
+    solutionNotes: "The slice is borrowed, so `windows` copies nothing and makes no list. `find` stops at the first match. A loop would need an index, a flag and a break to say the same."
+ownWords:
+  prompt: "Pim asks: \"Why do people say iterator chains cost nothing? Is a chain not many function calls?\" Explain it."
+  model: "An iterator chain is lazy: filter, map and take only describe the work, and a consumer such as sum, count or collect starts it. Then the items go through the chain one at a time, so no list is made between the steps, and take or find can stop early. Each chain and each closure has its own exact type that the compiler knows, as with generics, so in a release build it can put all the steps into one loop. This is what zero-cost means: at run time I pay no more than for the loop that I would write by hand. The cost moves to compile time, and it applies to the optimised build only, not to a debug build. A function can give back a chain as impl Iterator, which keeps this. Box dyn Iterator needs a heap request and a lookup per item, so I use it only when the kinds really differ."
+references:
+  - { title: "The Rust Programming Language: Comparing performance, loops vs. iterators", url: "https://doc.rust-lang.org/book/ch13-04-performance.html" }
+  - { title: "std::iter: Laziness", url: "https://doc.rust-lang.org/std/iter/index.html#laziness" }
+  - { title: "The Rust Performance Book: Iterators", url: "https://nnethercote.github.io/perf-book/iterators.html" }

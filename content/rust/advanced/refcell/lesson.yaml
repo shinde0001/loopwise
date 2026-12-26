@@ -1,0 +1,332 @@
+id: refcell
+title: "Changing shared data: RefCell"
+tagline: A RefCell lets you change a value through a shared link. The rule of borrowing stays, but it is checked while the program runs.
+minutes: 40
+concepts: [interior-mutability, refcell, borrow-at-runtime, rc-refcell, guard-scope]
+requires: []
+goals:
+  - Explain why an `Rc` alone cannot be changed, and what a `RefCell` adds
+  - Use `borrow()` and `borrow_mut()`, and say when each is allowed
+  - Say when the rule of borrowing is checked for a RefCell, and what happens when it is broken
+  - Build the pattern `Rc<RefCell<T>>` and use it so that all owners see a change
+example:
+  output: |
+    Ash Bay: Heron is 15 minutes late
+    Old Mill: Heron is 15 minutes late
+  lines:
+    "1": "`RefCell` is in `std::cell`."
+    "2": "`Rc` is in `std::rc`."
+    "4": "A boat."
+    "5": "Its name."
+    "6": "Its delay in minutes. This is the part that changes during the day."
+    "9": "A port."
+    "10": "Its name."
+    "11": "Its boats. Each is an `Rc<RefCell<Boat>>`: shared by many owners, and changeable."
+    "15": "One boat inside a RefCell, inside an Rc. The delay starts at 0."
+    "16": "The first port gets a second owner of the same boat."
+    "17": "The second port gets a third owner."
+    "18": "`borrow_mut()` asks the RefCell for the right to change the boat. The right ends at the end of this statement. It adds 15 minutes."
+    "19": "A loop over both ports. The array holds borrows, so nothing moves."
+    "20": "A loop over the boats of one port."
+    "21": "`borrow()` asks for the right to read. `boat` is now the guard: while it lives, nobody may change the boat."
+    "22": "Both ports print 15, because there is one boat. The guard ends with the loop body."
+demos:
+  no-assign: { fails: rc-no-mutate }
+  basics: { output: "10\n15\nRefCell { value: 30 }\n" }
+  panics: { fails: panic }
+  try-borrow: { output: "busy: someone is reading 10\nchanged to 15\nend\n" }
+  guard-ends: { output: "0\n1\n" }
+  cell: { output: "2\n" }
+  write-it: { output: "Heron is 15 minutes late\nHeron is 15 minutes late\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: interior-mutability
+    prompt: "`copy.delay += 15;` on an `Rc<Boat>` is refused: cannot assign to data in an `Rc`. The delay of a shared boat must change. What would you want?"
+    options:
+      - { text: "Make the Rc `mut`, and then change the boat", why: "`mut` on the variable does not give write access through a shared link.", mistake: mut-rc }
+      - { text: "Give every port its own copy of the boat, and change all the copies", why: "Then it is not one boat any more, and a port can forget to change its copy.", mistake: copy-shares }
+      - { text: "A box around the boat, in which Rust lets one owner change the value now and then, and watches that nobody reads at the same time", correct: true }
+      - { text: "Take the boat out of the Rc, change it, and put it back", why: "The other owners need it all the time. Who may take it out?", mistake: copy-shares }
+    explain: "The rule many readers or one writer must hold. Rust normally checks it when building. For data that is shared like this, it cannot, so a special type checks it **while the program runs**: `RefCell`."
+  - id: fill-borrow-mut
+    type: blank
+    concept: refcell
+    prompt: "Fill the gap, so that the delay grows by 10."
+    code: |
+      use std::cell::RefCell;
+
+      fn main() {
+          let delay = RefCell::new(5);
+          *delay.____() += 10;
+          println!("{}", delay.borrow());
+      }
+    accept: ["borrow_mut"]
+    hint: "The method that asks for the right to change."
+    explain: "`borrow_mut()` gives a guard that works like `&mut`. The program prints 15."
+  - id: output-basic
+    type: output
+    concept: refcell
+    prompt: "A RefCell and two borrows. What appears?"
+    code: |
+      use std::cell::RefCell;
+
+      fn main() {
+          let delay = RefCell::new(20);
+          *delay.borrow_mut() -= 5;
+          let a = delay.borrow();
+          let b = delay.borrow();
+          println!("{} {}", *a, *b + 1);
+      }
+    answer: "15 16"
+    hint: "Two readers at the same time are allowed."
+    explain: "The first line makes the delay 15. Then two read guards live together, which is allowed: many readers. `*b + 1` is 16."
+  - id: when-checked
+    type: choice
+    concept: borrow-at-runtime
+    prompt: "A RefCell is borrowed for writing while a read guard is still alive. When does Rust notice?"
+    options:
+      - { text: "When the program is built: it refuses to run", why: "Rust cannot follow guards through every path of a running program.", mistake: checked-early }
+      - { text: "When the program reaches that line: it panics", correct: true }
+      - { text: "Never: the write simply waits for the reader", why: "Nothing waits. The program has only one thread of work here.", mistake: refcell-waits }
+      - { text: "At the end of the program, in a report of mistakes", why: "There is no such report.", mistake: checked-early }
+    explain: "A normal `&` or `&mut` is checked when building. A `RefCell` keeps its own count of readers and writers and checks it at each `borrow` and `borrow_mut`. A break stops the program with a panic: `RefCell already borrowed`."
+  - id: panic-which
+    type: choice
+    concept: borrow-at-runtime
+    prompt: "Which of these programs panics?"
+    options:
+      - { text: "`let a = c.borrow(); let b = c.borrow();`", why: "Two readers are allowed.", mistake: readers-clash }
+      - { text: "`let a = c.borrow_mut(); let b = c.borrow();`", correct: true }
+      - { text: "`*c.borrow_mut() += 1; *c.borrow_mut() += 1;`", why: "The first guard ends at the end of its statement. The second starts after.", mistake: guard-forever }
+      - { text: "`let n = *c.borrow(); *c.borrow_mut() = n + 1;`", why: "The read guard is gone after the first line, because only the number was kept.", mistake: guard-forever }
+    explain: "A writer needs to be alone. While `a` is alive, `c.borrow()` breaks the rule. The other three never hold two guards at the same time."
+  - id: guard-life
+    type: output
+    concept: guard-scope
+    prompt: "Guards that end at the end of a statement. What appears?"
+    code: |
+      use std::cell::RefCell;
+
+      fn main() {
+          let sold = RefCell::new(3);
+          *sold.borrow_mut() += 1;
+          *sold.borrow_mut() += 1;
+          let n = *sold.borrow();
+          *sold.borrow_mut() += n;
+          println!("{}", sold.borrow());
+      }
+    answer: "10"
+    hint: "Each guard ends at the semicolon."
+    explain: "3, then 4, then 5. `n` is a plain number, 5, so the read guard is gone. Then 5 + 5 = 10. No guards overlap, so there is no panic."
+  - id: bug-guard
+    type: bug
+    concept: guard-scope
+    prompt: "The program panics with `RefCell already borrowed`. Choose the line that should change."
+    code: |
+      use std::cell::RefCell;
+
+      fn main() {
+          let delay = RefCell::new(70);
+          let now = delay.borrow();
+          if *now > 60 {
+              println!("reset");
+              *delay.borrow_mut() = 0;
+          }
+          println!("{}", delay.borrow());
+      }
+    line: 5
+    hint: "Which line keeps the read guard alive?"
+    explain: "Write `let now = *delay.borrow();`. Then only the number is kept, and the guard ends at the semicolon."
+  - id: which-cell
+    type: choice
+    concept: rc-refcell
+    prompt: "Many ports must see and change the same boat. Which type do they hold?"
+    options:
+      - { text: "`Rc<Boat>`", why: "Many owners, but nobody may change it.", mistake: mut-rc }
+      - { text: "`RefCell<Boat>` in each port", why: "Each port would then have its own boat.", mistake: copy-shares }
+      - { text: "`Rc<RefCell<Boat>>`", correct: true }
+      - { text: "`Box<Rc<Boat>>`", why: "A Box adds one owner more but still gives no write access.", mistake: mut-rc }
+    explain: "Rc gives many owners. RefCell gives the right to change. Together, `Rc<RefCell<T>>` is a value with many owners that any of them may change, one at a time."
+  - id: try-borrow
+    type: choice
+    concept: borrow-at-runtime
+    prompt: "What does `try_borrow_mut()` do when someone is reading?"
+    options:
+      - { text: "It panics, like `borrow_mut`", why: "That is the difference between them.", mistake: refcell-waits }
+      - { text: "It waits until the reader has finished", why: "There is no waiting: one thread of work cannot wait for itself.", mistake: refcell-waits }
+      - { text: "It gives the write guard anyway", why: "That would break the rule.", mistake: readers-clash }
+      - { text: "It gives an Err, and the program can decide what to do", correct: true }
+    explain: "`try_borrow_mut` and `try_borrow` give a Result. You can print a message or try later, and the program does not stop."
+  - id: order-delay
+    type: order
+    concept: rc-refcell
+    prompt: "Share one delay between two owners, change it through one, and print it through the other. One line does not belong."
+    lines: ["let a = std::rc::Rc::new(std::cell::RefCell::new(0));", "let b = std::rc::Rc::clone(&a);", "*a.borrow_mut() += 15;", "println!(\"{}\", b.borrow());"]
+    extra: ["a += 15;"]
+    hint: "To change, use the method that asks for the right to write."
+    explain: "The program prints 15. `a += 15` adds to the Rc itself, which Rust refuses."
+  - id: cell-or-refcell
+    type: choice
+    concept: interior-mutability
+    prompt: "A counter of sold tickets is a plain number that many parts of the program must increase. What is the simplest tool?"
+    options:
+      - { text: "`Cell<u32>`, with `get` and `set`: for a number, nothing needs to be borrowed", correct: true }
+      - { text: "`Rc<u32>`, and `*count += 1`", why: "An Rc gives no write access.", mistake: mut-rc }
+      - { text: "`RefCell<Vec<u32>>`", why: "A whole list for one number?", mistake: rc-everywhere }
+      - { text: "A `static mut` that everybody changes", why: "That is unsafe and has no checks at all.", mistake: checked-early }
+    explain: "`Cell<T>` copies the value in and out. It has no guards, so it cannot panic. It works for values that are copied. For anything else, such as a `Boat` or a `Vec`, use RefCell."
+check:
+  - id: c-what
+    type: choice
+    concept: interior-mutability
+    prompt: "What does a `RefCell<Boat>` make possible?"
+    options:
+      - { text: "Changing the boat through a shared (`&`) link, with the borrow rule checked while running", correct: true }
+      - { text: "Changing the boat from two threads at once", why: "RefCell is for one thread. Threads come in a later module.", mistake: refcell-waits }
+      - { text: "Skipping the rule of borrowing for good", why: "The rule is still there. It is only checked later.", mistake: checked-early }
+      - { text: "Making many copies of the boat", why: "A RefCell holds one value.", mistake: copy-shares }
+    explain: "This is called **interior mutability**: the value inside may change, although the outside is only borrowed with `&`."
+  - id: c-output
+    type: output
+    concept: refcell
+    prompt: What appears?
+    code: |
+      use std::cell::RefCell;
+      use std::rc::Rc;
+
+      fn main() {
+          let a = Rc::new(RefCell::new(vec![1, 2]));
+          let b = Rc::clone(&a);
+          b.borrow_mut().push(3);
+          a.borrow_mut().push(4);
+          println!("{:?} {}", a.borrow(), b.borrow().len());
+      }
+    answer: "[1, 2, 3, 4] 4"
+    hint: "There is one list."
+    explain: "Both pushes change the same list. `{:?}` of a Ref prints the list, and `len` is 4."
+  - id: c-blank
+    type: blank
+    concept: refcell
+    prompt: "Fill the gap, so that the guard for reading is taken."
+    code: |
+      use std::cell::RefCell;
+
+      fn main() {
+          let delay = RefCell::new(15);
+          let now = delay.____();
+          println!("{}", *now);
+      }
+    accept: ["borrow"]
+    hint: "Not `borrow_mut`: only reading."
+    explain: "`borrow()` gives a `Ref`, a guard for reading. The program prints 15."
+  - id: c-panic
+    type: choice
+    concept: borrow-at-runtime
+    prompt: "What happens when a `RefCell` is asked for `borrow_mut()` while a `borrow()` guard is alive?"
+    options:
+      - { text: "Rust refuses to build the program", why: "The check is made while running.", mistake: checked-early }
+      - { text: "The write waits for the reader", why: "Nothing waits.", mistake: refcell-waits }
+      - { text: "The program panics", correct: true }
+      - { text: "The reader is cancelled", why: "A guard cannot be cancelled by someone else.", mistake: readers-clash }
+    explain: "A panic with the message `RefCell already borrowed`. Use `try_borrow_mut` if the program must go on."
+  - id: c-guard
+    type: choice
+    concept: guard-scope
+    prompt: "When does the guard of `*delay.borrow_mut() += 1;` end?"
+    options:
+      - { text: "At the end of the statement, at the semicolon", correct: true }
+      - { text: "At the end of the function", why: "That is only for a guard kept in a `let`.", mistake: guard-forever }
+      - { text: "Never, until the RefCell ends", why: "A guard is a temporary value.", mistake: guard-forever }
+      - { text: "At the next `borrow`", why: "Guards end by scope, not by the next call.", mistake: guard-forever }
+    explain: "A guard that is not stored in a variable is a temporary. It ends at the end of the statement. One kept with `let` lives to the end of its block."
+  - id: c-bug
+    type: bug
+    concept: rc-refcell
+    prompt: "Rust says: cannot borrow data in an `Rc` as mutable. Choose the line to change."
+    code: |
+      use std::cell::RefCell;
+      use std::rc::Rc;
+
+      fn main() {
+          let seats = Rc::new(RefCell::new(80));
+          let other = Rc::clone(&seats);
+          *other += 20;
+          println!("{}", seats.borrow());
+      }
+    line: 7
+    hint: "The number is inside the RefCell, inside the Rc."
+    explain: "Write `*other.borrow_mut() += 20;`. The RefCell lets you change the number inside."
+  - id: c-when
+    type: choice
+    concept: rc-refcell
+    prompt: "When is `Rc<RefCell<T>>` the right tool?"
+    options:
+      - { text: "Whenever a value is large", why: "Large values are the job of a Box or a borrow.", mistake: rc-everywhere }
+      - { text: "When several owners must hold the same value and any of them must be able to change it", correct: true }
+      - { text: "When a value has one owner and never changes", why: "A plain value is enough.", mistake: rc-everywhere }
+      - { text: "When two threads need the same value", why: "It is not allowed between threads.", mistake: refcell-waits }
+    explain: "It trades the checks at build time for checks at run time. Use it when the sharing is the point, and not as a way to silence the compiler."
+exercises:
+  - id: add-delay
+    title: One delay, two ports
+    level: warm-up
+    concept: refcell
+    story: "Two ports show the same delay, and the delay grows during the day."
+    task: "The user types the number of reports, then the minutes of each one. Add every report to the shared delay. Then print `Ash Bay sees 35 minutes` and `Old Mill sees 35 minutes`, with the sum. The starter shares the delay between the two ports already, but ignores the minutes."
+    hints:
+      - "The delay is inside a RefCell. Which method gives write access?"
+      - "`delay.borrow_mut()` gives a guard. Use `*` to reach the number."
+      - "`*delay.borrow_mut() += minutes;` inside the loop."
+    mustUse:
+      - { pattern: "borrow_mut\\s*\\(", say: "The output is right. Please change the delay with borrow_mut." }
+    tests:
+      - { stdin: "3\n10\n5\n20\n", expect: "Ash Bay sees 35 minutes\nOld Mill sees 35 minutes", about: "three reports" }
+      - { stdin: "0\n", expect: "Ash Bay sees 0 minutes\nOld Mill sees 0 minutes", about: "no reports" }
+      - { stdin: "1\n45\n", expect: "Ash Bay sees 45 minutes\nOld Mill sees 45 minutes", about: "one report" }
+      - { stdin: "4\n1\n2\n3\n4\n", expect: "Ash Bay sees 10 minutes\nOld Mill sees 10 minutes", hidden: true, about: "small numbers" }
+    solutionNotes: "`delay` and the two ports are three owners of one number. The write guard lives for one statement. Both ports read the same total, because there is only one number."
+  - id: delay-board
+    title: The delay board
+    level: core
+    concept: rc-refcell
+    story: "Ports and boats come in as lines of text. Some boats serve several ports, and a delay of a boat must show in every port that has it."
+    task: "Lines are `serve,Ash Bay,Heron` (a port gets a boat; boat and port are made when first seen) or `delay,Heron,15` (the boat gets more minutes). The starter does `serve`. Write the `delay` branch: add the minutes to the boat, or print `No boat Wren` at once if no boat has that name. At the end print each port, in the order of its first appearance, as `Old Mill: Heron 25, Swan 0`."
+    hints:
+      - "`find` gives the shared boat, or None. What do you do in each case?"
+      - "`match find(&boats, parts[1]) { Some(boat) => ..., None => println!(...) }`."
+      - "`Some(boat) => boat.borrow_mut().delay += minutes,` and `None => println!(\"No boat {}\", parts[1]),`."
+    mustUse:
+      - { pattern: "borrow_mut\\s*\\(", say: "The output is right. Please change the boat with borrow_mut." }
+    tests:
+      - { stdin: "6\nserve,Ash Bay,Heron\nserve,Old Mill,Heron\nserve,Old Mill,Swan\ndelay,Heron,15\ndelay,Wren,5\ndelay,Heron,10\n", expect: "No boat Wren\nAsh Bay: Heron 25\nOld Mill: Heron 25, Swan 0", about: "a shared boat and an unknown boat" }
+      - { stdin: "1\nserve,North Pier,Swan\n", expect: "North Pier: Swan 0", about: "no delay" }
+      - { stdin: "2\ndelay,Heron,5\ndelay,Swan,5\n", expect: "No boat Heron\nNo boat Swan", about: "boats that do not exist" }
+      - { stdin: "5\nserve,A,X\nserve,B,Y\nserve,B,X\ndelay,X,3\ndelay,Y,4\n", expect: "A: X 3\nB: Y 4, X 3", hidden: true, about: "the order of the boats in a port" }
+    solutionNotes: "The boat is found once, and the Rc is shared with the port. The delay is written in one place and read through every port. A boat that has not been served to any port has no line, and its delay is not lost: it is not created by `delay`."
+  - id: reset-limit
+    title: The panic at the limit
+    level: stretch
+    required: false
+    concept: guard-scope
+    story: "Halla's new rule: when a boat is more than 60 minutes late in total, it is reset to 0. The starter panics: RefCell already borrowed."
+    task: "The user types the number of reports, then the minutes of each. After each one the delay would become `total`: if it is more than 60, print `reset at <total>` and set the delay to 0, else print `now <total>` and keep the total. At the end print `Heron: <delay>`. Repair the starter, which panics at the first report."
+    hints:
+      - "Which line keeps a guard alive while `borrow_mut` is called?"
+      - "Take only the number out of the guard: `let now = ...delay;`."
+      - "`let now = heron.borrow().delay;` and then `let total = now + minutes;`."
+    mustUse:
+      - { pattern: "borrow_mut\\s*\\(", say: "The output is right. Please keep changing the delay with borrow_mut." }
+    tests:
+      - { stdin: "4\n30\n20\n15\n5\n", expect: "now 30\nnow 50\nreset at 65\nnow 5\nHeron: 5", about: "one reset" }
+      - { stdin: "1\n10\n", expect: "now 10\nHeron: 10", about: "one report" }
+      - { stdin: "0\n", expect: "Heron: 0", about: "no reports" }
+      - { stdin: "3\n60\n1\n61\n", expect: "now 60\nreset at 61\nreset at 61\nHeron: 0", hidden: true, about: "60 is not more than 60" }
+    solutionNotes: "The guard `boat` lived to the end of the loop body, so the later `borrow_mut` broke the rule. Copying the number out, `let now = heron.borrow().delay;`, ends the guard at the semicolon. When you read and then write, always end the read first."
+ownWords:
+  prompt: "Pim asks: \"The Rc says nobody may change the boat. How does RefCell change that, and what is the price?\" Explain it."
+  model: "An Rc gives many owners, but only read access, because many writers or a writer with readers would break the rule of borrowing. A RefCell holds a value and lets you change it through a shared link. borrow() gives a guard for reading, and borrow_mut() gives a guard for writing, and a RefCell counts the guards that are alive. The rule is the same as always: many readers or one writer. But it is checked while the program runs, not when it is built, and a break is a panic. A guard stored in a let lives to the end of its block, so I take only the number out when I need to read and then write. Rc<RefCell<T>> is a value with many owners that all can change."
+references:
+  - { title: "The Rust Programming Language: RefCell<T> and the interior mutability pattern", url: "https://doc.rust-lang.org/book/ch15-05-interior-mutability.html" }
+  - { title: "Standard library: std::cell::RefCell", url: "https://doc.rust-lang.org/std/cell/struct.RefCell.html" }
+  - { title: "Standard library: std::cell", url: "https://doc.rust-lang.org/std/cell/index.html" }

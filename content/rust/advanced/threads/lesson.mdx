@@ -1,0 +1,228 @@
+=== open | Five machines, one after another
+
+The Lake Line now has a ticket machine at each of its five ports. Every evening the office adds up what each machine sold. The count for one machine reads a long file and takes four seconds. The program does them one after another:
+
+<Code name="one-by-one" title="Five counts, one after another" edit />
+
+<Say who="Pim" role="ticket window">Twenty seconds, and the machines do not even need each other. Can we count all five at once?</Say>
+
+<Say who="Halla" role="harbour master">The counts are independent, so yes. Your computer can do several things at the same time. In Rust, each of them is a **thread**.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A second line of work
+
+### What a thread is
+
+Every program starts with one line of work, the **main thread**. A **thread** is one more line of work in the same program. It has its own place in the code where it is now, but it uses the same memory as the others. Your computer can run several threads at the same time, and when there are more threads than cores, it switches between them very quickly.
+
+<Ask id="what-thread" />
+
+Think of the ticket hall. One person at one window serves the queue one by one. Five people at five windows serve five queues at the same time. The hall is the program, the people are the threads, and the cash book on the wall is the memory that they all can see.
+
+### Starting a thread: spawn
+
+`thread::spawn` takes a closure, starts a new thread at once, and gives back a **handle**. The closure is the work of the thread:
+
+<Code name="spawn-join" title="One helper thread" edit />
+
+- `spawn` does not wait. The new thread starts, and main goes on.
+- `join` on the handle waits until that thread is finished.
+- Without `join`, main might reach its end first. Then the program ends and stops the thread, even if it was not finished.
+
+<Ask id="fill-join" />
+
+<Ask id="when-main-ends" />
+
+### Getting a result back
+
+The closure can give back a value, as every closure can. `join` hands it to you inside an `Ok`:
+
+<Code name="result-back" title="Numbers and text come back" edit />
+
+The handle knows the type of the result: here one is a `JoinHandle<i32>` and the other a `JoinHandle<String>`. Why `Ok`? Because the thread may have failed. You will see that in a moment.
+
+### The order is not yours to choose
+
+The system decides when each thread gets its turn. If three threads print a line each, the lines may come in a different order at every run. Never write a program that needs one particular order from threads that print.
+
+The cure is simple: let the threads **return** their results, join the handles in the order that you want, and print in main. The example of this lesson does exactly that. Use the lab below, and watch two machines that print three lines each:
+
+<ScheduleLabRsa />
+
+<Ask id="order-claim" />
+
+<Ask id="fixed-order" />
+
+### When a thread panics
+
+A panic in a thread ends only that thread. Main and the other threads go on. The news arrives through `join`, as an `Err`:
+
+<Code name="thread-panic" title="One machine jams, the report goes on" edit />
+
+The panic message appears on the error screen, but main goes on. (On Loopwise, a panic in any thread marks the whole run as a panic, so the demo below is shown as one. In a terminal, the program would end normally.) If you call `unwrap` on the `Err`, then main panics too, and the whole program stops:
+
+<Code name="join-unwrap" title="unwrap on a failed thread" edit />
+
+<Ask id="panic-join" />
+
+<Note>
+
+**The idea in three lines**
+
+- `thread::spawn` starts a new line of work at once, and `join` waits for it and brings its result back.
+- The system picks the order of the threads, so collect results and print after the joins.
+- A panic ends only its own thread, and `join` reports it as an `Err`.
+
+</Note>
+
+=== inside | What the system does
+
+### Threads belong to the operating system
+
+When you call `spawn`, Rust asks the operating system for a new thread. The system gives it its own **stack**, the place for its local variables and calls, and puts it on the list of things that may run. In Rust the stack is 2 MiB of address space by default, so a program with a thousand threads reserves a lot. A **scheduler** in the system then decides, many times each second, which threads run on which core.
+
+That is why the order changes. The scheduler looks at the whole computer, not at your program. Your code cannot know what the scheduler will do, so it must be correct for every order.
+
+| | One thread | Several threads |
+|---|---|---|
+| Work that depends on the previous step | fine | no help |
+| Independent pieces of work | one after another | side by side |
+| The order of the output | the order of the code | not fixed, unless you collect results |
+| What a failure does | stops the program | stops only that thread |
+
+<Ask id="how-many" />
+
+### The handle is a receipt
+
+A handle is not the result. It is a receipt that says "this thread is yours, and the result will be fetched here". If you drop the handle without joining, the thread keeps running, but nobody can ever wait for it or get its result. That is rarely what you want.
+
+<Deeper title="For the curious: how many threads fit">
+
+A computer has a limited number of cores, for example 8. With 8 threads that all compute, each runs on its own core. With 800 such threads, the system switches between them, and the total time is no better than with 8: all the time that you gain from side by side is used up by the switching and by the memory of the stacks. Threads that mostly wait (for a file, for the network) are different: while one waits, another can compute, and many of them are fine.
+
+`std::thread::available_parallelism()` tells you how many threads the computer can run at the same time. Its answer changes from computer to computer, so a lesson cannot print it, but a real program may use it to decide how many threads to start.
+
+</Deeper>
+
+=== read | Read the machine counts
+
+Explain each line aloud before you choose it.
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Change `1..=4` to `1..=6` and look at the total. Then move the `join` into the first loop, directly after the `push`, and think about what that does to the work.
+
+=== predict | What comes out?
+
+<Ask id="predict-join" />
+
+<Ask id="bug-forgot-move" />
+
+<Ask id="order-collect" />
+
+=== write | Five ports
+
+<Say who="Halla" role="harbour master">Count the five ports on five threads, and print what each sold, in the order of the ports.</Say>
+
+<Code name="write-it" title="Five ports, five threads" edit />
+
+<Try>
+
+- Change `sold_at` so that port 3 gives 100, and read the new total.
+- Print the line `port N: ...` instead of `sold: ...`. You need the number: use `enumerate` on the handles, as in the exercises.
+- Join the handles in reverse order with `handles.into_iter().rev()`. What changes in the output? What stays the same?
+- Remove the `join` of the last handle (keep the handle). Does the total still make sense?
+
+</Try>
+
+=== solve | Counting at work
+
+<Exercise id="side-by-side" />
+
+<Exercise id="port-totals" />
+
+<Exercise id="jammed-machine" />
+
+=== judge | Use it well
+
+### When threads help, and when not
+
+| Situation | Threads? |
+|---|---|
+| Many independent pieces, each takes a while | yes: one thread per piece, or per slice of the pieces |
+| Each step needs the result of the step before | no: nothing can run side by side |
+| A very small piece of work | no: starting a thread costs more than the work |
+| Waiting for something slow while other work could go on | yes |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Joining inside the loop that spawns">
+
+`handles.push(...)` and then `join` in the same loop makes each thread finish before the next one starts. It works, and it is as slow as before. Spawn all of them in one loop, join all in a second.
+
+</Trap>
+
+<Trap title="Printing from the threads">
+
+Lines from several threads arrive in any order, and they can mix. Return the result and print in main after the joins, so that the output is the same every time.
+
+</Trap>
+
+<Trap title="unwrap on every join">
+
+One failed thread stops the whole program, and the other results are lost. Decide what a failure means: skip the machine, print a warning, or really stop.
+
+</Trap>
+
+<Trap title="A thread for every tiny job">
+
+5000 threads for 5000 small records costs memory and start-up time, and does not make the work faster. Give each thread a slice of the records instead.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Web servers**: each request is handled by a thread, or by a thread from a pool that waits for work.
+- **Programs that stay alive**: one thread draws the screen while another loads data.
+- **Other languages**: Java has `Thread`, Python has `threading`, C has `pthread_create`. In Rust, the compiler also checks that the threads cannot damage each other's data, which the next lessons show.
+
+### Interview questions
+
+<Interview q="What does thread::spawn return, and what does join do?">
+`spawn` returns a `JoinHandle<T>`, where `T` is the return type of the closure. `join` blocks the calling thread until the spawned thread has finished and returns `Result<T, ...>`: `Ok` with the value, or `Err` with the panic payload if the thread panicked.
+</Interview>
+
+<Interview q="What happens to spawned threads when main returns?">
+The process ends, and all other threads are terminated, whether they have finished or not. Work that must complete has to be joined first.
+</Interview>
+
+<Interview q="Why is the order of output from several threads not deterministic?">
+The operating system scheduler decides when each thread runs, depending on the load of the whole machine. Correct programs therefore do not depend on that order. They return results and combine them in a defined order, for example by joining handles in sequence.
+</Interview>
+
+### What this connects to
+
+Every thread above took a number that was copied into it. The next lesson looks at the word `move`: what it gives to the thread, and why Rust insists on it.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">Five machines counted at the same time, in the order of the ports, and a jam does not stop the report.</Say>
+
+The counts are fast now. Then Halla asks for the next step: each machine must count its own list of bookings. The list belongs to the main thread, and the machine thread must use it too.
+
+<Say who="Halla" role="harbour master">A thread may live longer than the function that made it. Rust must be sure that the data is still there. That is the job of `move`.</Say>
+
+**Next time:** giving data to a thread with `move`, and what Rust says when you forget it.
+
+<Finish />

@@ -1,0 +1,332 @@
+id: rc
+title: "Shared ownership: Rc"
+tagline: An Rc is a value with many owners. It is dropped when the last owner is gone, and everybody can read it, nobody can change it.
+minutes: 35
+concepts: [rc, strong-count, rc-clone, shared-read, last-owner]
+requires: []
+goals:
+  - Explain why a value that two ports must hold cannot have just one owner
+  - Share a value with `Rc::new` and `Rc::clone`, and say why the clone is cheap
+  - Read the number of owners with `Rc::strong_count`, and say when the value is dropped
+  - Say why an Rc gives only shared, read-only access
+example:
+  output: |
+    owners of the Heron: 3
+    Ash Bay serves Heron (80 seats)
+    Old Mill serves Heron (80 seats)
+  lines:
+    "1": "`Rc` is in the standard library module `std::rc`."
+    "3": "A boat."
+    "4": "Its name."
+    "5": "Its number of seats."
+    "8": "A port."
+    "9": "Its name."
+    "10": "The boats of the port. Each item is an `Rc<Boat>`: a shared owner of a boat, not the only one."
+    "14": "The boat is made once, inside an Rc. `heron` is the first owner."
+    "15": "`Rc::clone(&heron)` makes a second owner of the **same** boat. The port gets it. The boat is not copied."
+    "16": "A third owner for the second port. Still one boat."
+    "17": "`strong_count` is the number of owners now: `heron`, and the two ports. It prints 3."
+    "18": "A loop over two borrowed ports. The array holds borrows, so no port moves."
+    "19": "A loop over the boats of this port, borrowed."
+    "20": "Through an Rc, the fields are read as usual: `boat.name`, `boat.seats`."
+demos:
+  two-owners: { fails: use-after-move }
+  basics: { output: "Heron and Heron\n5 letters\nowners: 2\n" }
+  scope: { output: "start: 1\ninside: 2 (Heron)\nafter the block: 1\nafter drop: 1\n" }
+  no-change: { fails: rc-no-mutate }
+  not-a-copy: { output: "a and b are the same value: true\na and c are the same value: false\na equals c: true\n" }
+  write-it: { output: "Heron is shared by 2 ports\nHeron is shared by 1 port\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: rc
+    prompt: "`Port { boat: heron }` twice: Rust says that `heron` has moved. Both ports must keep the same boat. What would you want?"
+    options:
+      - { text: "Give the first port a copy of the boat, and the second port the original", why: "Two boats exist then. A delay of the Heron would reach only one of them.", mistake: copy-shares }
+      - { text: "Both ports hold a borrow of the boat, whatever happens to it", why: "A borrow needs an owner that lives long enough. Who would that be, once `main` is not the only place?", mistake: borrow-for-all }
+      - { text: "One boat, with several owners; it ends when the last owner is gone", correct: true }
+      - { text: "Take the boat back from the first port when the second asks", why: "Then the first port has no boat any more.", mistake: copy-shares }
+    explain: "A normal value has one owner. For shared boats, Rust has a type that counts its owners: `Rc`, for **reference counted**."
+  - id: fill-clone
+    type: blank
+    concept: rc-clone
+    prompt: "Fill the gap, so that the second port shares the same boat."
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let heron = Rc::new(String::from("Heron"));
+          let ash_bay = Rc::clone(&heron);
+          let old_mill = ____(&heron);
+          println!("{} {} {}", heron, ash_bay, old_mill);
+      }
+    accept: ["Rc::clone"]
+    hint: "The same function as on the line above."
+    explain: "`Rc::clone(&heron)` makes one more owner of the same String. The program prints `Heron Heron Heron`."
+  - id: count
+    type: output
+    concept: strong-count
+    prompt: "Owners of one value. What appears?"
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let boat = Rc::new(String::from("Swan"));
+          let a = Rc::clone(&boat);
+          let b = Rc::clone(&a);
+          println!("{}", Rc::strong_count(&boat));
+          drop(b);
+          println!("{}", Rc::strong_count(&boat));
+          println!("{}", a);
+      }
+    answer: "3\n2\nSwan"
+    hint: "`boat`, `a` and `b` are three owners. `drop(b)` removes one."
+    explain: "`Rc::clone(&a)` also adds an owner of the same value. After `drop(b)`, two owners remain. The boat itself never moved."
+  - id: cheap
+    type: choice
+    concept: rc-clone
+    prompt: "What does `Rc::clone(&heron)` do with the boat?"
+    options:
+      - { text: "It copies the boat, field by field", why: "Then changing one would not change the other, and the count would not be needed.", mistake: copy-shares }
+      - { text: "It moves the boat into the new owner", why: "Then `heron` could not be used again.", mistake: rc-moves }
+      - { text: "It adds 1 to the count of owners, and gives a new Rc that points to the same boat", correct: true }
+      - { text: "It borrows the boat for as long as the program runs", why: "A borrow has no count. And an Rc is an owner, not a borrow.", mistake: borrow-for-all }
+    explain: "The boat stays where it is. An Rc is a small link plus a counter. Cloning it adds one to the counter, so it costs the same for a tiny boat and for a huge one."
+  - id: scope-count
+    type: output
+    concept: last-owner
+    prompt: "An owner in an inner block. What appears?"
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let boat = Rc::new(String::from("Wren"));
+          {
+              let _a = Rc::clone(&boat);
+              let _b = Rc::clone(&boat);
+              println!("{}", Rc::strong_count(&boat));
+          }
+          println!("{}", Rc::strong_count(&boat));
+      }
+    answer: "3\n1"
+    hint: "A value ends at the closing brace of its block."
+    explain: "Inside the block there are three owners. At the closing brace `_a` and `_b` end, and each one lowers the count. Back in `main`, one owner remains."
+  - id: change
+    type: choice
+    concept: shared-read
+    prompt: "`let other = Rc::clone(&seats); other.push(60);` where `seats` is an `Rc<Vec<u32>>`. What happens?"
+    options:
+      - { text: "It works, and `seats` also shows 60", why: "Then two owners could change the list at once, and no rule would stop them.", mistake: rc-mutable }
+      - { text: "It works, but only `other` sees the change", why: "There is one list, not two.", mistake: copy-shares }
+      - { text: "Rust refuses: cannot borrow data in an `Rc` as mutable", correct: true }
+      - { text: "It panics when the program runs", why: "This is refused before the program runs.", mistake: late-check }
+    explain: "Many owners may read. Letting each of them change the value would break the rule that you met in borrowing: many readers, or one writer. So an `Rc` gives only `&` access. The next lesson shows how to change shared data safely."
+  - id: bug-share
+    type: bug
+    concept: rc
+    prompt: "Rust says that `heron` has moved at the second port. Choose the line to change."
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let heron = Rc::new(String::from("Heron"));
+          let ash_bay = heron;
+          let old_mill = heron;
+          println!("{} {}", ash_bay, old_mill);
+      }
+    line: 5
+    hint: "Which owner does a plain `let` take over?"
+    explain: "Write `let ash_bay = Rc::clone(&heron);`. A plain assignment moves the Rc. `Rc::clone` makes a second owner."
+  - id: same-or-equal
+    type: choice
+    concept: rc-clone
+    prompt: "`a` and `b` are clones of one Rc. `c` is a new `Rc::new` with the same content. What is true?"
+    options:
+      - { text: "`Rc::ptr_eq(&a, &b)` is true, and `Rc::ptr_eq(&a, &c)` is false, although `a == c` is true", correct: true }
+      - { text: "All three are the same value, because the content is equal", why: "Equal content is not the same value. `c` has its own place.", mistake: copy-shares }
+      - { text: "`Rc::ptr_eq(&a, &b)` is false, because a clone is a copy", why: "A clone of an Rc is another owner of the same value.", mistake: copy-shares }
+      - { text: "`a == c` is false, because they are different Rcs", why: "`==` compares what is inside.", mistake: rc-mutable }
+    explain: "`Rc::ptr_eq` asks whether two Rcs point to the very same value. `==` asks whether the contents are equal. Two different boats with the same name are equal, but not the same."
+  - id: order-share
+    type: order
+    concept: rc
+    prompt: "Make a shared value, give it to a second owner, and print the owners. One line does not belong."
+    lines: ["let boat = std::rc::Rc::new(String::from(\"Heron\"));", "let port = std::rc::Rc::clone(&boat);", "println!(\"{}\", std::rc::Rc::strong_count(&port));"]
+    extra: ["let port = boat;"]
+    hint: "The count must reach 2, and `boat` must stay usable."
+    explain: "The program prints 2. `let port = boat;` would move the Rc, so there would be one owner, not two."
+  - id: when-drop
+    type: choice
+    concept: last-owner
+    prompt: "Three ports own the Heron through an Rc. Two of them close. What happens to the boat?"
+    options:
+      - { text: "It is dropped when the first port closes", why: "Other owners still use it.", mistake: rc-moves }
+      - { text: "It stays, and is dropped when the last of the three owners is gone", correct: true }
+      - { text: "It is dropped when the program ends, whatever the count", why: "The count decides: the boat is dropped at 0.", mistake: late-check }
+      - { text: "It is dropped after every owner has called a function to free it", why: "No call is needed. Dropping an owner lowers the count by itself.", mistake: rc-moves }
+    explain: "Each owner that goes away lowers the count by one. At 0 the value is dropped, at that moment, and not before."
+  - id: where-rc
+    type: choice
+    concept: rc
+    prompt: "A function gets `&Boat`, a plain borrow, and only reads it. Should its parameter be `Rc<Boat>` instead?"
+    options:
+      - { text: "Yes: every function should take an Rc, to be safe", why: "An Rc adds a count at every call, and the function does not need to own anything.", mistake: rc-everywhere }
+      - { text: "No: a function that only looks needs a borrow, `&Boat`, and an Rc can lend one with `&boat`", correct: true }
+      - { text: "Yes, because a borrow of an Rc is not allowed", why: "`&heron` works, and `&Boat` is what comes out by deref.", mistake: rc-moves }
+      - { text: "No, because an Rc can only be used in `main`", why: "An Rc can be stored and passed anywhere in one thread.", mistake: rc-everywhere }
+    explain: "Use an Rc where **ownership** must be shared, for example in a struct that outlives the function. A function that just looks takes a plain borrow. A `&Rc<Boat>` also works, because `&Boat` is available through it."
+check:
+  - id: c-what
+    type: choice
+    concept: rc
+    prompt: "What is an `Rc<Boat>`?"
+    options:
+      - { text: "A borrow of a boat that is kept in a safe place", why: "An Rc is an owner. A borrow is `&Boat`.", mistake: borrow-for-all }
+      - { text: "An owner of a boat, of which there can be many, with a count of them", correct: true }
+      - { text: "A boat that can be changed by every owner", why: "An Rc gives read access only.", mistake: rc-mutable }
+      - { text: "A copy of a boat for each owner", why: "There is one boat.", mistake: copy-shares }
+    explain: "Rc means reference counted: many owners of one value, with a count. The value is dropped when the count reaches 0."
+  - id: c-output
+    type: output
+    concept: strong-count
+    prompt: What appears?
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let boat = Rc::new(40);
+          let mut owners = Vec::new();
+          for _ in 0..3 {
+              owners.push(Rc::clone(&boat));
+          }
+          println!("{}", Rc::strong_count(&boat));
+          owners.pop();
+          println!("{} {}", Rc::strong_count(&boat), *boat + 2);
+      }
+    answer: "4\n3 42"
+    hint: "Count `boat` too."
+    explain: "`boat` and three clones make 4. `pop` gives back one Rc, which ends at once, so 3 remain. `*boat + 2` is 42."
+  - id: c-clone
+    type: choice
+    concept: rc-clone
+    prompt: "Why is `Rc::clone(&heron)` cheap, even if the boat is huge?"
+    options:
+      - { text: "It copies only the first few bytes of the boat", why: "Nothing of the boat is copied.", mistake: copy-shares }
+      - { text: "It moves the boat to a faster place", why: "The boat does not move.", mistake: rc-moves }
+      - { text: "Rust does it in the background, at no cost", why: "A count is changed. That costs a little.", mistake: late-check }
+      - { text: "It only adds one to a count and makes another small link to the same boat", correct: true }
+    explain: "The boat stays where it is. The clone is a small link and one change of the count."
+  - id: c-blank
+    type: blank
+    concept: strong-count
+    prompt: "Fill the gap, so that the program prints the number of owners."
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let boat = Rc::new(String::from("Heron"));
+          let _port = Rc::clone(&boat);
+          println!("{}", Rc::____(&boat));
+      }
+    accept: ["strong_count"]
+    hint: "The count of owners that keep the value alive."
+    explain: "`Rc::strong_count(&boat)` gives 2 here."
+  - id: c-change
+    type: choice
+    concept: shared-read
+    prompt: "Why can Rust not allow every owner of an `Rc<Vec<u32>>` to push into the list?"
+    options:
+      - { text: "Because a Vec is too large for that", why: "The size has nothing to do with it.", mistake: rc-mutable }
+      - { text: "Because two owners could change it, or one could read while another writes: the rule of borrowing would be broken", correct: true }
+      - { text: "Because the push would copy the list", why: "Push does not copy.", mistake: copy-shares }
+      - { text: "Because the count would be wrong", why: "The count is not changed by push.", mistake: rc-mutable }
+    explain: "Many readers or one writer is the rule that keeps the program safe. An Rc has many owners, so it gives readers only."
+  - id: c-bug
+    type: bug
+    concept: last-owner
+    prompt: "The program should print 2, but Rust says that `ports` is used after the move. Choose the line to change."
+    code: |
+      use std::rc::Rc;
+
+      fn main() {
+          let boat = Rc::new(String::from("Swan"));
+          let ports = vec![boat];
+          println!("{}", Rc::strong_count(&boat));
+          println!("{}", ports.len());
+      }
+    line: 5
+    hint: "Which line takes the only owner away from `boat`?"
+    explain: "Write `let ports = vec![Rc::clone(&boat)];`. Then `boat` is still an owner, and the count is 2."
+  - id: c-drop
+    type: choice
+    concept: last-owner
+    prompt: "When is the value of an Rc dropped?"
+    options:
+      - { text: "When the first owner ends", why: "Other owners still need it.", mistake: rc-moves }
+      - { text: "When the last owner ends and the count reaches 0", correct: true }
+      - { text: "When a function frees it by hand", why: "Rust frees it by itself.", mistake: late-check }
+      - { text: "Never: an Rc leaks by design", why: "It is dropped at 0. Leaks are a special case, which comes later.", mistake: rc-everywhere }
+    explain: "Each owner lowers the count when it ends. The value goes with the last one."
+exercises:
+  - id: count-owners
+    title: Owners of the Heron
+    level: warm-up
+    concept: rc-clone
+    story: "Halla gives the Heron to a number of ports, and wants to be sure that it is one boat."
+    task: "The user types the number of ports. Each port keeps the same boat in `ports`. The starter makes a new boat for each port, which is wrong. Share the one boat instead. The output is `Heron has 4 owners` (the variable `heron` counts too), then `seats seen from the last port: 80`, or `no ports` for none."
+    hints:
+      - "How many boats should exist, whatever the number of ports?"
+      - "Push `Rc::clone(&heron)`, not a new `Rc::new`."
+      - "`ports.push(Rc::clone(&heron));` inside the loop."
+    mustUse:
+      - { pattern: "Rc\\s*::\\s*clone", say: "The output is right. Please share the boat with Rc::clone." }
+    tests:
+      - { stdin: "3\n", expect: "Heron has 4 owners\nseats seen from the last port: 80", about: "three ports" }
+      - { stdin: "0\n", expect: "Heron has 1 owners\nno ports", about: "no ports" }
+      - { stdin: "1\n", expect: "Heron has 2 owners\nseats seen from the last port: 80", about: "one port" }
+      - { stdin: "10\n", expect: "Heron has 11 owners\nseats seen from the last port: 80", hidden: true, about: "ten ports" }
+    solutionNotes: "One `Rc::new` makes the boat. Each `Rc::clone` only adds an owner. The count is the number of ports, plus the variable `heron`."
+  - id: share-fleet
+    title: One boat for all its ports
+    level: core
+    concept: shared-read
+    story: "The ports are typed in as `port,boat`. A boat that appears on several lines must still be one boat."
+    task: "The user types the number of lines, then lines like `Ash Bay,Heron`. `boat_for` must give the Rc of the boat with that name, and make a new one only the first time. After the lines, print for each boat in the order of its first appearance `Heron: 3 ports`, then `4 port entries`. The number of ports is `Rc::strong_count` minus 1, because the list of boats owns one too."
+    hints:
+      - "Before making a new boat, look through `boats` for the same name."
+      - "`for boat in boats.iter() { if boat.as_str() == name { return Rc::clone(boat); } }`."
+      - "After the loop, make the new boat, push a clone into `boats`, and return the boat."
+    mustUse:
+      - { pattern: "Rc\\s*::\\s*clone", say: "The output is right. Please share the existing boat with Rc::clone." }
+    tests:
+      - { stdin: "4\nAsh Bay,Heron\nOld Mill,Heron\nOld Mill,Swan\nReed Point,Heron\n", expect: "Heron: 3 ports\nSwan: 1 ports\n4 port entries", about: "one boat in three ports" }
+      - { stdin: "1\nNorth Pier,Wren\n", expect: "Wren: 1 ports\n1 port entries", about: "one line" }
+      - { stdin: "0\n", expect: "0 port entries", about: "no lines" }
+      - { stdin: "5\nA,X\nB,Y\nC,X\nD,Y\nE,Z\n", expect: "X: 2 ports\nY: 2 ports\nZ: 1 ports\n5 port entries", hidden: true, about: "three boats, in order of first appearance" }
+    solutionNotes: "The list `boats` owns one Rc of each boat, and each port entry owns another. So a boat that serves 3 ports has 4 owners. The search keeps the boat unique by name: this is the same idea as a registry in a real system."
+  - id: close-port
+    title: A port closes
+    level: stretch
+    required: false
+    concept: last-owner
+    story: "A port closes for the winter. Its boats lose one owner, and a boat that no port uses is unused."
+    task: "Start from the starter. Besides `port,boat` lines, the input may have `close,Old Mill`, which removes every entry of that port. At the end print for each boat in the order of first appearance `Heron: 2 ports`, or `Heron: unused` when no port has it. No other lines are printed."
+    hints:
+      - "A closing port drops its Rcs. Which method removes items from a Vec by a rule?"
+      - "`ports.retain(|(name, _)| name != parts[1]);` keeps the entries that do not match."
+      - "Print `unused` when `Rc::strong_count(boat) - 1` is 0."
+    mustUse:
+      - { pattern: "Rc\\s*::\\s*strong_count", say: "The output is right. Please read the number of ports from the count of the Rc." }
+    tests:
+      - { stdin: "5\nAsh Bay,Heron\nOld Mill,Heron\nOld Mill,Swan\nclose,Old Mill\nAsh Bay,Wren\n", expect: "Heron: 1 ports\nSwan: unused\nWren: 1 ports", about: "one port closes" }
+      - { stdin: "2\nAsh Bay,Heron\nOld Mill,Heron\n", expect: "Heron: 2 ports", about: "no closing" }
+      - { stdin: "3\nA,X\nclose,A\nclose,B\n", expect: "X: unused", about: "closing a port that does not exist" }
+      - { stdin: "4\nA,X\nB,X\nclose,A\nA,X\n", expect: "X: 2 ports", hidden: true, about: "a port that opens again" }
+    solutionNotes: "Removing the entry drops its Rc, and the count falls at that moment, with no extra code. The boat itself is not dropped, because the list `boats` still owns it: a registry that outlives the ports."
+ownWords:
+  prompt: "Pim asks: \"Why can't the Heron just belong to both ports, and what does Rc do about it?\" Explain it."
+  model: "A normal value has one owner, so giving the Heron to a second port moves it away from the first. An Rc is a value with many owners and a count of them. Rc::new makes the value, and Rc::clone adds an owner of the same value without copying it, which is cheap, because only the count changes. Rc::strong_count shows the number of owners. When an owner ends, the count goes down, and the value is dropped when it reaches 0. All owners can read the value, but none can change it, because that would break the rule of many readers or one writer. A function that only looks needs just a borrow."
+references:
+  - { title: "The Rust Programming Language: Rc<T>, the reference counted smart pointer", url: "https://doc.rust-lang.org/book/ch15-04-rc.html" }
+  - { title: "Standard library: std::rc::Rc", url: "https://doc.rust-lang.org/std/rc/struct.Rc.html" }
+  - { title: "Rust by Example: Rc", url: "https://doc.rust-lang.org/rust-by-example/std/rc.html" }

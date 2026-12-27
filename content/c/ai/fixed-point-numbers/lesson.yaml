@@ -1,0 +1,310 @@
+id: fixed-point-numbers
+title: "Fixed-point numbers: fractions without float"
+tagline: Store 1.5 in an int, multiply it, and let a neuron decide without a single float.
+minutes: 32
+concepts: [fixed-point, scale, rounding, overflow]
+requires: [floats-for-ai, one-neuron, memory-limits]
+goals:
+  - Store a fraction as a whole number of equal parts, and read it back
+  - Multiply two fixed-point numbers and remove one scale with a shift
+  - Round to the nearest step, and shift once at the end of a long sum
+  - Compare a neuron in float with the same neuron in fixed point, and avoid overflow
+example:
+  output: |
+    float: z = 0.0750, alarm: yes
+    fixed: z = 20 / 256 = 0.0781, alarm: yes
+  lines:
+    "1": "The types with a fixed size, `int32_t` and `int64_t`, come from this header."
+    "4": "The agreement of this program: 8 bits behind the point, so one whole is 256 parts. `HALF` is for rounding, and the neuron has 2 inputs."
+    "6": "The weights as trained, in `float`."
+    "7": "The bias in `float`."
+    "8": "The same weights, times 256 and rounded: 0.3 is 77 and -0.25 is -64. This was done before, not on the board."
+    "9": "0.125 * 256 is exactly 32. The bias has the scale once, like every stored number."
+    "11": "The neuron that you know from the module \"A neural network from scratch\"."
+    "12": "Starts with the bias."
+    "13": "Once for each input."
+    "14": "Weight times input, added to the sum."
+    "16": "The weighted sum, a fraction."
+    "19": "The same neuron. All numbers are whole, and all count parts of 1/256."
+    "20": "A wide sum: the raw products carry the scale twice, so they are large."
+    "21": "Once for each input, as above."
+    "22": "The cast makes the multiplication 64 bits wide. Nothing is shifted yet, so nothing is lost."
+    "24": "Adds half a step for rounding and shifts once: now the scale is in it once. Only then the bias, which has the same scale, may be added."
+    "28": "The two inputs as fractions."
+    "29": "The same inputs in parts: 1.5 * 256 and 2.0 * 256."
+    "31": "Runs the first version."
+    "32": "Runs the second version."
+    "33": "Shows z, and the decision: above 0 means alarm."
+    "34": "Shows the stored number and its meaning. The division with `double` is only for the people who read the output. The decision compares whole numbers."
+demos:
+  to-fixed: { output: " 1.000 is stored as   256, which means  1.00000\n 0.500 is stored as   128, which means  0.50000\n-2.250 is stored as  -576, which means -2.25000\n 0.300 is stored as    77, which means  0.30078\n" }
+  multiply: { output: "a = 1.5 is 384, b = 0.5 is 128\nraw product: 49152\nshifted back: 192, which means 0.75\n" }
+  rounding: { output: "exact:           150.39\ncut each time:   100\nround each time: 200\nshift once:      150\n" }
+  too-large: { fails: overflow }
+  wide-product: { output: "200 * 200 = 40000\n" }
+  mixed-scales: { output: "wrong: 0.379\nright: 1.375\n" }
+  write-it: { output: "stored: 7782 and 77\nfloat: 9.1200\nfixed: 9.1445\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: fixed-point
+    prompt: "A program may use only whole numbers. How could it store a temperature of 30.4 degrees **without** losing the .4?"
+    options:
+      - { text: "It cannot, because an `int` cuts off everything behind the point", why: "That is true if the unit is one degree. Must the unit be one degree?", mistake: unit-is-fixed }
+      - { text: "It stores 30, and adds the 0.4 at the end", why: "Where would the 0.4 be in the meantime?", mistake: fraction-remembered }
+      - { text: "It counts tenths of a degree and stores 304", correct: true }
+    explain: "The number is whole, only the unit is smaller. Everybody who reads it must know that it counts tenths. This agreement is the heart of the lesson."
+  - id: cents-store
+    type: blank
+    concept: scale
+    prompt: "The scale is 100. Which whole number is stored for 0.07? ____"
+    accept: ["7"]
+    hint: "How many hundredths are in 0.07?"
+    explain: "0.07 * 100 = 7. The zeros in front of the 7 are not stored. They follow from the agreement."
+  - id: multiply-by-hand
+    type: blank
+    concept: scale
+    prompt: "The scale is 100. The stored numbers 120 (1.20) and 300 (3.00) are multiplied. Which **stored** number is the right result? ____"
+    accept: ["360"]
+    hint: "First the raw product, 36,000. It contains the scale twice."
+    explain: "120 * 300 = 36,000, divided by 100 is 360. That means 3.60, which is 1.20 * 3.00."
+  - id: store-quarter
+    type: blank
+    concept: fixed-point
+    prompt: "One whole is 256 parts. Which whole number is stored for **3.25**? ____"
+    accept: ["832"]
+    hint: "3 wholes are 3 * 256. And how many parts is a quarter?"
+    explain: "3 * 256 = 768, plus 64 for the quarter, is 832. The value lies exactly on a step, so nothing is lost."
+  - id: choose-bits
+    type: choice
+    concept: scale
+    prompt: "A 16-bit number holds whole numbers from -32,768 to 32,767. With 12 bits behind the point, one whole is 4,096 parts. Can a temperature of 30.4 degrees be stored?"
+    options:
+      - { text: "Yes, and more exactly than with 8 bits", why: "The steps are finer, that is right. But calculate 30.4 * 4,096.", mistake: range-ignored }
+      - { text: "No, because the largest value is just below 8", correct: true }
+      - { text: "No, because 30.4 has no exact number of parts", why: "An inexact value could still be rounded. What else can go wrong?", mistake: rounding-is-range }
+    explain: "32,767 / 4,096 is just below 8. The temperature needs about 124,518 parts, far too many for 16 bits. With 8 bits behind the point the largest value is just below 128, and the temperature fits."
+  - id: shift-back
+    type: choice
+    concept: scale
+    prompt: "Why does the program shift the product by 8 and not by 16, although **both** factors had 8 bits behind the point?"
+    options:
+      - { text: "The result should still have 8 bits behind the point", correct: true }
+      - { text: "A shift by 16 would be too slow for a small processor", why: "Is speed the question here? What would be left after 16 places?", mistake: shift-for-speed }
+      - { text: "One of the two scales disappears during the multiplication", why: "Look at the raw product, 49,152. Did anything disappear from it?", mistake: scale-vanishes }
+    explain: "The product has 16 bits behind the point. We remove 8, and 8 stay: the result has the same format as the inputs, and can be used in the next calculation."
+  - id: why-once
+    type: choice
+    concept: rounding
+    prompt: "A neuron adds 25 products. Where do you round and shift?"
+    options:
+      - { text: "Before each multiplication, so that the numbers stay small", why: "Then the inputs lose their exactness first. What does this do to every product?", mistake: rounds-too-early }
+      - { text: "After each multiplication, so that each product is right", why: "Each one gets a small error. How many errors are in the sum?", mistake: rounds-each-time }
+      - { text: "After the last addition, so that there is one rounding", correct: true }
+    explain: "25 roundings can add up. One rounding is wrong by at most half a step. It also saves 24 shifts. The price is a wide variable for the sum."
+  - id: cast-place
+    type: choice
+    concept: overflow
+    prompt: "`a` and `b` are `int32_t` and large. Which line calculates the product with 64 bits?"
+    options:
+      - { text: "`int64_t p = a * b;`", why: "The right side is calculated first. Which types do both factors have at this moment?", mistake: cast-too-late }
+      - { text: "`int64_t p = (int64_t)a * b;`", correct: true }
+      - { text: "`int64_t p = (int64_t)(a * b);`", why: "What happens inside the parentheses, before the cast?", mistake: cast-too-late }
+    explain: "The type of the factors decides how the multiplication is done, not the type of the variable on the left. One wide factor is enough: C makes the other one wide too."
+  - id: no-sigmoid
+    type: choice
+    concept: fixed-point
+    prompt: "The network has three outputs, and the answer is the place of the **biggest** one. Does the board need the sigmoid of the outputs to find it?"
+    options:
+      - { text: "No, because a larger z always gives a larger sigmoid", correct: true }
+      - { text: "Yes, because z can be negative and the sigmoid cannot", why: "Can you find the largest of three numbers when some are negative?", mistake: negative-not-comparable }
+      - { text: "Yes, because without it the answer is not a number from 0 to 1", why: "The question asks for a place, 0, 1 or 2. Is the size of the value needed?", mistake: output-needs-range }
+    explain: "Sigmoid never changes the order. If you only want the winner, compare the z values. For the hidden neurons this does not work: their values go into the next sum, so there the curve matters."
+  - id: predict-product
+    type: output
+    concept: fixed-point
+    prompt: "2.0 times 1.25, with 16 parts for one whole. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int a = 32;
+          int b = 20;
+          int product = (a * b) >> 4;
+          printf("%d", product);
+          return 0;
+      }
+    answer: "40"
+    hint: "32 * 20 = 640. A shift by 4 divides by 16."
+    explain: "640 / 16 = 40, and 40 / 16 = 2.5. That is 2.0 * 1.25."
+  - id: predict-cut
+    type: output
+    concept: rounding
+    prompt: "The same number, once cut and once rounded. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int raw = 700;
+          printf("%d %d", raw >> 8, (raw + 128) >> 8);
+          return 0;
+      }
+    answer: "2 3"
+    hint: "700 / 256 is about 2.73."
+    explain: "The shift alone cuts 2.73 down to 2. With 128, half of 256, it becomes 828, and 828 / 256 is about 3.23: cut down to 3, the nearest whole number."
+  - id: bug-scale
+    type: bug
+    concept: scale
+    prompt: "With 256 parts for one whole, this function should calculate `weight * x + bias`. All three are stored in this format. When the bias is 0, the results are right. Otherwise they are far too large. Choose the wrong line."
+    code: |
+      #include <stdint.h>
+
+      int32_t weighted(int32_t weight, int32_t x, int32_t bias) {
+          int64_t raw = (int64_t)weight * x;
+          int32_t z = (int32_t)((raw + 128) >> 8);
+          return z + bias * 256;
+      }
+    line: 6
+    hint: "Which scale has z after the shift, and which scale has the bias already?"
+    explain: "After the shift, z has the scale once, and so has the stored bias. They can be added directly. The `* 256` puts a second scale into the bias."
+exercises:
+  - id: store-it
+    title: How many sixteenths?
+    level: warm-up
+    concept: fixed-point
+    story: One old sensor has very little room and counts in sixteenths of a degree. Mira wants to see how exact that is.
+    task: "Read one decimal number. Store it with 4 bits behind the point (one whole is 16 parts), rounded to the nearest part. The starter prints the stored number and its meaning, for example `stored: 486` and `means: 30.3750`. Calculate `stored`."
+    hints:
+      - "How many parts are 2.0? And 2.5? Which calculation did you do in your head?"
+      - "Multiply by `ONE`, then round to the nearest whole number. A cast alone only cuts."
+      - "`int32_t stored = (int32_t)lroundf(value * ONE);`"
+    tests:
+      - { stdin: "30.4", expect: "stored: 486\nmeans: 30.3750", about: "a temperature that lies between two steps" }
+      - { stdin: "1.5", expect: "stored: 24\nmeans: 1.5000", about: "a value exactly on a step" }
+      - { stdin: "-0.3", expect: "stored: -5\nmeans: -0.3125", hidden: true, about: "a negative value" }
+      - { stdin: "2.99", expect: "stored: 48\nmeans: 3.0000", hidden: true, about: "a value that is rounded up to a whole" }
+    solutionNotes: "`value * ONE + 0.5f` with a cast is right only for positive numbers, because a cast cuts towards zero. `lroundf` works for both."
+  - id: fixed-neuron
+    title: The neuron of the board
+    level: core
+    concept: scale
+    story: This is the function that will run on the board. No float is allowed in it.
+    task: "All numbers have 8 bits behind the point. Read three weights, the bias, and three inputs, all as stored whole numbers. Add the raw products in a wide sum, add `HALF`, shift back **once**, then add the bias. Print `z: 20`, and then `alarm` if z is above 0, or else `quiet`. The sum of the raw products can be larger than an `int32_t`."
+    hints:
+      - "Which numbers carry the scale once, and which carry it twice? What must you do before you can add them?"
+      - "Use `int64_t sum = 0;` and a loop. Make one factor wide **before** the multiplication."
+      - "`sum += (int64_t)weights[i] * x[i];` in the loop, and then `int32_t z = (int32_t)((sum + HALF) >> BITS) + bias;`"
+    mustUse: [{ pattern: "\\bint64_t\\b|\\blong\\b", say: "The output is right. Use a 64-bit type for the sum." }]
+    tests:
+      - { stdin: "77 -64 0 32 384 512 0", expect: "z: 20\nalarm", about: "the neuron of the example" }
+      - { stdin: "128 -256 64 0 256 512 256", expect: "z: -320\nquiet", about: "a negative result" }
+      - { stdin: "1 1 1 0 100 100 100", expect: "z: 1\nalarm", hidden: true, about: "three products that are each less than half a step" }
+      - { stdin: "30000 30000 30000 0 30000 30000 30000", expect: "z: 10546875\nalarm", hidden: true, about: "a sum that is too large for 32 bits" }
+      - { stdin: "1 0 0 -1 128 0 0", expect: "z: 0\nquiet", hidden: true, about: "z is exactly 0" }
+    solutionNotes: "The third test catches programs that shift every product alone: each one becomes 0, and the alarm stays silent."
+  - id: stop-at-the-edge
+    title: Stop at the edge
+    level: stretch
+    required: false
+    concept: overflow
+    story: "The board keeps results in 16 bits. A result that is too large must not turn into a negative number, as if a fire were ice. It must stop at the largest value."
+    task: "The starter reads pairs of stored numbers (8 bits behind the point, each fits in an `int16_t`), multiplies them and prints the result. Complete `multiply_saturated`: if the shifted product is larger than `INT16_MAX`, return `INT16_MAX`, and if it is smaller than `INT16_MIN`, return `INT16_MIN`. This is called **saturation**."
+    hints:
+      - "The product is still correct in the variable `product`. Where does it break?"
+      - "Compare while the number is still 32 bits wide, before the cast."
+      - "`if (product > INT16_MAX) { return INT16_MAX; }`, and the same with `<` and `INT16_MIN`."
+    tests:
+      - { stdin: "384 128\n25600 25600", expect: "192\n32767", about: "a normal product, and one that is too large" }
+      - { stdin: "-25600 25600", expect: "-32768", about: "too far below zero" }
+      - { stdin: "32767 256\n32767 257\n-32768 256\n-384 128", expect: "32767\n32767\n-32768\n-192", hidden: true, about: "values exactly on the edge and just behind it" }
+    solutionNotes: "Many processors for sound and AI have an instruction for this. A wrong but large value is a much better answer than a wrong sign."
+ownWords:
+  prompt: "Explain to a friend who has never programmed: how can a machine that knows only whole numbers calculate 1.5 times 2.5? Use money or a ruler as your picture."
+  model: "Look at a ruler: I do not say 1.5 centimetres, I say 15 millimetres. So 1.5 and 2.5 become 15 and 25. If I multiply them, I get 375. But the factor ten was in both numbers, so it is in the result twice. I take it out once: 37.5 tenths, and I must round, because I only have whole tenths. With smaller units the rounding error is smaller, but the numbers become larger and need more room."
+check:
+  - id: c-meaning
+    type: choice
+    concept: fixed-point
+    prompt: "A memory place contains the whole number 640. What fraction does it mean?"
+    options:
+      - { text: "It depends on the agreed scale, for example 2.5 with 256 parts", correct: true }
+      - { text: "It means 6.40, because the last two digits are behind the point", why: "That is right for hundredths. Who says that this program counts hundredths?", mistake: scale-stored }
+      - { text: "The computer knows it, because the scale is stored with the number", why: "How many bytes does an `int32_t` have, and what is in them?", mistake: scale-stored }
+    explain: "640 / 256 = 2.5, but 640 / 100 = 6.4. The number itself does not say it. That is why the scale belongs into names, comments and constants."
+  - id: c-product
+    type: output
+    concept: scale
+    prompt: "One whole is 256 parts. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int a = 512;
+          int b = 64;
+          printf("%d", (a * b) >> 8);
+          return 0;
+      }
+    answer: "128"
+    hint: "a is 2.0 and b is 0.25. What is the result, and how is it stored?"
+    explain: "2.0 * 0.25 = 0.5, and 0.5 is stored as 128."
+  - id: c-half
+    type: blank
+    concept: rounding
+    prompt: "Fill the gap so that the shift rounds to the nearest whole number, and the program prints 3."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int raw = 45;
+          printf("%d", (raw + ____) >> 4);
+          return 0;
+      }
+    accept: ["8", "(1 << 3)", "(16 / 2)", "16 / 2"]
+    hint: "A shift by 4 divides by 16. Add half of that."
+    explain: "45 / 16 is about 2.8. With 8 it is 53 / 16, about 3.3, cut to 3."
+  - id: c-add
+    type: choice
+    concept: scale
+    prompt: "Two fixed-point numbers with the same scale are **added**. What must you do with the result?"
+    options:
+      - { text: "Shift it right once, as after every calculation", why: "Try it with cents: 250 + 150. Is 400 too large?", mistake: shift-after-add }
+      - { text: "Shift it left once, because the scale became smaller", why: "Try it with cents: 250 + 150. Which scale has 400?", mistake: shift-after-add }
+      - { text: "Nothing, it already has the right scale", correct: true }
+    explain: "Parts plus parts are parts. Only multiplying puts the scale in twice. (The sum can still be too large for its type.)"
+  - id: c-bug-wide
+    type: bug
+    concept: overflow
+    prompt: "This function is right for small numbers. For large ones, the program stops with a signed overflow. Choose the line in which it happens."
+    code: |
+      #include <stdint.h>
+
+      int32_t fixed_multiply(int32_t a, int32_t b) {
+          int64_t raw = a * b;
+          raw = raw + 128;
+          return (int32_t)(raw >> 8);
+      }
+    line: 4
+    hint: "How wide is the multiplication? Look at the types of the factors, not at the variable on the left."
+    explain: "`a * b` is calculated with 32 bits, and only then copied into the wide variable. `(int64_t)a * b` is the repair."
+  - id: c-bits
+    type: choice
+    concept: scale
+    prompt: "You change a 16-bit format from 8 bits behind the point to 4. What happens?"
+    options:
+      - { text: "The steps become finer, and the largest value becomes smaller", why: "With 4 bits, one whole is 16 parts. Is 1/16 finer than 1/256?", mistake: bits-reversed }
+      - { text: "The steps become coarser, and larger values fit", correct: true }
+      - { text: "Only the steps change, because the type is still 16 bits", why: "32,767 parts: how many wholes are that with 256 parts, and with 16?", mistake: range-ignored }
+    explain: "The step grows from 1/256 to 1/16, and the largest value from just below 128 to just below 2,048. The bits only move from one side of the point to the other."
+  - id: c-compare
+    type: choice
+    concept: rounding
+    prompt: "The fixed-point network runs on the board. What is the honest way to find out whether it is as good as the `float` version?"
+    options:
+      - { text: "Check that each weight is wrong by less than half a step", why: "Small errors in the weights are expected. Do they tell you how the answers change?", mistake: weights-not-answers }
+      - { text: "Run both versions on the test data and compare their answers", correct: true }
+      - { text: "Try one picture that the `float` version reads correctly", why: "How much does one picture tell you about all others?", mistake: one-example }
+    explain: "What counts is the answer, on many examples that were not used for training. Near a border, a tiny rounding can turn the decision."
+references:
+  - { title: "Wikipedia: Fixed-point arithmetic", url: "https://en.wikipedia.org/wiki/Fixed-point_arithmetic" }
+  - { title: "Wikipedia: Q (number format)", url: "https://en.wikipedia.org/wiki/Q_(number_format)" }
+  - { title: "cppreference: arithmetic operators, shifts and overflow", url: "https://en.cppreference.com/w/c/language/operator_arithmetic" }

@@ -1,0 +1,280 @@
+=== open | Order notes, or wait?
+
+Every evening, somebody decides for each cash machine: order new boxes of notes for tomorrow, or wait another day. If they order too early, a van drives for nothing. If they order too late, customers stand in front of an empty machine.
+
+<Say who="Tomas" role="customer support">The people who decide look at two things. How many customers came today, and is tomorrow a holiday? Many customers alone are a reason. A holiday counts too, and more than a hundred customers do.</Say>
+
+<Say who="Mira" role="senior engineer">"Counts more" is a weight. You know weighted sums already. What is missing is the last step: turning a number into a decision. When you add that, you have a neuron, the small part that all neural networks are made of.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A weighted sum that decides
+
+### The word
+
+The name comes from the nerve cells in a brain. A nerve cell gets signals from many others, and sometimes it sends a signal itself. The neuron in a program was inspired by this, but it is far simpler. **It is a small piece of arithmetic: multiply, add, and squeeze the result.** It does not think, and it is not a model of a real brain.
+
+### Step 1: the weighted sum
+
+The two inputs of tonight's decision:
+
+- `x[0]`: customers today, in hundreds.
+- `x[1]`: 1 if tomorrow is a holiday, otherwise 0.
+
+The weights are 1 for the customers and 2 for the holiday. So a holiday counts as much as two hundred customers. (We typed these numbers. Later, training finds them.)
+
+### Step 2: the bias
+
+A high sum means "order". But where is the border between low and high? Suppose that we want to order when the sum is above 3.5. We could write `sum > 3.5`. Neural networks do something that looks different and is the same: they add **minus 3.5** to the sum, and compare with **0**.
+
+This extra number is called the **bias**. It belongs to the neuron and not to any input. Think of it as the mood before anything has happened: a bias of -3.5 means "I say no, unless there are good reasons". A positive bias means "I say yes, unless something speaks against it".
+
+The sum together with the bias is called `z`:
+
+```text
+z = 1 * customers  +  2 * holiday  -  3.5
+```
+
+| Customers (hundreds) | Holiday tomorrow | z | Decision |
+|---|---|---|---|
+| 2 | 0 | 2 + 0 - 3.5 = -1.5 | wait |
+| 2 | 1 | 2 + 2 - 3.5 = 0.5 | order |
+| 4 | 0 | 4 + 0 - 3.5 = 0.5 | order |
+| 3 | 1 | 3 + 2 - 3.5 = 1.5 | order |
+
+<Ask id="z-by-hand" />
+
+### Step 3, the hard way: yes or no
+
+The simplest last step is a **step function**: if `z` is above 0, the answer is 1, otherwise it is 0. The first artificial neurons worked like this.
+
+It is clear, but it throws something away. With `z` = 0.1 and with `z` = 50, the answer is the same 1. Tomas would like to know if it was a close decision.
+
+<Ask id="bias-role" />
+
+### Step 3, the smooth way: sigmoid
+
+The **sigmoid** function turns any number into a number between 0 and 1. Do not worry about the formula yet. Look at what it does:
+
+| z | -6 | -2 | -1 | 0 | 1 | 2 | 6 |
+|---|---|---|---|---|---|---|---|
+| sigmoid of z | 0.002 | 0.119 | 0.269 | 0.5 | 0.731 | 0.881 | 0.998 |
+
+- A very negative `z` gives a number close to 0: a clear no.
+- `z` = 0 gives exactly 0.5: undecided.
+- A large positive `z` gives a number close to 1: a clear yes.
+
+It never quite reaches 0 or 1 on paper. Drawn as a picture, it is a soft S, and the hard step has become a slope. The result is our prediction `p`. When a yes or no is needed, we ask if `p` is above 0.5. That is the same question as "is `z` above 0?".
+
+<Ask id="sigmoid-half" />
+
+### Why the smooth answer helps so much
+
+**It shows how close the decision was.** 0.62 is a weak yes, and 0.98 is a strong one. (It is not automatically a true probability. If a model says 0.9, it may still be wrong more often than once in ten. That must be tested.)
+
+**It makes learning possible.** This is the more important reason. Imagine that the neuron is wrong, and we change a weight a tiny bit to repair it. With the hard step, the answer usually stays the same: 0 before, 0 after. We cannot see if the change was good. With sigmoid, `p` moves a little, for example from 0.18 to 0.21. Now we know: this is the right direction, go on. All of training is built on such small movements.
+
+<Ask id="why-smooth" />
+
+Move the two weights and the bias yourself. The four cases are the four possibilities of two inputs that are 0 or 1:
+
+<NeuronLabCai />
+
+<Note>
+
+**The idea in three lines**
+
+- A neuron adds up its inputs times their weights, and then its own bias. The result is `z`.
+- Sigmoid squeezes `z` into a number `p` between 0 and 1. Below 0.5 means no, above it means yes.
+- Because `p` moves a little when a weight moves a little, a neuron can learn.
+
+</Note>
+
+=== inside | The three steps in C
+
+First with the hard step. The sum begins with the bias, and then each input adds its part:
+
+<Code name="one-decision" title="A neuron with a hard step" edit />
+
+<Trace name="one-decision" />
+
+`z` starts at -3.5. Two hundred customers bring it to -1.5, still a no. The holiday adds 2, and `z` becomes 0.5: yes.
+
+<Ask id="fill-bias" />
+
+### The formula of sigmoid
+
+In words: take a fixed number, about 2.718, to the power of minus `z`. Add 1. Then divide 1 by the result.
+
+```c
+float sigmoid(float z) {
+    return 1.0f / (1.0f + expf(-z));
+}
+```
+
+`expf` from `math.h` calculates "2.718... to the power of". You do not need to know more about this number. Work through one value, `z` = 1:
+
+- `expf(-1)` is 1 divided by 2.718, that is about 0.368.
+- 1 + 0.368 = 1.368.
+- 1 divided by 1.368 is about 0.731. It is the value in the table.
+
+For `z` = 0, `expf(0)` is 1, because every positive number to the power of 0 is 1. So the result is 1 / 2. For a large `z`, `expf(-z)` is almost 0, and the result is almost 1 / 1. This is why the answer always stays between 0 and 1.
+
+<Code name="curve" title="The soft S, lying on its side" edit />
+
+### What a small change does
+
+Take the evening with 200 customers and no holiday. The neuron says no, but suppose that yes was right. We raise the first weight a little, three times:
+
+<Code name="small-change" title="The step sees nothing, sigmoid sees everything" edit />
+
+The hard step prints 0 four times. It gives no hint that we are on the right way. Sigmoid climbs from 0.182 to 0.289.
+
+<Ask id="which-direction" />
+
+<Deeper title="For the curious: neurons as gates, and one thing a neuron cannot do">
+
+In "Building logic from bits", you built an adder from gates. A single neuron can be a gate:
+
+<Code name="gates" title="AND and OR as neurons" edit />
+
+The weights are the same. Only the bias is different: with -1.5, both inputs are needed, and with -0.5, one is enough.
+
+But no weights and no bias make a neuron an **XOR** ("exactly one of the two"). Here is the reason. For the input 0 0, the answer must be no, so the bias is 0 or less. For 1 0 and for 0 1, the answer must be yes, so first weight + bias and second weight + bias are both above 0. Add these two: both weights + two times the bias is above 0. The bias is not positive, so taking away one of the two biases makes the sum larger or leaves it the same. So both weights + one bias is above 0 as well. But this is the `z` of the input 1 1, where the answer must be no.
+
+You can try it in the lab: three of the four cases are possible, but never all four. In the next lesson, a second row of neurons solves it.
+
+The first neurons with learned weights were called perceptrons. Frank Rosenblatt described them in 1958.
+
+</Deeper>
+
+=== read | Four evenings
+
+<Read />
+
+<Code name="example" title="One neuron, four decisions" edit />
+
+Change only the bias to `-4.5f`. Predict first: which evenings change from order to wait? A more negative bias makes the neuron more careful.
+
+=== predict | Squeeze it
+
+<Ask id="predict-step" />
+
+<Ask id="predict-sigmoid" />
+
+<Ask id="bug-sign" />
+
+<Ask id="predict-large" />
+
+=== write | A map of all decisions
+
+This program does not look at one evening. It asks the neuron about every number of customers from 0 to 600, with and without a holiday. A star marks an order:
+
+<Code name="write-it" title="What does the neuron say, everywhere?" edit />
+
+<Try>
+
+- Run it. From how many customers on does it order without a holiday? And with one?
+- Set `weight_holiday` to 0. Why are both rows the same now?
+- Multiply both weights and the bias by 10. The stars stay where they are. What happens to the numbers?
+- Make the neuron order **less** when there are many customers. Which sign must the weight have?
+- Find weights and a bias, so that it orders with a holiday from 100 customers on, and without one from 500 on.
+
+</Try>
+
+The third experiment shows two different things: the **relation** between weights and bias decides where the border is, and their **size** decides how sharp it is.
+
+=== solve | Build it, squeeze it, choose the numbers
+
+<Exercise id="yes-or-no" />
+
+<Exercise id="smooth-neuron" />
+
+<Exercise id="two-of-three" />
+
+=== judge | Use it well
+
+### When one neuron is enough
+
+One neuron is a complete model. With sigmoid, it is known in statistics as **logistic regression**, and it is used every day: will this customer pay back, is this message spam, will this part fail? It fits when each input pushes the answer in **one direction**: more customers, more need. And it is easy to explain, because you can read the weights.
+
+It is not enough when the inputs work together in a more complicated way, such as "one of the two, but not both", or as the pixels of a digit on many different places. Then you need several neurons.
+
+<Ask id="one-enough" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="The brackets in the formula">
+
+<Code name="brackets" title="1.135 cannot be right" edit />
+
+Without the outer brackets, C divides 1 by 1 first and then adds. The quick test: a sigmoid result is never below 0 and never above 1. If you see 1.135, look for the brackets.
+
+</Trap>
+
+<Trap title="Asking p > 0">
+
+<Code name="always-yes" title="A clear no becomes a yes" edit />
+
+`z` is compared with 0, but `p` is compared with 0.5. A sigmoid result is above 0 even for a clear no, so `p > 0` says yes nearly always.
+
+</Trap>
+
+<Trap title="The bias is forgotten">
+
+<Code name="no-bias" title="All inputs are 0" edit />
+
+When all the inputs are 0, no weight can change anything: `z` is 0 and `p` is 0.5, even with a weight of 100. Only the bias can say what the answer is when nothing comes in.
+
+</Trap>
+
+<Trap title="A high p means that it is true">
+
+`p` = 0.98 says that this neuron, with these weights, is far from its border. If the weights are bad, it is wrong with great confidence. You find out only by testing on examples with known answers.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Credit decisions and medicine** use logistic regression a lot, because a person can read from the weights why a result is high.
+- **Large networks** have neurons of the same kind: weighted sum, bias, then a bend. In many of them, the bend is not sigmoid, but the even simpler **ReLU**: negative numbers become 0, and the others stay as they are.
+
+### Interview questions
+
+<Interview q="What does a single artificial neuron calculate?">
+It multiplies each input by a weight, adds the products and a bias, and passes the sum through an activation function, such as sigmoid. The weights and the bias are found by training.
+</Interview>
+
+<Interview q="Why do we need a bias?">
+Without it, the weighted sum of inputs that are all 0 is always 0, so the border would always go through the zero point. The bias moves the border to where the data needs it.
+</Interview>
+
+<Interview q="Why is sigmoid used and not a hard step?">
+The step gives the same output for almost every small change of the weights, so its slope is 0 and training gets no direction. Sigmoid is smooth: each small change of a weight changes the output a little. It also gives a value between 0 and 1 that shows how close the decision was.
+</Interview>
+
+### What this connects to
+
+**Weighted sums** from the lesson about arrays of weights are step one. **Gates** from C Intermediate come back as neurons with fixed weights. **float** and `expf` do the squeezing. When training begins, the smooth slope of sigmoid is what the network learns from.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The neuron runs for a week, next to the people who decide. Most evenings, both say the same.
+
+<Say who="Tomas" role="customer support">I like the 0.62. It says "order, but call somebody if you have doubts". That is how I would say it too.</Say>
+
+Then Tomas has a new wish. The machine has two sensors at its door. Both closed is fine. Both open is fine too, because then a technician is working on it. But if **exactly one** is open, something is wrong. Mira tries for five minutes to find weights for it.
+
+<Say who="Mira" role="senior engineer">It does not work, and it never will. One neuron draws one border. For this, we need two, and a third one that listens to them.</Say>
+
+**Next time:** several neurons in layers. This is the first real neural network, and it reads the digits 0, 1 and 7.
+
+<Finish />

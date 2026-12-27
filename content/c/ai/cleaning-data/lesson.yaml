@@ -1,0 +1,342 @@
+id: cleaning-data
+title: "Cleaning: missing, wrong and duplicate values"
+tagline: Find the values that are missing, impossible or there twice, and make an honest decision about each one.
+minutes: 28
+concepts: [missing-value, wrong-value, duplicate, outlier, cleaning-report]
+requires: [collecting-data, floats-for-ai]
+goals:
+  - Find missing, impossible and doubled values with a program
+  - Choose between asking, leaving out, keeping as unknown and filling with a mark, and give a reason
+  - Tell an impossible value from one that is only strange, and a copy from a conflict
+  - Keep the raw data unchanged and write a report in which the numbers add up
+example:
+  output: "minute 1    30.1  keep\nminute 2    29.8  keep\nminute 3  -999.0  leave out: no reading\nminute 4    30.4  keep\nminute 4    30.4  leave out: sent twice\nminute 5   304.0  leave out: impossible value\nminute 6    71.5  keep\nminute 7    30.2  keep\n8 raw = 5 kept + 1 missing + 1 wrong + 1 copies\n"
+  lines:
+    "3": "Eight readings came from the sensor in the machine."
+    "4": "The sensor sends this number when it could not measure. It is a code, not a temperature."
+    "5": "The sensor cannot measure below this, says its data sheet."
+    "6": "And not above this. A number outside these limits cannot be a real measurement."
+    "8": "One record: when, and how warm."
+    "9": "The minute of the measurement. There should be exactly one record for each minute."
+    "10": "The temperature inside the machine."
+    "11": "The end of the record."
+    "14": "The raw data, exactly as it arrived. `const`: the program can never change it."
+    "15": "Minute 3 has the code for \"no reading\"."
+    "16": "Minute 4 came twice. 304 looks like 30.4 without its point. 71.5 is hot, but possible."
+    "17": "The end of the raw data."
+    "18": "A second array for the cleaned data. It has room for all, in case nothing is dropped."
+    "19": "How many are kept, and one counter for each reason to leave a record out."
+    "21": "Look at every raw record once, in order."
+    "22": "Start with the decision to keep. Only a good reason changes it."
+    "23": "Is it the code for \"no reading\"? This exact number was assigned, so `==` is safe here."
+    "24": "The value is missing."
+    "25": "Count it, for the report."
+    "26": "Is the number impossible for this sensor?"
+    "27": "It cannot be true. We do not guess what it should have been."
+    "28": "Count it."
+    "29": "Is the minute the same as in the record that was kept last..."
+    "30": "...and the value too? Then it is a copy."
+    "31": "The same measurement must count once."
+    "32": "Count it."
+    "33": "No reason to leave it out."
+    "34": "Copy the whole record into the clean array."
+    "35": "One more is kept."
+    "37": "Print every record with its decision, so that anybody can check it."
+    "39": "The report. Both sides must be equal, or a record was lost without a reason."
+demos:
+  mean-999: { output: "mean with the code:    -175.8\nmean of the known 4:   30.0\n" }
+  decide: { output: "kept 2, left out 2, mean 31.0\n" }
+  delete-all: { output: "kept 3 of 6 slips, 0 of them by post\n" }
+  nan: { output: "is the sum of all still a number? no\nmissing values found with ==: 0\nmissing values found with isnan: 1\nmean of the known: 31.0\n" }
+  copies: { output: "mean with copies: 50.0\nmean without:     40.0\n" }
+  write-it: { output: "   29.5  kept\n   30.5  kept\n -999.0  left out\n   31.0  kept\n  305.0  left out\n   30.0  kept\n   68.0  kept, but ask about it\nkept 5 of 7, mean 37.8\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: missing-value
+    prompt: "What should happen with the -999 when the program calculates the mean of the five values?"
+    options:
+      - { text: "It should be changed to 0, because 0 is neutral", why: "0 degrees would be a very cold machine. What would the mean be then?", mistake: zero-is-neutral }
+      - { text: "It should be left out, and only four values should be counted", correct: true }
+      - { text: "It should stay, because data must never be touched", why: "The raw file must stay as it is. Must every value of it also go into the calculation?", mistake: code-as-value }
+    explain: "The code says \"there is no value\". So it belongs neither into the sum nor into the number of values."
+  - id: divide-by
+    type: blank
+    concept: missing-value
+    prompt: "The readings are 28, -999, 32 and -999. What is the mean of the known values?"
+    accept: ["30", "30.0"]
+    hint: "Add only the known values. How many of them are there?"
+    explain: "28 + 32 is 60, and two values are known: 60 divided by 2 is 30. Dividing by 4 would give 15, which is far below every real reading."
+  - id: who-disappears
+    type: choice
+    concept: missing-value
+    prompt: "Which question should you ask before you leave out all records with a gap?"
+    options:
+      - { text: "Do the gaps belong to one group more than to the others?", correct: true }
+      - { text: "Is the file smaller afterwards, so that training is faster?", why: "It will be smaller. But which records did you lose?", mistake: delete-is-safe }
+      - { text: "Are there more than 1000 records, so that nobody will notice?", why: "A large file can lose a whole group too. Would the total show it?", mistake: total-is-enough }
+    explain: "If the gaps have a reason, leaving out removes one kind of case. In the example, every slip that came by post was gone."
+  - id: outlier
+    type: choice
+    concept: outlier
+    prompt: "In a year of readings near 30, one hour shows 68 to 72 degrees. The sensor can measure up to 125. What do you do?"
+    options:
+      - { text: "Replace the hour with 30, because that is the usual value", why: "What would the file then say about this hour? Is that what happened?", mistake: outlier-delete }
+      - { text: "Delete the hour, because it lies far away from all the others", why: "Being far away is a reason to look. Is it also a proof that the value is false?", mistake: outlier-delete }
+      - { text: "Keep the hour, mark it, and find out what happened then", correct: true }
+    explain: "The values are possible, so they may be true. A machine that was too hot for an hour is exactly what this project wants to notice."
+  - id: copy-kind
+    type: choice
+    concept: duplicate
+    prompt: "Slip 17 is in the file twice, once with the label 1 and once with the label 7. What is this?"
+    options:
+      - { text: "A copy: keep the first one, because it was there first", why: "Compare the two records field by field. Are they really the same?", mistake: conflict-as-copy }
+      - { text: "A conflict: a person must look at the picture again", correct: true }
+      - { text: "Two real slips: keep both, because the labels differ", why: "They have the same slip number. Can one piece of paper show two digits in the same box?", mistake: conflict-as-copy }
+    explain: "One slip cannot be a 1 and a 7. One label is wrong, and nothing in the file says which one."
+  - id: blank-limit
+    type: blank
+    concept: wrong-value
+    prompt: "Fill the gap so that values below -40 **or** above 125 are left out."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          float degrees[4] = {30.0f, -60.0f, 200.0f, 125.0f};
+          int left_out = 0;
+          for (int i = 0; i < 4; i++) {
+              if (degrees[i] < -40.0f ____ degrees[i] > 125.0f) {
+                  left_out++;
+              }
+          }
+          printf("%d", left_out);
+          return 0;
+      }
+    accept: ["||"]
+    hint: "Can one number be below -40 and above 125 at the same time?"
+    explain: "One broken limit is enough, so the operator is `||`. The program prints 2: the 125.0 itself is still allowed."
+  - id: order-steps
+    type: order
+    concept: cleaning-report
+    prompt: "Put the steps of a careful cleaning into the right order."
+    lines:
+      - "Copy the raw data to a safe place and leave it unchanged"
+      - "Find out which codes and limits the source uses"
+      - "Let a program give every record a decision with a reason"
+      - "Compare the counts: raw must equal kept plus left out"
+    extra:
+      - "Delete the records that make the result worse"
+    hint: "You cannot check a value before you know what is allowed. And one of the five lines is a trap."
+    explain: "First protect the original, then learn the rules of the source, then decide, then check the sum. Removing what makes the result worse is not cleaning: it hides the truth."
+  - id: predict-mean
+    type: output
+    concept: missing-value
+    prompt: "The same loop, but the programmer divides by the wrong number. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          float degrees[4] = {30.0f, -999.0f, 30.0f, -999.0f};
+          float sum = 0.0f;
+          for (int i = 0; i < 4; i++) {
+              if (degrees[i] != -999.0f) {
+                  sum += degrees[i];
+              }
+          }
+          printf("%.1f", sum / 4);
+          return 0;
+      }
+    answer: "15.0"
+    hint: "Which values are added? And by what is the sum divided?"
+    explain: "The sum is 60, and it is divided by 4 instead of 2. The two missing values act like zeros. This mistake is harder to see than -999, because 15.0 looks like a temperature."
+  - id: predict-report
+    type: output
+    concept: cleaning-report
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int labels[6] = {0, 7, 4, 1, -1, 7};
+          int kept = 0, missing = 0, wrong = 0;
+          for (int i = 0; i < 6; i++) {
+              if (labels[i] == -1) {
+                  missing++;
+              } else if (labels[i] != 0 && labels[i] != 1 && labels[i] != 7) {
+                  wrong++;
+              } else {
+                  kept++;
+              }
+          }
+          printf("%d %d %d", kept, missing, wrong);
+          return 0;
+      }
+    answer: "4 1 1"
+    hint: "-1 is the code for a missing label. Which other label is not 0, 1 or 7?"
+    explain: "0, 7, 1 and 7 are kept, -1 is missing and 4 is wrong. 4 + 1 + 1 is 6, so no record was lost."
+  - id: bug-count
+    type: bug
+    concept: missing-value
+    prompt: "The mean comes out too low when readings are missing. Choose the line with the mistake."
+    code: |
+      for (int i = 0; i < n; i++) {
+          known++;
+          if (degrees[i] != NO_READING) {
+              sum += degrees[i];
+          }
+      }
+      float mean = sum / known;
+    line: 2
+    hint: "For which readings does the counter grow?"
+    explain: "`known++` runs for every reading, also for the missing ones. It belongs inside the `if`, next to the sum."
+  - id: equal-nan
+    type: choice
+    concept: missing-value
+    prompt: "Another program marks missing values with `NAN`. How do you find them?"
+    options:
+      - { text: "With `degrees[i] == NAN`", why: "A NaN is equal to nothing. What does this comparison give, even for a NaN?", mistake: nan-equals }
+      - { text: "With `degrees[i] == 0`", why: "0 is a normal number, and it could be a real temperature.", mistake: zero-is-neutral }
+      - { text: "With `isnan(degrees[i])`", correct: true }
+    explain: "A NaN is not even equal to itself, so `math.h` has its own test for it."
+exercises:
+  - id: skip-the-code
+    title: Skip the code
+    level: warm-up
+    concept: missing-value
+    story: Tomas wants a mean temperature that makes sense, also on days when the sensor had pauses.
+    task: "Read n, then n temperatures. The value -999 means \"no reading\". Print `known k, missing m`, then `mean x` with one decimal place. If no value is known, print `no mean` instead of the second line. At the moment, the code is treated as a temperature."
+    hints:
+      - "Which two lines in the loop must not run for a missing value?"
+      - "Put `sum += degrees;` and `known++;` into an `if (degrees != -999.0f)`."
+      - "After the loop: `if (known > 0) { printf(\"mean %.1f\\n\", sum / known); } else { printf(\"no mean\\n\"); }`"
+    tests:
+      - { stdin: "5\n30 31 -999 29 30", expect: "known 4, missing 1\nmean 30.0", about: "one gap" }
+      - { stdin: "3\n28 30 32", expect: "known 3, missing 0\nmean 30.0", about: "no gap" }
+      - { stdin: "2\n-999 -999", expect: "known 0, missing 2\nno mean", about: "nothing is known" }
+      - { stdin: "4\n-999 -5 5 -999", expect: "known 2, missing 2\nmean 0.0", hidden: true, about: "values below zero" }
+      - { stdin: "0", expect: "known 0, missing 0\nno mean", hidden: true, about: "an empty day" }
+    solutionNotes: "Sum and counter change together or not at all. The check for 0 known values matters: 0 divided by 0 gives NaN, and a report with \"nan\" in it helps nobody. A temperature of -5 is cold, but it is a value."
+  - id: copy-or-conflict
+    title: Copy or conflict?
+    level: core
+    concept: duplicate
+    story: Two people typed in the same box of slips. Some slips are now in the list twice, and not always with the same label.
+    task: "Read n, then n slips with a number and a label. Keep the first slip with each number. If a number comes again with the **same** label, count a copy. If it comes again with **another** label, print `ask about slip N: A or B` (A is the kept label) and count a conflict. At the end, print `kept K, copies C, conflicts X`."
+    hints:
+      - "Before you keep a slip, you must know if its number is there already. Where can you look?"
+      - "Search `kept[0]` to `kept[count - 1]` for the same number, and remember the position in a variable that starts at -1."
+      - "`if (found == -1) { kept[count] = s; count++; } else if (kept[found].label == s.label) { copies++; } else { printf(...); conflicts++; }`"
+    tests:
+      - { stdin: "4\n1 0\n2 7\n1 0\n3 1", expect: "kept 3, copies 1, conflicts 0", about: "a plain copy" }
+      - { stdin: "3\n17 1\n18 0\n17 7", expect: "ask about slip 17: 1 or 7\nkept 2, copies 0, conflicts 1", about: "two labels for one slip" }
+      - { stdin: "3\n1 7\n2 7\n3 7", expect: "kept 3, copies 0, conflicts 0", hidden: true, about: "different slips with the same digit" }
+      - { stdin: "5\n5 0\n5 0\n5 7\n5 0\n6 1", expect: "ask about slip 5: 0 or 7\nkept 2, copies 2, conflicts 1", hidden: true, about: "one slip four times" }
+      - { stdin: "0", expect: "kept 0, copies 0, conflicts 0", hidden: true, about: "an empty box" }
+    solutionNotes: "The slip number says if two records are the same piece of paper. The label then says if they agree. Comparing only the labels would throw away real slips: many customers write a 7. K + C + X equals n, so every record has a decision."
+  - id: fill-and-mark
+    title: Fill and mark
+    level: stretch
+    required: false
+    concept: cleaning-report
+    story: A chart program cannot draw gaps. The team decides to fill them with the mean, but everybody must be able to see which values are not measured.
+    task: "Read n, then n temperatures, with -999 for \"no reading\". Print one value per line with one decimal place. In the place of each missing value, print the mean of the known values, followed by ` filled`. If nothing is known, use 0.0 as the mean."
+    hints:
+      - "Can you print the first value before you have read the last one? What do you need for a gap in the first line?"
+      - "Two passes: the first one reads everything and adds up the known values, the second one prints."
+      - "In the second pass: `if (degrees[i] == -999.0f) { printf(\"%.1f filled\\n\", mean); } else { printf(\"%.1f\\n\", degrees[i]); }`"
+    tests:
+      - { stdin: "4\n30 -999 32 31", expect: "30.0\n31.0 filled\n32.0\n31.0", about: "a gap in the middle" }
+      - { stdin: "3\n-999 28 32", expect: "30.0 filled\n28.0\n32.0", about: "a gap at the start" }
+      - { stdin: "2\n-999 -999", expect: "0.0 filled\n0.0 filled", hidden: true, about: "nothing known" }
+      - { stdin: "2\n29.5 30.5", expect: "29.5\n30.5", hidden: true, about: "nothing missing" }
+    solutionNotes: "The mean needs all values, so there are two passes. The mark is the important part: in the first test, one 31.0 is measured and one 31.0 is a guess, and only the mark tells them apart. Filling with the mean also makes the data look calmer than it was, so do not do it when half of the values are missing."
+ownWords:
+  prompt: "A colleague says: \"I cleaned the data. I deleted everything that looked strange.\" What do you answer?"
+  model: "Strange is not the same as wrong. A value that cannot be true, such as 304 degrees from a sensor that ends at 125, may go. A value that is only far away from the others may be the most important one, because it shows a machine with a problem. I would take the raw data again, give every record a decision with a reason, and count the decisions, so that we can check them together."
+check:
+  - id: c-kinds
+    type: choice
+    concept: wrong-value
+    prompt: "The digit reader knows only 0, 1 and 7. Which label is certainly wrong?"
+    options:
+      - { text: "7, because a 1 is often read as a 7", why: "It could be a mix-up. But can you be certain from the label alone?", mistake: strange-is-wrong }
+      - { text: "4, because this label does not exist here", correct: true }
+      - { text: "0, because a 0 often means \"not filled in\"", why: "Here 0 is a real digit. Which label cannot exist at all?", mistake: zero-is-neutral }
+    explain: "A program can be certain only about the impossible. A 7 that should be a 1 needs a person who looks at the picture."
+  - id: c-mean
+    type: output
+    concept: missing-value
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          float degrees[5] = {20.0f, -999.0f, 40.0f, 30.0f, -999.0f};
+          float sum = 0.0f;
+          int known = 0;
+          for (int i = 0; i < 5; i++) {
+              if (degrees[i] == -999.0f) {
+                  continue;
+              }
+              sum += degrees[i];
+              known++;
+          }
+          printf("%.1f", sum / known);
+          return 0;
+      }
+    answer: "30.0"
+    hint: "`continue` goes to the next round. Which three values are added?"
+    explain: "20 + 40 + 30 is 90, and three values are known, so the mean is 30.0."
+  - id: c-report
+    type: blank
+    concept: cleaning-report
+    prompt: "200 raw records: 12 missing, 5 impossible, 8 copies. How many must be kept, if every record has exactly one decision?"
+    accept: ["175"]
+    hint: "Raw equals kept plus everything that was left out."
+    explain: "200 - 12 - 5 - 8 is 175. If your program keeps another number, look for the lost records."
+  - id: c-raw
+    type: choice
+    concept: cleaning-report
+    prompt: "Why does the clean data go into a new file and not into the raw one?"
+    options:
+      - { text: "Because a wrong decision can then be corrected and run again", correct: true }
+      - { text: "Because a program cannot read and write the same file", why: "It can, with some care. Think about the day when somebody finds an error in your rules.", mistake: raw-reason }
+      - { text: "Because two files are safer against a broken disk", why: "They are often on the same disk. What would be lost if you changed the raw values?", mistake: raw-reason }
+    explain: "The raw data is the only witness of what was really measured. The clean file can be made again at any time."
+  - id: c-outlier
+    type: choice
+    concept: outlier
+    prompt: "What is an outlier?"
+    options:
+      - { text: "A value that is missing", why: "A missing value is not there. An outlier is there, and it catches the eye.", mistake: strange-is-wrong }
+      - { text: "A value that was measured wrongly", why: "That may be the cause. Is it always the cause?", mistake: strange-is-wrong }
+      - { text: "A value that is there twice", why: "That is a copy. What is special about an outlier compared with the other values?", mistake: strange-is-wrong }
+      - { text: "A value far away from the others, true or not", correct: true }
+    explain: "The word only describes the place of the value. Whether it is an error or an important event has to be found out."
+  - id: c-bug
+    type: bug
+    concept: duplicate
+    prompt: "This code should count copies of slips. It throws away real slips from different customers. Choose the line with the mistake."
+    code: |
+      for (int k = 0; k < count; k++) {
+          if (kept[k].label == s.label) {
+              is_copy = 1;
+          }
+      }
+    line: 2
+    hint: "Can two different customers write the same digit?"
+    explain: "It compares only the labels, so the second 7 of the day is \"a copy\". The slip number says if it is the same piece of paper."
+  - id: c-fill
+    type: choice
+    concept: missing-value
+    prompt: "A team fills 5 gaps with the mean. What makes this honest?"
+    options:
+      - { text: "Every filled value has a mark, and the report says how many there are", correct: true }
+      - { text: "The mean is calculated with as many decimal places as possible", why: "More decimal places make a guess longer. Do they make it a measurement?", mistake: silent-fill }
+      - { text: "The filled values are close to the values next to them", why: "Then they are even harder to notice. How does a reader know that nobody measured them?", mistake: silent-fill }
+    explain: "A guess is allowed if everybody can see that it is one."
+references:
+  - { title: "Wikipedia: Data cleansing", url: "https://en.wikipedia.org/wiki/Data_cleansing" }
+  - { title: "Wikipedia: Missing data", url: "https://en.wikipedia.org/wiki/Missing_data" }
+  - { title: "Wikipedia: Outlier", url: "https://en.wikipedia.org/wiki/Outlier" }
+  - { title: "cppreference: isnan", url: "https://en.cppreference.com/w/c/numeric/math/isnan" }

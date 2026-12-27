@@ -1,0 +1,260 @@
+=== open | A computer with 1,000 free bytes
+
+Every cash machine has a small circuit board next to its power supply. It reads the temperature once a minute. The bank wants this board to notice strange behaviour by itself, without asking a server.
+
+<Say who="Tomas" role="customer support">So we put our network on the board. It runs on my laptop in no time.</Say>
+
+<Say who="Mira" role="senior engineer">Your laptop has billions of bytes. On this board, 2,000 bytes are free for things that never change, and 1,000 bytes for things that do. One photo from your phone is often a thousand times larger than both together.</Say>
+
+The first idea is to keep all temperatures of a day in an array: one `float` for each minute.
+
+<Ask id="open-guess" />
+
+It does not fit, and nobody can plug in more memory. In this lesson you learn to count bytes **before** you write the program, and three ways to need fewer of them.
+
+=== understand | Pack only what you need
+
+### Two kinds of memory
+
+The small computer in a device is called a **microcontroller**: processor and memory in one chip. It has two kinds of memory, and you plan for each one on its own.
+
+| | Permanent memory (flash) | Working memory (RAM) |
+|---|---|---|
+| Holds | The program, and numbers that never change | Numbers that change while it works |
+| When the power goes off | Stays | Is lost |
+| How much there is | More | Usually much less |
+| In our network | The trained weights and biases | The inputs, the results of the neurons, the last temperatures |
+
+Think of a small workshop. The permanent memory is the shelf on the wall. The working memory is the table. A thick manual may stand on the shelf, but the table must stay free for work.
+
+<Ask id="which-memory" />
+
+### Count a network by hand
+
+A trained network is nothing but numbers. So its size is a short calculation. The network from "A small neural network in C" has 2 hidden neurons and **61** numbers. As `float`, that is 61 * 4 = 244 bytes.
+
+That network knows three clean pictures. For the handwriting of many people we plan a larger one. It has the same 25 inputs and 3 outputs, but **8** hidden neurons:
+
+- Every hidden neuron has one weight for each input: 25 * 8 = **200** weights.
+- Every output has one weight for each hidden neuron: 8 * 3 = **24** weights.
+- Every neuron has one bias: 8 + 3 = **11** biases.
+
+Together these are **235** numbers. The network needs 235 * 4 = **940** bytes. It fits into the 2,000 bytes on the shelf.
+
+<Ask id="count-weights" />
+
+### Way 1: keep only the last few values
+
+To see whether a temperature is strange, you compare it with the last few minutes. You do not need the whole morning. So keep, for example, five values. When a new one comes, it takes the place of the **oldest** one.
+
+You know the tool: the **ring buffer** from "Stacks and queues" in C Intermediate. There it was a queue. Here nobody takes anything out: the new value simply overwrites the oldest one.
+
+| Minute | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Reading | 30 | 31 | 29 | 30 | 38 | 37 |
+| Goes to place | 0 | 1 | 2 | 0 | 1 | 2 |
+
+With three places, minute 4 goes to place 0 again and replaces minute 1. The readings can go on for years, and the memory never grows.
+
+<Ask id="ring-place" />
+
+### Way 2: smaller numbers
+
+A weight like 0.304 uses 4 bytes. Does the network need it so exactly? Often not. A weight says "this input counts about so much".
+
+So we keep each weight as a small **whole number** from -127 to 127. That is an `int8_t`, and it needs **one** byte. This is called **quantization**: rounding values to a small set of steps. Do it by hand with four weights:
+
+1. Find the largest weight, without its sign: 1.27.
+2. Divide it by 127. This is the **scale**, the size of one step: 1.27 / 127 = **0.01**.
+3. Divide each weight by the scale and round: 0.50 becomes 50, -1.27 becomes -127, 0.02 becomes 2, and 0.304 becomes 30.
+
+To read a weight back, multiply by the scale: 30 * 0.01 = 0.30. The real weight was 0.304. A little was lost, and it never comes back. The loss is at most about **half a step**.
+
+<Ask id="quantize-one" />
+
+### Way 3: nothing at runtime
+
+On your laptop you ask for memory with `malloc` while the program runs. On a small device, engineers usually avoid it. The free memory can break into pieces that are too small, and then `malloc` fails on day 200, in a machine that nobody watches. If all arrays have a **fixed size** in the code, the need is known before the program starts.
+
+<Ask id="why-fixed" />
+
+Now plan the board yourself:
+
+<FitLabCai />
+
+<Note>
+
+**The idea in three lines**
+
+Count first: numbers in the network, times the bytes of one number.
+Keep only the values that you still need, in a ring of fixed size.
+Weights can be small whole numbers with one shared scale, and a little exactness is the price.
+
+</Note>
+
+=== inside | What happens to the bytes
+
+### The count, done by C
+
+<Code name="count-bytes" title="How large is the larger digit network?" edit />
+
+The two bytes lines differ only in the type. One byte in place of four: a quarter of the size. The scale has to be kept as well, but that is only one `float` for each table of weights.
+
+### The ring, step by step
+
+<Trace name="ring-walk" />
+
+Watch `place`. The rest of the division by 3 brings it back to 0 after 2. The six readings went through three places.
+
+<Ask id="ring-content" />
+
+### Weights in one byte
+
+<Code name="quantize" title="Four weights, from 16 bytes to 4" edit />
+
+`roundf` rounds to the nearest whole number. The biggest weight lands exactly on 127 or -127, so nothing can be too large for `int8_t`.
+
+<Ask id="one-large-weight" />
+
+Our small network is a lucky case. Its weights were rounded to whole numbers when you met it, and the largest is 7. So they fit into `int8_t` as they are, with a scale of 1:
+
+<Code name="small-reader" title="The small digit network in 61 bytes" edit />
+
+The same three answers as before, with 61 bytes and not 244. Because the pixels are only 0 or 1, even the first sum needs no `float`.
+
+### Let the compiler check the budget
+
+You know `assert`: it checks while the program runs. `_Static_assert` checks while the program is **compiled**. If the condition is false, there is no program, only your message. For a memory budget this is ideal:
+
+<Code name="fixed-room" title="A budget that the compiler checks" edit />
+
+Change `HIDDEN` to 300 and run it: gcc stops with your text. The word `const` matters too. On many microcontrollers, a `static const` array can stay in the permanent memory and needs no working memory. How exactly this works depends on the device and its tools.
+
+<Deeper title="For the curious: where else the bytes go">
+
+The arrays are not everything. Each function call needs room on the stack, and the libraries need some bytes of their own. `printf` alone can be larger than our whole network. This is why engineers leave a part of the memory free and look at the report of the linker, which lists the size of every part of the program.
+
+There are also ways to go below one byte. Two weights of 4 bits fit into one byte. You meet this again in the last lesson of the course.
+
+</Deeper>
+
+=== read | Seven minutes, five places
+
+This program keeps the last five temperatures and prints their mean. At the end it compares the ring with an array for the whole day.
+
+<Read />
+
+<Code name="example" title="The mean of the last five minutes" edit />
+
+Check minute 7 by hand. The ring holds the minutes 3 to 7: 29.5 + 30.0 + 30.0 + 35.0 + 36.0 = 160.5. Divided by 5 this is 32.1. The first two minutes are gone.
+
+Change `WINDOW` to 3. The mean at minute 7 becomes larger. Can you say why, before you run it?
+
+=== predict | Bytes and places
+
+<Ask id="predict-sizes" />
+
+<Ask id="predict-overwrite" />
+
+<Ask id="bug-ring" />
+
+<Ask id="predict-back" />
+
+=== write | A mean without adding everything again
+
+Adding up all places every minute is work. There is a shorter way: keep the sum, take the oldest value **out** and put the new one **in**. Type this program, then change it.
+
+<Code name="write-it" title="A sum that moves along" edit />
+
+<Try>
+
+- The value 42 comes in minute 5. In which minute does it leave the ring, and how do you see it in the means?
+- Change `WINDOW` to 2. Does one strange value move the mean more or less than before?
+- Change `readings` so that the mean rises slowly. What does a longer window do to the delay?
+- Why does `static int ring[WINDOW];` need no loop that fills it with 0?
+
+</Try>
+
+=== solve | Small memory, real tasks
+
+<Exercise id="network-size" />
+
+<Exercise id="highest-of-four" />
+
+<Exercise id="small-neuron" />
+
+=== judge | Use it well
+
+### When to save memory, and when not
+
+- Save bytes when the memory is **fixed and small**, or when a model is so large that it does not fit at all.
+- Do not save bytes in a program for a laptop with 235 numbers. Plain `float` is easier to read and to test.
+- After quantizing, **test the model again** with your test data. Nobody can promise from the desk that the answers stay the same.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The sum is as small as the weights">
+
+<Code name="small-sum" title="Three small numbers, one wrong sum" edit />
+
+The weights fit into an `int8_t`, but their sum does not. Here the real sum is 270 and the narrow one shows 14. The value is cut to 8 bits, and gcc gives no warning with our settings. Store in small types, but **calculate in `int`**.
+
+</Trap>
+
+<Trap title="A kept float sum forgets nothing">
+
+<Code name="spoiled-sum" title="One broken reading, wrong for ever" edit />
+
+A broken sensor once sends 1,000,000,000. A `float` of this size cannot hold the small part of the sum. When the value leaves the ring, the lost part does not come back, and the mean stays 23.50. With whole numbers (and no overflow) the sum stays exact. With `float`, add the ring up again from time to time.
+
+</Trap>
+
+<Trap title="Counting on places that are still empty">
+
+In the first minutes the ring is not full. If you divide by `WINDOW` anyway, the mean is much too low, and an alarm rings at every start. Divide by the number of places that are filled, or wait until the ring is full.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Fitness bands** and hearing aids run small models on a battery, with very little working memory.
+- **Phones** often use quantized models, because fewer bytes also mean less data to move and less energy.
+- **Security cameras** keep only the last hours in a ring and overwrite the oldest pictures.
+
+### Interview questions
+
+<Interview q="How do you estimate the memory of a neural network?">
+For each layer with full connections: inputs times neurons for the weights, plus one bias for each neuron. Multiply the total by the bytes of one number. Then add the working memory: the inputs and the results of the layers.
+</Interview>
+
+<Interview q="Why do many embedded programs avoid malloc?">
+The free memory can break into small pieces, a call can fail after a long time, and its duration is hard to predict. With fixed arrays the need is known when the program is built.
+</Interview>
+
+<Interview q="What do you lose when you change float weights to int8_t?">
+Exactness: each weight moves to the nearest step, so it is wrong by up to about half a step. One very large weight makes the steps coarse for all weights that share its scale. The effect on the answers must be measured with test data.
+</Interview>
+
+### What this connects to
+
+The ring comes from **C Intermediate**, the count of the weights from **"Arrays of weights"**. The next lesson removes the last `float` from the calculation. And the one-byte weights return at the very end of the course, where they make huge models small enough for a laptop.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can say how many bytes a network needs before you write it. You keep a stream of readings in a few places, and you store a weight in one byte.
+
+<Say who="Tomas" role="customer support">So the board can start tomorrow?</Say>
+
+<Say who="Mira" role="senior engineer">Nearly. The weights are whole numbers now, but we still multiply by a float scale. This little processor has no part for float calculations. Each one is imitated by a long row of whole-number steps.</Say>
+
+**Next time:** fractions without `float`. You store 1.5 in an `int`, and calculate a whole neuron with it.
+
+<Finish />

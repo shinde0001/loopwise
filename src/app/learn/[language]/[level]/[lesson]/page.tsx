@@ -39,6 +39,8 @@ import { InjectionLab, QueryLab, TransferLab } from "@/components/lesson/databas
 import { ChunkLab, ForkLab, RaceLab, WaitLab } from "@/components/lesson/running";
 import { CleanupLab, CouplingLab, HideLab } from "@/components/lesson/designing";
 import { BenchLab, HotSpotLab, OptLab } from "@/components/lesson/speeding";
+import { CleanLabCai, CodeLabCai, CollectLabCai, LeakLabCai, RowLabCai, ScaleLabCai, SplitLabCai } from "@/components/lesson/caidata";
+import { BallLabCai, BatchLabCai, KnobLabCai, LineLabCai } from "@/components/lesson/caitrain";
 import { AskLabPy, BranchLabPy, GateLabPy, RuleLabPy } from "@/components/lesson/pydeciding";
 import { CharLabCpp, DeduceCpp, FitLabCpp, JoinLabCpp, NumberLabCpp } from "@/components/lesson/cppvalues";
 import { ConvertLabPy, JoinLabPy, LabelLabPy, NameLabPy, NumberLabPy } from "@/components/lesson/pyvalues";
@@ -69,7 +71,10 @@ import { BorrowTimeLabRsi, CaptureLabRsi, ConsumeLabRsi, DepartLabRsi, LifetimeL
 import { AssertLabRsi, FileReadLabRsi, FileWriteLabRsi, PathLabRsi, RecordLabRsi, VersionLabRsi } from "@/components/lesson/rsifiles";
 import { BoundLabRsi, DispatchLabRsi, GroupLabRsi, ImplLabRsi, MonoLabRsi, OrderLabRsi, QueueLabRsi, SetLabRsi, SliceLabRsi, SortLabRsi } from "@/components/lesson/rsitraits";
 import { BuilderLabRsa, ErrorLabRsa, StateLabRsa, TestLabRsa } from "@/components/lesson/rsadesign";
+import { AttendLabCai, BlockLabCai, DrawLabCai, FitLabCai, FixedLabCai, LoopLabCai } from "@/components/lesson/caismall";
 import { IncludeLabCpp } from "@/components/lesson/cppilibs";
+import { AccuracyLabCai, ConfusionLabCai, FoldLabCai, MissLabCai, NeighbourLabCai, ThresholdLabCai } from "@/components/lesson/caitest";
+import { AppLabCai, DriftLabCai, GroupLabCai, SaveLabCai, SlipLabCai, TuneLabCai } from "@/components/lesson/caiafter";
 import { BfsLabRsa, ChannelLabRsa, DijkstraLabRsa, LockLabRsa, MoveLabRsa, ScheduleLabRsa, SendLabRsa, StepsLabRsa, TableLabRsa } from "@/components/lesson/rsaconc";
 import { BoxChainLabRsa, CellBorrowLabRsa, ConvertLabRsa, DropOrderLabRsa, OperatorLabRsa, RcCountLabRsa, WeakLinkLabRsa } from "@/components/lesson/rsasmart";
 import { CountLabRsa, GrowLabRsa, PassLabRsa, PickLabRsa, UnsafeLabRsa, PointerLabRsa, LayoutLabRsa } from "@/components/lesson/rsaperf";
@@ -111,6 +116,7 @@ import { HasOrIsPy, MethodSearchPy, PromisePy } from "@/components/lesson/pyitog
 import { BreakLabCpp, ErrorChoiceLabCpp, FutureLabCpp, GatesLabCpp, LastSeatLabCpp, LostSaleLabCpp, PatternPickLabCpp, StrongLabCpp, WaitQueueLabCpp } from "@/components/lesson/cppathreads";
 import { BucketLabCpp, FoldLabCpp, GrowthLabCpp, InstanceLabCpp, QueueLabCpp, RequireLabCpp, RouteLabCpp, TraitLabCpp, TreeLabCpp } from "@/components/lesson/cppaspeed";
 import { AllOrNothingLabCpp, CacheWalkLabCpp, FramingLabCpp, NoiseLabCpp, PhoneLineLabCpp, PropertyLabCpp, ReviewLabCpp, SelectLabCpp } from "@/components/lesson/cppaworld";
+import { DrawDigitLabCai, FloatLabCai, InkRuleLabCai, MatrixLabCai, NeuronLabCai, WeightGridLabCai } from "@/components/lesson/caistart";
 import { requireUser } from "@/lib/auth";
 import { getCourse, getLesson, lessonKey, writtenLessons } from "@/lib/content/load";
 import { publicExercise, publicQuestion } from "@/lib/content/public";
@@ -119,6 +125,7 @@ import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
 type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
 
 const components = {
+  DrawDigitLabCai, FloatLabCai, InkRuleLabCai, MatrixLabCai, NeuronLabCai, WeightGridLabCai,
   AttackLabSh, DryRunLabSh, HalvingLabSh, HostLoopLabSh, LayersLabSh, LeakLabSh, ModeBitsLabSh, ProgramCountLabSh, ReviewLabSh, RunOrSourceLabSh, SlotLabSh, TestRunLabSh, TwoShellsLabSh,
   CallLabPy, CoresLabPy, HandlerLabPy, HttpLabPy, LimitLabPy, LoopLabPy, RaceLabPy, RestLabPy, TimelineLabPy,
   AllOrNothingLabCpp, CacheWalkLabCpp, FramingLabCpp, NoiseLabCpp, PhoneLineLabCpp, PropertyLabCpp, ReviewLabCpp, SelectLabCpp,
@@ -210,13 +217,18 @@ const components = {
   FrameLab, ServeLab, SocketLab,
   ChunkLab, ForkLab, RaceLab, WaitLab,
   BenchLab, HotSpotLab, OptLab,
+  CleanLabCai, CodeLabCai, CollectLabCai, LeakLabCai, RowLabCai, ScaleLabCai, SplitLabCai,
+  BallLabCai, BatchLabCai, KnobLabCai, LineLabCai,
   CleanupLab, CouplingLab, HideLab,
+  AttendLabCai, BlockLabCai, DrawLabCai, FitLabCai, FixedLabCai, LoopLabCai,
   AskLabPy, BranchLabPy, GateLabPy, RuleLabPy,
   DayLabPy, PatternLabPy, ProbeLabPy, RangeLabPy, TraceSheetPy, WhileLabPy,
   GapLabPy, InputLabPy, PrintLabPy,
   GlobLabSh, LongLineSh, LsLabSh, WalkLabSh,
   CsvLabPy, JsonTripPy, ReadLabPy, SaveLabPy, WhereLabPy,
   ArgvLabPy, DateReadLabPy, EnvLabPy, GuardLabPy, ImportLabPy, ImportWalkPy, MiddleLabPy, VersionLabPy,
+  AppLabCai, DriftLabCai, GroupLabCai, SaveLabCai, SlipLabCai, TuneLabCai,
+  AccuracyLabCai, ConfusionLabCai, FoldLabCai, MissLabCai, NeighbourLabCai, ThresholdLabCai,
   table: (p: ComponentProps<"table">) => <div className="table" role="group" aria-label="Table" tabIndex={0}><table {...p} /></div>,
   pre: ({ children }: { children?: ReactElement<{ children: string; className?: string }> }) =>
     <CodeView code={children!.props.children} language={children!.props.className?.replace("language-", "")} numbers={false} />,

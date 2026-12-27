@@ -1,0 +1,286 @@
+=== open | Billions of weights on a kitchen table
+
+<Say who="Tomas" role="customer support">My neighbour switched off the internet and asked the laptop a question. And it answered, word by word. There was one large file on the disk, and one program. No data centre, nothing.</Say>
+
+<Say who="Mira" role="senior engineer">One well-known program for this is called **llama.cpp**. It is open source and written in C and C++. That means two things: you can read it, and you can guess how it works. You have built all of its main ideas already.</Say>
+
+Take a model with 7 billion weights, a usual size for a small language model. Your digit reader stored each weight as a `float`, with 4 bytes.
+
+<Ask id="open-guess" />
+
+Many laptops do not have so much working memory. In this last lesson you see the four ideas that make it possible. No real model runs here: our model has **five words**, and its numbers are made by hand.
+
+=== understand | Four ideas that you already know
+
+### Idea 1: everything in one file
+
+You know "Saving and loading a model": a program writes the shape and the weights of the network into a file, and another program reads them. A big model is the same, only larger. llama.cpp uses a file format called **GGUF**. One file contains:
+
+| Part | What it is for | In our digit reader |
+|---|---|---|
+| The letters `GGUF` and a version, right at the beginning | "This is really a model file, and I know this form" | The check of the first line |
+| A list of names and values | The number of layers, the length of the lists, the vocabulary of tokens | 25 inputs, 2 hidden neurons, 3 outputs |
+| A table of all matrices: name, size, type, place in the file | To find every matrix | The order in which we wrote them |
+| The weights | Nearly all bytes of the file | The weights |
+
+The vocabulary is in the file too, because token 312 means nothing without the right list. So one file is enough to run the model.
+
+<Ask id="file-parts" />
+
+### Idea 2: do not read the file, map it
+
+The file is many billions of bytes long. Reading it with `fread` into memory from `malloc` takes time, and it needs all this memory at once.
+
+There is another way. The program asks the operating system: "Please let this file **look like** an array in my memory." This is called **memory mapping**, and the function on Linux and macOS is `mmap`. Nothing is copied yet. When the program touches a place of the array for the first time, the system brings this part of the file from the disk.
+
+Think of a thick book in a library. `fread` copies the whole book before you read the first line. `mmap` gives you a seat in front of the open book: a page is turned only when you need it.
+
+And if memory becomes short, the system may simply forget such a page. It can always read it again from the file.
+
+<Ask id="mmap-first" />
+
+### Idea 3: smaller weights
+
+This is your work from "Living with little memory": a weight becomes a small whole number, and a **scale** says how large one step is. Do the count for 7 billion weights:
+
+| Bits for each weight | Calculation | Size |
+|---|---|---|
+| 32 (`float`) | 7 billion * 4 bytes | 28 billion bytes |
+| 16 (a short float) | 7 billion * 2 bytes | 14 billion bytes |
+| 8 | 7 billion * 1 byte | 7 billion bytes |
+| 4 | 7 billion * half a byte | 3.5 billion bytes |
+
+With 4 bits there are only 16 different values for a weight. That sounds hopeless. One trick helps: **not one scale for the whole table, but one for each small block of weights**, for example 32 of them. Then a very large weight spoils only its own block. The scales need a little room too, so real files are somewhat larger than the table says.
+
+<Ask id="half-byte" />
+
+### Idea 4: one token after another
+
+The work itself is what you saw in the last lesson: look up the lists, go through the layers, get a score for every token, pick one, and repeat. Nearly all the time goes into one operation: **multiplying a matrix by a list of numbers**. That is your loop from "Matrix multiplication by hand", with very large tables and very careful code around it.
+
+So for **each** new token, the program goes through nearly all weights of the model once. Now you know why a small machine writes slowly, and why it is often the **memory** that limits it, and not the arithmetic: billions of bytes must travel to the processor, for one piece of a word.
+
+<Ask id="what-limits" />
+
+Try the loop. Each press is one round:
+
+<LoopLabCai />
+
+<Note>
+
+**The idea in three lines**
+
+One file holds the shape, the vocabulary and the weights, and it is mapped into memory, not copied.
+Weights of 4 or 8 bits with one scale for each small block make a big model small enough.
+Then the same matrix multiplications run again for each new token.
+
+</Note>
+
+=== inside | The four ideas in C
+
+### A file that looks like an array
+
+This program writes a model file of 10 bytes and maps it. The new functions come from the operating system and not from the C standard, so it works on Linux and macOS, but not in the same form on Windows.
+
+<Code name="mapping" title="Six weights, mapped from a file" edit />
+
+- `open` and `close` are the simple file functions of the system. `open` gives a small number that stands for the file.
+- `mmap` gets the length, what we want to do (`PROT_READ`: only read) and the file. It gives back a pointer.
+- After that, there is no reading function any more. `mapped[5]` is a normal place in memory.
+- `munmap` ends the mapping, as `free` ends a reservation.
+
+<Ask id="mmap-kind" />
+
+### How many bytes?
+
+<Code name="sizes" title="7 billion weights, four sizes" edit />
+
+`long long` is needed: 7 billion does not fit into an `int`.
+
+### One scale, or one for each block
+
+<Code name="blocks" title="The same four weights with two scales" edit />
+
+With 4 bits, this program uses the whole numbers from -7 to 7. The large weight 2.80 makes one step as large as 0.40. Then 0.10 disappears, and 0.35 and 0.30 become the same. With a scale of their own, the first four weights keep nearly all of their exactness.
+
+Try it with your own weights:
+
+<BlockLabCai />
+
+### Two weights in one byte
+
+C has no type with 4 bits. So two weights share a byte, as you learned in "Many flags in one number":
+
+<Code name="pack" title="Pack and unpack" edit />
+
+The 8 is added before packing, so that no negative number has to be stored. After unpacking it is taken away again.
+
+Even your small digit network fits this form: all its weights lie between -7 and 7. Its 61 numbers would need 31 bytes.
+
+<Ask id="unpack" />
+
+### Remember what you have calculated
+
+For the tenth token, attention needs the lists of the nine tokens before it. They have not changed: an earlier token never sees a later one. So the program **keeps** them. This store is called the **KV cache**, for the keys and values of the last lesson.
+
+<Code name="remember" title="How often is a list calculated?" edit />
+
+For six tokens it is 21 against 6. For a long text the difference is enormous. The price is memory, and it grows with the length of the text. This is one reason why each model run has a limit for its length, the **context**.
+
+<Ask id="cache-price" />
+
+<Deeper title="For the curious: what the real program does better">
+
+llama.cpp stands on a library called **ggml**, which stores the matrices and calculates with them. It has special code for many processors: instructions that multiply many small numbers at once (SIMD), several threads, and graphics cards. There are also several ways to shrink the weights, and some give important matrices more bits than others.
+
+Our loops do none of this. But if you open the source, look for the same parts: a table of matrices, a function that multiplies them, a loop that picks the next token. You will find them.
+
+</Deeper>
+
+=== read | A model with five words
+
+The program shrinks 15 weights to one byte each. Then it starts with "the" and lets the model write until the full stop.
+
+<Read />
+
+<Code name="example" title="Quantize, then one token after another" edit />
+
+Check the first step by hand. The list of `the` is (1, 0, 0), so the score of each word is simply its first weight: -0.52, **1.27**, -0.31, 0.18, -0.88. The largest one belongs to `machine`.
+
+Be honest about this model: it looks only at the **last** word. There is no attention in it, so it is a much simpler thing than the program of the last lesson. The loop around it is the same.
+
+<Ask id="only-last" />
+
+=== predict | Bytes, blocks and loops
+
+<Ask id="predict-loop" />
+
+<Ask id="predict-size" />
+
+<Ask id="bug-endless" />
+
+<Ask id="not-better" />
+
+=== write | Your own sentence
+
+Here the scores are already whole numbers in a table: row = current word, column = next word.
+
+<Code name="write-it" title="A table that writes a sentence" edit />
+
+<Try>
+
+- Change one number so that the sentence becomes "cards are ." and stops.
+- Add a fifth word of your choice. How many new scores do you need?
+- Make the model say "are cards are cards" without an end. What stops the program then?
+- Divide all scores by 10 (whole numbers). Does the sentence change? What does this tell you about small weights?
+
+</Try>
+
+=== solve | The parts of a small engine
+
+<Exercise id="file-size" />
+
+<Exercise id="write-until-the-end" />
+
+<Exercise id="two-in-a-byte" />
+
+=== judge | Use it well
+
+### When to run a model on your own computer, and when not
+
+- **Good reasons:** the data must not leave the building, there is no internet, or you want to learn and experiment.
+- **Reasons against:** the largest models do not fit, small ones make more mistakes, and you have to do the updates yourself.
+- Whichever you choose: read the **licence** of the model, and load files only from sources that you trust. A model file is input from outside, like any other.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Fewer bits are always good enough">
+
+Every bit that you remove makes the weights less exact. At first you may notice nothing, and at some point the answers become worse. Where this point lies depends on the model and on the task. There is only one honest way: ask both versions your own questions and compare.
+
+</Trap>
+
+<Trap title="The model goes round in circles">
+
+<Code name="going-round" title="Always the best word" edit />
+
+If the program always takes the best token, it can fall into a circle and never leave it. So real programs often draw with the chances, and some make tokens less likely that were just used. And there is always a **maximum length**.
+
+</Trap>
+
+<Trap title="It is on my laptop, so it is right">
+
+Where a model runs does not change what it is. It still writes what is likely. Private is not the same as true.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Phones** run small language models for summaries and dictation, with shrunken weights.
+- **Databases** map large files into memory too. SQLite can do it if you ask for it.
+- **Starting programs:** Linux maps the file of a program into memory when you start it.
+
+### Interview questions
+
+<Interview q="What does mmap do, and why is it useful for model files?">
+It makes a file appear as a range of memory. Pages are loaded when they are touched for the first time, so the start is quick, nothing is copied twice, and several programs that read the same file can share the pages in memory.
+</Interview>
+
+<Interview q="What is quantization of a model?">
+Weights are stored with fewer bits, usually as small whole numbers with one scale for each block. The file becomes smaller and fewer bytes must be moved for each token. The price is a rounding error, whose effect must be measured.
+</Interview>
+
+<Interview q="What does a KV cache store?">
+The keys and values of the tokens that were already processed, for each layer. A new token then needs only its own calculation and looks back at the stored ones. The cache grows with the length of the text.
+</Interview>
+
+### What this connects to
+
+Nearly everything you have learned meets here: binary files, pointers, bits, the cache of the processor, threads, matrices, and testing. No part was new magic. That was the plan of this course from the first day.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+The last check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | The end of the C course, and what you can do now
+
+<Say who="Tomas" role="customer support">So my neighbour's laptop does what our five words do. Only with billions of weights.</Say>
+
+<Say who="Mira" role="senior engineer">And with attention, and with years of careful work by many people. But yes. And you could explain every part of it to your neighbour now.</Say>
+
+### Look back
+
+- In **C Beginner** you printed one line, and learned variables, decisions, loops, arrays and functions.
+- In **C Intermediate** you took control of memory: pointers, your own types, files, bits, and an adder made of gates.
+- In **C Advanced** you built what real systems need: fast data structures, threads, networks, a database, tests, and measurements.
+- In **AI & Real Work** you multiplied matrices by hand, built a neuron and a network, trained it, tested it honestly, and looked inside the big models.
+
+Between the first `printf` and the last loop there is no gap that you have to believe. You have seen each step.
+
+### What this course does not teach
+
+It is only fair to say it plainly:
+
+- **Experience with large programs.** Ours had a few hundred lines. Real ones have hundreds of thousands, written by people you have never met.
+- **Real hardware.** We talked about small devices, but we did not connect wires, read a data sheet or write a driver.
+- **Security as a subject of its own.** You know the typical memory bugs. Encryption and the work of attackers need their own study. Never invent your own encryption.
+- **The tools of large AI.** We trained a tiny network on a handful of pictures. Work with real data uses libraries, graphics cards, and much more statistics.
+- **Windows and screens.** All programs here talk in text.
+
+### Good next steps
+
+1. **Build one thing that you need yourself**, and finish it. A small tool that is really used teaches more than ten examples.
+2. **Read good code.** SQLite and llama.cpp are open. Do not read them from front to back: choose one question, such as "where is the next token picked?", and follow it.
+3. **Repair something small** in an open project: a wrong sentence in a manual, a missing test. You know Git, and this is how most people begin.
+4. **Take a small board** with a microcontroller and a temperature sensor, and move your anomaly detector onto it.
+5. **Learn a second language** here. Python is the usual language for AI work, and it is quick to write. C++ and Rust stay close to the machine. You will be surprised how much you know already.
+
+And come back to old exercises after a few weeks. What you can solve again without a hint is yours.
+
+<Say who="Mira" role="senior engineer">When you started, you asked what a program is. Today you can take one apart down to the bits, and build it again. Welcome to the team.</Say>
+
+<Finish />

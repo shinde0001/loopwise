@@ -15,7 +15,7 @@ const LEVEL_OF = new Map<string, string>();
 let LANG = "c";
 const EXT: Record<string, string> = { c: "c", cpp: "cpp", python: "py", bash: "sh", rust: "rs" };
 /** Every course the robot goes through. */
-const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["rust", "beginner"], ["rust", "intermediate"], ["rust", "advanced"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
+const COURSES = [["c", "beginner"], ["c", "intermediate"], ["c", "advanced"], ["c", "ai"], ["python", "beginner"], ["bash", "beginner"], ["cpp", "beginner"], ["python", "intermediate"], ["rust", "beginner"], ["rust", "intermediate"], ["rust", "advanced"], ["bash", "intermediate"], ["cpp", "intermediate"], ["cpp", "advanced"], ["python", "advanced"], ["bash", "advanced"]] as const;
 const courseName = (language: string, level: string) => (language === "c" ? level : `${language} ${level}`);
 test.beforeEach(() => { LANG = "c"; });
 const dirOf = (lesson: string) => `content/${LANG}/${LEVEL_OF.get(`${LANG}/${lesson}`) ?? "beginner"}/${lesson}`;

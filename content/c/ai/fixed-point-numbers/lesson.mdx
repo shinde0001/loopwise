@@ -1,0 +1,243 @@
+=== open | A processor that cannot do fractions
+
+The network for the sensor board is small enough now. But the first test run is disappointing.
+
+<Say who="Mira" role="senior engineer">The little processor on the board can only calculate with whole numbers. When we write `0.3f * 1.5f`, the compiler adds a function that imitates it with many whole-number steps. It works, but it takes time and it takes room in the permanent memory.</Say>
+
+<Say who="Tomas" role="customer support">So no fractions? The temperature is 30.4 and not 30.</Say>
+
+<Ask id="open-guess" />
+
+You have used the answer since your first week in this course. An amount of 12 and 50 hundredths was never a `float`. It was 1,250 **cents**, in an `int`.
+
+=== understand | A fraction is a whole number of small parts
+
+### You know it from money
+
+Choose a small unit and count it. With cents, the unit is one hundredth: 2.50 becomes 250. The number of units in one whole is the **scale**, here 100. The point is not stored anywhere. It stays at a **fixed** place, and only people know where. This is a **fixed-point number**.
+
+`float` is different: its point can move ("floating point"), so it can hold tiny and huge values. You saw this in "float in depth".
+
+<Ask id="cents-store" />
+
+### Adding is free, multiplying needs one step more
+
+Add two amounts: 250 + 150 = 400. That is 4.00, and it is right.
+
+Now multiply 2.50 by 1.50. The answer must be 3.75.
+
+- 250 * 150 = 37,500. Read as hundredths, that is 375.00. A hundred times too much!
+- Why? Both numbers carried the scale 100, so the product carries it **twice**: 100 * 100.
+- Divide once by the scale: 37,500 / 100 = 375. That is 3.75.
+
+This is the whole secret. **After a multiplication, take one scale out again.**
+
+<Ask id="multiply-by-hand" />
+
+### A scale that computers like
+
+People like 100. For a computer, 256 is better, because it is 2 * 2 * 2 * 2 * 2 * 2 * 2 * 2, eight times the 2. To divide by 256 is to move all bits eight places to the right, and that is one of the simplest things that a processor can do.
+
+So let one whole be **256 parts**:
+
+| Value | Calculation | Stored |
+|---|---|---|
+| 1.0 | 1.0 * 256 | 256 |
+| 0.5 | 0.5 * 256 | 128 |
+| 1.5 | 1.5 * 256 | 384 |
+| -2.25 | -2.25 * 256 | -576 |
+| 0.3 | 0.3 * 256 = 76.8, rounded | **77** |
+
+The last row shows the price. 77 / 256 is 0.30078 and not 0.3. Between two neighbours lies one step of 1/256, about 0.004. Every value that is not on a step moves to the nearest one.
+
+<Ask id="store-quarter" />
+
+### Range against exactness
+
+With a fixed number of bits you have to choose. More bits behind the point: finer steps, but a smaller largest value. Fewer bits: coarse steps, but large values fit.
+
+Move the point yourself. The lab stores the number in 16 bits, as many small devices do:
+
+<FixedLabCai />
+
+<Ask id="choose-bits" />
+
+<Note>
+
+**The idea in three lines**
+
+Store a fraction as a whole number of small equal parts, for example 256 parts for one whole.
+Add as usual. After a multiplication, divide once by the scale.
+More parts make the steps finer, but leave less room for large values.
+
+</Note>
+
+=== inside | Shift, round, and mind the room
+
+### From float to fixed, and back
+
+<Code name="to-fixed" title="Four values with the scale 256" edit />
+
+`1 << 8` is 256: you know the shift from "Bitwise operators". `lroundf` rounds to the nearest whole number and returns a `long`. The conversion happens on your laptop, before the numbers are copied to the board. On the board there is no `float` any more.
+
+### Multiply and shift back
+
+<Trace name="multiply" />
+
+1.5 is 384 and 0.5 is 128. The raw product is 49,152: the scale is in it twice. `>> 8` takes one out: 192, and 192 / 256 is 0.75.
+
+<Ask id="shift-back" />
+
+### Do not cut, round
+
+A shift to the right throws bits away. It always moves down to the next smaller whole number, never to the nearest one. A trick repairs this: **add half of the scale before the shift**. Then everything from the middle on moves up.
+
+Now the interesting part. One product is small, about 1.5 steps, and we add it a hundred times:
+
+<Code name="rounding" title="Three ways to round, a hundred times" edit />
+
+The exact sum is 150.39 steps. Cutting each time loses half a step a hundred times. Rounding each time is not better here: 1.504 becomes 2 every time, always in the same direction. The last way is right: **add the raw products, and shift only once at the end.**
+
+<Ask id="why-once" />
+
+### The room for the product
+
+The raw product is large, because it carries two scales. 200.0 is stored as 51,200, and 51,200 * 51,200 is more than two billion: too large for an `int32_t`. The result would fit, but the way to it does not.
+
+<Code name="wide-product" title="A wide place in the middle" edit />
+
+The cast makes one factor an `int64_t`, so the multiplication is done with 64 bits. After the shift, the result is small again.
+
+<Ask id="cast-place" />
+
+<Deeper title="For the curious: negative numbers and the names of the formats">
+
+In C17, the result of shifting a **negative** number to the right is "implementation-defined": each compiler must say what it does. gcc and the other usual compilers fill in copies of the sign bit, which divides and moves down: -3 `>>` 1 is -2, while -3 / 2 is -1. If your code must work with every compiler, use a division by the scale, and think about the rounding of negative numbers.
+
+Shifting a negative number to the **left** is undefined behaviour in C17. That is why the programs here multiply by `ONE` and do not shift to the left when a value can be negative.
+
+You will meet short names such as **Q8.8**: 8 bits before the point and 8 bits behind it. **Q15** has 15 bits behind the point and holds only values from -1 to just below 1. Some texts count the sign bit and some do not, so look at the definition in the manual.
+
+</Deeper>
+
+=== read | One neuron, twice
+
+Here is a neuron with two inputs. The first function uses `float`, the second only whole numbers. Do it by hand first: 0.3 * 1.5 = 0.45, then -0.25 * 2.0 = -0.5, and the bias is 0.125. Together z = **0.075**.
+
+In fixed point: 77 * 384 = 29,568, and -64 * 512 = -32,768. The sum is -3,200. Add 128, shift by 8: that is -12. Plus the bias 32 gives **20**. And 20 / 256 = 0.078.
+
+<Read />
+
+<Code name="example" title="The same neuron in float and in fixed point" edit />
+
+The two results differ by 0.003, but the decision is the same. Notice what is missing: the `sigmoid`. If we only need yes or no, we do not have to calculate it. Sigmoid is above 0.5 exactly when z is above 0, so a comparison with 0 is enough.
+
+<Ask id="no-sigmoid" />
+
+=== predict | Where is the point?
+
+<Ask id="predict-product" />
+
+<Ask id="predict-cut" />
+
+<Ask id="bug-scale" />
+
+=== write | A multiplication of your own
+
+<Code name="write-it" title="float against fixed" edit />
+
+<Try>
+
+- The result is wrong by about 0.02, more than one step. Which of the two stored numbers causes this? (Compare 77 / 256 with 0.3, and multiply the difference by 30.)
+- Change `BITS` to 12. How large is the difference now?
+- Change `BITS` to 2. What is left of 0.3?
+- Multiply a negative number. Is the result as close as before?
+
+</Try>
+
+=== solve | Whole numbers do the work
+
+<Exercise id="store-it" />
+
+<Exercise id="fixed-neuron" />
+
+<Exercise id="stop-at-the-edge" />
+
+=== judge | Use it well
+
+### When to use fixed point, and when not
+
+- Use it for **money**, for processors without float hardware, and where every device must give exactly the same result.
+- Do not use it on a laptop or phone because "it is faster". Their processors have fast float hardware. Measure first, as you learned in C Advanced.
+- Do not use it when the values differ enormously in size. One fixed step cannot serve 0.0001 and 1,000,000 together. This is what `float` is made for.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Adding numbers with different scales">
+
+<Code name="mixed-scales" title="A bias without its scale" edit />
+
+The compiler sees two whole numbers and is happy. It does not know that one of them counts wholes and the other counts parts. Write the scale into the name or a comment, for example `z_q8`, and convert everything at one place.
+
+</Trap>
+
+<Trap title="The product does not fit">
+
+<Code name="too-large" title="A correct formula, and still a crash" edit />
+
+The final result, 40,000, would fit easily. But the raw product is too large for `int32_t`, and signed overflow is undefined behaviour. The checker of our course stops the program. On a real device there is no checker, only a strange number. Use a wide type in the middle, and calculate the largest possible sum **before** you choose the types.
+
+</Trap>
+
+<Trap title="Trusting one example">
+
+Our neuron gave the same answer in both versions. That is one input. Near z = 0, a small rounding error can change a yes into a no. So run the whole test data through **both** versions and count how often they disagree.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Banks and shops** keep amounts in the smallest unit, or in a special decimal type.
+- **Audio:** the samples of a music CD are 16-bit whole numbers.
+- **Old game consoles** without float hardware moved their 3D worlds with fixed-point numbers.
+- **Small AI chips** calculate with 8-bit whole numbers and shift the results back into range.
+
+### Interview questions
+
+<Interview q="How do you multiply two fixed-point numbers?">
+Multiply the stored whole numbers in a type that is wide enough, because the product carries the scale twice. Then remove one scale: add half of the scale for rounding, and shift right by the number of fraction bits (or divide by the scale).
+</Interview>
+
+<Interview q="What are the advantages of fixed point over float?">
+It needs only whole-number hardware, the step between two values is the same everywhere, and the results are easy to repeat exactly. The price is a small range, and the programmer must watch the scale and the overflow.
+</Interview>
+
+<Interview q="How do you choose the number of fraction bits?">
+Start with the largest value that can occur, also in the middle of a calculation. Give the whole part as many bits as this value needs, plus the sign. The rest goes behind the point. Then compare the results with a float version on real test data.
+</Interview>
+
+### What this connects to
+
+Shifts come from "Bitwise operators", overflow from "Undefined behavior", and the neuron from "One neuron in C". The scale of the last lesson and the scale of this one are the same idea: a whole number, and an agreement about the size of one step. There, each table had its own scale. Here, it is always 1/256.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can store fractions in whole numbers, multiply them without losing the point, and run a neuron on a processor that has never heard of `float`.
+
+<Say who="Mira" role="senior engineer">The sensor sends tenths of a degree: 304 means 30.4. That is fixed point with the scale 10. You have everything for the real task now: watch the temperature, and ring only when something is really wrong.</Say>
+
+The project **Sensor anomaly detector** is open on your course map. It puts the ring buffer and the whole numbers to work.
+
+<Say who="Tomas" role="customer support">One more thing. Customers ask me if our digit reader is "like ChatGPT". What do I tell them?</Say>
+
+**Next time:** the large models that everybody talks about. You already know most of the parts: lists of numbers, weights, sums of products. We put them together with a handful of words.
+
+<Finish />

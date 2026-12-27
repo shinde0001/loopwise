@@ -85,6 +85,24 @@ Tested with the real runner (`tests/unit/advanced-runner.test.ts`). C programs a
 - SQLite: `":memory:"` and a file under `/work` (for example `/work/t.db`) both work. The file is thrown away after the run.
 - Time limits are as for all programs (15 s wall time, 12 s CPU, 900 MB memory). Keep `sleep` short.
 
+### C AI & Real Work
+
+The 4th level (`content/c/ai`, level id `ai`). The student has finished C Advanced, but knows **nothing** about AI and may be afraid of the maths. Every idea starts with a number that can be calculated by hand.
+
+- **Story:** the bank's cash machine team, with Mira (senior engineer) and Tomas (customer support). Two jobs: read digits that customers write by hand on paying-in slips, and notice a cash machine sensor that behaves strangely. No other new characters.
+- **No library, no download, no internet:** plain C17 with `math.h`. Never say that a big model runs here. Python, PyTorch and GPUs only as one sentence in a `Deeper`.
+- **Maths:** no formula without the same thing in words and with real numbers next to it. Say "slope: how much the loss changes when this weight goes up a little", never "derivative" without that. No Greek letters. Sums are written as loops.
+- **The same names everywhere:** `x` the inputs, `y` the label (the right answer), `p` the prediction, `weights`, `bias`, `z` the weighted sum, `loss`, `rate` (learning rate), `epoch`, `sigmoid`. Numbers are `float`, with `f` constants and `expf`, `sqrtf`, `fabsf`. Tables are row by row: `float weights[OUTPUTS][INPUTS]`.
+- **The line** (training lessons): `x` = customers of a day in hundreds, `y` = boxes of notes that the machine needs. The clean data is (1, 3), (2, 5), (3, 7), (4, 9), so the perfect line is `p = 2 * x + 1`. The start is always weight 0 and bias 0. Loss is the mean of the squared errors.
+- **The digits:** pictures of 5 by 5 pixels, 1 for ink and 0 for paper, written in the code as five strings of `#` and `.`. The digits used are 0, 1 and 7. Labels are 0, 1, 7; the outputs of the network have the places 0, 1, 2. The network: 25 inputs, a few hidden neurons (at most 8), 3 outputs, all with sigmoid; the answer is the place of the biggest output.
+- **The sensor:** the temperature inside the machine, in degrees, one value a minute, normally about 30.
+- **The same result on every run:** never `rand()` or the clock. Start weights come from our own generator:
+  `static unsigned seed = 1; float random_weight(void) { seed = seed * 1103515245u + 12345u; return ((seed >> 16) & 0x7fff) / 32768.0f - 0.5f; }`
+  Print with `%.2f` or `%.3f`, and never a value that lies near a rounding edge. A program trains in less than a second.
+- **Honest numbers:** every accuracy or loss in a text comes from a real run of the program shown. A result on a handful of pictures proves nothing about real customers: say so where it matters.
+- **Shared ideas:** the lessons on data, training, testing and use after training will be reused for other languages. So the step `understand` explains the idea without C; the C comes in `inside` and later.
+- "Building logic from bits" is a lesson of C Intermediate. Refer back to it, do not repeat it.
+
 ## Python lessons
 
 Everything above is valid for Python too, with these differences. Where the C lessons say "compile", think again: Python has no such step for the student.

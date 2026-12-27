@@ -1,0 +1,353 @@
+id: memory-limits
+title: Living with little memory
+tagline: Count the bytes of a network before you write it, and make it fit into a very small computer.
+minutes: 32
+concepts: [byte-budget, fixed-arrays, ring-buffer, quantization]
+requires: [arrays-of-weights, a-small-network]
+goals:
+  - Count the numbers of a network, and the bytes that they need as float and as int8_t
+  - Tell the permanent memory from the working memory of a small device, and say what belongs where
+  - Work through an endless stream of readings with a small ring buffer of fixed size
+  - Store weights in one byte with a scale, and say what is lost
+example:
+  output: |
+    minute 1: 30.0, mean of the last 1: 30.00
+    minute 2: 30.5, mean of the last 2: 30.25
+    minute 3: 29.5, mean of the last 3: 30.00
+    minute 4: 30.0, mean of the last 4: 30.00
+    minute 5: 30.0, mean of the last 5: 30.00
+    minute 6: 35.0, mean of the last 5: 31.00
+    minute 7: 36.0, mean of the last 5: 32.10
+    a whole day:  5760 bytes
+    the ring:     20 bytes
+  lines:
+    "3": "The number of places in the ring. An `enum` constant can be the size of an array, and it needs no memory."
+    "5": "The ring. It is `static`, outside of every function, so its size is fixed before the program starts and it begins with zeros."
+    "6": "How many readings have come so far. This number grows, but the ring does not."
+    "8": "Takes one new reading and returns the mean of the readings that are still kept."
+    "9": "`count % WINDOW` goes 0, 1, 2, 3, 4 and then 0 again. So the new reading replaces the oldest one."
+    "10": "One more reading has arrived."
+    "11": "In the first minutes, fewer than five places are filled. After that, all five are."
+    "12": "The sum starts at zero."
+    "13": "Visits only the places that are filled."
+    "14": "Adds the reading in this place. The order does not matter for a mean."
+    "16": "The sum divided by the number of readings in it."
+    "20": "Seven minutes from the sensor. Normal is about 30 degrees, and the last two are higher."
+    "21": "Bytes of the whole array divided by the bytes of one element: 7."
+    "22": "Once for each minute."
+    "23": "Puts the reading into the ring and gets the new mean."
+    "24": "People count minutes from 1. The mean belongs to at most `WINDOW` readings."
+    "26": "What an array for a whole day would need: 1,440 minutes, 4 bytes each."
+    "27": "What the ring needs, however many days the program runs."
+demos:
+  count-bytes: { output: "weights into the hidden neurons: 200\nweights into the outputs:        24\nbiases:                          11\nnumbers in the network:          235\nbytes as float:                  940\nbytes as int8_t:                 235\n" }
+  quantize: { output: "scale: 0.010\n 0.500 is kept as   50, and read back as  0.500\n-1.270 is kept as -127, and read back as -1.270\n 0.020 is kept as    2, and read back as  0.020\n 0.304 is kept as   30, and read back as  0.300\n16 bytes became 4 bytes\n" }
+  small-reader: { output: "it is a 0\nit is a 1\nit is a 7\n61 bytes\n" }
+  ring-walk: { output: "the ring holds 30 38 37\nthe next reading goes to place 0\n" }
+  fixed-room: { output: "fixed for ever: 200 bytes\nchanges at work: 144 bytes of 1000\n" }
+  small-sum: { output: "sum in an int8_t: 14\nsum in an int:    270\n" }
+  spoiled-sum: { output: "mean from the sum that is kept: 23.50\nmean from a fresh sum:          30.00\n" }
+  write-it: { output: "minute 4: mean 30.00\nminute 5: mean 33.00\nminute 6: mean 33.00\nminute 7: mean 33.00\nminute 8: mean 33.00\nminute 9: mean 30.00\nmemory for the readings: 16 bytes\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: byte-budget
+    prompt: "A day has 1,440 minutes, and a `float` has 4 bytes here. How many bytes does one day of temperatures need?"
+    options:
+      - { text: "1,440 bytes, so it nearly fits", why: "That would be one byte for each minute. How many bytes does one `float` take?", mistake: element-is-byte }
+      - { text: "5,760 bytes, almost six times the free working memory", correct: true }
+      - { text: "360 bytes, so there is a lot of room", why: "This divides by 4. Does a larger type need more memory or less?", mistake: size-divided }
+    explain: "1,440 * 4 = 5,760 bytes, and only 1,000 are free. Counting takes ten seconds, and it saves you a program that can never run."
+  - id: which-memory
+    type: choice
+    concept: fixed-arrays
+    prompt: "The network is trained, and the board only uses it. Which of these numbers must be in the **working** memory?"
+    options:
+      - { text: "The weights, because they are used all the time", why: "Used often is not the same as changed. Does a trained weight change while the board works?", mistake: used-is-changed }
+      - { text: "The biases, because there is one for each neuron", why: "A bias was found in training, exactly like a weight. What happens to it afterwards?", mistake: used-is-changed }
+      - { text: "The last temperatures, because there is a new one every minute", correct: true }
+    explain: "The question is: does it change while the board works? The readings do. Weights and biases were changed during training, but now they are only read."
+  - id: count-weights
+    type: blank
+    concept: byte-budget
+    prompt: "A smaller network has 25 inputs, **4** hidden neurons and 3 outputs, and one bias for each neuron. How many numbers does it have? ____"
+    accept: ["119"]
+    hint: "25 * 4 weights, then 4 * 3 weights, then 4 + 3 biases."
+    explain: "100 + 12 + 7 = 119. Half of the hidden neurons means about half of the numbers, because nearly all weights sit between the inputs and the hidden neurons."
+  - id: ring-place
+    type: choice
+    concept: ring-buffer
+    prompt: "A ring has 5 places, 0 to 4, and the first reading goes to place 0. To which place does the **eighth** reading go?"
+    options:
+      - { text: "Place 2", correct: true }
+      - { text: "Place 3", why: "Readings are counted from 1, places from 0. Write the first five pairs down.", mistake: off-by-one }
+      - { text: "Place 7", why: "Is there a place 7 in a ring with five places?", mistake: ring-grows }
+    explain: "The eighth reading has the index 7, and 7 % 5 is 2. It replaces the third reading, the oldest one at this moment."
+  - id: quantize-one
+    type: blank
+    concept: quantization
+    prompt: "The scale is 0.01. Which whole number is stored for the weight **-0.418**? ____"
+    accept: ["-42"]
+    hint: "Divide by 0.01, that is, multiply by 100. Then round to the nearest whole number."
+    explain: "-0.418 / 0.01 = -41.8, and the nearest whole number is -42. Read back, it is -0.42: wrong by 0.002, less than half a step."
+  - id: why-fixed
+    type: choice
+    concept: fixed-arrays
+    prompt: "What is the main gain of arrays with a fixed size on a small device?"
+    options:
+      - { text: "They need no memory until they are used for the first time", why: "Their room is reserved from the start. Is this a problem or an advantage here?", mistake: fixed-is-free }
+      - { text: "The need is known before the program runs, so it cannot run out later", correct: true }
+      - { text: "They can become larger when more readings arrive", why: "Which word in the question says the opposite?", mistake: ring-grows }
+    explain: "A program that fits when it is built still fits on day 200, as long as the stack has enough room too. The price: you must decide the largest size in advance."
+  - id: ring-content
+    type: choice
+    concept: ring-buffer
+    prompt: "At the end the ring of the trace holds 30, 38, 37 in the places 0, 1, 2, and the next reading goes to place 0. Which reading is the **oldest**?"
+    options:
+      - { text: "The 37, because it stands last", why: "The place in the array is not the age. Which one was written in the last round?", mistake: place-is-age }
+      - { text: "The 38, because it is the largest", why: "Size has nothing to do with age. When was place 1 written?", mistake: place-is-age }
+      - { text: "The 30, because its place is the next to be overwritten", correct: true }
+    explain: "The place that is written next always holds the oldest value, once the ring is full. The order in the array is not the order in time."
+  - id: one-large-weight
+    type: choice
+    concept: quantization
+    prompt: "A table has the weights 0.3, 0.2 and 0.1. Now one weight of **127.0** is added, and all share one scale. What happens to the three small weights?"
+    options:
+      - { text: "They are stored as 0, because one step is now 1.0", correct: true }
+      - { text: "Nothing, because each weight is rounded on its own", why: "The rounding is separate. But what do all four of them share?", mistake: scale-not-shared }
+      - { text: "They become more exact, because the scale is larger", why: "The scale is the size of one step. Do larger steps catch small differences better?", mistake: large-scale-exact }
+    explain: "127.0 / 127 = 1.0. In steps of 1.0, the values 0.3, 0.2 and 0.1 all round to 0. One extreme weight can wipe out its neighbours. Large programs therefore use one scale for each small group."
+  - id: predict-sizes
+    type: output
+    concept: byte-budget
+    prompt: "The same six numbers, in two types. What does this print?"
+    code: |
+      #include <stdint.h>
+      #include <stdio.h>
+
+      int main(void) {
+          float a[2][3] = {{0}};
+          int8_t b[2][3] = {{0}};
+          printf("%zu %zu", sizeof a, sizeof b);
+          return 0;
+      }
+    answer: "24 6"
+    hint: "How many elements has a table with 2 rows of 3? Then multiply by the bytes of one element."
+    explain: "6 elements with 4 bytes are 24 bytes. 6 elements with 1 byte are 6 bytes."
+  - id: predict-overwrite
+    type: output
+    concept: ring-buffer
+    prompt: "Seven values go into three places. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int ring[3] = {0};
+          for (int i = 0; i < 7; i++) {
+              ring[i % 3] = i * 10;
+          }
+          printf("%d %d %d", ring[0], ring[1], ring[2]);
+          return 0;
+      }
+    answer: "60 40 50"
+    hint: "Which values of i give the rest 0? The last of them wins. Then the same for 1 and 2."
+    explain: "Place 0 gets 0, 30 and 60. Place 1 gets 10 and 40. Place 2 gets 20 and 50. The last three values are kept, but not in the order of time."
+  - id: bug-ring
+    type: bug
+    concept: ring-buffer
+    prompt: "This program should keep the last 4 readings for as long as it runs. After some minutes it writes outside of the array. Choose the wrong line."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int ring[4] = {0};
+          int count = 0;
+          int reading;
+          while (scanf("%d", &reading) == 1) {
+              ring[count] = reading;
+              count++;
+          }
+          printf("%d\n", ring[0]);
+          return 0;
+      }
+    line: 8
+    hint: "`count` becomes 4, 5, 6 and so on. Which places does the array have?"
+    explain: "The place must come back to 0: `ring[count % 4]`. `count` itself may go on growing, because it says how many readings have arrived."
+  - id: predict-back
+    type: output
+    concept: quantization
+    prompt: "A weight is stored in one byte and read back. What does this print?"
+    code: |
+      #include <math.h>
+      #include <stdint.h>
+      #include <stdio.h>
+
+      int main(void) {
+          float scale = 0.5f;
+          int8_t small = (int8_t)roundf(3.6f / scale);
+          printf("%d %.1f", small, small * scale);
+          return 0;
+      }
+    answer: "7 3.5"
+    hint: "3.6 divided by 0.5 is 7.2. What does roundf make of it?"
+    explain: "7.2 is rounded to 7, and 7 * 0.5 is 3.5. The 0.1 is lost, and no calculation can bring it back."
+exercises:
+  - id: network-size
+    title: Does the network fit?
+    level: warm-up
+    concept: byte-budget
+    story: Before anyone writes code for the board, Mira wants a small tool that says whether a network has a chance.
+    task: "Read four whole numbers: inputs, hidden neurons, outputs, and the free bytes. Each neuron (hidden and output) has one weight for each of its inputs, and one bias. The starter prints the two lines for you, for example `float: 940 bytes, fits` and `int8_t: 235 bytes, fits`. Calculate `numbers`."
+    hints:
+      - "How many arrows go into one hidden neuron? How many hidden neurons are there?"
+      - "There are three parts: the weights into the hidden neurons, the weights into the outputs, and the biases of both."
+      - "`inputs * hidden + hidden * outputs + hidden + outputs`"
+    tests:
+      - { stdin: "25 8 3 2000", expect: "float: 940 bytes, fits\nint8_t: 235 bytes, fits", about: "the larger digit network" }
+      - { stdin: "25 32 3 2000", expect: "float: 3724 bytes, too large\nint8_t: 931 bytes, fits", about: "a network that fits only with small numbers" }
+      - { stdin: "2 1 1 20", expect: "float: 20 bytes, fits\nint8_t: 5 bytes, fits", hidden: true, about: "exactly full" }
+      - { stdin: "100 50 10 2000", expect: "float: 22240 bytes, too large\nint8_t: 5560 bytes, too large", hidden: true, about: "too large in both ways" }
+    solutionNotes: "The product inputs * hidden decides nearly everything. The scale of the small weights is left out here: it is only a few bytes."
+  - id: highest-of-four
+    title: The highest of the last four
+    level: core
+    concept: ring-buffer
+    story: The service team does not want a mean. They want to see the highest temperature of the last four minutes, every minute.
+    task: "Read whole-number temperatures until the input ends. After each one, print the highest of the last four readings (or of all readings, as long as there are fewer than four). Keep at most four readings in an array."
+    hints:
+      - "The starter already puts each reading into the ring. Which places hold real readings after the first, the second and the tenth reading?"
+      - "Calculate how many places are filled: `count`, but never more than `WINDOW`. Then search for the highest value among these places."
+      - "`int highest = ring[0]; for (int i = 1; i < filled; i++) { if (ring[i] > highest) { highest = ring[i]; } }`"
+    mustUse: [{ pattern: "%\\s*(WINDOW|4)|(==|>=)\\s*(WINDOW|4)", say: "The output is right. Now let the place in the ring come back to 0 after the last place." }]
+    tests:
+      - { stdin: "30 34 31 30 29 28", expect: "30\n34\n34\n34\n34\n31", about: "a high value enters and leaves" }
+      - { stdin: "31", expect: "31", about: "a single reading" }
+      - { stdin: "-5 -7 -9 -6 -8 -10", expect: "-5\n-5\n-5\n-5\n-6\n-6", hidden: true, about: "temperatures below zero" }
+      - { stdin: "1 2 3 4 5 6 7 8 9", expect: "1\n2\n3\n4\n5\n6\n7\n8\n9", hidden: true, about: "a longer stream that always rises" }
+      - { stdin: "9 8 7 6 5 4 3 2 1", expect: "9\n9\n9\n9\n8\n7\n6\n5\n4", hidden: true, about: "a longer stream that always falls" }
+    solutionNotes: "Starting with `highest = 0` fails for temperatures below zero. Starting with the first place works, because place 0 is filled from the first reading on."
+  - id: small-neuron
+    title: A neuron with weights of one byte
+    level: stretch
+    required: false
+    concept: quantization
+    story: Mira wants to see the whole way once, from float weights to a weighted sum of whole numbers.
+    task: "Read three weights (decimal numbers), then three whole-number inputs. The scale is the largest weight without its sign, divided by 127. Store each weight divided by the scale, rounded, in an `int8_t`. Add the products of stored weight and input in an `int`. Print the three stored weights, and then `z = ` with the sum times the scale, with two places. If all weights are 0, print `0 0 0` and `z = 0.00`."
+    hints:
+      - "Do it in four small loops or steps: the largest value, the scale, the stored weights, the sum. Which value do you need first?"
+      - "`fabsf` removes the sign and `roundf` rounds to the nearest whole number. Before you divide by the scale, ask what happens when it is 0."
+      - "`float scale = biggest / 127.0f; small[i] = (int8_t)roundf(weights[i] / scale); sum += small[i] * x[i];`, and at the end print `sum * scale`."
+    mustUse: [{ pattern: "\\b(l?roundf?|lroundf?)\\s*\\(", say: "The output is right. Use a rounding function, so that it works for negative weights as well." }]
+    tests:
+      - { stdin: "0.5 -1.27 0.02 1 1 0", expect: "50 -127 2\nz = -0.77", about: "a scale of 0.01" }
+      - { stdin: "0 0 0 1 2 3", expect: "0 0 0\nz = 0.00", about: "no weights at all" }
+      - { stdin: "-0.254 0.1 0.03 3 0 10", expect: "-127 50 15\nz = -0.46", hidden: true, about: "the largest weight is negative" }
+      - { stdin: "1.27 0.304 0.108 100 100 100", expect: "127 30 11\nz = 168.00", hidden: true, about: "large inputs: the sum does not fit into one byte" }
+    solutionNotes: "In the last test the exact result is 168.2, and the small weights give 168.0. The multiplication with the scale happens only once, at the end. All the work before it is done with whole numbers."
+ownWords:
+  prompt: "Explain to a friend who has never programmed: how can a tiny computer with almost no memory watch a temperature for years, and why may its numbers be a little inexact? Use a picture from daily life."
+  model: "Imagine a small whiteboard with room for five numbers. Every minute I write the new temperature over the oldest one. After years the board is still not full, and I can always compare the new value with the last five. The important numbers of the model are rounded, like prices rounded to ten cents: they need less room, and the decision is usually the same. But I have to test that it really is, because rounding always loses something."
+check:
+  - id: c-bytes
+    type: choice
+    concept: byte-budget
+    prompt: "A network has 500 weights and biases. The board has 1,000 free bytes for them. Which statement is right?"
+    options:
+      - { text: "It fits as `float`, because 500 is less than 1,000", why: "500 is a count of numbers. What is the unit of the 1,000?", mistake: element-is-byte }
+      - { text: "It fits in no type, because every weight needs 4 bytes", why: "Is there a type with fewer bytes that can still hold a rounded weight?", mistake: one-type-only }
+      - { text: "It does not fit as `float`, but it fits as `int8_t`", correct: true }
+    explain: "As float: 2,000 bytes. As int8_t: 500 bytes, plus a few bytes for the scale."
+  - id: c-ring
+    type: output
+    concept: ring-buffer
+    prompt: "Five readings, two places. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int readings[5] = {30, 31, 32, 40, 33};
+          int ring[2] = {0};
+          for (int m = 0; m < 5; m++) {
+              ring[m % 2] = readings[m];
+          }
+          printf("%d %d", ring[0], ring[1]);
+          return 0;
+      }
+    answer: "33 40"
+    hint: "The even indexes 0, 2, 4 go to place 0, and the odd ones to place 1."
+    explain: "Place 0 gets 30, 32 and 33. Place 1 gets 31 and 40. The last two readings are kept."
+  - id: c-step
+    type: blank
+    concept: quantization
+    prompt: "Fill the gap so that the biggest weight is stored as 127, and the program prints 127."
+    code: |
+      #include <math.h>
+      #include <stdint.h>
+      #include <stdio.h>
+
+      int main(void) {
+          float biggest = 2.54f;
+          float scale = ____;
+          int8_t small = (int8_t)roundf(biggest / scale);
+          printf("%d", small);
+          return 0;
+      }
+    accept: ["biggest / 127.0f", "biggest / 127", "biggest / 127.0", "biggest / 127.f", "2.54f / 127.0f", "2.54f / 127", "0.02f", "0.02"]
+    hint: "The whole range from 0 to the biggest weight is divided into 127 steps."
+    explain: "The scale is the size of one step: 2.54 / 127 = 0.02. Then the biggest weight is 127 steps."
+  - id: c-sum-type
+    type: choice
+    concept: quantization
+    prompt: "Weights are stored as `int8_t`. Which type should the **sum** of their products have?"
+    options:
+      - { text: "`int8_t` too, because all parts have this type", why: "What is the largest value of an `int8_t`, and what is 100 * 100?", mistake: narrow-sum }
+      - { text: "`int` or `int32_t`, because the products are much larger", correct: true }
+      - { text: "`char`, because it needs the least memory", why: "There is only one sum. Is it worth saving three bytes for it?", mistake: narrow-sum }
+    explain: "One product can already reach about 16,000. The table is long, so its type must be small. The sum is a single variable, so it can be wide."
+  - id: c-order
+    type: order
+    concept: quantization
+    prompt: "Put the steps in order: from a table of `float` weights to a tested small model."
+    lines:
+      - Find the largest weight without its sign
+      - Divide it by 127 to get the scale
+      - Divide every weight by the scale and round
+      - Store the whole numbers and the scale
+      - Measure the accuracy again with the test data
+    extra: ["Train the network again with whole numbers only"]
+    hint: "You cannot round before you know the size of one step."
+    explain: "Largest value, scale, rounding, storing, and then a new measurement. The last step is the one that people forget."
+  - id: c-bug-mean
+    type: bug
+    concept: ring-buffer
+    prompt: "In minute 1 the reading is 30, but the program prints a mean of 6. Choose the wrong line."
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int ring[5] = {30, 0, 0, 0, 0};
+          int count = 1;
+          int sum = 0;
+          for (int i = 0; i < count; i++) {
+              sum += ring[i];
+          }
+          printf("%d\n", sum / 5);
+          return 0;
+      }
+    line: 10
+    hint: "How many readings are in the sum?"
+    explain: "Only one reading has arrived, so the sum must be divided by `count`. Otherwise four empty places count as 0 degrees."
+  - id: c-where
+    type: choice
+    concept: fixed-arrays
+    prompt: "A program for the board uses only arrays with a fixed size. What can the team know before the first machine gets it?"
+    options:
+      - { text: "How many bytes the arrays need, on every day", correct: true }
+      - { text: "That no reading will ever be wrong", why: "The size of an array says nothing about the values in it.", mistake: size-is-quality }
+      - { text: "That the model answers as well as with `float`", why: "How do you find out whether a model answers well?", mistake: size-is-quality }
+    explain: "The compiler knows the sizes, and `_Static_assert` can even compare them with the budget. Good values and good answers must be tested separately."
+references:
+  - { title: "cppreference: fixed width integer types", url: "https://en.cppreference.com/w/c/types/integer" }
+  - { title: "cppreference: _Static_assert", url: "https://en.cppreference.com/w/c/language/_Static_assert" }
+  - { title: "Wikipedia: Circular buffer", url: "https://en.wikipedia.org/wiki/Circular_buffer" }
+  - { title: "Wikipedia: Microcontroller", url: "https://en.wikipedia.org/wiki/Microcontroller" }

@@ -1,0 +1,339 @@
+id: how-llama-cpp-works
+title: "How tools like llama.cpp run big models on a laptop"
+tagline: One file, small weights, and the same multiplication for each new token. You have built all of it before.
+minutes: 35
+concepts: [model-file, memory-mapping, quantization, token-loop]
+requires: [saving-a-model, memory-limits, how-chat-models-work]
+goals:
+  - Say what is in a model file, and why mapping it is better than copying it
+  - Calculate the size of a model from the number of weights and the bits for each weight
+  - Shrink weights with one scale for each block, and pack two of them into one byte
+  - Write the loop that produces one token after another, with an end and a limit
+example:
+  output: |
+    60 bytes became 15 bytes and one scale
+    the machine counts notes .
+  lines:
+    "1": "`roundf`, `fabsf` and `fmaxf` come from this header."
+    "2": "The type `int8_t`, a whole number in one byte, comes from this header."
+    "5": "Five words, three numbers for each list, and the number of the token that ends the text."
+    "7": "The vocabulary. The place in this table is the token number."
+    "8": "One list of numbers for each token, made by hand. They are exact small values, so only the weights below are shrunk."
+    "9": "The weights, one row for each possible next word. A real model has many such tables, and they are huge."
+    "10": "The row for `the`. All three weights are negative, so the model hardly ever writes it here."
+    "11": "The row for `machine`. It fits to the list (1, 0, 0), which belongs to `the`."
+    "12": "The row for `counts`. It fits to the list of `machine`."
+    "13": "The row for `notes`. It fits to the list of `counts`."
+    "14": "The row for the full stop. Two large negative weights and the negative list of `notes` give a positive score."
+    "15": "The end of the table: 5 rows with 3 weights each."
+    "17": "Fills the small table and returns the scale. The whole table is one block here."
+    "18": "The largest weight so far, without its sign."
+    "19": "Once for each row."
+    "20": "Once for each weight in the row."
+    "21": "`fmaxf` gives the larger one of two `float` values, and `fabsf` removes the sign."
+    "24": "The size of one step. Here it is 1.27 / 127, so 0.01."
+    "25": "A second walk over all rows."
+    "26": "And over all weights in each row."
+    "27": "How many steps is this weight? Rounded to the nearest whole number, it fits into one byte."
+    "30": "Without the scale nobody could read the small numbers."
+    "33": "Gets the current token and returns the most likely next one."
+    "34": "The best word so far."
+    "35": "Starts lower than any score of this model, so that the first word always wins at first."
+    "36": "Once for each word of the vocabulary: one row of the matrix."
+    "37": "The sum for this row."
+    "38": "Once for each number of the list."
+    "39": "Small weight times list number. This is the matrix multiplication that takes nearly all the time in a real program."
+    "41": "The scale is needed only once for each row, after the sum."
+    "42": "Is this word better than the best one so far?"
+    "43": "Keeps the new best score."
+    "44": "And the word that belongs to it."
+    "47": "The winner. A real program would often draw with the chances instead."
+    "51": "The shrunken table, one byte for each weight."
+    "52": "Fills it. After this line, the `float` weights are not used any more."
+    "53": "15 weights: 60 bytes before, 15 bytes after."
+    "55": "The text starts with token 0, `the`."
+    "56": "Prints the start."
+    "57": "One round for each new token. It ends at the full stop, or after 10 rounds."
+    "58": "The output of one round is the input of the next one."
+    "59": "Prints the new word at once. This is why answers appear piece by piece."
+    "61": "Ends the line."
+demos:
+  mapping: { output: "kind: TINY\nweights: 50 -30 0 ... -127\n" }
+  sizes: { output: "32 bits for each weight: 28.0 billion bytes\n16 bits for each weight: 14.0 billion bytes\n 8 bits for each weight: 7.0 billion bytes\n 4 bits for each weight: 3.5 billion bytes\n" }
+  blocks: { output: "the first four weights:       0.10 -0.21  0.35  0.30\none scale for all 8 (step 0.40):  0.00 -0.40  0.40  0.40\ntheir own scale     (step 0.05):  0.10 -0.20  0.35  0.30\n" }
+  pack: { output: "one byte: 0x5D\ntwo weights: 5 and -3\n" }
+  remember: { output: "lists calculated without memory: 21\nlists calculated with memory:    6\n" }
+  going-round: { output: "very good and very good and very good \n" }
+  write-it: { output: "cards are safe .\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: quantization
+    prompt: "7 billion weights, 4 bytes each. How much memory is needed for the weights alone?"
+    options:
+      - { text: "About 28 billion bytes, 28 gigabytes", correct: true }
+      - { text: "About 7 billion bytes, 7 gigabytes", why: "That would be one byte for each weight. How many has a `float` here?", mistake: element-is-byte }
+      - { text: "About 28 million bytes, 28 megabytes", why: "A billion is a thousand millions. How many zeros has 7 billion?", mistake: wrong-unit }
+    explain: "7 billion * 4 = 28 billion. It is the same calculation as for the 61 numbers of the digit network, only with more zeros."
+  - id: file-parts
+    type: choice
+    concept: model-file
+    prompt: "Why must the vocabulary of tokens travel together with the weights?"
+    options:
+      - { text: "The words need more room than the weights, so they must be packed together", why: "Compare a list of some hundred thousand short pieces with billions of weights.", mistake: vocabulary-is-large }
+      - { text: "Row 312 of a table belongs to one exact piece of text, and only this list says which", correct: true }
+      - { text: "Without the words the computer could not multiply the matrices", why: "Which part of the multiplication uses letters?", mistake: letters-in-math }
+    explain: "With another list the calculation would run without an error, and the output would be nonsense. The same danger exists for your digit reader, if the order of the labels is lost."
+  - id: mmap-first
+    type: choice
+    concept: memory-mapping
+    prompt: "A program maps a file of 4 gigabytes and then reads only the first 100 bytes. What has the system brought from the disk?"
+    options:
+      - { text: "The whole file, because it was mapped completely", why: "When does the system bring a part of the file? At the call, or at the first touch?", mistake: mapping-is-copy }
+      - { text: "Exactly 100 bytes, because nothing more was used", why: "The system works with larger units. Think of a book: can you turn a single letter?", mistake: page-size-ignored }
+      - { text: "A small part around these bytes, and not the whole file", correct: true }
+    explain: "The system works with **pages**, often 4,096 bytes each, and it may bring some neighbours in advance. The rest stays on the disk until somebody touches it."
+  - id: half-byte
+    type: choice
+    concept: quantization
+    prompt: "In a block of 32 weights one is very large, and the others are small. The next blocks have only small weights. Each block has its own scale. Who suffers?"
+    options:
+      - { text: "Only the small weights in the block with the large one", correct: true }
+      - { text: "All small weights of the model, because rounding spreads", why: "Which numbers does a block use for its rounding? Any from other blocks?", mistake: scale-not-shared }
+      - { text: "Nobody, because the large weight gets more bits", why: "Every weight in the block has the same number of bits. What do they share?", mistake: scale-not-shared }
+    explain: "The large weight makes the steps of its own block coarse. In every other block, the scale still fits to the small weights."
+  - id: what-limits
+    type: choice
+    concept: token-loop
+    prompt: "A model file has 4 gigabytes, and nearly all of it is read for each token. The memory of a laptop delivers 40 gigabytes in one second. What is the **most** tokens in a second, whatever the processor can do?"
+    options:
+      - { text: "About 160", why: "Do the weights have to come 40 times for one token, or how often do 4 gigabytes fit into 40?", mistake: wrong-division }
+      - { text: "About 10", correct: true }
+      - { text: "There is no limit from the memory", why: "Where are the weights before the processor can multiply them?", mistake: memory-is-free }
+    explain: "40 / 4 = 10. The numbers are only an example, but the calculation is real: smaller weights do not only save room, they also make each token quicker, because fewer bytes must travel."
+  - id: mmap-kind
+    type: choice
+    concept: memory-mapping
+    prompt: "In the demo, what does the pointer `map` point to?"
+    options:
+      - { text: "To the first weight, the number 50", why: "What was written first into the file?", mistake: header-forgotten }
+      - { text: "To a copy of the file that `malloc` has reserved", why: "Do you find a `malloc` in the program?", mistake: mapping-is-copy }
+      - { text: "To the first byte of the file, the letter `T`", correct: true }
+    explain: "The array starts where the file starts, with the four letters. That is why the weights begin at `map + 4`. A real file has a table that says where each matrix begins."
+  - id: unpack
+    type: blank
+    concept: quantization
+    prompt: "Two weights are packed as in the demo: 8 is added to each, the first is in the right half and the second in the left half. The byte is `0xA7`. What is the **first** weight? ____"
+    accept: ["-1"]
+    hint: "The right half is the digit 7. Now take the 8 away."
+    explain: "7 - 8 = -1. The left half is A, that is 10, and 10 - 8 = 2 is the second weight."
+  - id: cache-price
+    type: choice
+    concept: token-loop
+    prompt: "Why may the program keep the keys and values of earlier tokens, instead of calculating them again?"
+    options:
+      - { text: "Attention looks only backwards, so a new token at the end does not change them", correct: true }
+      - { text: "They are nearly the same, and small differences do not matter", why: "They are exactly the same. What could change them, and can it happen?", mistake: cache-inexact }
+      - { text: "Earlier tokens are not needed any more, so their values are free", why: "What does attention do for the new token?", mistake: past-not-needed }
+    explain: "The past is finished. Each new token only adds its own key and value to the store. That is why the memory for a long conversation grows and grows."
+  - id: only-last
+    type: choice
+    concept: token-loop
+    prompt: "Our five-word model gets the texts \"the machine\" and \"a green machine\". What can it do differently after the word `machine`?"
+    options:
+      - { text: "It can use the word `green`, because it was written before", why: "Look at the parameters of `next_token`. Which words does it get?", mistake: toy-has-attention }
+      - { text: "Nothing: it sees only the last token, so the next word is the same", correct: true }
+      - { text: "It gives other chances, because the second text is longer", why: "Where in the function is the length of the text?", mistake: toy-has-attention }
+    explain: "`next_token` gets one token number. Without attention, the rest of the text does not exist for it. This is the great difference between our toy and a transformer."
+  - id: predict-loop
+    type: output
+    concept: token-loop
+    prompt: "`next[i]` is the token after token `i`, and 0 is the end. What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          int next[4] = {0, 3, 0, 2};
+          int token = 1;
+          while (token != 0) {
+              printf("%d", token);
+              token = next[token];
+          }
+          return 0;
+      }
+    answer: "132"
+    hint: "Start with 1. What stands in `next[1]`?"
+    explain: "1, then `next[1]` is 3, then `next[3]` is 2, then `next[2]` is 0 and the loop ends."
+  - id: predict-size
+    type: blank
+    concept: quantization
+    prompt: "A model has 3 billion weights with 4 bits each. How many **billion bytes** are that, without the scales? ____"
+    accept: ["1.5"]
+    hint: "Two weights fit into one byte."
+    explain: "3 billion / 2 = 1.5 billion bytes. As `float`, it would be 12 billion."
+  - id: bug-endless
+    type: bug
+    concept: token-loop
+    prompt: "Some models never produce the end token `END`, and then this function never returns. In which line is the **limit** for the length missing?"
+    code: |
+      int write_text(int token) {
+          int length = 0;
+          while (token != END) {
+              print_token(token);
+              token = next_token(token);
+              length++;
+          }
+          return length;
+      }
+    line: 3
+    hint: "Which line decides whether there is another round?"
+    explain: "`while (token != END && length < LIMIT)`. A model is not a promise. The program around it must always be able to stop."
+  - id: not-better
+    type: choice
+    concept: quantization
+    prompt: "A colleague shrinks a model to 4 bits, asks it three questions, and says: \"It is as good as before.\" What is the best reply?"
+    options:
+      - { text: "That is right, because rounding never changes the largest score", why: "Imagine two scores that are nearly equal. What can a small error do?", mistake: rounding-harmless }
+      - { text: "That cannot be, because 4 bits are always too few", why: "\"Always\" is a strong word. How could you find out for this model?", mistake: bits-too-few }
+      - { text: "Compare both versions on many questions of your real task first", correct: true }
+    explain: "Three answers prove nothing, in either direction. You know the method from the module about testing: a fixed test set, the same measure, both versions."
+exercises:
+  - id: file-size
+    title: Will it fit?
+    level: warm-up
+    concept: quantization
+    story: Tomas wants to know which models could fit on which laptop, before anyone downloads a large file.
+    task: "Read the number of weights in **millions** (up to 500,000) and the bits for each weight (32, 16, 8 or 4). Calculate the bytes of all weights. The starter prints them in millions, for example `3500 million bytes`."
+    hints:
+      - "How many weights share one byte with 4 bits? How many bytes has a weight with 16 bits?"
+      - "Millions to weights: times 1,000,000. Then times the bits, then divided by 8. Which type can hold such a number?"
+      - "`long long bytes = millions * 1000000 * bits / 8;`. `millions` is a `long long`, so the whole calculation is wide."
+    tests:
+      - { stdin: "7000 4", expect: "3500 million bytes", about: "7 billion weights with 4 bits" }
+      - { stdin: "7000 16", expect: "14000 million bytes", about: "the same model with 16 bits" }
+      - { stdin: "1 4", expect: "0 million bytes", hidden: true, about: "a very small model: half a million is cut to 0" }
+      - { stdin: "500000 32", expect: "2000000 million bytes", hidden: true, about: "the largest input" }
+    solutionNotes: "`bits / 8` in whole numbers would be 0 for 4 bits, so multiply first and divide last. The real file is a little larger, because of the scales, the vocabulary and the tables."
+  - id: write-until-the-end
+    title: Until the end, or until the limit
+    level: core
+    concept: token-loop
+    story: This loop is the heart of every program that lets a language model write.
+    task: "Read a table of 4 rows with 4 scores (row = current token, column = next token), then the first token and the limit. Token 0 is the end. Repeat: find the token with the highest score in the row of the current token (the first one, if several are equal), print its number, and make it the current token. Stop when the current token is 0, or after `limit` new tokens. At the end print `finished` if the current token is 0, or else `cut off`."
+    hints:
+      - "Which two reasons can end the loop? Can the very first token already be the end?"
+      - "The condition of the loop holds both reasons: `step < limit && token != 0`. Inside, search for the best column in the row `scores[token]`."
+      - "`int best = 0; for (int j = 1; j < WORDS; j++) { if (scores[token][j] > scores[token][best]) { best = j; } } token = best;`, then print it."
+    tests:
+      - { stdin: "0 0 0 0\n1 0 9 2\n1 0 0 9\n9 1 1 1\n1 10", expect: "2\n3\n0\nfinished", about: "a short text with an end" }
+      - { stdin: "0 0 0 0\n1 0 9 2\n1 9 0 0\n9 1 1 1\n1 5", expect: "2\n1\n2\n1\n2\ncut off", about: "a text that goes round in a circle" }
+      - { stdin: "0 0 0 0\n-9 -5 -3 -4\n-7 -8 -9 -2\n-1 -6 -6 -6\n1 9", expect: "2\n3\n0\nfinished", hidden: true, about: "only negative scores" }
+      - { stdin: "0 0 0 0\n1 0 9 2\n1 0 0 9\n9 1 1 1\n0 5", expect: "finished", hidden: true, about: "the text is already at its end" }
+      - { stdin: "0 0 0 0\n1 0 9 2\n1 0 0 9\n9 1 1 1\n2 0", expect: "cut off", hidden: true, about: "a limit of 0" }
+    solutionNotes: "Starting the search with a best score of 0 fails for rows with only negative scores. Starting with the first column always works."
+  - id: two-in-a-byte
+    title: Two weights in one byte
+    level: stretch
+    required: false
+    concept: quantization
+    story: Half a byte for each weight is the reason why the neighbour's file fits. Write the packing yourself.
+    task: "Complete three functions. `pack(a, b)` puts two weights from -8 to 7 into one byte: `a + 8` into the right half (the low 4 bits) and `b + 8` into the left half. `first_of` and `second_of` get them back. The starter reads pairs and prints the byte and both weights, for example `0x5D 5 -3`."
+    hints:
+      - "What is the smallest and the largest value of `a + 8`? How many bits does it need?"
+      - "Move `b + 8` four places to the left and join both halves with `|`. To read, use `& 0x0F` for the right half and `>> 4` for the left one."
+      - "`return (uint8_t)((a + 8) | ((b + 8) << 4));`, and `return (packed & 0x0F) - 8;`, and `return (packed >> 4) - 8;`"
+    tests:
+      - { stdin: "5 -3\n0 0", expect: "0x5D 5 -3\n0x88 0 0", about: "the bytes from the lesson, and two zeros" }
+      - { stdin: "-8 7\n7 -8", expect: "0xF0 -8 7\n0x0F 7 -8", about: "the smallest and the largest weight" }
+      - { stdin: "-1 -1\n1 2", expect: "0x77 -1 -1\n0xA9 1 2", hidden: true, about: "the order of the two weights matters" }
+    solutionNotes: "You could also store negative numbers in the two's complement form of 4 bits, but then the sign has to be repaired when you read them. Adding 8 is simpler."
+ownWords:
+  prompt: "Tomas's neighbour asks you: \"How can such an enormous model run on my laptop?\" Explain it without using a technical word that you do not explain."
+  model: "The model is a very long list of numbers in one file. Normally each number needs four bytes. We round them, like prices rounded to whole coins, so that two of them fit into one byte, and for each small group we write down how much one coin is worth. The laptop does not copy the file: it reads it like an open book, page by page. Then it multiplies and adds its way through all these numbers and gets one piece of a word. For the next piece it goes through them again. That is why you can watch it write."
+check:
+  - id: c-gguf
+    type: choice
+    concept: model-file
+    prompt: "What does a GGUF file contain?"
+    options:
+      - { text: "Only the weights, and the rest is built into the program", why: "How would the program know the number of layers of a model that appeared yesterday?", mistake: weights-only }
+      - { text: "Information about the model, its vocabulary, and the weights", correct: true }
+      - { text: "The texts from the training, in a compressed form", why: "Does the calculation of the next token use the training texts?", mistake: texts-in-model }
+    explain: "One file describes itself. That is why the same program can run many different models."
+  - id: c-size
+    type: output
+    concept: quantization
+    prompt: "What does this print?"
+    code: |
+      #include <stdio.h>
+
+      int main(void) {
+          long long weights = 2000000000LL;
+          int bits = 4;
+          printf("%lld", weights * bits / 8 / 1000000000);
+          return 0;
+      }
+    answer: "1"
+    hint: "2 billion times half a byte."
+    explain: "2 billion * 4 bits = 8 billion bits = 1 billion bytes."
+  - id: c-mmap
+    type: choice
+    concept: memory-mapping
+    prompt: "What is the main difference between `fread` into memory from `malloc`, and `mmap`?"
+    options:
+      - { text: "`mmap` brings a part of the file only when it is touched", correct: true }
+      - { text: "`mmap` makes the file on the disk smaller", why: "Which of the four ideas makes files smaller?", mistake: mapping-shrinks }
+      - { text: "`mmap` needs no operating system", why: "Who brings the pages from the disk?", mistake: mapping-in-c }
+    explain: "Reading copies everything at once. A mapping is only a promise, and the operating system fulfils it page by page."
+  - id: c-block
+    type: choice
+    concept: quantization
+    prompt: "Why does each small block of weights get its own scale?"
+    options:
+      - { text: "So that every weight can have a different number of bits", why: "Inside a block all weights have the same number of bits. What does the scale say?", mistake: scale-is-bits }
+      - { text: "So that the file contains no fractions at all", why: "What kind of number is a scale such as 0.05?", mistake: no-fractions }
+      - { text: "So that one very large weight makes only a few neighbours coarse", correct: true }
+    explain: "The largest weight decides the size of a step. The smaller the block, the fewer weights have to share it. But more blocks also mean more scales to store."
+  - id: c-loop
+    type: order
+    concept: token-loop
+    prompt: "Put the steps of one run in order."
+    lines:
+      - Map the model file into memory
+      - Cut the question into tokens
+      - Calculate a score for every token of the vocabulary
+      - Pick the next token and show it
+      - "If it is not the end, calculate again with the longer text"
+    extra: ["Change the weights a little, so that the loss becomes smaller"]
+    hint: "First the model, then the question. Is anything trained here?"
+    explain: "While the model is used, the weights never change. That happened before, in training, on much larger machines."
+  - id: c-low-half
+    type: blank
+    concept: quantization
+    prompt: "Fill the gap, so that the program reads the **left** half of the byte and prints 9."
+    code: |
+      #include <stdint.h>
+      #include <stdio.h>
+
+      int main(void) {
+          uint8_t packed = 0x93;
+          int left = ____;
+          printf("%d", left);
+          return 0;
+      }
+    accept: ["packed >> 4", "(packed >> 4)", "packed / 16", "(packed >> 4) & 0x0F", "(packed & 0xF0) >> 4"]
+    hint: "Move the four left bits to the right end."
+    explain: "0x93 has the halves 9 and 3. A shift by 4 drops the 3 and leaves the 9."
+  - id: c-cache
+    type: choice
+    concept: token-loop
+    prompt: "A conversation becomes very long. What happens to the KV cache?"
+    options:
+      - { text: "It stays the same, because the model does not grow", why: "The weights stay the same. But what is added for each token of the text?", mistake: cache-constant }
+      - { text: "It becomes smaller, because old tokens are finished", why: "Does attention still look at the old tokens?", mistake: past-not-needed }
+      - { text: "It grows, because each token adds its keys and values", correct: true }
+    explain: "Time is saved, and memory is paid. At some length the reserved room is full, and the program must stop, or forget the beginning."
+references:
+  - { title: "llama.cpp, the source code", url: "https://github.com/ggml-org/llama.cpp" }
+  - { title: "GGUF, the description of the file format", url: "https://github.com/ggml-org/ggml/blob/master/docs/gguf.md" }
+  - { title: "Linux manual: mmap", url: "https://man7.org/linux/man-pages/man2/mmap.2.html" }

@@ -10,17 +10,20 @@ Loopwise is a learning platform for C, C++, Python, Bash and Rust. It is made fo
 
 | Language | Beginner | Intermediate | Advanced | AI & Real Work | Projects and challenges |
 |---|---|---|---|---|---|
-| **C** | 41 lessons | 36 lessons | 31 lessons | *planned* | 17 |
+| **C** | 41 lessons | 36 lessons | 31 lessons | 35 lessons | 19 |
 | **C++** | 41 lessons | 37 lessons | 36 lessons | *planned* | 18 |
 | **Python** | 42 lessons | 38 lessons | 31 lessons | *planned* | 22 |
 | **Bash** | 33 lessons | 33 lessons | 23 lessons | *planned* | 21 |
 | **Rust** | 40 lessons | 36 lessons | 30 lessons | *planned* | 11 |
 
-**528 lessons** in total. Every example, answer and exercise is run and checked automatically.
+**563 lessons** in total. Every example, answer and exercise is run and checked automatically.
 
-### Coming next
+### AI & Real Work
 
-**AI & Real Work** is a 4th level for every language. It covers machine learning from raw data to a working app, with the work before, during and after training explained in full. The topics are already on the site; the lessons are not written yet. See [content/plans/ai.md](content/plans/ai.md).
+A 4th level for every language: machine learning from raw data to a working program, with the work before, during and after training explained in full.
+
+- **C is finished:** 35 lessons and 2 projects. A small neural network built from nothing but numbers, arrays and loops, from the first neuron to saving, testing, fairness and how models like ChatGPT work.
+- **C++, Python, Rust and Bash:** the topics are on the site; the lessons are not written yet. See [content/plans/ai.md](content/plans/ai.md).
 
 ---
 

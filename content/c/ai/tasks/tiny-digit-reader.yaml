@@ -1,0 +1,1254 @@
+id: tiny-digit-reader
+kind: project
+title: Tiny digit reader
+tagline: Read digits written by hand with two different readers, and report honestly which mistakes they make.
+minutes: 120
+after: cross-validation
+context:
+  - "Mira puts a small stack of paying-in slips on the table. Customers wrote the digits 0, 1 and 7 on them by hand, and each digit became a picture of 5 by 5 pixels. Your job is a program that reads them, and, just as important, a report that says how often it is wrong."
+  - "You build two readers. The first one looks for the **nearest picture** among the training pictures. The second one is a layer of **three neurons** that you train yourself, one for each digit. Both read the same test pictures, which neither of them saw before. At the end you compare them with each other and with the lazy answer."
+  - "The input has two lists: first the training pictures, then the test pictures. Each list starts with the number of its pictures. Each picture is one digit (0, 1 or 7) and five rows of five signs, `#` for ink and `.` for paper. The pictures of the tests are made up, with some pixels changed on purpose, so that you meet messy writing."
+rules:
+  - "Each list has at least one and at most 60 pictures. The numbers and the rows are always complete and correct."
+  - "From stage 3 on, the training list contains each of the digits 0, 1 and 7 at least once."
+  - "The digits have the places 0, 1 and 2, in the order 0, 1, 7. The answer is always one of these three digits."
+starter: |
+  #include <math.h>
+  #include <stdio.h>
+  #define ROWS 5
+  #define INPUTS 25
+  #define KINDS 3
+  #define MAX 60
+
+  const int digits[KINDS] = {0, 1, 7};
+
+  typedef struct {
+      float x[INPUTS];
+      int y;
+  } Picture;
+
+  int place_of(int digit) {
+      return digit == 7 ? 2 : digit;
+  }
+
+  int main(void) {
+      printf("%d kinds of digits, the last one is %d\n", KINDS, digits[place_of(7)]);
+      // Stage 1: read the training pictures and the test pictures.
+      return 0;
+  }
+stages:
+  - id: read-pictures
+    title: "Read the pictures"
+    level: warm-up
+    concept: features
+    story: "Monday morning. Before a program can learn from pictures, it must hold them as numbers. Tomas wants to see that nothing got lost on the way: they counted the ink pixels of a few pictures with a pencil."
+    task: "Read both lists. Turn every picture into 25 inputs: 1 for ink (`#`) and 0 for paper (`.`), row by row. Then print one line for each picture, first all training pictures, then all test pictures, and count from 1 in each list: `Training 1: digit 0, ink 12` and `Test 1: digit 7, ink 8`. The ink is the number of inputs that are 1. The first line of the starter is only an example of `digits` and `place_of`: remove it."
+    hints:
+      - "Both lists have the same form. How can one function read both of them?"
+      - "Write `int read_pictures(Picture *list)`: it reads the number of pictures, then for each picture the digit and five words with `scanf(\"%5s\", row)`. It returns the number."
+      - "The pixel in row `r` and column `c` has the place `r * ROWS + c` in `x`: `list[i].x[r * ROWS + c] = row[c] == '#' ? 1.0f : 0.0f;`"
+    tests:
+      - about: "three training pictures and three test pictures"
+        stdin: |
+          3
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          3
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. .###.
+        expect: |
+          Training 1: digit 0, ink 12
+          Training 2: digit 1, ink 8
+          Training 3: digit 7, ink 9
+          Test 1: digit 7, ink 8
+          Test 2: digit 0, ink 10
+          Test 3: digit 1, ink 7
+      - about: "more pictures, with sloppy writing"
+        hidden: true
+        stdin: |
+          9
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 ..##. .#..# .#..# .#..# ..##.
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 .#### ....# ...#. ...#. ..#..
+          9
+          1 ..#.. ..#.. ..#.. ..##. ..#.#
+          7 ###.# ...## ...#. ..#.. ..#..
+          0 .###. .#.#. .#.## .#.#. .####
+          1 .#... ##... .##.. .#... .##..
+          7 ###.. ...#. ..#.. #.#.. .#...
+          0 .###. #...# #.### #...# .###.
+          1 ..#.. .##.. ..#.# ..#.. .#.#.
+          1 ...#. ...#. ...#. ...#. .....
+          0 ####. #...# ....# #...# .###.
+        expect: |
+          Training 1: digit 0, ink 12
+          Training 2: digit 1, ink 8
+          Training 3: digit 7, ink 9
+          Training 4: digit 0, ink 10
+          Training 5: digit 1, ink 5
+          Training 6: digit 7, ink 8
+          Training 7: digit 0, ink 10
+          Training 8: digit 1, ink 6
+          Training 9: digit 7, ink 8
+          Test 1: digit 1, ink 7
+          Test 2: digit 7, ink 9
+          Test 3: digit 0, ink 14
+          Test 4: digit 1, ink 8
+          Test 5: digit 7, ink 8
+          Test 6: digit 0, ink 14
+          Test 7: digit 1, ink 8
+          Test 8: digit 1, ink 4
+          Test 9: digit 0, ink 12
+      - about: "one picture in each list"
+        hidden: true
+        stdin: |
+          1
+          0 .###. .#.#. .#.#. .#.#. .###.
+          1
+          0 .###. #...# #...# #...# .###.
+        expect: |
+          Training 1: digit 0, ink 12
+          Test 1: digit 0, ink 12
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+      #define ROWS 5
+      #define INPUTS 25
+      #define KINDS 3
+      #define MAX 60
+
+      const int digits[KINDS] = {0, 1, 7};
+
+      typedef struct {
+          float x[INPUTS];
+          int y;
+      } Picture;
+
+      int place_of(int digit) {
+          return digit == 7 ? 2 : digit;
+      }
+
+      int read_pictures(Picture *list) {
+          int n = 0;
+          scanf("%d", &n);
+          for (int i = 0; i < n; i++) {
+              int digit;
+              scanf("%d", &digit);
+              list[i].y = place_of(digit);
+              for (int r = 0; r < ROWS; r++) {
+                  char row[ROWS + 1];
+                  scanf("%5s", row);
+                  for (int c = 0; c < ROWS; c++) {
+                      list[i].x[r * ROWS + c] = row[c] == '#' ? 1.0f : 0.0f;
+                  }
+              }
+          }
+          return n;
+      }
+
+      int count_ink(const Picture *picture) {
+          int ink = 0;
+          for (int j = 0; j < INPUTS; j++) {
+              ink += picture->x[j] > 0.5f;
+          }
+          return ink;
+      }
+
+      int main(void) {
+          Picture train[MAX];
+          Picture test[MAX];
+          int n = read_pictures(train);
+          int tests = read_pictures(test);
+          for (int i = 0; i < n; i++) {
+              printf("Training %d: digit %d, ink %d\n", i + 1, digits[train[i].y], count_ink(&train[i]));
+          }
+          for (int i = 0; i < tests; i++) {
+              printf("Test %d: digit %d, ink %d\n", i + 1, digits[test[i].y], count_ink(&test[i]));
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "row[c] == '#'", put: "row[c] == '.'", why: "paper is counted as ink" }
+      - { find: "c < ROWS; c++", put: "c < ROWS - 1; c++", why: "the last pixel of each row is lost" }
+      - { find: "printf(\"Test %d: digit %d, ink %d\\n\", i + 1", put: "printf(\"Test %d: digit %d, ink %d\\n\", i", why: "the test pictures are counted from 0" }
+    solutionNotes: "The label is stored as a place (0, 1, 2) and not as the digit, because later it will choose a neuron and a row of a table. `%5s` reads at most five signs, so `row` needs room for six: five signs and the end mark. A picture has become 25 numbers in a row, and the program no longer knows that it was square."
+  - id: nearest-picture
+    title: "The nearest picture"
+    level: core
+    concept: nearest-neighbour
+    story: "Mira draws two sevens. They are not the same, but only three pixels differ. \"Then let the pixels vote,\" says Mira. \"Which picture that we know is the most similar one?\""
+    task: "Remove the lines of stage 1. For each test picture, compare it with every training picture: count the pixels that are **different**. The answer is the digit of the training picture with the fewest different pixels. If two training pictures are equally near, the one that comes first in the list wins. Print one line for each test picture: `Test 1: true 7, answer 7`."
+    hints:
+      - "You need two small jobs: the distance between two pictures, and the search for the smallest distance."
+      - "Write `different_pixels(a, b)`, a loop over 25 inputs. Then `nearest(train, n, picture)` starts with training picture 0 as the best one and looks at the others."
+      - "Replace the best one only if the new one is really nearer: `if (different_pixels(&train[i], picture) < different_pixels(&train[best], picture)) { best = i; }`. With `<`, the first one wins when they are equal."
+    tests:
+      - about: "clean writing"
+        stdin: |
+          3
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          3
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. .###.
+        expect: |
+          Test 1: true 7, answer 7
+          Test 2: true 0, answer 0
+          Test 3: true 1, answer 1
+      - about: "training pictures in another order"
+        hidden: true
+        stdin: |
+          3
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          0 .###. #...# #...# #...# .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          5
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 .#### ....# ...#. ...#. ..#..
+        expect: |
+          Test 1: true 1, answer 1
+          Test 2: true 7, answer 7
+          Test 3: true 0, answer 0
+          Test 4: true 1, answer 1
+          Test 5: true 7, answer 7
+      - about: "sloppy writing"
+        hidden: true
+        stdin: |
+          9
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 ..##. .#..# .#..# .#..# ..##.
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 .#### ....# ...#. ...#. ..#..
+          9
+          1 ..#.. ..#.. ..#.. ..##. ..#.#
+          7 ###.# ...## ...#. ..#.. ..#..
+          0 .###. .#.#. .#.## .#.#. .####
+          1 .#... ##... .##.. .#... .##..
+          7 ###.. ...#. ..#.. #.#.. .#...
+          0 .###. #...# #.### #...# .###.
+          1 ..#.. .##.. ..#.# ..#.. .#.#.
+          1 ...#. ...#. ...#. ...#. .....
+          0 ####. #...# ....# #...# .###.
+        expect: |
+          Test 1: true 1, answer 1
+          Test 2: true 7, answer 7
+          Test 3: true 0, answer 0
+          Test 4: true 1, answer 1
+          Test 5: true 7, answer 7
+          Test 6: true 0, answer 0
+          Test 7: true 1, answer 1
+          Test 8: true 1, answer 1
+          Test 9: true 0, answer 0
+      - about: "very sloppy writing, with equal distances"
+        hidden: true
+        stdin: |
+          6
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          12
+          0 ..##. .#..# ....# .#..# .....
+          0 .###. #.#.# #.... #...# #####
+          1 ..##. ###.. .##.. ..#.. .###.
+          1 .#.#. ###.. .##.. .##.. ###..
+          7 .###. .#.#. ..#.. ..#.. .#.#.
+          7 ##### #.... ..... .#... .#..#
+          0 .#... #..#. #..#. #..#. .##.#
+          1 ..#.. ..#.. ..#.# ..#.# ..#..
+          7 .#### ...#. ..#.. ..#.. .#...
+          1 ..#.. #.#.# #.#.. ..#.. .####
+          0 .##.. .#.#. #..#. #.##. #.#..
+          7 .###. ...## .#.#. ..#.. .#...
+        expect: |
+          Test 1: true 0, answer 0
+          Test 2: true 0, answer 0
+          Test 3: true 1, answer 1
+          Test 4: true 1, answer 1
+          Test 5: true 7, answer 7
+          Test 6: true 7, answer 7
+          Test 7: true 0, answer 0
+          Test 8: true 1, answer 1
+          Test 9: true 7, answer 7
+          Test 10: true 1, answer 1
+          Test 11: true 0, answer 0
+          Test 12: true 7, answer 7
+      - about: "two training pictures at the same distance"
+        hidden: true
+        stdin: |
+          3
+          7 .#### ...#. ..#.. ..#.. ..#..
+          1 ..#.. ..##. ..#.. ..#.. ..#..
+          0 .###. #...# #...# #...# .###.
+          2
+          7 .###. ..##. ..#.. ...#. ..#..
+          0 .###. #...# #...# #...# .###.
+        expect: |
+          Test 1: true 7, answer 7
+          Test 2: true 0, answer 0
+      - about: "only one training picture"
+        hidden: true
+        stdin: |
+          1
+          0 .###. .#.#. .#.#. .#.#. .###.
+          1
+          0 .###. #...# #...# #...# .###.
+        expect: |
+          Test 1: true 0, answer 0
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+      #define ROWS 5
+      #define INPUTS 25
+      #define KINDS 3
+      #define MAX 60
+
+      const int digits[KINDS] = {0, 1, 7};
+
+      typedef struct {
+          float x[INPUTS];
+          int y;
+      } Picture;
+
+      int place_of(int digit) {
+          return digit == 7 ? 2 : digit;
+      }
+
+      int read_pictures(Picture *list) {
+          int n = 0;
+          scanf("%d", &n);
+          for (int i = 0; i < n; i++) {
+              int digit;
+              scanf("%d", &digit);
+              list[i].y = place_of(digit);
+              for (int r = 0; r < ROWS; r++) {
+                  char row[ROWS + 1];
+                  scanf("%5s", row);
+                  for (int c = 0; c < ROWS; c++) {
+                      list[i].x[r * ROWS + c] = row[c] == '#' ? 1.0f : 0.0f;
+                  }
+              }
+          }
+          return n;
+      }
+
+      int different_pixels(const Picture *a, const Picture *b) {
+          int count = 0;
+          for (int j = 0; j < INPUTS; j++) {
+              count += a->x[j] != b->x[j];
+          }
+          return count;
+      }
+
+      int nearest(const Picture *train, int n, const Picture *picture) {
+          int best = 0;
+          for (int i = 1; i < n; i++) {
+              if (different_pixels(&train[i], picture) < different_pixels(&train[best], picture)) {
+                  best = i;
+              }
+          }
+          return train[best].y;
+      }
+
+      int main(void) {
+          Picture train[MAX];
+          Picture test[MAX];
+          int n = read_pictures(train);
+          int tests = read_pictures(test);
+          for (int i = 0; i < tests; i++) {
+              printf("Test %d: true %d, answer %d\n", i + 1, digits[test[i].y], digits[nearest(train, n, &test[i])]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "picture) < different", put: "picture) <= different", why: "the last of two equally near pictures wins" }
+      - { find: "a->x[j] != b->x[j]", put: "a->x[j] == b->x[j]", why: "the most different picture wins" }
+      - { find: "best = i;", put: "best += 0;", why: "the answer is always the digit of the first training picture" }
+    solutionNotes: "This reader does not train: its model is the whole list of training pictures. In the lesson on overfitting you met it with numbers, as `k = 1`. Tested on its own training pictures it would answer all of them correctly, as long as the same picture never has two labels. This is why only the test pictures count."
+  - id: three-neurons
+    title: "Three neurons that learn"
+    level: core
+    concept: training
+    story: "\"The first reader must carry every picture with it,\" says Mira. \"With a million pictures that is slow. Our trained network has 177 numbers. Can you do it with 78, and no hidden layer?\" 25 weights and a bias, for three neurons."
+    task: "Add a second reader: one layer of three sigmoid neurons, one for each digit. **Start:** all weights and biases 0. **Training:** rate 0.5, 200 epochs. In each epoch, go through the training pictures in their order, and correct the weights after **each** picture. For neuron `k`, `p` is its output, and the wanted output is 1 if the picture shows its digit and 0 if not. Use `slope = (p - wanted) * p * (1 - p)`. Subtract `rate * slope * x[j]` from weight `j`, and `rate * slope` from the bias. **Answer:** the digit of the neuron with the biggest output. Print for each test picture: `Test 1: true 7, nearest 7, neurons 7`."
+    hints:
+      - "Do it in the order of the module on training: first the prediction, then the correction, then the loops around them."
+      - "Write `output(k, picture)`: bias plus the sum of weight times input, then the sigmoid. The training needs four loops: epochs, pictures, neurons, inputs."
+      - "Calculate `p` and `slope` once, before the loop over the inputs. Then `weights[k][j] -= rate * slope * train[i].x[j];` for all 25 inputs, and `bias[k] -= rate * slope;` after it."
+    mustUse: [{ pattern: "\\bexpf?\\s*\\(", say: "The output is right. This stage is about neurons: calculate their output with the sigmoid, which needs `expf`." }]
+    tests:
+      - about: "clean writing"
+        stdin: |
+          3
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          3
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. .###.
+        expect: |
+          Test 1: true 7, nearest 7, neurons 7
+          Test 2: true 0, nearest 0, neurons 0
+          Test 3: true 1, nearest 1, neurons 1
+      - about: "training pictures in another order"
+        hidden: true
+        stdin: |
+          3
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          0 .###. #...# #...# #...# .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          5
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 .#### ....# ...#. ...#. ..#..
+        expect: |
+          Test 1: true 1, nearest 1, neurons 1
+          Test 2: true 7, nearest 7, neurons 7
+          Test 3: true 0, nearest 0, neurons 0
+          Test 4: true 1, nearest 1, neurons 1
+          Test 5: true 7, nearest 7, neurons 7
+      - about: "sloppy writing"
+        hidden: true
+        stdin: |
+          9
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 ..##. .#..# .#..# .#..# ..##.
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 .#### ....# ...#. ...#. ..#..
+          9
+          1 ..#.. ..#.. ..#.. ..##. ..#.#
+          7 ###.# ...## ...#. ..#.. ..#..
+          0 .###. .#.#. .#.## .#.#. .####
+          1 .#... ##... .##.. .#... .##..
+          7 ###.. ...#. ..#.. #.#.. .#...
+          0 .###. #...# #.### #...# .###.
+          1 ..#.. .##.. ..#.# ..#.. .#.#.
+          1 ...#. ...#. ...#. ...#. .....
+          0 ####. #...# ....# #...# .###.
+        expect: |
+          Test 1: true 1, nearest 1, neurons 1
+          Test 2: true 7, nearest 7, neurons 7
+          Test 3: true 0, nearest 0, neurons 0
+          Test 4: true 1, nearest 1, neurons 0
+          Test 5: true 7, nearest 7, neurons 7
+          Test 6: true 0, nearest 0, neurons 0
+          Test 7: true 1, nearest 1, neurons 1
+          Test 8: true 1, nearest 1, neurons 7
+          Test 9: true 0, nearest 0, neurons 0
+      - about: "more training pictures of one digit"
+        hidden: true
+        stdin: |
+          6
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 ##### ....# ...#. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          12
+          0 .###. .#... ...#. .#.## .###.
+          0 ###.. ...#. #..#. #..#. ..#..
+          0 ..##. .#..# .#... ..... ..##.
+          0 .###. #...# ....# #.#.. .###.
+          0 .###. ....# #.#.# #...# .##..
+          0 .###. ##.#. .#... .#.#. .##..
+          0 ..##. #.##. #..#. #..#. .##..
+          1 ..... ..#.. ..#.. .###. ..#..
+          1 .#.#. ##..# .#... .#... ####.
+          1 ..#.. ..... ..#.. ..#.. .###.
+          7 ##.## ..... ..#.. .#... .#..#
+          7 ####. ..... #.... ..#.. .#...
+        expect: |
+          Test 1: true 0, nearest 0, neurons 1
+          Test 2: true 0, nearest 7, neurons 7
+          Test 3: true 0, nearest 1, neurons 1
+          Test 4: true 0, nearest 0, neurons 0
+          Test 5: true 0, nearest 0, neurons 0
+          Test 6: true 0, nearest 7, neurons 7
+          Test 7: true 0, nearest 1, neurons 1
+          Test 8: true 1, nearest 1, neurons 1
+          Test 9: true 1, nearest 0, neurons 0
+          Test 10: true 1, nearest 1, neurons 1
+          Test 11: true 7, nearest 7, neurons 7
+          Test 12: true 7, nearest 7, neurons 7
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+      #define ROWS 5
+      #define INPUTS 25
+      #define KINDS 3
+      #define MAX 60
+
+      const int digits[KINDS] = {0, 1, 7};
+
+      typedef struct {
+          float x[INPUTS];
+          int y;
+      } Picture;
+
+      int place_of(int digit) {
+          return digit == 7 ? 2 : digit;
+      }
+
+      int read_pictures(Picture *list) {
+          int n = 0;
+          scanf("%d", &n);
+          for (int i = 0; i < n; i++) {
+              int digit;
+              scanf("%d", &digit);
+              list[i].y = place_of(digit);
+              for (int r = 0; r < ROWS; r++) {
+                  char row[ROWS + 1];
+                  scanf("%5s", row);
+                  for (int c = 0; c < ROWS; c++) {
+                      list[i].x[r * ROWS + c] = row[c] == '#' ? 1.0f : 0.0f;
+                  }
+              }
+          }
+          return n;
+      }
+
+      int different_pixels(const Picture *a, const Picture *b) {
+          int count = 0;
+          for (int j = 0; j < INPUTS; j++) {
+              count += a->x[j] != b->x[j];
+          }
+          return count;
+      }
+
+      int nearest(const Picture *train, int n, const Picture *picture) {
+          int best = 0;
+          for (int i = 1; i < n; i++) {
+              if (different_pixels(&train[i], picture) < different_pixels(&train[best], picture)) {
+                  best = i;
+              }
+          }
+          return train[best].y;
+      }
+
+      float weights[KINDS][INPUTS];
+      float bias[KINDS];
+
+      float sigmoid(float z) {
+          return 1.0f / (1.0f + expf(-z));
+      }
+
+      float output(int k, const Picture *picture) {
+          float z = bias[k];
+          for (int j = 0; j < INPUTS; j++) {
+              z += weights[k][j] * picture->x[j];
+          }
+          return sigmoid(z);
+      }
+
+      void train_neurons(const Picture *train, int n) {
+          float rate = 0.5f;
+          for (int epoch = 0; epoch < 200; epoch++) {
+              for (int i = 0; i < n; i++) {
+                  for (int k = 0; k < KINDS; k++) {
+                      float p = output(k, &train[i]);
+                      float wanted = train[i].y == k ? 1.0f : 0.0f;
+                      float slope = (p - wanted) * p * (1.0f - p);
+                      for (int j = 0; j < INPUTS; j++) {
+                          weights[k][j] -= rate * slope * train[i].x[j];
+                      }
+                      bias[k] -= rate * slope;
+                  }
+              }
+          }
+      }
+
+      int neurons(const Picture *picture) {
+          int best = 0;
+          for (int k = 1; k < KINDS; k++) {
+              if (output(k, picture) > output(best, picture)) {
+                  best = k;
+              }
+          }
+          return best;
+      }
+
+      int main(void) {
+          Picture train[MAX];
+          Picture test[MAX];
+          int n = read_pictures(train);
+          int tests = read_pictures(test);
+          train_neurons(train, n);
+          for (int i = 0; i < tests; i++) {
+              printf("Test %d: true %d, nearest %d, neurons %d\n", i + 1, digits[test[i].y], digits[nearest(train, n, &test[i])], digits[neurons(&test[i])]);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "weights[k][j] -= rate", put: "weights[k][j] += rate", why: "the weights move in the wrong direction" }
+      - { find: "output(k, picture) > output(best, picture)", put: "output(k, picture) < output(best, picture)", why: "the smallest output wins" }
+      - { find: "train[i].y == k ?", put: "train[i].y != k ?", why: "each neuron learns to say no to its own digit" }
+    solutionNotes: "The training pictures change the weights, and the test pictures never do: `train_neurons` does not even receive them. The slope is the one for half of the squared error of a sigmoid neuron. With the full squared error there would be a 2 in front, which is the same as a rate that is twice as big. Starting at 0 is fine here, because there is only one layer. The network of the training module has a hidden layer, and there all hidden neurons would stay equal. This is why it needs random start weights."
+  - id: which-mistakes
+    title: "Which mistakes"
+    level: core
+    concept: confusion-matrix
+    story: "The list of answers is long, and Tomas has a simple question: \"When it is wrong, what does it confuse?\" A list cannot answer this at a glance. A table can."
+    task: "Print no line for each test picture any more. Instead, print a confusion matrix and the accuracy for each reader, first the block of `Nearest picture`, then the block of `Three neurons`. A block has five lines: the name, then `true 0: 1 0 0`, `true 1: 0 1 0` and `true 7: 0 0 1` (row = true digit, columns = answers 0, 1, 7), then `Accuracy: 100.0%` with one digit behind the point."
+    hints:
+      - "Both blocks look the same. What does a function need to know to print one of them?"
+      - "Fill two matrices in one loop over the test pictures. Then call a function `show(name, matrix, n)` twice. The right answers stand on the diagonal."
+      - "`near_matrix[test[i].y][nearest(train, n, &test[i])]++;` and the same with `neurons`. The accuracy is `100.0f * right / n`, where `right` is the sum of `matrix[k][k]`. Write `%%` in `printf` for a percent sign."
+    tests:
+      - about: "clean writing"
+        stdin: |
+          3
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          3
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. .###.
+        expect: |
+          Nearest picture
+          true 0: 1 0 0
+          true 1: 0 1 0
+          true 7: 0 0 1
+          Accuracy: 100.0%
+          Three neurons
+          true 0: 1 0 0
+          true 1: 0 1 0
+          true 7: 0 0 1
+          Accuracy: 100.0%
+      - about: "sloppy writing"
+        hidden: true
+        stdin: |
+          9
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 ..##. .#..# .#..# .#..# ..##.
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 .#### ....# ...#. ...#. ..#..
+          9
+          1 ..#.. ..#.. ..#.. ..##. ..#.#
+          7 ###.# ...## ...#. ..#.. ..#..
+          0 .###. .#.#. .#.## .#.#. .####
+          1 .#... ##... .##.. .#... .##..
+          7 ###.. ...#. ..#.. #.#.. .#...
+          0 .###. #...# #.### #...# .###.
+          1 ..#.. .##.. ..#.# ..#.. .#.#.
+          1 ...#. ...#. ...#. ...#. .....
+          0 ####. #...# ....# #...# .###.
+        expect: |
+          Nearest picture
+          true 0: 3 0 0
+          true 1: 0 4 0
+          true 7: 0 0 2
+          Accuracy: 100.0%
+          Three neurons
+          true 0: 3 0 0
+          true 1: 1 2 1
+          true 7: 0 0 2
+          Accuracy: 77.8%
+      - about: "very sloppy writing"
+        hidden: true
+        stdin: |
+          6
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          12
+          0 ..##. .#..# ....# .#..# .....
+          0 .###. #.#.# #.... #...# #####
+          1 ..##. ###.. .##.. ..#.. .###.
+          1 .#.#. ###.. .##.. .##.. ###..
+          7 .###. .#.#. ..#.. ..#.. .#.#.
+          7 ##### #.... ..... .#... .#..#
+          0 .#... #..#. #..#. #..#. .##.#
+          1 ..#.. ..#.. ..#.# ..#.# ..#..
+          7 .#### ...#. ..#.. ..#.. .#...
+          1 ..#.. #.#.# #.#.. ..#.. .####
+          0 .##.. .#.#. #..#. #.##. #.#..
+          7 .###. ...## .#.#. ..#.. .#...
+        expect: |
+          Nearest picture
+          true 0: 4 0 0
+          true 1: 0 4 0
+          true 7: 0 0 4
+          Accuracy: 100.0%
+          Three neurons
+          true 0: 3 0 1
+          true 1: 0 4 0
+          true 7: 0 0 4
+          Accuracy: 91.7%
+      - about: "more training pictures of one digit"
+        hidden: true
+        stdin: |
+          6
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 ##### ....# ...#. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          12
+          0 .###. .#... ...#. .#.## .###.
+          0 ###.. ...#. #..#. #..#. ..#..
+          0 ..##. .#..# .#... ..... ..##.
+          0 .###. #...# ....# #.#.. .###.
+          0 .###. ....# #.#.# #...# .##..
+          0 .###. ##.#. .#... .#.#. .##..
+          0 ..##. #.##. #..#. #..#. .##..
+          1 ..... ..#.. ..#.. .###. ..#..
+          1 .#.#. ##..# .#... .#... ####.
+          1 ..#.. ..... ..#.. ..#.. .###.
+          7 ##.## ..... ..#.. .#... .#..#
+          7 ####. ..... #.... ..#.. .#...
+        expect: |
+          Nearest picture
+          true 0: 3 2 2
+          true 1: 1 2 0
+          true 7: 0 0 2
+          Accuracy: 58.3%
+          Three neurons
+          true 0: 2 3 2
+          true 1: 1 2 0
+          true 7: 0 0 2
+          Accuracy: 50.0%
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+      #define ROWS 5
+      #define INPUTS 25
+      #define KINDS 3
+      #define MAX 60
+
+      const int digits[KINDS] = {0, 1, 7};
+
+      typedef struct {
+          float x[INPUTS];
+          int y;
+      } Picture;
+
+      int place_of(int digit) {
+          return digit == 7 ? 2 : digit;
+      }
+
+      int read_pictures(Picture *list) {
+          int n = 0;
+          scanf("%d", &n);
+          for (int i = 0; i < n; i++) {
+              int digit;
+              scanf("%d", &digit);
+              list[i].y = place_of(digit);
+              for (int r = 0; r < ROWS; r++) {
+                  char row[ROWS + 1];
+                  scanf("%5s", row);
+                  for (int c = 0; c < ROWS; c++) {
+                      list[i].x[r * ROWS + c] = row[c] == '#' ? 1.0f : 0.0f;
+                  }
+              }
+          }
+          return n;
+      }
+
+      int different_pixels(const Picture *a, const Picture *b) {
+          int count = 0;
+          for (int j = 0; j < INPUTS; j++) {
+              count += a->x[j] != b->x[j];
+          }
+          return count;
+      }
+
+      int nearest(const Picture *train, int n, const Picture *picture) {
+          int best = 0;
+          for (int i = 1; i < n; i++) {
+              if (different_pixels(&train[i], picture) < different_pixels(&train[best], picture)) {
+                  best = i;
+              }
+          }
+          return train[best].y;
+      }
+
+      float weights[KINDS][INPUTS];
+      float bias[KINDS];
+
+      float sigmoid(float z) {
+          return 1.0f / (1.0f + expf(-z));
+      }
+
+      float output(int k, const Picture *picture) {
+          float z = bias[k];
+          for (int j = 0; j < INPUTS; j++) {
+              z += weights[k][j] * picture->x[j];
+          }
+          return sigmoid(z);
+      }
+
+      void train_neurons(const Picture *train, int n) {
+          float rate = 0.5f;
+          for (int epoch = 0; epoch < 200; epoch++) {
+              for (int i = 0; i < n; i++) {
+                  for (int k = 0; k < KINDS; k++) {
+                      float p = output(k, &train[i]);
+                      float wanted = train[i].y == k ? 1.0f : 0.0f;
+                      float slope = (p - wanted) * p * (1.0f - p);
+                      for (int j = 0; j < INPUTS; j++) {
+                          weights[k][j] -= rate * slope * train[i].x[j];
+                      }
+                      bias[k] -= rate * slope;
+                  }
+              }
+          }
+      }
+
+      int neurons(const Picture *picture) {
+          int best = 0;
+          for (int k = 1; k < KINDS; k++) {
+              if (output(k, picture) > output(best, picture)) {
+                  best = k;
+              }
+          }
+          return best;
+      }
+
+      float accuracy(int matrix[KINDS][KINDS], int n) {
+          int right = 0;
+          for (int k = 0; k < KINDS; k++) {
+              right += matrix[k][k];
+          }
+          return 100.0f * right / n;
+      }
+
+      void show(const char *name, int matrix[KINDS][KINDS], int n) {
+          printf("%s\n", name);
+          for (int row = 0; row < KINDS; row++) {
+              printf("true %d:", digits[row]);
+              for (int column = 0; column < KINDS; column++) {
+                  printf(" %d", matrix[row][column]);
+              }
+              printf("\n");
+          }
+          printf("Accuracy: %.1f%%\n", accuracy(matrix, n));
+      }
+
+      int main(void) {
+          Picture train[MAX];
+          Picture test[MAX];
+          int n = read_pictures(train);
+          int tests = read_pictures(test);
+          train_neurons(train, n);
+          int near_matrix[KINDS][KINDS] = {0};
+          int neuron_matrix[KINDS][KINDS] = {0};
+          for (int i = 0; i < tests; i++) {
+              near_matrix[test[i].y][nearest(train, n, &test[i])]++;
+              neuron_matrix[test[i].y][neurons(&test[i])]++;
+          }
+          show("Nearest picture", near_matrix, tests);
+          show("Three neurons", neuron_matrix, tests);
+          return 0;
+      }
+    wrong:
+      - { find: "neuron_matrix[test[i].y][neurons(&test[i])]++;", put: "neuron_matrix[neurons(&test[i])][test[i].y]++;", why: "rows and columns are turned" }
+      - { find: "right += matrix[k][k];", put: "right += matrix[0][k];", why: "a row is added up, and not the diagonal" }
+      - { find: "100.0f * right / n", put: "100.0f * (right / n)", why: "whole numbers are divided, and the part behind the point is lost" }
+    solutionNotes: "The whole evaluation is one `++` for each picture, because the labels are places. Now you can see which digit is confused with which, and in which direction."
+  - id: honest-report
+    title: "The honest report"
+    level: stretch
+    concept: baseline
+    story: "The manager will read only the last lines. Mira looks at you: \"Then the truth must be in the last lines.\""
+    task: "Keep the two blocks and add a report below them. Line 1: `Report`. Line 2: the accuracy of the lazy answer, `Lazy answer: 33.3%`. The lazy answer is always the digit that is most frequent in the **training** list (if there is a tie, the smaller digit), and it is tested on the test pictures. Then one line for the nearest picture and one line for the neurons, with the biggest number outside the diagonal: `Worst mix-up: 1 read as 0 (2)`, or `Worst mix-up: none`. If two cells are equal, the first one wins, row by row from the left. If there are fewer than 30 test pictures, the last line is `Only 12 test pictures: this proves nothing about real customers`."
+    hints:
+      - "Why may the lazy answer not look at the test labels? Which list can it use to choose its digit?"
+      - "Count the digits of the training list and choose the biggest count. Then count how many test pictures have this digit. For the mix-up, walk through all nine cells and skip those with `row == column`."
+      - "Start the search for the mix-up at row 0, column 1, and replace it only if a cell is bigger: `if (row != column && matrix[row][column] > matrix[from][to])`. If the best cell is still 0, print `none`."
+    tests:
+      - about: "clean writing, few pictures"
+        stdin: |
+          3
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          3
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. .###.
+        expect: |
+          Nearest picture
+          true 0: 1 0 0
+          true 1: 0 1 0
+          true 7: 0 0 1
+          Accuracy: 100.0%
+          Three neurons
+          true 0: 1 0 0
+          true 1: 0 1 0
+          true 7: 0 0 1
+          Accuracy: 100.0%
+          Report
+          Lazy answer: 33.3%
+          Worst mix-up: none
+          Worst mix-up: none
+          Only 3 test pictures: this proves nothing about real customers
+      - about: "the training pictures and the test pictures have different favourites"
+        stdin: |
+          6
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 ##### ....# ...#. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          12
+          0 .###. .#... ...#. .#.## .###.
+          0 ###.. ...#. #..#. #..#. ..#..
+          0 ..##. .#..# .#... ..... ..##.
+          0 .###. #...# ....# #.#.. .###.
+          0 .###. ....# #.#.# #...# .##..
+          0 .###. ##.#. .#... .#.#. .##..
+          0 ..##. #.##. #..#. #..#. .##..
+          1 ..... ..#.. ..#.. .###. ..#..
+          1 .#.#. ##..# .#... .#... ####.
+          1 ..#.. ..... ..#.. ..#.. .###.
+          7 ##.## ..... ..#.. .#... .#..#
+          7 ####. ..... #.... ..#.. .#...
+        expect: |
+          Nearest picture
+          true 0: 3 2 2
+          true 1: 1 2 0
+          true 7: 0 0 2
+          Accuracy: 58.3%
+          Three neurons
+          true 0: 2 3 2
+          true 1: 1 2 0
+          true 7: 0 0 2
+          Accuracy: 50.0%
+          Report
+          Lazy answer: 25.0%
+          Worst mix-up: 0 read as 1 (2)
+          Worst mix-up: 0 read as 1 (3)
+          Only 12 test pictures: this proves nothing about real customers
+      - about: "very sloppy writing"
+        hidden: true
+        stdin: |
+          6
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          12
+          0 ..##. .#..# ....# .#..# .....
+          0 .###. #.#.# #.... #...# #####
+          1 ..##. ###.. .##.. ..#.. .###.
+          1 .#.#. ###.. .##.. .##.. ###..
+          7 .###. .#.#. ..#.. ..#.. .#.#.
+          7 ##### #.... ..... .#... .#..#
+          0 .#... #..#. #..#. #..#. .##.#
+          1 ..#.. ..#.. ..#.# ..#.# ..#..
+          7 .#### ...#. ..#.. ..#.. .#...
+          1 ..#.. #.#.# #.#.. ..#.. .####
+          0 .##.. .#.#. #..#. #.##. #.#..
+          7 .###. ...## .#.#. ..#.. .#...
+        expect: |
+          Nearest picture
+          true 0: 4 0 0
+          true 1: 0 4 0
+          true 7: 0 0 4
+          Accuracy: 100.0%
+          Three neurons
+          true 0: 3 0 1
+          true 1: 0 4 0
+          true 7: 0 0 4
+          Accuracy: 91.7%
+          Report
+          Lazy answer: 33.3%
+          Worst mix-up: none
+          Worst mix-up: 0 read as 7 (1)
+          Only 12 test pictures: this proves nothing about real customers
+      - about: "thirty test pictures"
+        hidden: true
+        stdin: |
+          9
+          0 .###. #...# #...# #...# .###.
+          1 ..#.. .##.. ..#.. ..#.. .###.
+          7 ##### ....# ...#. ..#.. ..#..
+          0 .##.. #..#. #..#. #..#. .##..
+          1 ..#.. ..#.. ..#.. ..#.. ..#..
+          7 ####. ...#. ..#.. ..#.. .#...
+          0 ..##. .#..# .#..# .#..# ..##.
+          1 ...#. ..##. ...#. ...#. ...#.
+          7 .#### ....# ...#. ...#. ..#..
+          30
+          0 .###. .#.#. .#.## .###. .####
+          0 .###. ...#. .#.#. ..... .###.
+          0 .##.. #..#. #..#. .#.#. ###..
+          0 .###. #..## #..## #..#. .##..
+          0 .#... #..#. #..#. #.##. .#...
+          0 .###. #...# #.#.. #.... .###.
+          0 ###.. #..#. #..#. ##.## .##..
+          0 ..##. ###.# #...# #...# .###.
+          0 .###. #...# ..... #...# .####
+          0 .###. ...#. .#.#. ..... .###.
+          1 ..#.. ..#.# ..#.. #.#.. #.#..
+          1 ..... .##.. ..#.# ..#.. ..##.
+          1 ..##. ..##. ..... ..##. ...#.
+          1 ...#. ...#. #..#. ...#. ...##
+          1 #.##. ..##. ...#. ..... ...#.
+          1 ..##. .##.# ..... ..#.. .###.
+          1 ###.. ##... .#... .#... #.#..
+          1 .##.. ..#.. ..#.. #.#.. .###.
+          1 .#... ##... .###. .#... ##...
+          1 ..#.. ..#.. ..#.. ..##. ####.
+          7 .#.## ..... #..#. ...#. ..#..
+          7 ##### ....# ..... ...#. ..#.#
+          7 ####. ..#.# ...#. ..#.. .....
+          7 ..### ....# ...## ..#.. ..#..
+          7 ##### #..#. ..#.. .##.. .....
+          7 ####. .#.#. ..#.# .##.. .#...
+          7 ####. ...#. ...#. ..#.. ##...
+          7 ##### .#..# ..#.. ..#.. ..#..
+          7 ##### ...#. ...#. ..##. ..#..
+          7 ##### ##..# ..##. ..#.. ..#..
+        expect: |
+          Nearest picture
+          true 0: 10 0 0
+          true 1: 1 9 0
+          true 7: 0 0 10
+          Accuracy: 96.7%
+          Three neurons
+          true 0: 10 0 0
+          true 1: 2 8 0
+          true 7: 0 0 10
+          Accuracy: 93.3%
+          Report
+          Lazy answer: 33.3%
+          Worst mix-up: 1 read as 0 (1)
+          Worst mix-up: 1 read as 0 (2)
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+      #define ROWS 5
+      #define INPUTS 25
+      #define KINDS 3
+      #define MAX 60
+
+      const int digits[KINDS] = {0, 1, 7};
+
+      typedef struct {
+          float x[INPUTS];
+          int y;
+      } Picture;
+
+      int place_of(int digit) {
+          return digit == 7 ? 2 : digit;
+      }
+
+      int read_pictures(Picture *list) {
+          int n = 0;
+          scanf("%d", &n);
+          for (int i = 0; i < n; i++) {
+              int digit;
+              scanf("%d", &digit);
+              list[i].y = place_of(digit);
+              for (int r = 0; r < ROWS; r++) {
+                  char row[ROWS + 1];
+                  scanf("%5s", row);
+                  for (int c = 0; c < ROWS; c++) {
+                      list[i].x[r * ROWS + c] = row[c] == '#' ? 1.0f : 0.0f;
+                  }
+              }
+          }
+          return n;
+      }
+
+      int different_pixels(const Picture *a, const Picture *b) {
+          int count = 0;
+          for (int j = 0; j < INPUTS; j++) {
+              count += a->x[j] != b->x[j];
+          }
+          return count;
+      }
+
+      int nearest(const Picture *train, int n, const Picture *picture) {
+          int best = 0;
+          for (int i = 1; i < n; i++) {
+              if (different_pixels(&train[i], picture) < different_pixels(&train[best], picture)) {
+                  best = i;
+              }
+          }
+          return train[best].y;
+      }
+
+      float weights[KINDS][INPUTS];
+      float bias[KINDS];
+
+      float sigmoid(float z) {
+          return 1.0f / (1.0f + expf(-z));
+      }
+
+      float output(int k, const Picture *picture) {
+          float z = bias[k];
+          for (int j = 0; j < INPUTS; j++) {
+              z += weights[k][j] * picture->x[j];
+          }
+          return sigmoid(z);
+      }
+
+      void train_neurons(const Picture *train, int n) {
+          float rate = 0.5f;
+          for (int epoch = 0; epoch < 200; epoch++) {
+              for (int i = 0; i < n; i++) {
+                  for (int k = 0; k < KINDS; k++) {
+                      float p = output(k, &train[i]);
+                      float wanted = train[i].y == k ? 1.0f : 0.0f;
+                      float slope = (p - wanted) * p * (1.0f - p);
+                      for (int j = 0; j < INPUTS; j++) {
+                          weights[k][j] -= rate * slope * train[i].x[j];
+                      }
+                      bias[k] -= rate * slope;
+                  }
+              }
+          }
+      }
+
+      int neurons(const Picture *picture) {
+          int best = 0;
+          for (int k = 1; k < KINDS; k++) {
+              if (output(k, picture) > output(best, picture)) {
+                  best = k;
+              }
+          }
+          return best;
+      }
+
+      float accuracy(int matrix[KINDS][KINDS], int n) {
+          int right = 0;
+          for (int k = 0; k < KINDS; k++) {
+              right += matrix[k][k];
+          }
+          return 100.0f * right / n;
+      }
+
+      void show(const char *name, int matrix[KINDS][KINDS], int n) {
+          printf("%s\n", name);
+          for (int row = 0; row < KINDS; row++) {
+              printf("true %d:", digits[row]);
+              for (int column = 0; column < KINDS; column++) {
+                  printf(" %d", matrix[row][column]);
+              }
+              printf("\n");
+          }
+          printf("Accuracy: %.1f%%\n", accuracy(matrix, n));
+      }
+
+      float lazy_accuracy(const Picture *train, int n, const Picture *test, int tests) {
+          int counts[KINDS] = {0};
+          for (int i = 0; i < n; i++) {
+              counts[train[i].y]++;
+          }
+          int lazy = 0;
+          for (int k = 1; k < KINDS; k++) {
+              if (counts[k] > counts[lazy]) {
+                  lazy = k;
+              }
+          }
+          int right = 0;
+          for (int i = 0; i < tests; i++) {
+              right += test[i].y == lazy;
+          }
+          return 100.0f * right / tests;
+      }
+
+      void show_worst(int matrix[KINDS][KINDS]) {
+          int from = 0;
+          int to = 1;
+          for (int row = 0; row < KINDS; row++) {
+              for (int column = 0; column < KINDS; column++) {
+                  if (row != column && matrix[row][column] > matrix[from][to]) {
+                      from = row;
+                      to = column;
+                  }
+              }
+          }
+          if (matrix[from][to] == 0) {
+              printf("Worst mix-up: none\n");
+          } else {
+              printf("Worst mix-up: %d read as %d (%d)\n", digits[from], digits[to], matrix[from][to]);
+          }
+      }
+
+      int main(void) {
+          Picture train[MAX];
+          Picture test[MAX];
+          int n = read_pictures(train);
+          int tests = read_pictures(test);
+          train_neurons(train, n);
+          int near_matrix[KINDS][KINDS] = {0};
+          int neuron_matrix[KINDS][KINDS] = {0};
+          for (int i = 0; i < tests; i++) {
+              near_matrix[test[i].y][nearest(train, n, &test[i])]++;
+              neuron_matrix[test[i].y][neurons(&test[i])]++;
+          }
+          show("Nearest picture", near_matrix, tests);
+          show("Three neurons", neuron_matrix, tests);
+          printf("Report\n");
+          printf("Lazy answer: %.1f%%\n", lazy_accuracy(train, n, test, tests));
+          show_worst(near_matrix);
+          show_worst(neuron_matrix);
+          if (tests < 30) {
+              printf("Only %d test pictures: this proves nothing about real customers\n", tests);
+          }
+          return 0;
+      }
+    wrong:
+      - { find: "counts[train[i].y]++;", put: "counts[test[i % tests].y]++;", why: "the lazy answer peeks at the test labels" }
+      - { find: "row != column && ", put: "", why: "right answers are reported as a mix-up" }
+      - { find: "if (tests < 30) {", put: "if (tests < 1) {", why: "the warning about few pictures is missing" }
+      - { find: "digits[from], digits[to]", put: "digits[to], digits[from]", why: "the direction of the mix-up is turned" }
+    solutionNotes: "The number 30 is not a law of nature. It is a simple border that makes the program speak up when a result is shaky. With 30 pictures, one picture is still worth 3.3 points of accuracy. The lazy answer is chosen from the training list, because a model may never use the test labels, and the lazy answer is a model too."
+debrief:
+  idea: "You built the whole path of a small AI system: **data in, numbers, training, test, report**. The two readers stand for two ways to learn. The nearest picture keeps all examples and does its work when it is asked. The neurons do their work before, in the training, and keep only 78 numbers. For both, the only number that counts is the one from pictures that they did not see before."
+  cost: "The nearest picture compares 25 pixels with every training picture, for each question: with 60 training pictures that is 1,500 comparisons. The three neurons need 75 multiplications, however many pictures they were trained with. The training is the expensive part: 200 epochs, each with all training pictures."
+  other:
+    - { title: "Ask k neighbours", text: "Let the 3 or 5 nearest pictures vote. One strange training picture can then no longer decide alone. Choose k with cross-validation on the training pictures, never with the test pictures." }
+    - { title: "A hidden layer", text: "A few hidden neurons between the pixels and the outputs can learn small parts of a digit, such as the bar at the top. This network can do more, needs random start weights, and overfits more easily when there are only a few pictures." }
+    - { title: "Let it say: I am not sure", text: "If the biggest output is small, or two outputs are nearly equal, the program can pass the slip to a person. For amounts of money this is often better than a guess." }
+  mistakes:
+    - "Testing on the training pictures. The nearest picture then finds each picture itself, with 0 different pixels, and looks perfect."
+    - "Turning rows and columns, and then reporting that a 7 is read as a 1, when the truth is the opposite."
+    - "Using the digit 7 as the number of a row. The table has only the places 0, 1 and 2."
+    - "Reporting 100% after three pictures, without saying that there were only three."
+  spot: "Whenever someone shows you a model with one proud number, ask four questions. Tested on which data? How many examples? What does the lazy answer reach? Which mistakes are left, and what do they cost?"

@@ -15,7 +15,7 @@ export -f run; export OUT=$out
 port=3300
 {
   echo "$((port)) 1/1 '' 'a student can go|every .* lesson fits' --grep-invert"
-  for level in beginner intermediate advanced "python beginner" "bash beginner" "cpp beginner" "python intermediate" "bash intermediate" "cpp intermediate" "cpp advanced" "python advanced" "bash advanced" "rust beginner" "rust intermediate" "rust advanced"; do for n in 1 2 3; do
+  for level in beginner intermediate advanced "python beginner" "bash beginner" "cpp beginner" "python intermediate" "bash intermediate" "cpp intermediate" "cpp advanced" "python advanced" "bash advanced" "rust beginner" "rust intermediate" "rust advanced" ai; do for n in 1 2 3; do
     port=$((port + 2)); echo "$port $n/3 1 'a student can go through every $level' -g"
     port=$((port + 2)); echo "$port $n/3 1 'every $level lesson fits' -g"
   done; done

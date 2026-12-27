@@ -1,0 +1,468 @@
+id: sensor-anomaly-detector
+kind: project
+title: Sensor anomaly detector
+tagline: Watch a temperature in five places of memory, and ring only when something is really wrong.
+minutes: 100
+after: fixed-point-numbers
+context:
+  - "The sensor inside each cash machine sends one temperature every minute. Normal is about 30 degrees. When the fan stops or the power supply is failing, the values change. An **anomaly** is a value that does not fit to what the program has seen before."
+  - "Tomas has two wishes that pull in different directions. \"Tell us about every fault. But do not wake the service team at night because of one crazy reading.\" You build the program in five stages, and at the end you count how well it did."
+  - "There is no neural network in this project. The program learns what is normal from the last few readings: their mean and their spread. This is the smallest honest model for the job, and it needs only a ring of five whole numbers."
+rules:
+  - "The sensor sends whole numbers in tenths of a degree: 304 means 30.4. This is fixed point with the scale 10. Values can be negative."
+  - "The ring has 5 places (`WINDOW`). Read until the input ends."
+  - "The value -999 (no reading) has already been removed, and all readings lie between -40 and 125 degrees."
+  - "The board would use only whole numbers. Here you may use `double` for the mean and the spread, because it is easier to read. The tests contain no value that lies exactly on a limit."
+starter: |
+  #include <stdio.h>
+
+  enum { WINDOW = 5 };
+
+  int main(void) {
+      int tenths;
+      int minute = 0;
+      while (scanf("%d", &tenths) == 1) {
+          minute++;
+          printf("Minute %d: %.1f\n", minute, tenths / 10.0);
+      }
+      printf("Readings: %d\n", minute);
+      return 0;
+  }
+stages:
+  - id: running-mean
+    title: The mean of the last five
+    level: warm-up
+    concept: ring-buffer
+    story: "A single temperature says little. Is 34 degrees much? That depends on the last few minutes."
+    task: "Keep the last 5 readings in a ring. After each reading print it with the mean of all readings that are in the ring now, also the new one: `Minute 1: 30.4, mean 30.40`. The last line stays `Readings: N`."
+    hints:
+      - "Which place of the ring gets the sixth reading? Which reading was there before?"
+      - "Write small functions: one that puts a reading into the ring, one that says how many places are filled, one that adds them up. You need all of them again in the next stages."
+      - "`ring[kept % WINDOW] = tenths; kept++;` keeps a reading. The mean in degrees is the sum of the filled places, divided by 10.0, divided by the number of filled places."
+    tests:
+      - { stdin: "304 300 302", expect: "Minute 1: 30.4, mean 30.40\nMinute 2: 30.0, mean 30.20\nMinute 3: 30.2, mean 30.20\nReadings: 3", about: "three normal minutes" }
+      - { stdin: "300 300 300 300 300 350 350", expect: "Minute 1: 30.0, mean 30.00\nMinute 2: 30.0, mean 30.00\nMinute 3: 30.0, mean 30.00\nMinute 4: 30.0, mean 30.00\nMinute 5: 30.0, mean 30.00\nMinute 6: 35.0, mean 31.00\nMinute 7: 35.0, mean 32.00\nReadings: 7", about: "the sixth reading replaces the first" }
+      - { stdin: "", expect: "Readings: 0", hidden: true, about: "no reading at all" }
+      - { stdin: "-52 -48 -50", expect: "Minute 1: -5.2, mean -5.20\nMinute 2: -4.8, mean -5.00\nMinute 3: -5.0, mean -5.00\nReadings: 3", hidden: true, about: "a machine in the cold" }
+      - { stdin: "300 310 320 330 340 350 360 370 380 390 400 410", expect: "Minute 1: 30.0, mean 30.00\nMinute 2: 31.0, mean 30.50\nMinute 3: 32.0, mean 31.00\nMinute 4: 33.0, mean 31.50\nMinute 5: 34.0, mean 32.00\nMinute 6: 35.0, mean 33.00\nMinute 7: 36.0, mean 34.00\nMinute 8: 37.0, mean 35.00\nMinute 9: 38.0, mean 36.00\nMinute 10: 39.0, mean 37.00\nMinute 11: 40.0, mean 38.00\nMinute 12: 41.0, mean 39.00\nReadings: 12", hidden: true, about: "a long stream that rises" }
+    solutionNotes: "The sum is a sum of whole numbers, so it is exact. The scale 10 is taken out only at the end, when a person reads the value."
+    solution: |
+      #include <stdio.h>
+
+      enum { WINDOW = 5 };
+
+      static int ring[WINDOW];
+      static int kept = 0;
+
+      void keep(int tenths) {
+          ring[kept % WINDOW] = tenths;
+          kept++;
+      }
+
+      int filled(void) {
+          return kept < WINDOW ? kept : WINDOW;
+      }
+
+      int ring_sum(void) {
+          int sum = 0;
+          for (int i = 0; i < filled(); i++) {
+              sum += ring[i];
+          }
+          return sum;
+      }
+
+      double mean(void) {
+          return ring_sum() / 10.0 / filled();
+      }
+
+      int main(void) {
+          int tenths;
+          int minute = 0;
+          while (scanf("%d", &tenths) == 1) {
+              minute++;
+              keep(tenths);
+              printf("Minute %d: %.1f, mean %.2f\n", minute, tenths / 10.0, mean());
+          }
+          printf("Readings: %d\n", minute);
+          return 0;
+      }
+    wrong:
+      - { find: "ring[kept % WINDOW] = tenths;", put: "ring[kept < WINDOW ? kept : WINDOW - 1] = tenths;", why: "new readings always replace the newest place, not the oldest" }
+      - { find: "/ 10.0 / filled()", put: "/ 10.0 / WINDOW", why: "the empty places count as 0 degrees in the first minutes" }
+      - { find: "    return kept < WINDOW ? kept : WINDOW;", put: "    return kept < 3 ? kept : 3;", why: "only three places are used" }
+  - id: spread
+    title: How restless is the sensor?
+    level: core
+    concept: spread
+    story: "One machine stands in a quiet hall, another one next to a door. For the first, a change of 2 degrees is strange. For the second, it is a normal day."
+    task: "Add the **spread** that you know from the lesson about scaling: take the distance of each reading in the ring from the mean and square it, calculate the mean of these squares, and take the square root. Divide by the number of readings in the ring. Example: 30, 31 and 29 have the mean 30, the squares 0, 1 and 1, their mean 0.667, and the spread 0.82. Print `Minute 3: 29.0, mean 30.00, spread 0.82`."
+    hints:
+      - "What happens to the sum of the distances if you do not square them? Try it with 30, 31 and 29."
+      - "First calculate the mean, then walk through the ring a second time. `sqrt` from `math.h` is needed only once, at the end."
+      - "`double distance = ring[i] / 10.0 - mean(); total += distance * distance;` for each filled place, and at the end `sqrt(total / filled())`."
+    tests:
+      - { stdin: "300 310 290", expect: "Minute 1: 30.0, mean 30.00, spread 0.00\nMinute 2: 31.0, mean 30.50, spread 0.50\nMinute 3: 29.0, mean 30.00, spread 0.82\nReadings: 3", about: "readings around 30" }
+      - { stdin: "300 300 300 300 300", expect: "Minute 1: 30.0, mean 30.00, spread 0.00\nMinute 2: 30.0, mean 30.00, spread 0.00\nMinute 3: 30.0, mean 30.00, spread 0.00\nMinute 4: 30.0, mean 30.00, spread 0.00\nMinute 5: 30.0, mean 30.00, spread 0.00\nReadings: 5", about: "nothing moves at all" }
+      - { stdin: "300 300 300 300 300 350 300 300 300 300 300", expect: "Minute 1: 30.0, mean 30.00, spread 0.00\nMinute 2: 30.0, mean 30.00, spread 0.00\nMinute 3: 30.0, mean 30.00, spread 0.00\nMinute 4: 30.0, mean 30.00, spread 0.00\nMinute 5: 30.0, mean 30.00, spread 0.00\nMinute 6: 35.0, mean 31.00, spread 2.00\nMinute 7: 30.0, mean 31.00, spread 2.00\nMinute 8: 30.0, mean 31.00, spread 2.00\nMinute 9: 30.0, mean 31.00, spread 2.00\nMinute 10: 30.0, mean 31.00, spread 2.00\nMinute 11: 30.0, mean 30.00, spread 0.00\nReadings: 11", hidden: true, about: "one jump enters the ring and leaves it" }
+      - { stdin: "-10 10", expect: "Minute 1: -1.0, mean -1.00, spread 0.00\nMinute 2: 1.0, mean 0.00, spread 1.00\nReadings: 2", hidden: true, about: "below and above zero" }
+      - { stdin: "298 304 301 299 303 307 297", expect: "Minute 1: 29.8, mean 29.80, spread 0.00\nMinute 2: 30.4, mean 30.10, spread 0.30\nMinute 3: 30.1, mean 30.10, spread 0.24\nMinute 4: 29.9, mean 30.05, spread 0.23\nMinute 5: 30.3, mean 30.10, spread 0.23\nMinute 6: 30.7, mean 30.28, spread 0.27\nMinute 7: 29.7, mean 30.14, spread 0.34\nReadings: 7", hidden: true, about: "a normal, restless sensor" }
+    solutionNotes: "This is the standard deviation. It is also the RMSE of a very simple model: one that always predicts the mean."
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+
+      enum { WINDOW = 5 };
+
+      static int ring[WINDOW];
+      static int kept = 0;
+
+      void keep(int tenths) {
+          ring[kept % WINDOW] = tenths;
+          kept++;
+      }
+
+      int filled(void) {
+          return kept < WINDOW ? kept : WINDOW;
+      }
+
+      int ring_sum(void) {
+          int sum = 0;
+          for (int i = 0; i < filled(); i++) {
+              sum += ring[i];
+          }
+          return sum;
+      }
+
+      double mean(void) {
+          return ring_sum() / 10.0 / filled();
+      }
+
+      double spread(void) {
+          double total = 0.0;
+          for (int i = 0; i < filled(); i++) {
+              double distance = ring[i] / 10.0 - mean();
+              total += distance * distance;
+          }
+          return sqrt(total / filled());
+      }
+
+      int main(void) {
+          int tenths;
+          int minute = 0;
+          while (scanf("%d", &tenths) == 1) {
+              minute++;
+              keep(tenths);
+              printf("Minute %d: %.1f, mean %.2f, spread %.2f\n", minute, tenths / 10.0, mean(), spread());
+          }
+          printf("Readings: %d\n", minute);
+          return 0;
+      }
+    wrong:
+      - { find: "total += distance * distance;", put: "total += distance;", why: "distances above and below cancel each other, and the spread is always 0" }
+      - { find: "sqrt(total / filled())", put: "total / filled()", why: "the square root is missing" }
+      - { find: "sqrt(total / filled())", put: "sqrt(total)", why: "the sum of the squares, not their mean" }
+  - id: far-away
+    title: Far away from normal
+    level: core
+    concept: threshold
+    story: "Now the program may judge. How far is too far? A fixed number of degrees would be wrong for one of the two machines."
+    task: "Judge each new reading by the readings **before** it. As long as the ring has fewer than 5 readings, print `learning` and keep the reading. After that, the limit is 3 times the spread, but at least 1.0 degree. If the distance of the new reading from the mean is larger than the limit, print `far away` and do **not** keep it. Otherwise print `ok` and keep it. The lines look like this: `Minute 7: 38.0 far away`."
+    hints:
+      - "Should a strange value help to decide whether it is strange itself? What would it do to the mean and to the spread?"
+      - "Write `is_far(tenths)`. Call it **before** `keep(tenths)`. Think about a sensor that shows exactly 30.0 five times: how large is its spread, and what would the limit be without the smallest limit of 1.0?"
+      - "`double limit = 3 * spread(); if (limit < 1.0) { limit = 1.0; } return fabs(tenths / 10.0 - mean()) > limit;`"
+    tests:
+      - { stdin: "300 301 299 300 302 301 380 300", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.2 learning\nMinute 6: 30.1 ok\nMinute 7: 38.0 far away\nMinute 8: 30.0 ok\nReadings: 8", about: "one reading far above the rest" }
+      - { stdin: "300 300 300 300 300 305 320", expect: "Minute 1: 30.0 learning\nMinute 2: 30.0 learning\nMinute 3: 30.0 learning\nMinute 4: 30.0 learning\nMinute 5: 30.0 learning\nMinute 6: 30.5 ok\nMinute 7: 32.0 far away\nReadings: 7", about: "a very quiet sensor: half a degree is no reason to worry" }
+      - { stdin: "300 340 280 330 290 345 420", expect: "Minute 1: 30.0 learning\nMinute 2: 34.0 learning\nMinute 3: 28.0 learning\nMinute 4: 33.0 learning\nMinute 5: 29.0 learning\nMinute 6: 34.5 ok\nMinute 7: 42.0 far away\nReadings: 7", hidden: true, about: "a restless sensor needs a wider limit" }
+      - { stdin: "300 301 299 300 300 380 381 380 382 379 381 300", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.0 learning\nMinute 6: 38.0 far away\nMinute 7: 38.1 far away\nMinute 8: 38.0 far away\nMinute 9: 38.2 far away\nMinute 10: 37.9 far away\nMinute 11: 38.1 far away\nMinute 12: 30.0 ok\nReadings: 12", hidden: true, about: "a high value that stays must not become normal" }
+      - { stdin: "300 301 299 300 300 100 299", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.0 learning\nMinute 6: 10.0 far away\nMinute 7: 29.9 ok\nReadings: 7", hidden: true, about: "a reading far below the rest" }
+      - { stdin: "300 400", expect: "Minute 1: 30.0 learning\nMinute 2: 40.0 learning\nReadings: 2", hidden: true, about: "too few readings to judge" }
+    solutionNotes: "The strange readings stay outside of the ring. If they came in, a broken fan would look normal after a few minutes. The price: if the hall really becomes warmer for ever, the program never learns it. Read more about this in the debrief."
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+
+      enum { WINDOW = 5 };
+
+      static int ring[WINDOW];
+      static int kept = 0;
+
+      void keep(int tenths) {
+          ring[kept % WINDOW] = tenths;
+          kept++;
+      }
+
+      int filled(void) {
+          return kept < WINDOW ? kept : WINDOW;
+      }
+
+      int ring_sum(void) {
+          int sum = 0;
+          for (int i = 0; i < filled(); i++) {
+              sum += ring[i];
+          }
+          return sum;
+      }
+
+      double mean(void) {
+          return ring_sum() / 10.0 / filled();
+      }
+
+      double spread(void) {
+          double total = 0.0;
+          for (int i = 0; i < filled(); i++) {
+              double distance = ring[i] / 10.0 - mean();
+              total += distance * distance;
+          }
+          return sqrt(total / filled());
+      }
+
+      int is_far(int tenths) {
+          double limit = 3 * spread();
+          if (limit < 1.0) {
+              limit = 1.0;
+          }
+          return fabs(tenths / 10.0 - mean()) > limit;
+      }
+
+      int main(void) {
+          int tenths;
+          int minute = 0;
+          while (scanf("%d", &tenths) == 1) {
+              minute++;
+              const char *say = "ok";
+              if (kept < WINDOW) {
+                  say = "learning";
+                  keep(tenths);
+              } else if (is_far(tenths)) {
+                  say = "far away";
+              } else {
+                  keep(tenths);
+              }
+              printf("Minute %d: %.1f %s\n", minute, tenths / 10.0, say);
+          }
+          printf("Readings: %d\n", minute);
+          return 0;
+      }
+    wrong:
+      - { find: "fabs(tenths / 10.0 - mean())", put: "(tenths / 10.0 - mean())", why: "only values above the mean are noticed" }
+      - { find: "    if (limit < 1.0) {\n        limit = 1.0;\n    }\n", put: "", why: "a quiet sensor rings at the smallest movement" }
+      - { find: "3 * spread()", put: "0 * spread()", why: "a restless sensor gets the same narrow limit" }
+      - { find: "            say = \"far away\";", put: "            say = \"far away\";\n            keep(tenths);", why: "the strange values enter the ring and soon look normal" }
+      - { find: "kept < WINDOW)", put: "kept < 1)", why: "judges after a single reading" }
+  - id: single-jump
+    title: One jump is not an alarm
+    level: core
+    concept: state
+    story: "It is 3 o'clock in the morning. A phone near the sensor disturbs one single reading. The service team drives 40 kilometres and finds a healthy machine. They are not amused."
+    task: "Tell a single jump from a fault. The first reading that is far away gets the text `single jump`. If the next one is far away too, print `ALARM`, and again for each further one. A normal reading ends the row, and the next far reading is a `single jump` again. Only the texts change: `Minute 7: 38.5 ALARM`."
+    hints:
+      - "What must the program remember from the minute before?"
+      - "Use a counter of far readings in a row. When does it grow, and when does it go back to 0?"
+      - "In the far branch: `far_in_a_row++; say = far_in_a_row == 1 ? \"single jump\" : \"ALARM\";`. In the normal branch: `far_in_a_row = 0;`."
+    tests:
+      - { stdin: "300 301 299 300 302 380 300 301", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.2 learning\nMinute 6: 38.0 single jump\nMinute 7: 30.0 ok\nMinute 8: 30.1 ok\nReadings: 8", about: "one jump, and all is well again" }
+      - { stdin: "300 301 299 300 302 380 385 390 300", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.2 learning\nMinute 6: 38.0 single jump\nMinute 7: 38.5 ALARM\nMinute 8: 39.0 ALARM\nMinute 9: 30.0 ok\nReadings: 9", about: "a real fault that lasts" }
+      - { stdin: "300 301 299 300 302 380 300 381 301 382", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.2 learning\nMinute 6: 38.0 single jump\nMinute 7: 30.0 ok\nMinute 8: 38.1 single jump\nMinute 9: 30.1 ok\nMinute 10: 38.2 single jump\nReadings: 10", hidden: true, about: "jumps that are not neighbours" }
+      - { stdin: "300 301 299 300 302 380 382 300 383 384 385", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.2 learning\nMinute 6: 38.0 single jump\nMinute 7: 38.2 ALARM\nMinute 8: 30.0 ok\nMinute 9: 38.3 single jump\nMinute 10: 38.4 ALARM\nMinute 11: 38.5 ALARM\nReadings: 11", hidden: true, about: "two faults with a normal minute between them" }
+      - { stdin: "300 301 299 300 302 100 500", expect: "Minute 1: 30.0 learning\nMinute 2: 30.1 learning\nMinute 3: 29.9 learning\nMinute 4: 30.0 learning\nMinute 5: 30.2 learning\nMinute 6: 10.0 single jump\nMinute 7: 50.0 ALARM\nReadings: 7", hidden: true, about: "far below, then far above" }
+    solutionNotes: "The quiet nights have a price: every alarm comes one minute later. For a hot power supply this is fine. For an airbag it would not be."
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+
+      enum { WINDOW = 5 };
+
+      static int ring[WINDOW];
+      static int kept = 0;
+
+      void keep(int tenths) {
+          ring[kept % WINDOW] = tenths;
+          kept++;
+      }
+
+      int filled(void) {
+          return kept < WINDOW ? kept : WINDOW;
+      }
+
+      int ring_sum(void) {
+          int sum = 0;
+          for (int i = 0; i < filled(); i++) {
+              sum += ring[i];
+          }
+          return sum;
+      }
+
+      double mean(void) {
+          return ring_sum() / 10.0 / filled();
+      }
+
+      double spread(void) {
+          double total = 0.0;
+          for (int i = 0; i < filled(); i++) {
+              double distance = ring[i] / 10.0 - mean();
+              total += distance * distance;
+          }
+          return sqrt(total / filled());
+      }
+
+      int is_far(int tenths) {
+          double limit = 3 * spread();
+          if (limit < 1.0) {
+              limit = 1.0;
+          }
+          return fabs(tenths / 10.0 - mean()) > limit;
+      }
+
+      int main(void) {
+          int tenths;
+          int minute = 0;
+          int far_in_a_row = 0;
+          while (scanf("%d", &tenths) == 1) {
+              minute++;
+              const char *say = "ok";
+              if (kept < WINDOW) {
+                  say = "learning";
+                  keep(tenths);
+              } else if (is_far(tenths)) {
+                  far_in_a_row++;
+                  say = far_in_a_row == 1 ? "single jump" : "ALARM";
+              } else {
+                  far_in_a_row = 0;
+                  keep(tenths);
+              }
+              printf("Minute %d: %.1f %s\n", minute, tenths / 10.0, say);
+          }
+          printf("Readings: %d\n", minute);
+          return 0;
+      }
+    wrong:
+      - { find: "            far_in_a_row = 0;\n", put: "", why: "jumps with normal minutes between them are added up" }
+      - { find: "far_in_a_row == 1 ?", put: "far_in_a_row <= 2 ?", why: "the alarm comes one minute too late" }
+  - id: summary
+    title: Found and missed
+    level: stretch
+    concept: evaluation
+    story: "Mira wants numbers, not feelings. A technician looked at the machine and wrote down for each minute whether it was really broken."
+    task: "Each reading is now followed by a label: `1` if the machine was really broken in this minute, `0` if not. A **fault** is a row of neighbouring minutes with label 1. It is **found** if at least one ALARM rings during it, and otherwise **missed**. Each ALARM in a minute with label 0 is a **false alarm**. Print only the lines with `ALARM` (`Minute 7: 38.5 ALARM`), and at the end `Readings: N`, then `Faults: 1, found: 1, missed: 0`, then `False alarms: 0`. The label must never influence the alarm."
+    hints:
+      - "A fault of 10 minutes is one fault. In which minute do you count it? How do you know that a new one begins?"
+      - "Remember the label of the minute before. A fault begins when the label is 1 and the one before was 0. Remember also whether the current fault was already found."
+      - "`if (broken && !in_fault) { faults++; fault_seen = 0; } in_fault = broken;`, and at an alarm: if not `broken`, one more false alarm, and if `broken` and not `fault_seen`, one more found fault. The missed ones are `faults - found`."
+    tests:
+      - { stdin: "300 0\n301 0\n299 0\n300 0\n302 0\n380 1\n385 1\n390 1\n300 0", expect: "Minute 7: 38.5 ALARM\nMinute 8: 39.0 ALARM\nReadings: 9\nFaults: 1, found: 1, missed: 0\nFalse alarms: 0", about: "one fault, found in its second minute" }
+      - { stdin: "300 0\n301 0\n299 0\n300 0\n302 0\n380 1\n300 0\n380 0\n385 0\n301 0", expect: "Minute 9: 38.5 ALARM\nReadings: 10\nFaults: 1, found: 0, missed: 1\nFalse alarms: 1", about: "a fault that was too short, and an alarm without a fault" }
+      - { stdin: "300 0\n301 0\n299 0\n300 0\n302 0\n380 1\n382 1\n300 0\n308 1\n309 1\n300 0\n100 1\n101 1", expect: "Minute 7: 38.2 ALARM\nMinute 13: 10.1 ALARM\nReadings: 13\nFaults: 3, found: 2, missed: 1\nFalse alarms: 0", hidden: true, about: "three faults, one of them too small to see" }
+      - { stdin: "300 0\n301 0\n299 0\n300 0\n302 0\n300 0", expect: "Readings: 6\nFaults: 0, found: 0, missed: 0\nFalse alarms: 0", hidden: true, about: "a quiet day" }
+      - { stdin: "300 0\n301 0\n299 0\n300 0\n302 0\n301 1\n380 1\n381 1\n382 1", expect: "Minute 8: 38.1 ALARM\nMinute 9: 38.2 ALARM\nReadings: 9\nFaults: 1, found: 1, missed: 0\nFalse alarms: 0", hidden: true, about: "a fault that begins quietly and lasts until the input ends" }
+    solutionNotes: "These are your tools from the testing module. Found faults out of all faults: that is recall. Here the program counts faults, not minutes, because the service team drives out once for each fault."
+    solution: |
+      #include <math.h>
+      #include <stdio.h>
+
+      enum { WINDOW = 5 };
+
+      static int ring[WINDOW];
+      static int kept = 0;
+
+      void keep(int tenths) {
+          ring[kept % WINDOW] = tenths;
+          kept++;
+      }
+
+      int filled(void) {
+          return kept < WINDOW ? kept : WINDOW;
+      }
+
+      int ring_sum(void) {
+          int sum = 0;
+          for (int i = 0; i < filled(); i++) {
+              sum += ring[i];
+          }
+          return sum;
+      }
+
+      double mean(void) {
+          return ring_sum() / 10.0 / filled();
+      }
+
+      double spread(void) {
+          double total = 0.0;
+          for (int i = 0; i < filled(); i++) {
+              double distance = ring[i] / 10.0 - mean();
+              total += distance * distance;
+          }
+          return sqrt(total / filled());
+      }
+
+      int is_far(int tenths) {
+          double limit = 3 * spread();
+          if (limit < 1.0) {
+              limit = 1.0;
+          }
+          return fabs(tenths / 10.0 - mean()) > limit;
+      }
+
+      int main(void) {
+          int tenths;
+          int broken;
+          int minute = 0;
+          int far_in_a_row = 0;
+          int in_fault = 0;
+          int fault_seen = 0;
+          int faults = 0;
+          int found = 0;
+          int false_alarms = 0;
+          while (scanf("%d %d", &tenths, &broken) == 2) {
+              minute++;
+              int alarm = 0;
+              if (kept < WINDOW) {
+                  keep(tenths);
+              } else if (is_far(tenths)) {
+                  far_in_a_row++;
+                  alarm = far_in_a_row >= 2;
+              } else {
+                  far_in_a_row = 0;
+                  keep(tenths);
+              }
+
+              if (broken && !in_fault) {
+                  faults++;
+                  fault_seen = 0;
+              }
+              in_fault = broken;
+              if (alarm) {
+                  printf("Minute %d: %.1f ALARM\n", minute, tenths / 10.0);
+                  if (!broken) {
+                      false_alarms++;
+                  } else if (!fault_seen) {
+                      fault_seen = 1;
+                      found++;
+                  }
+              }
+          }
+          printf("Readings: %d\n", minute);
+          printf("Faults: %d, found: %d, missed: %d\n", faults, found, faults - found);
+          printf("False alarms: %d\n", false_alarms);
+          return 0;
+      }
+    wrong:
+      - { find: "            } else if (!fault_seen) {", put: "            } else {", why: "counts the minutes with an alarm, not the faults" }
+      - { find: "        if (broken && !in_fault) {", put: "        if (broken) {", why: "counts every minute of a fault as a new fault" }
+      - { find: "far_in_a_row >= 2", put: "far_in_a_row >= 1", why: "rings at a single jump" }
+      - { find: "            fault_seen = 0;\n", put: "", why: "after the first found fault, later ones are never counted as found" }
+debrief:
+  idea: "The program has a tiny model of \"normal\": the mean and the spread of five readings. This is the scaling that you know, with a mean and a spread that move along. A new value is judged by the values **before** it, and strange values never enter the model. A second rule about time (two in a row) removes the single jumps. Most real warning systems have these three parts: what is normal, how far is too far, and how long must it last."
+  cost: "The ring needs 20 bytes, however long the program runs. Each minute costs a few dozen additions. Every number of the design is a trade: a larger limit or a longer row means fewer false alarms and more missed faults. You cannot improve both by moving the limit. For this you need better data, or a better model."
+  other:
+    - { title: "Only whole numbers", text: "Multiply instead of dividing. With S as the sum of the 5 tenths, the distance times 5 is `abs(5 * tenths - S)`. If you multiply both sides of a comparison by the same positive number, no fraction is left, and no rounding either. This is the version for the real board." }
+    - { title: "A slow change", text: "A temperature that climbs by 0.2 degrees each minute never looks far away, because the ring climbs with it. A second, fixed limit helps, for example: always ring above 60 degrees. Two simple rules together often beat one clever rule." }
+    - { title: "A small neural network", text: "A network can look at many sensors together and find patterns that no single limit shows. It needs many labelled faults for its training, and real faults are rare. Start with the simple program: it is the measure that a network must beat." }
+  mistakes:
+    - "Putting the strange value into the ring before it is judged. It moves the mean towards itself and hides."
+    - "No smallest limit. A perfectly quiet sensor has the spread 0, and then every movement is an alarm."
+    - "Judging in the first minutes, when there is hardly any data."
+    - "Counting only the found faults. A program that rings every minute finds all of them. The false alarms belong next to them."
+    - "Choosing the limit with the same data that you show in the report. Choose it with the validation data, and report on the test data."
+  spot: "Whenever somebody wants to \"notice something strange\", ask: strange compared with what, how far, and for how long? And ask what a missed case costs, and what a false alarm costs."

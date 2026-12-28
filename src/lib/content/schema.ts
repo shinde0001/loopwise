@@ -124,10 +124,12 @@ export const courseSchema = z.object({
 });
 export type Course = z.infer<typeof courseSchema>;
 
-export const LEVELS = ["beginner", "intermediate", "advanced", "ai"] as const;
-export const LEVEL_NAMES = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced", ai: "AI & Real Work" } as const;
+export const LEVELS = ["beginner", "intermediate", "advanced", "ai", "deep"] as const;
+export const LEVEL_NAMES = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced", ai: "AI & Real Work", deep: "Deep Learning & Modern AI" } as const;
 const level = z.object({ say: z.string(), topics: z.array(z.string()).min(5) });
 export const languagesSchema = z.array(z.object({
   id: z.enum(LANGUAGES), name: z.string(), say: z.string(), born: z.string(), choose: z.string(), uses: z.array(z.string()).min(3),
-  levels: z.object({ beginner: level, intermediate: level, advanced: level, ai: level }),
+  levels: z.object({ beginner: level, intermediate: level, advanced: level, ai: level, deep: level.optional() }),
 }));
+/** The levels that a language has. The fifth one exists only where there is a plan for it (Python). */
+export const levelsOf = (l: { levels: Partial<Record<(typeof LEVELS)[number], unknown>> }) => LEVELS.filter((lv) => l.levels[lv]);

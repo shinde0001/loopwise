@@ -1,0 +1,255 @@
+=== open | A file from uptown
+
+A company in the valley has trained a model that looks at four patches of a camera picture and says: **clear rope** or **ice on the rope**. They did not send their training program. They sent one file, `ice.onnx`.
+
+<Say who="Rafael" role="control room">They say any program can run it. Ours is written in C++. Is that true? Or do we have to ask them for the source code?</Say>
+
+<Say who="Edda" role="chief engineer">You know what a model is: numbers, and the steps that use them. If the file holds both, we do not need their program. That is the whole idea behind this format.</Say>
+
+<Ask id="open-guess" />
+
+**A promise about this lesson.** The library that runs `.onnx` files, **ONNX Runtime**, is not installed on the Loopwise machine, and a program here cannot use it. So the code of that library is shown to you as **text**, with an explanation of every line, and it is marked "not run here". Everything that can run, does run: we build a small runner of our own that does the same steps, with real numbers on your screen.
+
+=== understand | What is inside an ONNX file
+
+### A recipe that every kitchen can read
+
+In the last lessons you saved a model in your own file format. Your own format has one problem: only your own program can read it. **ONNX** (say "onyx", it stands for Open Neural Network Exchange) is a format that many programs have agreed on: Python, C++, phones, web pages. Whoever trains the model writes one `.onnx` file. Whoever needs the model reads it.
+
+Inside the file there are four things:
+
+- **Inputs**: a name, a type (for example `float`) and a **shape**. The shape `[1, 4]` means: one picture, four numbers.
+- **Nodes**: the steps, in order. Each node has a type (`Gemm` or `MatMul` for a dense step, `Relu`, `Softmax`) and the names of what goes in and out.
+- **Weights**: the learned numbers that the nodes use (ONNX calls them *initializers*).
+- **Outputs**: a name and a shape for the answer.
+
+Together, the nodes form a **graph**: the output of one node is the input of the next. Our ice model is a short graph with four nodes.
+
+<Note>
+
+**What a dense node does.** It takes the numbers that come in, and for each output it adds up *weight times input*, and then adds one more number, the **bias**. You know this from the lessons about fitting a line.
+
+</Note>
+
+Our ice model has these steps. It reads four brightness numbers from 0 to 1: the left sky, the right sky, the left rope and the right rope. The first dense step makes three numbers, and the first of them is "how bright is the rope", with the weights 0, 0, 1, 1 and the bias -0.5.
+
+<Ask id="hand-dense" />
+
+### The step that is easy to forget: relu
+
+After the first dense step comes **relu**: every number below 0 becomes 0, and the others stay. It looks too simple to matter. But look what happens without it:
+
+<Code name="no-relu" title="Two layers, with and without relu" edit />
+
+<Ask id="relu-hand" />
+
+<Ask id="why-relu" />
+
+### The shape is a contract
+
+A model that expects four numbers must not get three. The shape in the file is a promise between the one who trained and the one who runs. A runner **checks it first**, and refuses a picture that does not fit:
+
+<Code name="wrong-shape" title="The first thing a runner checks" edit />
+
+<Ask id="shape-choice" />
+
+=== inside | What the real code looks like, and what a runner does
+
+### The real library (text only: not run here)
+
+This is how a C++ program uses ONNX Runtime. **Not run here: it needs the ONNX Runtime library, which you download on your own computer.** Read it like a recipe in a book: you cannot taste it in this lesson, but you can understand every line.
+
+```text
+#include <onnxruntime_cxx_api.h>
+#include <array>
+#include <vector>
+
+int main() {
+    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "ice");
+    Ort::SessionOptions options;
+    Ort::Session session(env, "ice.onnx", options);
+
+    std::vector<float> picture{0.3f, 0.4f, 0.9f, 0.8f};
+    std::array<int64_t, 2> shape{1, 4};
+    Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    Ort::Value input = Ort::Value::CreateTensor<float>(
+        memory, picture.data(), picture.size(), shape.data(), shape.size());
+
+    const char* input_names[] = {"picture"};
+    const char* output_names[] = {"chances"};
+    std::vector<Ort::Value> result = session.Run(
+        Ort::RunOptions{nullptr}, input_names, &input, 1, output_names, 1);
+
+    const float* chances = result[0].GetTensorData<float>();
+    // chances[0] is clear, chances[1] is ice
+}
+```
+
+On your own computer you unpack the library from onnxruntime.ai, and compile with a line like `g++ -std=c++17 ice.cpp -I onnxruntime/include -L onnxruntime/lib -lonnxruntime -o ice`. (The folder names depend on where you unpack it.)
+
+What the lines do:
+
+- **`Ort::Env`** starts the library and says how much it may tell you (only warnings).
+- **`Ort::Session`** reads the `.onnx` file and prepares the graph. This is the slow line: it happens **once**, at the start.
+- **`picture` and `shape`** are your four numbers and the promise "one picture, four numbers". `CreateTensor` wraps them, without copying, into the type that the library knows. (A *tensor* is a table of numbers with a shape.)
+- **`input_names` and `output_names`** are the names that the file gave to the input and the output. If you write a wrong name, the library stops with an error: names are part of the contract.
+- **`session.Run`** is the line that does the work: it follows the nodes, one after another, and gives back the output tensors.
+- **`GetTensorData`** gives a pointer to the output numbers. Here they are two chances.
+
+<Ask id="ort-line" />
+
+Notice what is **not** in this program: the weights, the number of layers, the steps. They are all in the file. The same program runs a model with 4 layers or with 400.
+
+### The same steps, in a runner that really runs
+
+We cannot run the library, but we can do what it does. The program in the next section reads a model from text (a made-up format of our own, like the one from last lesson, with the same four things: input size, nodes, weights), and runs the nodes in order. In real life, the runner also checks the **names**. Our runner checks the **size**, because the lesson before showed how a wrong size ends.
+
+Here is what a pure-numbers runner can **not** check:
+
+<Code name="swapped-inputs" title="Right size, wrong order" edit />
+
+<Ask id="swapped-q" />
+
+### Softmax, the last node
+
+The last node of the ice model is **softmax**. The dense step gives two scores, for example 4.4 for ice and -2.1 for clear. They can be any numbers. Softmax turns them into **chances** that are above 0 and add up to 1: it takes `exp` of each score and divides by the total.
+
+<Ask id="softmax-blank" />
+
+There is a trap with big scores, because `exp(1000)` is too big for a `float` and becomes infinity:
+
+<Code name="softmax-demo" title="Naive softmax and steady softmax" edit />
+
+<Ask id="huge-choice" />
+
+<Deeper title="For the curious: what else is in a real ONNX file">
+
+A real file also says which version of the ONNX operators it uses (called the *opset*), who made it, and often has hundreds of nodes. Images are usually processed by **convolution** nodes (`Conv`) which slide a small table of weights over the picture. Our four-number model has no such node. A runner that meets a node it does not know must refuse the file, and that is why the real error message is "not implemented", with the node type in it.
+
+There are free tools that draw the graph of a file as boxes and arrows. Open an unknown model in one of them before you run it.
+
+</Deeper>
+
+=== read | A runner for the ice model
+
+The program below holds a model as text: `input 4`, then the nodes. A `dense` line gives the number of outputs, and then comes one row for each output: the weights, and the bias at the end of the row. The runner reads the nodes, then runs two pictures through them: one with ice, one without.
+
+<Read />
+
+<Code name="example" title="Reading a model and running it" edit />
+
+Read the output. The first picture has a bright rope (0.9 and 0.8) and a darker sky: the model says ice with a chance of 0.998. The second has a bright sky and a dark rope: it says clear with 0.982. The two chances of each picture add up to 1.
+
+Two experiments. First: in the model text, change the bias of the first row from -0.5 to 0.5. What happens to the answers, and why? Second: take away the line `relu`. Does the program still run? Is the answer still good?
+
+=== predict | What does it say?
+
+<Ask id="predict-relu" />
+
+<Ask id="predict-shape" />
+
+<Ask id="predict-softmax" />
+
+<Ask id="bug-min" />
+
+=== write | Make the runner refuse
+
+<Try>
+
+- Give `run` a picture with three numbers. Does anything complain? Look at the answers. (The real library would stop with an error. Our runner has no check yet.)
+- Add a `conv` line to the model text. What should a runner do with a node it does not know?
+- Change the model so that it has three outputs, and print three chances.
+- Write the names of the inputs into the model text, and refuse a picture whose names do not match.
+- Print the two scores before the softmax, next to the chances. Which score is bigger when the chance is bigger?
+
+</Try>
+
+=== solve | A careful runner
+
+<Exercise id="steady-softmax" />
+
+<Exercise id="run-the-model" />
+
+<Exercise id="unsure-answer" />
+
+=== judge | Use it well
+
+### Why a shared format is worth it
+
+- **Training and running are separate jobs.** The team that trains may use Python and a big computer. The team that runs needs a small program, on a small computer, that does not change.
+- **The file is the contract.** If the file passes the checks, the answers are the answers of the trained model, not of somebody's copy of it.
+- **The runner can be improved without changing the model.** A new version of the library can make the same file faster.
+
+The price: the format covers only models whose steps it knows, and a new kind of step needs a new version of the format. And a file from a stranger is still a file from a stranger: open it in a viewer first, and check that it gives sensible answers on pictures whose answer you know.
+
+<Ask id="order-steps" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="The right numbers in the wrong order">
+
+The runner checks the size, not the meaning. Four numbers in the wrong order are still four numbers. Write the order down next to the model (sky, sky, rope, rope), and test with one picture whose answer you know.
+
+</Trap>
+
+<Trap title="Making the session again for every picture">
+
+Reading the file and preparing the graph is the slow part. A program that makes a new `Ort::Session` for each camera picture loses most of its time there. Make it once, at the start, and call `Run` many times.
+
+</Trap>
+
+<Trap title="Trusting a chance of 0.51">
+
+A softmax always gives chances that add up to 1, even for a picture that is unlike everything in the training. A chance near 0.5 means "I do not know". Decide a limit, as in the last exercise, and let a person look at the unsure ones.
+
+</Trap>
+
+<Trap title="Forgetting the preparation of the picture">
+
+If the model was trained on brightness from 0 to 1, a picture with numbers from 0 to 255 gives nonsense, and nothing complains. The preparation (scaling, size, order) belongs to the model, as in the lesson about saving.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Phones and cameras** run small models from files, for faces, text and noise.
+- **Web services** keep one session open and answer thousands of questions.
+- **Many games and tools** let you replace the model file without changing the program.
+
+### Interview questions
+
+<Interview q="What is an ONNX file, and why do people use it?">
+It is a file with the whole graph of a trained model: the inputs with their shapes, the nodes in order, the weights, and the outputs. People use it because the training and the running can then happen in different languages and on different machines, and the runner needs no training code.
+</Interview>
+
+<Interview q="What does a program check before it runs a model?">
+The names, the type and the shape of the inputs, and that the numbers are in the range that the model was trained with. After the run, it looks at the chance of the answer and does not act on a weak one.
+</Interview>
+
+<Interview q="Why must the softmax subtract the biggest score?">
+Because `exp` of a big number overflows to infinity and the division then gives "not a number". Subtracting the biggest score changes none of the chances, since it cancels out between the top and the bottom of the fraction, and it keeps all numbers small.
+</Interview>
+
+### What this connects to
+
+**Saving a model** gave a file with a version, a size and the weights: ONNX is the same idea, agreed by many. **Vectors and matrices** gave the maths of a dense node. The next lesson counts what a model like this costs in numbers, memory and work.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can say what is inside an ONNX file, you have read the real C++ code that runs one (and you know it was not run here), and you have run a runner of your own with a size check and a steady softmax.
+
+<Say who="Rafael" role="control room">The box next to the camera is small. Will the model fit? And will it be fast enough?</Say>
+
+<Say who="Edda" role="chief engineer">Do not guess and do not hold a stopwatch. We count.</Say>
+
+**Next time:** measuring a model: parameters, multiply-adds and bytes.
+
+<Finish />

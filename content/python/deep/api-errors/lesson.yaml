@@ -1,0 +1,324 @@
+id: api-errors
+title: Handling errors of an AI service
+tagline: A rented model says no from time to time. Retry what waiting can repair, stop what it cannot, and always have something to show.
+minutes: 30
+concepts: [error-status, retry-backoff, fallback, bad-reply]
+requires: [prompts, costs-and-limits]
+goals:
+  - Tell errors that waiting can repair from errors that it cannot
+  - Retry with growing waits, the advice of the service, and a limit on tries
+  - Give the member something useful when the service fails
+  - Notice a reply that arrived without an error but must not be shown
+example:
+  output: |
+    529 try 1 -> wait 1 s
+    529 try 3 -> wait 4 s
+    429 try 1 -> wait 20 s
+    401 try 1 -> give up
+    500 try 4 -> give up
+  lines:
+    "1": "A function that decides what to do after a failed call: the error number, which try it was, and the advice of the service, if any."
+    "2": "Only these errors can be repaired by waiting."
+    "3": "All others: stop at once."
+    "4": "Four tries are enough."
+    "5": "Stop, even for an error that could pass."
+    "6": "Did the service say how long to wait?"
+    "7": "Then believe it."
+    "8": "Otherwise wait 1, 2, 4 seconds: the wait doubles with each try."
+    "11": "A list of situations: status, try number, advised wait."
+    "12": "Overloaded, first try."
+    "13": "Overloaded, third try."
+    "14": "Too many requests, with the advice to wait 20 seconds."
+    "15": "A wrong key."
+    "16": "A server error on the fourth try."
+    "17": "The end of the list."
+    "18": "Takes each situation apart into three names."
+    "19": "Prints what the program would do."
+demos:
+  one-try:
+    output: |
+      Sorry: the service answered with error 529
+      A refund takes a few days.
+  retry:
+    output: |2
+        error 529, wait 1 s
+        error 529, wait 2 s
+      A refund takes a few days.
+      Calls: 3
+        error 429, wait 7 s
+      A refund takes a few days.
+  kinds:
+    output: |
+      gave up on 401 after 1 call(s)
+      gave up on 400 after 1 call(s)
+        error 529, wait 1 s
+        error 529, wait 2 s
+        error 529, wait 4 s
+      gave up on 529 after 4 call(s)
+  inside:
+    output: |
+      try 1 failed
+      try 2 failed
+      try 3 failed
+      try 4 failed
+      try 5 failed
+      waited in total: 11
+  fallback:
+    output: |
+      A refund takes a few days.
+        error 500, wait 1 s
+        error 500, wait 2 s
+        log: gave up, status 500
+      I cannot write an answer now. Help page: Getting your money back after a wrong charge
+  bad-reply:
+    output: |
+      show
+      cut short: do not show
+      declined: send to a person
+      empty: send to a person
+  write-it:
+    output: |2
+        error 429, wait 3 s
+        error 529, wait 2 s
+      A refund takes a few days.
+      Calls: 3
+asks:
+  - id: open-guess
+    type: choice
+    concept: error-status
+    prompt: "A request fails with `overloaded`. What is a sensible first reaction of your program?"
+    options:
+      - { text: "Send it again at once, as often as needed", why: "Thousands of programs doing that reach the busy service at the same moment. What happens to it?", mistake: hammer-retry }
+      - { text: "Show the member the error number and stop", why: "The trouble may pass in a second or two. Does the member have to see it?", mistake: show-raw-error }
+      - { text: "Wait a moment and try again, a limited number of times", correct: true }
+    explain: "An overload usually passes. A short wait gives the service room, and a limit on tries protects your program and your budget."
+  - id: status-family
+    type: choice
+    concept: error-status
+    prompt: "Error `401` says that the key is wrong. What will trying again in 10 seconds do?"
+    options:
+      - { text: "Fail again: the request itself is the problem", correct: true }
+      - { text: "Succeed, because the service will have rested", why: "Has anything about the key changed in 10 seconds?", mistake: retry-everything }
+      - { text: "Succeed, because keys refresh themselves", why: "Who would change the key? Your program sends the same one.", mistake: retry-everything }
+    explain: "Errors in the 400s mostly mean that your request must change. 429 is the exception: it only asks you to slow down."
+  - id: predict-catch
+    type: output
+    concept: error-status
+    prompt: "What does this print?"
+    code: |
+      class ServiceError(Exception):
+          pass
+
+
+      try:
+          raise ServiceError("busy")
+      except ServiceError as error:
+          print("caught", error)
+    answer: "caught busy"
+    hint: "The `except` line matches the raised class."
+    explain: "The service problem becomes an exception, and the program decides what to do instead of stopping."
+  - id: waits
+    type: output
+    concept: retry-backoff
+    prompt: "The wait starts at 1 and doubles. How many seconds are waited in total, as printed?"
+    code: |
+      delay = 1
+      waits = []
+      for attempt in range(3):
+          waits.append(delay)
+          delay *= 2
+      print(sum(waits))
+    answer: "7"
+    hint: "Write down the three waits."
+    explain: "1 + 2 + 4. Growing waits are called **exponential backoff**."
+  - id: retry-after
+    type: choice
+    concept: retry-backoff
+    prompt: "Error 429 arrives with the advice to wait 7 seconds. Your own plan says 1 second. What should the program do?"
+    options:
+      - { text: "Wait 7 seconds", correct: true }
+      - { text: "Wait 1 second, as planned", why: "The service knows when a place will be free. What happens to an earlier try?", mistake: ignore-advice }
+      - { text: "Wait 1 + 2 + 4 seconds in three tries", why: "Each of those tries counts against the limit too.", mistake: ignore-advice }
+    explain: "The service tells you in a header named `retry-after`. Trying earlier mostly produces another 429."
+  - id: stacked
+    type: choice
+    concept: retry-backoff
+    prompt: "Your loop tries 4 times. The library inside it also tries 3 times for each of your tries. How many requests can one question cause?"
+    options:
+      - { text: "7", why: "Each of your 4 tries starts the 3 tries of the library. Do they add?", mistake: add-not-multiply }
+      - { text: "12", correct: true }
+      - { text: "4", why: "Your loop counts its own tries. What happens inside each one?", mistake: hidden-retries }
+    explain: "4 times 3. Know what your library does, and keep the retries in one place."
+  - id: fallback-why
+    type: choice
+    concept: fallback
+    prompt: "All tries failed. What is the best thing to show the member?"
+    options:
+      - { text: "An honest message and the help page from the search", correct: true }
+      - { text: "A friendly answer that your program makes up", why: "Where would its facts come from?", mistake: fake-answer }
+      - { text: "Nothing, until the service is back", why: "What does the member do meanwhile? What does your program already have?", mistake: no-fallback }
+    explain: "A **fallback** is a simpler way that still works. The search runs on your own server and needs no rented model."
+  - id: log-what
+    type: choice
+    concept: fallback
+    prompt: "What belongs into the log line of a failed request?"
+    options:
+      - { text: "The status, the time and the number of the request", correct: true }
+      - { text: "The full message of the member and the secret key", why: "Who can read logs? What must never be written there?", mistake: log-secrets }
+      - { text: "Nothing, since the member got an answer", why: "How will you notice that failures are rising?", mistake: silent-failure }
+    explain: "Logs let you see that something is wrong. Keep keys and personal text out of them."
+  - id: cut-check
+    type: choice
+    concept: bad-reply
+    prompt: "A reply arrived with no error, and `stop_reason` is `max_tokens`. What now?"
+    options:
+      - { text: "Show it: no error means it is fine", why: "What did that stop reason mean in the lesson on costs?", mistake: no-error-is-fine }
+      - { text: "Do not show it as it is: it may stop in the middle", correct: true }
+      - { text: "Retry at once with the same settings", why: "Would the same ceiling give a longer reply?", mistake: retry-everything }
+    explain: "A successful call is not a good answer. Check why the model stopped, and whether there is text."
+  - id: check-empty
+    type: output
+    concept: bad-reply
+    prompt: "A reply holds only spaces. What does the program print?"
+    code: |
+      text = "   "
+      print(bool(text), bool(text.strip()))
+    answer: "True False"
+    hint: "A text of spaces is not an empty text, until the spaces are removed."
+    explain: "That is why the check uses `strip()`."
+  - id: bug-loop
+    type: bug
+    concept: retry-backoff
+    prompt: "This should stop after 3 failed tries. It never stops. Choose the wrong line."
+    code: |
+      tries = 0
+      while tries < 3:
+          print("call failed")
+          tries = 0 + 1
+    line: 4
+    hint: "What is the value of `tries` after the second round?"
+    explain: "`tries = 0 + 1` sets 1 every time. It must be `tries = tries + 1`."
+exercises:
+  - id: retry-or-not
+    title: Retry or stop?
+    level: warm-up
+    concept: error-status
+    story: "Priyanka wants one rule for all programs: which errors are worth another try."
+    task: "Read error numbers, separated by spaces or lines. For each print `529 retry` when it is 429, 500, 504 or 529, and `401 stop` otherwise."
+    hints:
+      - "What can waiting change: your request, or the state of the service?"
+      - "Test whether the status is in a list."
+      - "`if status in [429, 500, 504, 529]:` with an `else` that prints `stop`."
+    tests:
+      - { stdin: "529 401 429", expect: "529 retry\n401 stop\n429 retry", about: "three statuses" }
+      - { stdin: "400\n500\n404", expect: "400 stop\n500 retry\n404 stop", about: "one per line" }
+      - { stdin: "413 504 402 403", expect: "413 stop\n504 retry\n402 stop\n403 stop", hidden: true, about: "more statuses" }
+    solutionNotes: "A 429 can also mean that a monthly spending limit is reached. Waiting a few seconds does not repair that, which is one more reason for a limit on tries."
+  - id: wait-longer
+    title: Wait longer each time
+    level: core
+    concept: retry-backoff
+    story: "The retry loop must wait 1, 2, 4 and at most 8 seconds, and stop after the allowed tries."
+    task: "The first word is the number of allowed tries. The other words are what happens at each try: `ok` or an error number that may be retried. There are enough words. After a failed try that is not the last, print `wait 1`, then `wait 2`, `wait 4`, `wait 8`, `wait 8`. On `ok` print `answered` and stop. If the last allowed try fails, print `give up` and stop."
+    hints:
+      - "What must happen after the last allowed try, instead of a wait?"
+      - "Compare the try number with `tries` before you print a wait, and cap the delay."
+      - "`if attempt == tries:` print and `break`; later `delay = min(delay * 2, 8)`."
+    tests:
+      - { stdin: "4 529 529 ok", expect: "wait 1\nwait 2\nanswered", about: "the third try works" }
+      - { stdin: "3 500 500 500 ok", expect: "wait 1\nwait 2\ngive up", about: "three tries only" }
+      - { stdin: "6 529 529 529 529 529 529", expect: "wait 1\nwait 2\nwait 4\nwait 8\nwait 8\ngive up", hidden: true, about: "the cap" }
+      - { stdin: "1 ok", expect: "answered", hidden: true, about: "one try, good" }
+    solutionNotes: "Real systems also add a small random part to each wait, called jitter, so that many clients do not come back in the same instant."
+  - id: circuit-breaker
+    title: The circuit breaker
+    level: stretch
+    required: false
+    concept: fallback
+    story: "When the service is down, every member waits through all the tries. Better: stop calling for a while."
+    task: "Read one word per request: `ok` or `fail`. Print `answered` or `failed`. After 3 failures in a row, leave out the next 2 requests: print `skipped` for each, whatever their word, and then start counting again. A success sets the count of failures to 0."
+    hints:
+      - "Which two numbers must the program remember between requests?"
+      - "Check `skip` first. Only a call that is made can change `failures`."
+      - "When `failures == 3`: `skip = 2` and `failures = 0`."
+    tests:
+      - { stdin: "fail fail fail ok ok ok", expect: "failed\nfailed\nfailed\nskipped\nskipped\nanswered", about: "the breaker opens" }
+      - { stdin: "fail fail ok fail fail ok", expect: "failed\nfailed\nanswered\nfailed\nfailed\nanswered", about: "a success resets" }
+      - { stdin: "fail fail fail fail fail fail fail fail fail", expect: "failed\nfailed\nfailed\nskipped\nskipped\nfailed\nfailed\nfailed\nskipped", hidden: true, about: "it opens again" }
+    solutionNotes: "This is the idea of a circuit breaker. A real one leaves out calls for a time, then lets one through to test the service. While it is open, members get the fallback at once."
+ownWords:
+  prompt: "Sam asks: \"What does the help box do now when the AI service has a problem?\""
+  model: "If the error can pass, such as too many requests or an overloaded service, the program waits and tries again, with longer waits each time or the wait that the service advises, and only a few times. If the request itself is wrong, such as a bad key, it does not retry but logs it for us. When there is no answer, the member gets an honest message and the help page found by our search. A reply that is cut, declined or empty is not shown as an answer."
+check:
+  - id: c-which
+    type: choice
+    concept: error-status
+    prompt: "Which of these errors is worth another try after a wait?"
+    options:
+      - { text: "529, the service is overloaded", correct: true }
+      - { text: "400, the request is malformed", why: "Would the same request be better later?", mistake: retry-everything }
+      - { text: "401, the key is invalid", why: "What would change by waiting?", mistake: retry-everything }
+    explain: "An overload passes. A wrong request or key stays wrong."
+  - id: c-backoff
+    type: blank
+    concept: retry-backoff
+    prompt: "Waits that double after each failure are called exponential ____. Fill the gap."
+    accept: ["backoff", "back-off", "back off"]
+    hint: "You step back a bit further each time."
+    explain: "Exponential backoff."
+  - id: c-output
+    type: output
+    concept: retry-backoff
+    prompt: "What does this print?"
+    code: |
+      delay = 1
+      for _ in range(5):
+          delay = min(delay * 2, 8)
+      print(delay)
+    answer: "8"
+    hint: "The values are 2, 4, 8, and then?"
+    explain: "`min` keeps the wait from growing past 8."
+  - id: c-fallback
+    type: choice
+    concept: fallback
+    prompt: "What makes a good fallback for the help box?"
+    options:
+      - { text: "Something that works without the failing service", correct: true }
+      - { text: "A second call to the same service with a longer question", why: "If the service is down, what happens to the second call?", mistake: same-dependency }
+      - { text: "An empty box, so that nothing wrong is shown", why: "The member still has a question.", mistake: no-fallback }
+    explain: "The search and the help page are on your own server."
+  - id: c-bad
+    type: choice
+    concept: bad-reply
+    prompt: "Which reply may be shown without a further check of its stop reason?"
+    options:
+      - { text: "None: the program checks every reply", correct: true }
+      - { text: "Every reply of a call without an error", why: "A cut reply also arrives without an error.", mistake: no-error-is-fine }
+      - { text: "Every long reply", why: "A long reply can be exactly the one that was cut.", mistake: long-is-complete }
+    explain: "Check the stop reason and the text every time."
+  - id: c-bug
+    type: bug
+    concept: error-status
+    prompt: "This should retry only errors that can pass. It also retries a wrong key. Choose the wrong line."
+    code: |
+      status = 401
+      retry = [429, 500, 529]
+      if status >= 400:
+          print("retry")
+      else:
+          print("stop")
+    line: 3
+    hint: "Which list was made for this decision?"
+    explain: "The condition must be `status in retry`."
+  - id: c-order
+    type: order
+    concept: retry-backoff
+    prompt: "Build a program that prints `3`: the number of calls until success. One line does not belong."
+    lines: ["outcomes = [\"fail\", \"fail\", \"ok\"]", "calls = 0", "for outcome in outcomes:", "    calls += 1", "    if outcome == \"ok\":", "        break", "print(calls)"]
+    extra: ["    calls = 1"]
+    hint: "The counter must remember the earlier calls."
+    explain: "Three calls: two failures and one success."
+references:
+  - { title: "Claude documentation: errors", url: "https://platform.claude.com/docs/en/api/errors" }
+  - { title: "Anthropic Python SDK", url: "https://github.com/anthropics/anthropic-sdk-python" }
+  - { title: "Wikipedia: Exponential backoff", url: "https://en.wikipedia.org/wiki/Exponential_backoff" }

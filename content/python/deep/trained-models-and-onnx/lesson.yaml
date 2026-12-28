@@ -1,0 +1,295 @@
+id: trained-models-and-onnx
+title: "Trained models and ONNX"
+tagline: Put a trained network into one file that another program can run.
+minutes: 35
+concepts: [trained-model, onnx-file, onnx-export, onnx-runtime, input-contract]
+requires: [building-a-network, training-loop]
+goals:
+  - Say what a trained model is made of, and what a file must hold to be used elsewhere
+  - Export a small PyTorch network to an ONNX file with `torch.onnx.export`
+  - Read the inputs, steps and weights of an ONNX file, and run it with ONNX Runtime
+  - Check the names and shapes that the file expects, and know what it cannot check
+example:
+  output: |
+    steps: ['Gemm', 'Relu', 'Gemm']
+    file:    [4.2, 1.0]
+    PyTorch: [4.2, 1.0]
+  lines:
+    "1": "The module for warnings. PyTorch prints a long note about its two ways of exporting, and we do not need it here."
+    "3": "NumPy. ONNX Runtime takes and returns NumPy arrays."
+    "4": "The `onnx` library opens an ONNX file and lets you look inside."
+    "5": "ONNX Runtime, the program that **runs** an ONNX file."
+    "6": "PyTorch, only for building the network and writing the file."
+    "8": "Hide the warnings."
+    "10": "The network: 4 numbers in, 2 hidden neurons, relu, 2 scores out."
+    "11": "Inside this block we change weights by hand, so PyTorch keeps no record for slopes."
+    "12": "Hidden neuron 1 is \"the lamp is brighter than its surroundings\". Hidden neuron 2 is the opposite."
+    "13": "Both hidden neurons have bias 0."
+    "14": "Score 1 (the lamp shines) listens to hidden neuron 1, score 2 (dark) to hidden neuron 2."
+    "15": "The bias 1 gives \"dark\" a small head start, so an unclear photo is not passed."
+    "17": "An example input with the right shape: 1 photo of 4 numbers. Its values do not matter."
+    "18": "Writes the file. PyTorch sends the example through the network, notes each step, and saves the steps and the weights. `photo` and `scores` become the names of the input and the output."
+    "20": "Opens the file and takes its **graph**: the list of steps with the weights."
+    "21": "Each node is one step. `op_type` is its kind."
+    "23": "Loads the file into ONNX Runtime, on the normal processor."
+    "24": "One photo: left surround, right surround, left lamp, right lamp. The type must be `float32`, as in the file."
+    "25": "Runs the graph. The first argument lists the outputs you want, the second gives each input its value by name."
+    "26": "The two scores from the file."
+    "27": "The same photo through the PyTorch network. The numbers agree, so the export is right."
+demos:
+  by-hand: { output: "[4.2, 1]\n[0, 2.8]\n" }
+  state-file: { output: "0.weight (2, 4)\n0.bias (2,)\n2.weight (2, 2)\n2.bias (2,)\n" }
+  inside-file: { output: "input  photo [1, 4]\noutput scores [1, 2]\nnode   Gemm reads 3 things\nnode   Relu reads 1 things\nnode   Gemm reads 3 things\nweight 0.weight (2, 4)\nweight 0.bias (2,)\nweight 2.weight (2, 2)\nweight 2.bias (2,)\nlearned numbers: 16\n" }
+  graph: { output: "Gemm [14, -14]\nRelu [14, 0]\nGemm [42, 1]\n" }
+  wrong-shape: { output: "4 numbers: accepted\n3 numbers: refused, InvalidArgument\n" }
+  many-photos: { output: "the file expects ['count', 4]\n1 photos give scores of shape (1, 2)\n5 photos give scores of shape (5, 2)\n" }
+  softmax: { output: "lamp shines: [0.961, 0.039]\nlamp is dead: [0.057, 0.943]\n" }
+  write-it: { output: "[[9.0]]\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: trained-model
+    prompt: "The workshop computer has no training data and no training program. What must a file hold so that it can give the same answers as Priyanka's computer?"
+    options:
+      - { text: "The steps of the network, and the learned numbers that each step uses", correct: true }
+      - { text: "The training photos with their right answers", why: "Those were needed to **find** the weights. Are they needed to use them?", mistake: model-is-data }
+      - { text: "The accuracy of the model on the test photos", why: "That tells you how good the model is. Can you compute an answer for a new photo from it?", mistake: model-is-score }
+    explain: "A trained model is a recipe with its numbers: which steps, in which order, and the weights. Training data and loss belong to the making of it, not to the using of it."
+  - id: brighter
+    type: output
+    concept: trained-model
+    prompt: "A photo of the front lamp gives surround 0.1 and 0.2, lamp 0.9 and 0.8. The first hidden neuron adds the lamp and subtracts the surround, then applies relu. What does this print?"
+    code: |
+      total = 0.9 + 0.8 - 0.1 - 0.2
+      print(round(max(total, 0), 2))
+    answer: "1.4"
+    hint: "Add the two lamp numbers, then take away the two surround numbers. relu changes only numbers below 0."
+    explain: "1.7 - 0.3 = 1.4. It is above 0, so relu leaves it. A large value means: the lamp is much brighter than what is around it."
+  - id: relu-other
+    type: output
+    concept: trained-model
+    prompt: "The second hidden neuron asks the opposite question for the same photo. What does this print?"
+    code: |
+      total = 0.1 + 0.2 - 0.9 - 0.8
+      print(max(total, 0))
+    answer: "0"
+    hint: "The sum is negative. What does relu do with a negative number?"
+    explain: "The sum is -1.4, and relu makes it 0. This neuron stays silent, because the lamp is not darker than the surround."
+  - id: state-missing
+    type: choice
+    concept: onnx-file
+    prompt: "`torch.save(net.state_dict(), \"lamp.pt\")` stores names, shapes and numbers. What is missing for a program that does not have your Python code?"
+    options:
+      - { text: "The steps: which layer comes first, and that relu sits between them", correct: true }
+      - { text: "The bias of each layer", why: "Look at the names that the program printed. Are the biases there?", mistake: bias-not-saved }
+      - { text: "Nothing: any program can run it", why: "The file lists tables of numbers. Where does it say what to do with them?", mistake: weights-are-model }
+    explain: "A state file has the weights but not the steps. Whoever loads it must first build the same network in code. relu has no weights, so the file does not mention it at all."
+  - id: dummy-input
+    type: choice
+    concept: onnx-export
+    prompt: "In `torch.onnx.export(net, torch.zeros(1, 4), \"lamp.onnx\")`, what is `torch.zeros(1, 4)` for?"
+    options:
+      - { text: "It is an example input: PyTorch sends it through to note the steps and the shape", correct: true }
+      - { text: "It is the training data for a last round of learning", why: "Export changes no weight. What could PyTorch learn from four zeros?", mistake: export-trains }
+      - { text: "It is stored in the file as the only photo the model accepts", why: "The demo runs other photos through the file. What did export keep from the example?", mistake: dummy-is-stored }
+    explain: "Export follows one input through the network and writes down each step. Only the shape of the example matters, not its values."
+  - id: input-name
+    type: choice
+    concept: onnx-runtime
+    prompt: "`session.run([\"scores\"], {\"photo\": photo})` uses the name `photo`. Where does this name come from?"
+    options:
+      - { text: "From the file: `input_names` gave it at export time", correct: true }
+      - { text: "From the Python variable `photo` in this program", why: "Rename the variable in your head. Does the key in quotes change with it?", mistake: name-from-variable }
+      - { text: "Every ONNX file calls its input `photo`", why: "The demo `write-it` uses another name. Who chose it?", mistake: fixed-input-name }
+    explain: "The names are part of the file. `session.get_inputs()[0].name` tells you the name when you did not export the file yourself."
+  - id: predict-graph
+    type: output
+    concept: onnx-file
+    prompt: "A tiny graph has three steps. What does this print?"
+    code: |
+      value = [3, -5]
+      for step in ["double", "relu", "add"]:
+          if step == "double":
+              value = [2 * v for v in value]
+          elif step == "relu":
+              value = [max(v, 0) for v in value]
+          else:
+              value = [sum(value)]
+      print(value)
+    answer: "[6]"
+    hint: "Write the list down after each step."
+    explain: "[6, -10] after doubling, [6, 0] after relu, and the sum is [6]. A runner does exactly this: one node after another, each reading what the one before wrote."
+  - id: bug-relu
+    type: bug
+    concept: onnx-file
+    prompt: "This copy of the lamp check is meant to print `[4.2, 1]` like the file, but it prints `[4.2, -3.2]`. Choose the line that lost a step."
+    code: |
+      surround = 0.1 + 0.2
+      lamp = 0.9 + 0.8
+      brighter = max(lamp - surround, 0)
+      darker = surround - lamp
+      print([round(3 * brighter, 2), round(3 * darker + 1, 2)])
+    line: 4
+    hint: "Each hidden neuron is followed by the same step. Which one has it?"
+    explain: "`darker` needs relu too: `max(surround - lamp, 0)`. Without it, the negative value goes on and gives a score of -3.2. This is why the file stores the steps as well as the weights."
+  - id: predict-shape
+    type: choice
+    concept: input-contract
+    prompt: "The file expects the shape `[1, 4]`. A program sends an array of shape `(1, 3)`. What happens?"
+    options:
+      - { text: "ONNX Runtime stops with an error before it computes anything", correct: true }
+      - { text: "The missing number is read as 0", why: "That would give an answer that nobody can trust. What does the demo show?", mistake: pads-missing }
+      - { text: "The model changes itself to fit 3 numbers", why: "The first layer holds 4 weights for each neuron. Where would the change come from?", mistake: model-adapts }
+    explain: "The shape in the file is a contract. A wrong shape is refused with `InvalidArgument`, which is much better than a silent wrong answer."
+  - id: predict-batch
+    type: choice
+    concept: input-contract
+    prompt: "A file was exported with `dynamic_axes` for the first axis of input and output. You send 5 photos of 4 numbers at once. What comes out?"
+    options:
+      - { text: "An array of shape `(5, 2)`: two scores for each photo", correct: true }
+      - { text: "An array of shape `(1, 2)`: the average of the five", why: "Does any step of the network mix one photo with another?", mistake: batch-averages }
+      - { text: "An error, because the example had only 1 photo", why: "That is true for a file without `dynamic_axes`. What did this option add?", mistake: dummy-is-stored }
+    explain: "`dynamic_axes` says: this size may change. Each row is one photo and gives one row of scores."
+  - id: order-steps
+    type: order
+    concept: onnx-file
+    prompt: "Build a program that runs three steps in the right order and prints `5`: first double and add 1, then relu, then add 5."
+    lines: ["value = -4", "value = 2 * value + 1", "value = max(value, 0)", "value = value + 5", "print(value)"]
+    hint: "The order of the sentence is the order of the lines."
+    explain: "-4 gives -7, relu makes 0, plus 5 is 5. In any other order the result is different, so a file must keep its nodes in order."
+  - id: swapped
+    type: choice
+    concept: input-contract
+    prompt: "A program sends the lamp numbers first and the surround numbers second: `[0.9, 0.8, 0.1, 0.2]`. What happens?"
+    options:
+      - { text: "No error, and the answer for a shining lamp is \"dark\"", correct: true }
+      - { text: "ONNX Runtime refuses it, because the order is wrong", why: "What can the runtime see: the shape, or what each number means?", mistake: runtime-knows-meaning }
+      - { text: "No error, and the answer stays the same", why: "The first hidden neuron subtracts positions 1 and 2. What stands there now?", mistake: order-free }
+    explain: "Four numbers are four numbers, so the shape check passes. The model now thinks the surround is bright and the lamp dark. Write the order down with the file."
+exercises:
+  - id: read-the-file
+    title: Read the card of a model
+    level: warm-up
+    concept: onnx-file
+    story: "Amara will not put a file on the servers before they know what is in it."
+    task: "`lamp.py` writes the lamp model into `lamp.onnx`, and `main.py` opens its graph. Print four lines: `Input: photo`, `Output: scores`, `Steps: Gemm Relu Gemm`, and `Numbers: 16` (how many learned numbers the file holds). Take them from `graph`, do not type them."
+    hints:
+      - "Which parts of `graph` did the demo loop over: inputs, outputs, nodes and what else?"
+      - "`graph.input[0].name` is the first input. The weights are in `graph.initializer`, and `numpy_helper.to_array(w).size` counts the numbers of one."
+      - "`\" \".join(node.op_type for node in graph.node)` gives the steps, and `sum(numpy_helper.to_array(w).size for w in graph.initializer)` the count."
+    mustUse:
+      - { pattern: "graph\\.initializer", say: "The output is right. Now count the learned numbers from `graph.initializer`." }
+    tests:
+      - { stdin: "", expect: "Input: photo\nOutput: scores\nSteps: Gemm Relu Gemm\nNumbers: 16", about: "the four lines" }
+    solutionNotes: "This is the first thing to do with a file from somebody else: what goes in, what comes out, how big is it. 16 numbers fit on a postcard. A real vision model has millions."
+  - id: run-the-check
+    title: Run the lamp check
+    level: core
+    concept: onnx-runtime
+    story: "Sam types in the four brightness numbers that the camera program reports, and wants a clear answer."
+    task: "The starter loads `lamp.onnx` and reads one line into `words`. If there are not exactly 4 words, print `Need 4 numbers`. Otherwise run the model, turn the two scores into chances (softmax), and print the bigger one with its name, `shines` for the first score and `dark` for the second, such as `shines 0.96`."
+    hints:
+      - "What shape does the file expect for one photo, and which type of number?"
+      - "`np.array([words], dtype=np.float32)` has shape (1, 4). `session.run([\"scores\"], {\"photo\": photo})[0][0]` gives the two scores."
+      - "`powers = [math.exp(float(s)) for s in scores]`, then the chance of the best one is `max(powers) / sum(powers)`."
+    mustUse:
+      - { pattern: "session\\.run", say: "The output is right. Now let `session.run` compute the scores." }
+    tests:
+      - { stdin: "0.1 0.2 0.9 0.8", expect: "shines 0.96", about: "a working lamp" }
+      - { stdin: "0.6 0.5 0.3 0.2", expect: "dark 0.94", about: "a dead lamp by daylight" }
+      - { stdin: "0.1 0.2 0.9", expect: "Need 4 numbers", about: "one number is missing" }
+      - { stdin: "0.5 0.5 0.5 0.5", expect: "dark 0.73", hidden: true, about: "everything equally bright" }
+      - { stdin: "0.2 0.2 0.5 0.5", expect: "shines 0.69", hidden: true, about: "a weak lamp" }
+    solutionNotes: "For equal brightness both hidden neurons give 0, so the scores are the biases 0 and 1, and the answer is dark with 0.73. That head start was chosen on purpose: an unclear photo should not pass the lamp."
+  - id: by-your-own-hand
+    title: The same steps without the runtime
+    level: stretch
+    required: false
+    concept: onnx-file
+    story: "Noor wants to be sure that there is no magic in the runtime: the file should be enough to compute the answer by yourself."
+    task: "The starter has the graph, the weights as lists in `stored`, and the input in `values[\"photo\"]`. Go through `graph.node` and compute each step with plain Python. Then print `Mine: [4.2, 1.0]` (rounded to 2 places), run the same input with ONNX Runtime, and print `Same: True` if both agree."
+    hints:
+      - "Each node has `input` (names it reads) and `output` (the name it writes). Where do you keep the results between the steps?"
+      - "A `Gemm` node reads three names: the values, the weights (one row for each output) and the bias. A `Relu` node reads one."
+      - "For Gemm: `for row, extra in zip(stored[node.input[1]], stored[node.input[2]])`, and append `sum(w * n for w, n in zip(row, numbers)) + extra`. Compare with `np.allclose(mine, theirs, atol=0.001)`."
+    mustUse:
+      - { pattern: "graph\\.node", say: "The output is right. Now follow the nodes of the graph." }
+    tests:
+      - { stdin: "0.1 0.2 0.9 0.8", expect: "Mine: [4.2, 1.0]\nSame: True", about: "a working lamp" }
+      - { stdin: "0.6 0.5 0.3 0.2", expect: "Mine: [0.0, 2.8]\nSame: True", about: "a dead lamp" }
+      - { stdin: "0.5 0.5 0.5 0.5", expect: "Mine: [0.0, 1.0]\nSame: True", hidden: true, about: "equal brightness" }
+      - { stdin: "0.0 0.0 1.0 1.0", expect: "Mine: [6.0, 1.0]\nSame: True", hidden: true, about: "a very bright lamp at night" }
+    solutionNotes: "You have just written a very small ONNX runner. A real one does the same, with hundreds of kinds of steps and with much faster code."
+ownWords:
+  prompt: "Sam asks: \"Priyanka sends us one file. How can it know whether a lamp shines, without Priyanka's program?\" Answer in a few sentences."
+  model: "The file holds the steps of the network in order, and the numbers that were learned in training. A program called a runtime reads the file, takes the numbers of the photo, and does the steps one after another: multiply and add, set negative numbers to zero, multiply and add again. It does not need the training data. It only needs inputs in the same shape and the same order as in training."
+check:
+  - id: c-holds
+    type: choice
+    concept: trained-model
+    prompt: "What is **not** inside an ONNX file of a trained network?"
+    options:
+      - { text: "The data that the network was trained on", correct: true }
+      - { text: "The names and shapes of the inputs", why: "A runner must check them before it starts. Where would it find them?", mistake: no-shapes-in-file }
+      - { text: "The learned weights", why: "Without them, could the steps compute anything useful?", mistake: weights-outside }
+    explain: "The file has inputs, outputs, nodes and weights. The training data stays with whoever trained the model."
+  - id: c-relu
+    type: output
+    concept: trained-model
+    prompt: "A dead lamp by daylight: surround 0.6 and 0.5, lamp 0.3 and 0.2. What does this print?"
+    code: |
+      surround = 0.6 + 0.5
+      lamp = 0.3 + 0.2
+      print(round(3 * max(surround - lamp, 0) + 1, 2))
+    answer: "2.8"
+    hint: "The surround is brighter than the lamp. Multiply the difference by 3 and add 1."
+    explain: "1.1 - 0.5 = 0.6, times 3 is 1.8, plus the bias 1 is 2.8. This is the score for \"dark\"."
+  - id: c-softmax
+    type: blank
+    concept: onnx-runtime
+    prompt: "The model ends with two scores. Softmax turns them into two chances that add up to ____. Fill the gap."
+    accept: ["1", "1.0", "one", "100%", "100 %"]
+    hint: "Chances of all the possible answers together."
+    explain: "Each chance is between 0 and 1, and together they are 1. The scores 4.2 and 1.0 become 0.961 and 0.039."
+  - id: c-export
+    type: choice
+    concept: onnx-export
+    prompt: "After exporting, how do you best check that the file is right?"
+    options:
+      - { text: "Give the same inputs to PyTorch and to ONNX Runtime, and compare the outputs", correct: true }
+      - { text: "Check that the file is not empty", why: "A file with wrong steps is not empty either. What should the file be able to do?", mistake: file-exists-enough }
+      - { text: "Train the network once more after the export", why: "Training changes the network in PyTorch. Does it change the file?", mistake: export-is-live }
+    explain: "The file is a copy made at one moment. Run a few inputs through both and compare, with a small tolerance. After more training you must export again."
+  - id: c-bug
+    type: bug
+    concept: input-contract
+    prompt: "The file expects `[1, 4]` numbers of type `float32`, and the camera gives four numbers. Choose the line that breaks the contract."
+    code: |
+      import numpy as np
+      numbers = [0.1, 0.2, 0.9, 0.8]
+      photo = np.array(numbers, dtype=np.float32)
+      print(photo.shape)
+    line: 3
+    hint: "Which shape does the last line print, and which one does the file expect?"
+    explain: "`np.array(numbers)` has shape `(4,)`. The file expects one row in a table: `np.array([numbers])`, shape `(1, 4)`."
+  - id: c-order
+    type: order
+    concept: onnx-runtime
+    prompt: "Build a program that finds the answer with the biggest score and prints `dark`."
+    lines: ["scores = [0.0, 2.8]", "names = [\"shines\", \"dark\"]", "best = scores.index(max(scores))", "print(names[best])"]
+    extra: ["print(names[max(scores)])"]
+    hint: "You need the **position** of the biggest score."
+    explain: "`scores.index(max(scores))` gives position 1, and `names[1]` is `dark`. The names and their order are part of what the trainer must tell you."
+  - id: c-change
+    type: choice
+    concept: onnx-export
+    prompt: "Priyanka trains the network further on new photos. The workshop still has the old `lamp.onnx`. What does the workshop get?"
+    options:
+      - { text: "The old answers, until a new file is exported and copied there", correct: true }
+      - { text: "The new answers at once, because the file is linked to the network", why: "The file was written once. What would keep it in touch with the computer of Priyanka?", mistake: export-is-live }
+      - { text: "An error, because the weights no longer match", why: "The old file holds its own weights. What is there to compare with?", mistake: file-expires }
+    explain: "A file is a snapshot. Give each export a version, so that you know which one is running."
+references:
+  - { title: "ONNX: the open format", url: "https://onnx.ai/" }
+  - { title: "PyTorch documentation: torch.onnx", url: "https://docs.pytorch.org/docs/stable/onnx.html" }
+  - { title: "ONNX Runtime: Python", url: "https://onnxruntime.ai/docs/get-started/with-python.html" }

@@ -1,0 +1,516 @@
+id: tensors
+title: 'Tensors: tables of numbers that remember'
+tagline: PyTorch's arrays do what NumPy does, and also work out every slope for you.
+minutes: 30
+concepts:
+- tensor
+- shape
+- dtype
+- autograd
+requires:
+- backpropagation
+goals:
+- Make tensors, read their shape and type, and multiply them
+- Mark numbers as ones that need slopes, and read the slopes after `backward`
+- Say why slopes are cleared between steps
+- Get the same numbers from PyTorch as from your own backward pass
+example:
+  output: 'p 3.0 loss 4.0
+
+    slopes -24.0 -12.0 -4.0 -4.0
+
+    '
+  lines:
+    '1': PyTorch. The package is imported as `torch`.
+    '3': The input and the right answer, as tensors holding one number each.
+    '4': 'A weight that needs a slope: `requires_grad=True`.'
+    '5': The bias of layer 1, also with a slope.
+    '6': The weight of layer 2.
+    '7': The bias of layer 2.
+    '9': Layer 1 and ReLU. PyTorch notes down every operation.
+    '10': Layer 2.
+    '11': The squared miss.
+    '12': '`.item()` takes the one number out of a tensor.'
+    '14': 'The backward pass: PyTorch walks back through its notes.'
+    '15': Each marked tensor now has its slope in `.grad`.
+asks:
+- id: open-guess
+  type: choice
+  concept: autograd
+  prompt: PyTorch can work out all slopes of a network by itself. What must it have seen to do that?
+  options:
+  - text: The operations of the forward pass, as they happened
+    correct: true
+  - text: Only the final loss
+    why: One number at the end cannot say which weights took part.
+    mistake: only-loss
+  - text: The formulas of the backward pass, written by you
+    why: Then nothing would be saved. What does backward need to walk through?
+    mistake: write-backward
+  explain: While you calculate forward, PyTorch records which tensor was made from which. Backward walks that record.
+- id: tensor-shape
+  type: output
+  concept: shape
+  prompt: A tensor with two rows. What does this print?
+  code: 'import torch
+
+    t = torch.tensor([[1, 2, 3], [4, 5, 6]])
+
+    print(list(t.shape), t[1].tolist())
+
+    '
+  answer: '[2, 3] [4, 5, 6]'
+  hint: Rows first. Positions start at 0.
+  explain: Two rows of three numbers, and row 1 is the second row.
+- id: reshape
+  type: blank
+  concept: shape
+  prompt: 'A picture of 8 by 8 pixels, as one row: `picture.reshape(____)`.'
+  accept:
+  - '64'
+  - 1, 64
+  - (1, 64)
+  - '-1'
+  - 1,64
+  - 1, -1
+  hint: How many pixels are there?
+  explain: 8 * 8 = 64. `reshape(-1)` lets PyTorch work out the size itself.
+- id: dtype-int
+  type: choice
+  concept: dtype
+  prompt: What type does `torch.tensor([1, 2, 3])` have?
+  options:
+  - text: 'torch.int64: whole numbers'
+    correct: true
+  - text: 'torch.float32: numbers with a point'
+    why: There is no point in the list. Which type does Python give these numbers?
+    mistake: default-float
+  - text: 'No type: Python lists have no type'
+    why: A tensor is not a list. Every element of a tensor has the same type.
+    mistake: tensor-is-list
+  explain: Whole numbers give int64. Write 1.0 or use `.float()` for numbers that can learn.
+- id: matmul
+  type: output
+  concept: shape
+  prompt: A matrix times a vector. What does this print?
+  code: 'import torch
+
+    W = torch.tensor([[1.0, 1.0], [2.0, 0.0]])
+
+    x = torch.tensor([3.0, 4.0])
+
+    print((W @ x).tolist())
+
+    '
+  answer: '[7.0, 6.0]'
+  hint: One number per row of W.
+  explain: 3 + 4 = 7 and 2*3 + 0 = 6, with a point because the type is float.
+- id: grad-num
+  type: blank
+  concept: autograd
+  prompt: '`w = torch.tensor(5.0, requires_grad=True)`, `loss = w * 3`. After `loss.backward()`, `w.grad` is ____.'
+  accept:
+  - '3'
+  - '3.0'
+  - '3.'
+  hint: How much does the loss change when w goes up by 1?
+  explain: The loss is 3 times w, so the slope is 3, whatever w is.
+- id: grad-square
+  type: output
+  concept: autograd
+  prompt: The slope of a squared miss. What does this print?
+  code: 'import torch
+
+    w = torch.tensor(4.0, requires_grad=True)
+
+    loss = (w - 1) ** 2
+
+    loss.backward()
+
+    print(w.grad.item())
+
+    '
+  answer: '6.0'
+  hint: Twice the miss.
+  explain: 'The miss is 4 - 1 = 3, and the slope of a squared miss is twice the miss: 6.'
+- id: accumulate
+  type: choice
+  concept: autograd
+  prompt: '`backward` is run twice without clearing. What is in `w.grad` after the second time?'
+  options:
+  - text: The sum of both slopes
+    correct: true
+  - text: Only the second slope
+    why: Run the accumulate program. Does the old value disappear?
+    mistake: grad-replaced
+  - text: An error
+    why: Nothing stops you, which is what makes this dangerous.
+    mistake: grad-error
+  explain: PyTorch adds new slopes to the ones already there. Clear them before each step.
+- id: bug-nograd
+  type: bug
+  concept: autograd
+  prompt: This step must change `w` without recording it. PyTorch refuses. Choose the line that must be moved inside `with torch.no_grad():`.
+  code: 'import torch
+
+    w = torch.tensor(1.0, requires_grad=True)
+
+    ((w - 3) ** 2).backward()
+
+    w -= 0.1 * w.grad
+
+    print(w.item())
+
+    '
+  line: 4
+  hint: Which line changes the weight itself?
+  explain: Changing a tensor that needs slopes, in place, is not allowed while PyTorch records. The update belongs under `no_grad`.
+- id: order-grad
+  type: order
+  concept: autograd
+  prompt: Build a program that prints `4.0`. One line does not belong.
+  lines:
+  - import torch
+  - w = torch.tensor(2.0, requires_grad=True)
+  - loss = w * w
+  - loss.backward()
+  - print(w.grad.item())
+  extra:
+  - w.backward()
+  hint: Backward starts at the end of the calculation.
+  explain: The slope of w squared is 2 * w = 4. `backward` is called on the loss.
+- id: item-use
+  type: choice
+  concept: tensor
+  prompt: What does `loss.item()` give?
+  options:
+  - text: The number in the tensor, as a normal Python number
+    correct: true
+  - text: The first weight that made the loss
+    why: The loss holds one number. What is it?
+    mistake: item-weight
+  - text: A copy of the tensor with its slopes
+    why: 'Look at what it printed: is it a tensor?'
+    mistake: item-tensor
+  explain: '`.item()` works for tensors with exactly one number.'
+- id: share
+  type: choice
+  concept: tensor
+  prompt: '`t = torch.from_numpy(a)`. You change `a[0]`. What happens to `t`?'
+  options:
+  - text: 'It changes too: both use the same memory'
+    correct: true
+  - text: 'Nothing: t is always a copy'
+    why: '`torch.tensor(a)` copies. What does `from_numpy` do?'
+    mistake: always-copy
+  - text: Python raises an error
+    why: Run the from-numpy program.
+    mistake: share-error
+  explain: '`from_numpy` shares the data. Use `torch.tensor(a)` when you want a copy.'
+exercises:
+- id: layer-tensor
+  title: One neuron with tensors
+  level: warm-up
+  concept: tensor
+  story: Priyanka moves the neuron to PyTorch.
+  task: Read the inputs, then the weights (numbers separated by spaces), then the bias. Print `z` and then ReLU of `z`, each with two decimals. Use `input()` without a prompt.
+  hints:
+  - Which operation multiplies and adds two tensors of the same length?
+  - '`w @ x`, then add the bias.'
+  - '`torch.relu(z)` and `.item()` for printing.'
+  tests:
+  - stdin: '1 2
+
+      2 1
+
+      -1'
+    expect: '3.00
+
+      3.00'
+    about: a positive sum
+  - stdin: '1 2 3
+
+      1 0 0
+
+      -5'
+    expect: '-4.00
+
+      0.00'
+    about: a negative sum
+  - stdin: '0.5 0.5
+
+      4 4
+
+      0'
+    expect: '4.00
+
+      4.00'
+    about: halves
+    hidden: true
+  mustUse:
+  - pattern: '@|matmul|dot|sum'
+    say: The output is right. Now let PyTorch do the weighted sum.
+  solutionNotes: One neuron is one `@`, one addition and one bend. A layer is the same with a matrix.
+- id: slopes
+  title: Let PyTorch find the slope
+  level: core
+  concept: autograd
+  story: Noor wants the slope of the weight for any set of days, without a formula.
+  task: Read the inputs, then the right answers, then a weight. The prediction is `w * x`, the loss the mean of the squared misses. Print `loss` and `slope` with two decimals.
+  hints:
+  - Which tensor needs `requires_grad`? It is made for you.
+  - '`((w * x - y) ** 2).mean()`.'
+  - Call `loss.backward()`, then read `w.grad.item()`.
+  tests:
+  - stdin: '1 2 3 4
+
+      2 4 6 8
+
+      0'
+    expect: 'loss 30.00
+
+      slope -30.00'
+    about: start at zero
+  - stdin: '1 2
+
+      2 4
+
+      2'
+    expect: 'loss 0.00
+
+      slope 0.00'
+    about: the right weight
+  - stdin: '3
+
+      3
+
+      2'
+    expect: 'loss 9.00
+
+      slope 18.00'
+    about: a weight that is too large
+    hidden: true
+  - stdin: '1 2 3
+
+      1 1 1
+
+      1'
+    expect: 'loss 1.67
+
+      slope 5.33'
+    about: three days
+    hidden: true
+  mustUse:
+  - pattern: backward
+    say: The output is right. Now let `backward` find the slope.
+  solutionNotes: You wrote no formula for the slope. PyTorch recorded the forward pass and walked it backwards.
+- id: descend
+  title: Walk down
+  level: stretch
+  required: false
+  concept: autograd
+  story: Sam wants to watch a weight find its target.
+  task: 'Read a target and a number of steps. Start at `w = 0`. In each step: loss `(w - target) ** 2`, `backward`, then `w -= 0.25 * w.grad` under `no_grad`, then clear the slope. Print `w` with three decimals.'
+  hints:
+  - What happens if the slope is not cleared?
+  - A `for` loop with `range(steps)`.
+  - Inside `with torch.no_grad():` update and set `w.grad = None`.
+  tests:
+  - stdin: '8
+
+      1'
+    expect: w 4.000
+    about: one step
+  - stdin: '8
+
+      3'
+    expect: w 7.000
+    about: three steps
+  - stdin: '-2
+
+      10'
+    expect: w -1.998
+    about: a negative target
+    hidden: true
+  - stdin: '5
+
+      0'
+    expect: w 0.000
+    about: no step
+    hidden: true
+  solutionNotes: With rate 0.25, each step halves the distance to the target. Without clearing, the slopes would pile up and `w` would overshoot.
+ownWords:
+  prompt: 'Priyanka asks: "What is the difference between a NumPy array and a PyTorch tensor?" Answer in a few sentences.'
+  model: Both are tables of numbers with a shape and a type, and both can multiply matrices. A tensor can also be marked as needing slopes. Then PyTorch records what is calculated with it, and `backward` works out the slope of every marked number. The slopes are added up, so we clear them before each new step.
+check:
+- id: c-tensor
+  type: choice
+  concept: tensor
+  prompt: What is a tensor?
+  options:
+  - text: A table of numbers of any number of dimensions, all of one type
+    correct: true
+  - text: A Python list that can hold anything
+    why: What must all elements of a tensor share?
+    mistake: tensor-is-list
+  - text: A trained network
+    why: A network holds tensors. What is one tensor by itself?
+    mistake: tensor-is-model
+  explain: 'One number, a row, a table or a stack of tables: all are tensors.'
+- id: c-shape
+  type: blank
+  concept: shape
+  prompt: A batch of 32 pictures as rows of 64 pixels has shape (32, ____).
+  accept:
+  - '64'
+  hint: One column per pixel.
+  explain: Examples first, then numbers per example.
+- id: c-dtype
+  type: choice
+  concept: dtype
+  prompt: Which tensor can have `requires_grad=True`?
+  options:
+  - text: One with numbers with a point, such as float32
+    correct: true
+  - text: One with whole numbers
+    why: Can a whole number move by a tiny amount?
+    mistake: int-grad
+  - text: Any tensor
+    why: One type raised an error in the dtype program.
+    mistake: any-grad
+  explain: Slopes need numbers that can move a little.
+- id: c-grad
+  type: output
+  concept: autograd
+  prompt: Two backward passes in a row. What does this print?
+  code: 'import torch
+
+    w = torch.tensor(1.0, requires_grad=True)
+
+    (w * 4).backward()
+
+    (w * 4).backward()
+
+    print(w.grad.item())
+
+    '
+  answer: '8.0'
+  hint: Slopes are added up.
+  explain: 4 + 4 = 8.
+- id: c-bug
+  type: bug
+  concept: autograd
+  prompt: The slope is wanted, but `w.grad` is None. Choose the wrong line.
+  code: 'import torch
+
+    w = torch.tensor(2.0)
+
+    loss = (w * 3 - 1) ** 2
+
+    print(w.grad)
+
+    '
+  line: 2
+  hint: Which tensors get a slope?
+  explain: '`w` is not marked: it needs `requires_grad=True` (and `loss.backward()` before reading).'
+- id: c-nograd
+  type: choice
+  concept: autograd
+  prompt: What is `with torch.no_grad():` for?
+  options:
+  - text: Calculating without recording, as in the update or in testing
+    correct: true
+  - text: Setting all slopes to 0
+    why: It changes what is recorded from now on, not the old slopes.
+    mistake: nograd-clears
+  - text: Making the weights fixed for ever
+    why: After the block, what happens?
+    mistake: nograd-forever
+  explain: Inside the block, PyTorch does not record, which saves time and memory.
+- id: c-order
+  type: order
+  concept: tensor
+  prompt: Build a program that prints `[2.0, 4.0]`. One line does not belong.
+  lines:
+  - import torch
+  - x = torch.tensor([1.0, 2.0])
+  - y = x * 2
+  - print(y.tolist())
+  extra:
+  - y = x @ x
+  hint: Each element is multiplied by 2.
+  explain: '`*` works element by element; `@` would give one number.'
+references:
+- title: 'PyTorch tutorial: Tensors'
+  url: https://pytorch.org/tutorials/beginner/basics/tensorqs_tutorial.html
+- title: 'PyTorch tutorial: Automatic differentiation'
+  url: https://pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html
+demos:
+  accumulate:
+    output: 'grad -16.0
+
+      grad -32.0
+
+      grad -48.0
+
+      after clearing -16.0
+
+      '
+  dtype:
+    output: 'torch.int64 torch.float32
+
+      [0.5, 1.0] [0, 1]
+
+      whole numbers cannot have slopes
+
+      '
+  from-numpy:
+    output: '[99.0, 2.0, 3.0]
+
+      [1.0, 2.0, 3.0]
+
+      torch.float64
+
+      '
+  make:
+    output: 'torch.Size([2, 3]) torch.float32
+
+      [6.0, 8.0]
+
+      '
+  remember:
+    output: '16.0 True
+
+      -16.0
+
+      16.0 False
+
+      '
+  shapes:
+    output: 'torch.Size([8, 8]) [8, 9, 10, 11, 12, 13, 14, 15]
+
+      torch.Size([64])
+
+      torch.Size([1, 64])
+
+      2016 31.5
+
+      '
+  step:
+    output: 'step 0: w 4.600 loss 16.000
+
+      step 1: w 4.920 loss 0.640
+
+      step 2: w 4.984 loss 0.026
+
+      step 3: w 4.997 loss 0.001
+
+      step 4: w 4.999 loss 0.000
+
+      '
+  write-it:
+    output: 'loss 41.00
+
+      slopes -35.00 -12.00
+
+      '

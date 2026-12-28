@@ -1,0 +1,305 @@
+id: ai-answers-keys-and-costs
+title: "Answers, errors, keys and costs (explained)"
+tagline: "Read the status code first, keep the key secret, and know the cost before the batch starts."
+minutes: 30
+concepts: [status-code, key-in-environment, key-leak, cost-estimate]
+requires: [ai-requests-with-curl]
+goals:
+  - "Sort status codes into: it worked, the key is wrong, slow down, and the service has a problem"
+  - Take the key from the environment, check that it is there, and never print it whole
+  - Keep a key out of the logs, out of `set -x` and out of files that others can read
+  - Estimate the cost of a batch before it starts, and stop when it is over the budget
+example:
+  output: "code 200 -> ok: history\ncode 401 -> stop: the key is not valid, asking again will not help\ncode 429 -> slow down: too many requests, wait and try later\ncode 500 -> service problem (500): try again later\n"
+  lines:
+    "1": "The first line says: this file is a Bash script."
+    "2": "A comment: fakecall is a stand-in. It returns a body and a status code, one under the other, as curl with -w would."
+    "3": "A function that plays the service."
+    "4": "It looks at the scenario that it was given."
+    "5": "Scenario 200: a good answer, and the code 200."
+    "6": "Scenario 401: the key is not valid."
+    "7": "Scenario 429: too many requests."
+    "8": "Anything else: the service has a problem, code 500."
+    "9": "End of the case."
+    "10": "End of the function."
+    "11": "handle reads a reply and decides what to do."
+    "12": "Names that belong only to this function."
+    "13": "The code is the last line of the reply."
+    "14": "The body is everything before the last line. sed with $d removes the last line."
+    "15": "Looks at the code."
+    "16": "200: the answer is read from the body with jq."
+    "17": "401: the key is not valid. Asking again does not help."
+    "18": "429: too many requests. Wait."
+    "19": "Any code that starts with 5: the service has a problem. This may pass."
+    "20": "Anything else is a code that this script does not know."
+    "21": "End of the case."
+    "22": "End of the function."
+    "23": "Goes through four scenarios."
+    "24": "Calls the stand-in and hands the reply to handle."
+    "25": "End of the loop."
+demos:
+  codes: { output: "200: it worked\n204: it worked\n301: look somewhere else\n400: the request was wrong: do not send it again as it is\n401: a problem with the key or the rights: do not try again\n403: a problem with the key or the rights: do not try again\n404: the request was wrong: do not send it again as it is\n429: too many requests: slow down\n500: the service has a problem: try again later\n503: the service has a problem: try again later\n" }
+  key-check: { output: "stop: LIBRARY_AI_KEY is not set\nstatus: 1\nkey found: demo...34\nstatus: 0\n" }
+  leak: { output: "--- with set -x around the call:\n+ send 'Authorization: Bearer demo-key-1234'\n+ :\n--- without it:\n(nothing is shown)\n" }
+  perm: { output: "before: 664\nafter: 600\n" }
+  cost: { output: "in: 744.00 units, out: 180.00 units, total: 924.00 units\nover the budget of 800: do not send\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: status-code
+    prompt: "Bo's first request came back with the code 401. What should the script do?"
+    options:
+      - { text: "Send the same request again, a little later", why: "The service said no because of the key. Waiting does not change the key.", mistake: retry-bad-key }
+      - { text: "Stop, and tell a person that the key is not accepted", correct: true }
+      - { text: "Take the answer as a subject, because there was an answer", why: "The body of a 401 is an error message, not a subject.", mistake: answer-is-answer }
+    explain: "401 means that the service does not accept the key. More requests with the same key will all fail, and may be counted."
+  - id: code-class
+    type: choice
+    concept: status-code
+    prompt: "Which code says: the service has a problem, and trying again later may help?"
+    options:
+      - { text: "`404`", why: "404 means that the address was not found. The request is wrong.", mistake: four-is-service }
+      - { text: "`503`", correct: true }
+      - { text: "`200`", why: "200 means that it worked.", mistake: two-is-problem }
+    explain: "Codes that start with 5 are problems on the side of the service. Codes with 4 mean that the request was wrong, and 429 means that you are asking too fast."
+  - id: case-out
+    type: output
+    concept: status-code
+    prompt: "What does this print?"
+    code: |
+      for code in 200 429 503 404; do
+        case $code in
+          2??) echo "$code ok" ;;
+          429) echo "$code slow down" ;;
+          5??) echo "$code service" ;;
+          *) echo "$code other" ;;
+        esac
+      done
+    answer: "200 ok\n429 slow down\n503 service\n404 other"
+    hint: "Each ?? stands for exactly two signs. The first pattern that fits is taken."
+    explain: "404 fits none of the first three patterns, so the last one takes it."
+  - id: split-reply
+    type: output
+    concept: status-code
+    prompt: "A reply holds a body and, in the last line, a code. What does this print?"
+    code: |
+      reply=$(printf '{"answer":"novel"}\n200\n')
+      echo "$reply" | tail -n 1
+      echo "$reply" | sed '$d'
+    answer: "200\n{\"answer\":\"novel\"}"
+    hint: "tail -n 1 keeps the last line. sed with $d deletes it."
+    explain: "The code is the last line. The body is everything before it."
+  - id: unset-key
+    type: output
+    concept: key-in-environment
+    prompt: "The variable has no value. What does this print?"
+    code: |
+      unset LIBRARY_AI_KEY
+      echo "key: ${LIBRARY_AI_KEY:-none}"
+      [[ -z ${LIBRARY_AI_KEY:-} ]] && echo "stop: no key"
+    answer: "key: none\nstop: no key"
+    hint: "${name:-text} gives the text when the variable is empty or not set."
+    explain: "The check -z is true for an empty text, and the script can stop before it sends anything."
+  - id: mask-out
+    type: output
+    concept: key-leak
+    prompt: "A script shows a key in a shortened form. What does this print?"
+    code: |
+      key=demo-key-1234
+      echo "${key:0:4}...${key: -2}"
+    answer: "demo...34"
+    hint: "${key:0:4} is the first four signs. ${key: -2} is the last two."
+    explain: "Enough to see which key was used, and not enough to use it."
+  - id: leak-choice
+    type: choice
+    concept: key-leak
+    prompt: "Where can a key leak, even if it is not in the script?"
+    options:
+      - { text: "Only in the script file", why: "Think about what shows the commands that run, and what a log keeps.", mistake: leak-only-script }
+      - { text: "In the trace of `set -x`, in a log that prints the request, and in a file that others can read", correct: true }
+      - { text: "Nowhere, because variables are secret", why: "A variable is only a name for a text. Whatever prints it shows it.", mistake: variables-secret }
+    explain: "Any place that shows the text of the key shows the key. Keep it out of traces and logs, and in a file that only you can read."
+  - id: perm-choice
+    type: choice
+    concept: key-leak
+    prompt: "`chmod 600 ai-key.txt` was run. What may other people on the computer do with the file now?"
+    options:
+      - { text: "Read it, but not change it", why: "600 gives nothing to the others. Read the three digits: owner, group, others.", mistake: six-is-read }
+      - { text: "Nothing: only the owner can read and write it", correct: true }
+      - { text: "Run it as a program", why: "Nobody may run it. There is no execute right for anyone.", mistake: six-is-run }
+    explain: "The three digits are for the owner, the group and the others. 6 is read and write, 0 is nothing."
+  - id: bug-key
+    type: bug
+    concept: key-in-environment
+    prompt: "A colleague copies this script to a shared folder. Which line is the problem?"
+    code: |
+      #!/bin/bash
+      title="Ten Bridges"
+      key="demo-key-1234"
+      echo "asking about $title with key $key"
+    line: 3
+    hint: "Which line puts the secret into the script?"
+    explain: "The key is written into the file, and line 4 prints it into the log. Read the key from the environment, and print at most its first letters."
+  - id: tokens-out
+    type: output
+    concept: cost-estimate
+    prompt: "A rule of thumb: a text of W words has about W times 4 divided by 3 tokens. What does this print for 90 words?"
+    code: |
+      words=90
+      echo $(( words * 4 / 3 ))
+    answer: "120"
+    hint: "Multiply first, then divide."
+    explain: "90 times 4 is 360, divided by 3 is 120. A token is a piece of text, often a word or part of a word."
+  - id: bc-out
+    type: output
+    concept: cost-estimate
+    prompt: "3000 requests, each with 124 tokens in. The price is 2 units for 1000 tokens. What does this print?"
+    code: |
+      echo "scale=2; 3000 * 124 * 2 / 1000" | bc
+    answer: "744.00"
+    hint: "bc does decimals. scale=2 means two places after the point."
+    explain: "3000 times 124 is 372000 tokens. Times 2, divided by 1000, is 744."
+  - id: order-budget
+    type: order
+    concept: cost-estimate
+    prompt: "Estimate the cost, then the budget, then decide. Put the lines in order."
+    lines:
+      - "requests=3000"
+      - "cost=$(( requests * 308 / 1000 ))"
+      - "budget=$(( requests / 4 ))"
+      - "if (( cost > budget )); then echo \"over the budget: do not send\"; fi"
+    hint: "The cost comes first, then the budget, then the check."
+    explain: "The cost is 924 and the budget is 750, so it prints over the budget: do not send."
+exercises:
+  - id: classify-code
+    title: What does the code say?
+    level: warm-up
+    concept: status-code
+    story: "Bo has a list of codes from last night and no idea which are bad."
+    task: "Each input line is a status code. Print `CODE: WORDS`, with the words `ok` for 200, `key problem` for 401, `slow down` for 429, `service problem` for any code that starts with 5, and `other` for all the rest."
+    hints:
+      - "Which statement chooses between many patterns?"
+      - "case, with 5?? for the codes that start with 5."
+      - "`case $code in 200) kind=ok ;; 401) ... ;; 5??) ... ;; *) kind=other ;; esac`"
+    mustUse: [{ pattern: "\\bcase\\b", say: "Choose with case." }]
+    tests:
+      - { stdin: "200\n401\n429\n503\n404\n", expect: "200: ok\n401: key problem\n429: slow down\n503: service problem\n404: other", about: "five codes" }
+      - { stdin: "500\n", expect: "500: service problem", about: "a code of the 5 family" }
+      - { stdin: "201\n599\n", expect: "201: other\n599: service problem", hidden: true, about: "a 2xx other than 200, and the edge of 5xx" }
+    solutionNotes: "A script must know the codes it handles, and say plainly when it meets one that it does not know."
+  - id: estimate-cost
+    title: How much before we start
+    level: core
+    concept: cost-estimate
+    story: "The bill of a batch comes after the batch. Ines wants the number before."
+    task: "The number of titles arrives on standard input. Each request has 124 tokens in and 10 tokens out. The pretend prices are 2 units for 1000 tokens in and 6 units for 1000 tokens out. Print `cost: C units` with two decimals, then `within the budget of 800` or `over the budget of 800: do not send`."
+    hints:
+      - "Cost in plus cost out. Which tool calculates with decimals?"
+      - "awk can calculate and print with printf %.2f. Compare the result with 800."
+      - "`cost=$(awk -v n=\"$titles\" 'BEGIN { printf \"%.2f\", n * 124 * 2 / 1000 + n * 10 * 6 / 1000 }')`"
+    tests:
+      - { stdin: "100\n", expect: "cost: 30.80 units\nwithin the budget of 800", about: "a small batch" }
+      - { stdin: "3000\n", expect: "cost: 924.00 units\nover the budget of 800: do not send", about: "a batch over the budget" }
+      - { stdin: "1000\n", expect: "cost: 308.00 units\nwithin the budget of 800", hidden: true, about: "a batch of 1000" }
+    solutionNotes: "The estimate costs nothing and may save a bill. The real cost depends on the real token counts, so a script also keeps what the service says it used."
+  - id: safe-batch
+    title: Stop at the first bad key
+    level: stretch
+    required: false
+    concept: status-code
+    story: "Last month, a wrong key made 3000 requests, and all 3000 failed."
+    task: "Each input line is the code that one request got. Print `ok` for 200, `slow down` for 429, `service problem` for a code that starts with 5, `other` for the rest. At a 401, print `stop: the key is not valid` and ask nothing more. At the end print `asked N of M`, with N the lines handled and M all lines."
+    hints:
+      - "Which statement leaves a loop early?"
+      - "Put the 401 case in the case statement and call break."
+      - "`401) echo \"stop: the key is not valid\"; break ;;`"
+    mustUse: [{ pattern: "\\bbreak\\b", say: "Leave the loop with break." }]
+    tests:
+      - { stdin: "200\n429\n200\n", expect: "ok\nslow down\nok\nasked 3 of 3", about: "no stop" }
+      - { stdin: "200\n401\n200\n200\n", expect: "ok\nstop: the key is not valid\nasked 2 of 4", about: "a bad key in the middle" }
+      - { stdin: "503\n", expect: "service problem\nasked 1 of 1", hidden: true, about: "one problem of the service" }
+    solutionNotes: "A bad key will fail every time, so the loop ends at once. A busy service is a different case, and the next lessons deal with it."
+ownWords:
+  prompt: "Explain to Bo what the codes 401, 429 and 503 mean, and what a careful script does with each."
+  model: "401 means that the key is not accepted, so the script stops and tells a person, because asking again cannot help. 429 means too many requests, so the script slows down and waits. 503 and the other 5 codes are problems of the service, so the script may try again later. The key comes from the environment, is never printed whole, and the files that hold it are chmod 600. Before a batch starts, the script estimates the cost and stops when it is over the budget."
+check:
+  - id: c-case
+    type: output
+    concept: status-code
+    prompt: "A code that is not known to the script arrives. What does this print?"
+    code: |
+      code=418
+      case $code in
+        200) echo "ok" ;;
+        401) echo "key" ;;
+        *) echo "unknown code $code" ;;
+      esac
+    answer: "unknown code 418"
+    hint: "The star takes everything that is left."
+    explain: "No earlier pattern fits, so the star pattern prints the message."
+  - id: c-429
+    type: choice
+    concept: status-code
+    prompt: "The code is 429. What is the best action?"
+    options:
+      - { text: "Stop for good and delete the key", why: "The key is fine. The service only says: not so fast.", mistake: four-is-fatal }
+      - { text: "Wait, and send fewer requests per minute", correct: true }
+      - { text: "Send the same request ten times at once", why: "That is exactly what the service asked you not to do.", mistake: hammer }
+    explain: "429 means too many requests. Slowing down is the answer."
+  - id: c-mask
+    type: output
+    concept: key-leak
+    prompt: "What does this print?"
+    code: |
+      key=abcd-efgh-9999
+      echo "${key:0:4}...${key: -4}"
+    answer: "abcd...9999"
+    hint: "The first four signs, three points, the last four."
+    explain: "The negative offset counts from the end. The space before the minus is needed."
+  - id: c-bug
+    type: bug
+    concept: key-leak
+    prompt: "The log of the nightly job shows the key. Which line causes it?"
+    code: |
+      #!/bin/bash
+      set -x
+      curl -sS https://api.example.com/v1/sort -H "Authorization: Bearer $LIBRARY_AI_KEY" -d '{}'
+    line: 2
+    hint: "Which line prints every command with its words?"
+    explain: "set -x prints each command after the shell has replaced the variables, so the key is in the trace. Leave it off around lines that use the key."
+  - id: c-blank
+    type: blank
+    concept: key-leak
+    prompt: "Fill the gap so that only the owner can read and write the key file."
+    code: |
+      touch ai-key.txt
+      chmod ____ ai-key.txt
+      stat -c %a ai-key.txt
+    accept: ["600"]
+    hint: "Owner 6, group 0, others 0."
+    explain: "6 means read and write, and the two zeros mean nothing for everybody else."
+  - id: c-order
+    type: order
+    concept: cost-estimate
+    prompt: "Stop before a batch that is too big. Put the lines in order."
+    lines:
+      - "titles=3000"
+      - "cost=$(( titles * 308 / 1000 ))"
+      - "if (( cost > 800 )); then echo \"stop: $cost is over the budget\"; exit 1; fi"
+      - "echo \"sending $titles titles\""
+    hint: "The estimate and the check come before the sending."
+    explain: "The cost is 924, the check stops the script, and the last line never runs."
+  - id: c-estimate
+    type: choice
+    concept: cost-estimate
+    prompt: "Why must a script estimate the cost before it sends a batch?"
+    options:
+      - { text: "The service cannot send a bill without it", why: "The service counts by itself.", mistake: estimate-for-service }
+      - { text: "After the batch the money is spent, and no script can take it back", correct: true }
+      - { text: "An estimate makes the requests faster", why: "It changes no speed.", mistake: estimate-faster }
+    explain: "A check before the work is the only one that can prevent the cost."
+references:
+  - { title: "MDN: HTTP response status codes", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status" }
+  - { title: "Bash manual: Conditional constructs (case)", url: "https://www.gnu.org/software/bash/manual/html_node/Conditional-Constructs.html" }
+  - { title: "GNU coreutils: chmod", url: "https://www.gnu.org/software/coreutils/manual/html_node/chmod-invocation.html" }

@@ -6,7 +6,7 @@ import { Sign } from "@/components/Tiles";
 import { currentUser } from "@/lib/auth";
 import { getDemos } from "@/lib/content/demo";
 import { getCourse, getLanguages } from "@/lib/content/load";
-import { LEVEL_NAMES, LEVELS } from "@/lib/content/schema";
+import { LEVEL_NAMES, levelsOf } from "@/lib/content/schema";
 import { courseStates } from "@/lib/mastery/progress";
 
 type Props = { params: Promise<{ language: string }> };
@@ -35,8 +35,8 @@ export default async function LanguagePage({ params }: Props) {
       <section className="band">
         <div className="wrap">
           <div className="lead"><h2>How deep do you want to go?</h2></div>
-          <ol className="depth">
-            {LEVELS.map((lv) => {
+          <ol className={levelsOf(l).length > 4 ? "depth five" : "depth"}>
+            {levelsOf(l).map((lv) => {
               const course = getCourse(l.id, lv);
               const states = course ? Object.values(courseStates(user?.id ?? null, l.id, lv, course)) : [];
               const ready = states.filter((s) => s !== "planned").length;
@@ -44,8 +44,8 @@ export default async function LanguagePage({ params }: Props) {
               return (
                 <li key={lv} className={lv}>
                   <h3><Link href={`/learn/${l.id}/${lv}`}>{LEVEL_NAMES[lv]}</Link></h3>
-                  <p>{l.levels[lv].say}</p>
-                  <ul>{l.levels[lv].topics.map((t) => <li key={t}>{t}</li>)}</ul>
+                  <p>{l.levels[lv]!.say}</p>
+                  <ul>{l.levels[lv]!.topics.map((t) => <li key={t}>{t}</li>)}</ul>
                   <p className="state">{course && !ready ? `${states.length} lessons planned` : course ? `${ready} of ${states.length} lessons ready${done ? `, ${done} complete` : ""}` : "Coming later. See the plan."}</p>
                 </li>
               );

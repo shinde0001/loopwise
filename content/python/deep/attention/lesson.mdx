@@ -1,0 +1,235 @@
+=== open | One row for two banks
+
+Sam shows two messages that came in the same hour.
+
+<Say who="Sam" role="hire desk">"The **river bank** station is flooded." And: "The **savings bank** refused my payment." Your table gives the word bank the same numbers both times. How is the machine supposed to know which one it is?</Say>
+
+<Say who="Noor" role="data work">The same way you do: by looking at the other words.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Look around, then mix
+
+### Three words and two numbers
+
+We use lists with two made-up numbers. The first means "has to do with water", the second "has to do with money":
+
+| word | water | money |
+|---|---|---|
+| the | 0 | 0 |
+| river | 2 | 0 |
+| savings | 0 | 2 |
+| bank | 1 | 1 |
+
+`bank` is a bit of both. In the text `the river bank`, the word `bank` now looks at all three words, itself included. It does this in three steps.
+
+### 1. Scores
+
+For each word: the sum of products of the two lists.
+
+<Ask id="score-hand" />
+
+- with `the`: 1 * 0 + 1 * 0 = **0**
+- with `river`: 1 * 2 + 1 * 0 = **2**
+- with `bank`: 1 * 1 + 1 * 1 = **2**
+
+### 2. Shares
+
+Scores can be any numbers, even negative. **Softmax** turns them into shares: take e (about 2.72) to the power of each score, then divide by the total. The powers are 1.00, 7.39 and 7.39.
+
+<Ask id="shares-hand" />
+
+<Ask id="softmax-equal" />
+
+### 3. Mix
+
+The new list of `bank` is each word's list times its share, added up.
+
+<Ask id="mix-hand" />
+
+So `bank` came in as (1, 1) and leaves as about (1.40, 0.47): a bank with water. This looking and mixing is **attention**.
+
+<Code name="qkv" title="With query, key and value" edit />
+
+### Query, key and value
+
+A real model does not compare the word lists directly. From each list it makes three new lists, each with its own table of **weights**:
+
+| List | Question it answers | Used for |
+|---|---|---|
+| **query** | What am I looking for? | scoring |
+| **key** | What do I offer? | scoring |
+| **value** | What do I hand over? | mixing |
+
+The score is query times key (divided by the square root of the list length, so that scores do not grow too large). The mix uses the values. The three weight tables are **learned**: nobody says which word should look at which. In training, the loss is large when the model guesses badly, and the tables are nudged until looking at the right words helps.
+
+<Ask id="query-role" />
+
+<Ask id="who-learns" />
+
+<AttendLabDeep />
+
+<Note>
+
+**The idea in three lines**
+
+Each word scores every word, and softmax turns the scores into shares.\
+Its new list is the mix of the other words' values with those shares.\
+Training learns the weights that make queries, keys and values.
+
+</Note>
+
+=== inside | One step, line by line
+
+Step through the attention of `bank` in `the river bank`. Watch the shares form and the new list fill up:
+
+<Trace name="inside" />
+
+<Ask id="bug-shares" />
+
+### Words that must not look ahead
+
+A model that **writes** text predicts the next word from the ones before it. During training it sees whole texts, so the later words must be hidden. This is the **causal mask**: the score of every later word is set to minus infinity.
+
+<Code name="mask" title="The mask: each word sees itself and the past" />
+
+<Ask id="peek" />
+
+### Words without an order
+
+Notice something about the toy: no step used the **place** of a word.
+
+<Deeper title="For the curious: where positions come from">
+
+Attention alone does not know the order of words:
+
+<Code name="order" title="Three orders, one result" />
+
+So before the first layer, a second list is added to each word: one for its **position** in the text. MiniLM has a learned table of 512 position rows, which is also why it cannot take longer texts.
+
+</Deeper>
+
+=== read | The same word, two results
+
+The program does the three steps for `bank` in three texts.
+
+<Read />
+
+<Code name="example" title="Attention of the word bank" edit />
+
+Make the third text `river river bank`. Predict the shares first: how much does `bank` keep for itself?
+
+=== predict | A real model looks
+
+MiniLM computes attention with 12 **heads** in each layer: 12 separate sets of query, key and value weights. The helper file `minilm.py` does the first part of the model for you. You will write it yourself in the next lesson.
+
+<Code name="real" title="Three heads of the first layer" />
+
+<Ask id="heads-why" />
+
+Now think back to the toy, where you know every number:
+
+<Ask id="mask-row" />
+
+<Ask id="order-blind" />
+
+Head 4 and head 10 look from `bank` to `river`. Head 2 looks at the word just before. Nobody asked for this: it was learned. The average over all heads is much harder to read:
+
+<Code name="real-all" title="The average of 12 heads" />
+
+A lot goes to `[CLS]` and `[SEP]`, which carry no words. Do not read attention shares as an explanation of the model's thinking.
+
+=== write | Change the question
+
+<Code name="write-it" title="What bank is looking for" edit />
+
+<Try>
+
+- Change `query` to `[1, 0]`: looking for water only.
+- Set `scale` to 5. What happens to the shares? Then set it to 0.1.
+- Add 10 to every score before softmax. Do the shares change?
+- Add a key `"savings": [0, 2]` and let `bank` look at four words.
+
+</Try>
+
+=== solve | Do attention yourself
+
+<Exercise id="shares" />
+
+<Exercise id="look-around" />
+
+<Exercise id="no-peeking" />
+
+=== judge | Use it well
+
+### What attention gives, and what it costs
+
+Every word looks at every word, so for a text of n words there are n times n scores, in each head, in each layer. Twice the text means four times the scores. That is the main reason why long texts are expensive, and why every model has a limit.
+
+| Good for | Not good for |
+|---|---|
+| Words that depend on other words, near or far | Proving **why** a model answered something |
+| Working on all words at once, so hardware can do it in parallel | Very long texts, because of the n times n cost |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Reading attention as an explanation">
+
+A large share on a word does not prove that the answer came from it. Heads can give share to tokens that carry no meaning.
+
+</Trap>
+
+<Trap title="Forgetting that order must be added">
+
+Without position numbers, `dog bites man` and `man bites dog` look the same to attention.
+
+</Trap>
+
+<Trap title="Setting masked scores to zero">
+
+A score of 0 still gets a share. A masked score must be minus infinity.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- Every model behind **chat assistants** is built around attention.
+- **Translation** and **speech recognition** use it to find which words belong together.
+
+### Interview questions
+
+<Interview q="Explain attention in one minute.">
+Each token makes a query, a key and a value with learned weights. The scores of a query against all keys are scaled and passed through softmax to give shares. The token's output is the share-weighted sum of the values.
+</Interview>
+
+<Interview q="Why several attention heads?">
+Each head has its own weights and can learn a different kind of relation, for example the previous word or a linked noun. Their outputs are joined and mixed by one more layer.
+</Interview>
+
+<Interview q="What is a causal mask and why is it needed?">
+It sets the scores of later positions to minus infinity, so that a token sees only itself and the past. Without it, a next-word model could see the answer during training.
+</Interview>
+
+### What this connects to
+
+The score is the sum of products of a neuron, softmax is the last step of your classifiers, and the lists are the embeddings. The next lesson puts attention together with the layers of the first module.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | All the parts, together
+
+Each word can now take what it needs from its neighbours.
+
+<Say who="Sam" role="hire desk">And that is ChatGPT? A word looking around?</Say>
+
+<Say who="Noor" role="data work">It is one part. Around it stand a small network for each word, two tricks that keep the numbers steady, and then the same block again and again.</Say>
+
+**Next time:** the transformer, and you run a real layer yourself.
+
+<Finish />

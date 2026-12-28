@@ -15,6 +15,22 @@ type Rule = [RegExp, (m: RegExpMatchArray) => Omit<Explanation, "line" | "severi
 const q = "[‘’'`\"]";
 
 const compileRules: Rule[] = [
+  // C++ AI & Real Work: Eigen and OpenCV.
+  [new RegExp(`^((?:Eigen|opencv2)/[\\w./]+): No such file or directory`), (m) => ({
+    mistake: "missing-header", title: `There is no header called ${m[1]}`,
+    why: "An #include line asks for a file by its exact name, including capital letters. One wrong letter is enough to miss it.",
+    fix: "Check the name: Eigen headers are <Eigen/Dense> or <Eigen/Core>, OpenCV headers look like <opencv2/core.hpp> and <opencv2/imgproc.hpp>.",
+  })],
+  [new RegExp(`^${q}(Eigen|cv)${q} (?:was not declared in this scope|has not been declared)`), (m) => ({
+    mistake: "missing-include", title: `The compiler does not know ${m[1]}:: yet`,
+    why: `${m[1]} is the name space of a library. It exists only after the library's header has been included above this line.`,
+    fix: m[1] === "Eigen" ? "Add #include <Eigen/Dense> at the top." : "Add #include <opencv2/core.hpp> (and <opencv2/imgproc.hpp> for blur, resize and so on) at the top.",
+  })],
+  [/YOU_MIXED_MATRICES_OF_DIFFERENT_SIZES|YOU_MIXED_DIFFERENT_NUMERIC_TYPES|INVALID_MATRIX_PRODUCT|YOU_TRIED_CALLING_A_VECTOR_METHOD_ON_A_MATRIX/, (m) => ({
+    mistake: "eigen-shape", title: "The shapes of these matrices do not fit",
+    why: m[0] === "YOU_MIXED_DIFFERENT_NUMERIC_TYPES" ? "One side holds float and the other double (or int). Eigen does not mix them silently." : "Eigen knows the sizes of fixed matrices while compiling. Adding needs two matrices of the same size; multiplying needs the columns of the left one to equal the rows of the right one.",
+    fix: "Write down rows x columns of every matrix in this line, and check the rule. For different number types, use .cast<double>().",
+  })],
   // C++ Intermediate module "Programs in several files".
   [new RegExp(`^([\\w./-]+\\.hpp): No such file or directory`), (m) => ({
     mistake: "missing-header", title: `There is no file called ${m[1]}`,

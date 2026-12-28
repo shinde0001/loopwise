@@ -1,0 +1,2643 @@
+id: customer-churn-checker
+kind: project
+title: Customer churn checker
+tagline: Find the members who may leave, count what each mistake costs, and pack the checker so that it can run on its own.
+minutes: 120
+after: fairness-and-limits
+context:
+- 'Sam works at the hire desk and knows the members. Sam can call only a few of them each week, and a call costs time. Sam asks Noor: "Which members are about to leave? Tell me who to call."'
+- 'Your folder has `members.csv`: 200 members with `months`, `rides_per_month`, `complaints` and `left` (1 means the member left within a year). You build the checker in seven stages: split the data, set the lazy baseline, train a logistic regression, choose a threshold by cost, save a model package, answer one member in plain text, and check for drift.'
+- 'The costs are made up for this project: a call to a member who would have stayed costs 5 (a **false alarm**), and a leaver who is not called costs 30 (a **missed leaver**). In a real office, Sam would tell you the real prices. The data is made up too, so the numbers show how to work, not how members really behave.'
+rules:
+- The first line of the input is the share of members kept for testing, such as `0.25`. Always use `random_state=0`, so that every run gives the same split.
+- From stage 4 on, the second line has the thresholds to try, separated by one space, such as `0.5 0.3 0.2 0.1`. All thresholds are different, and no two of them give the same cost.
+- 'From stage 6 on, each next line is one request from a member: three numbers (months, rides per month, complaints). A line can also be wrong on purpose.'
+- Use scikit-learn, pandas and joblib. `LogisticRegression(max_iter=1000)` is enough, with no other settings.
+starter: |
+  # file: main.py
+  import pandas as pd
+
+  members = pd.read_csv("members.csv")
+  print("Members:", len(members))
+  # file: members.csv
+  member,months,rides_per_month,complaints,left
+  M001,25,14,0,0
+  M002,26,27,4,0
+  M003,14,7,2,0
+  M004,17,24,1,0
+  M005,10,9,3,1
+  M006,31,7,0,0
+  M007,14,23,2,0
+  M008,36,17,2,0
+  M009,43,6,2,1
+  M010,47,7,0,0
+  M011,16,15,1,1
+  M012,21,34,0,0
+  M013,19,11,2,0
+  M014,39,8,0,0
+  M015,21,8,0,0
+  M016,40,20,0,0
+  M017,9,27,2,0
+  M018,35,8,1,0
+  M019,16,24,1,0
+  M020,38,13,1,0
+  M021,23,24,0,0
+  M022,13,15,0,0
+  M023,11,7,0,1
+  M024,45,17,1,0
+  M025,39,13,1,0
+  M026,37,17,2,1
+  M027,39,34,0,0
+  M028,14,14,1,0
+  M029,40,19,0,0
+  M030,23,11,0,0
+  M031,45,19,0,0
+  M032,37,20,4,1
+  M033,44,17,1,1
+  M034,29,13,1,0
+  M035,33,24,0,0
+  M036,10,13,1,0
+  M037,3,10,2,1
+  M038,40,12,3,1
+  M039,40,19,1,0
+  M040,6,19,0,0
+  M041,41,2,1,0
+  M042,3,4,0,0
+  M043,3,15,1,0
+  M044,32,23,0,0
+  M045,21,11,2,0
+  M046,27,26,1,1
+  M047,47,15,3,1
+  M048,1,17,0,0
+  M049,34,10,1,1
+  M050,20,10,0,0
+  M051,26,13,3,0
+  M052,8,17,1,0
+  M053,23,17,2,1
+  M054,14,10,3,0
+  M055,3,26,1,0
+  M056,42,23,0,0
+  M057,14,9,0,0
+  M058,22,17,0,0
+  M059,3,13,1,0
+  M060,36,17,1,0
+  M061,20,18,0,0
+  M062,22,13,1,0
+  M063,22,26,0,0
+  M064,45,12,0,0
+  M065,10,24,0,0
+  M066,41,26,0,0
+  M067,25,22,1,0
+  M068,32,17,0,0
+  M069,15,20,2,0
+  M070,23,25,2,1
+  M071,34,3,0,0
+  M072,14,0,2,0
+  M073,7,17,1,1
+  M074,39,19,0,0
+  M075,34,0,0,0
+  M076,32,3,1,0
+  M077,1,3,3,1
+  M078,3,0,1,1
+  M079,25,3,2,1
+  M080,6,0,0,1
+  M081,20,29,0,0
+  M082,10,20,0,0
+  M083,34,4,1,0
+  M084,39,27,3,1
+  M085,35,21,4,0
+  M086,25,9,2,1
+  M087,1,14,1,0
+  M088,32,26,0,0
+  M089,25,25,0,0
+  M090,22,16,0,0
+  M091,39,12,0,0
+  M092,27,23,0,0
+  M093,10,25,0,0
+  M094,45,7,0,0
+  M095,32,16,1,0
+  M096,22,2,1,0
+  M097,9,22,0,0
+  M098,44,18,2,0
+  M099,3,16,2,0
+  M100,41,16,3,1
+  M101,2,25,1,0
+  M102,6,17,1,0
+  M103,34,8,0,0
+  M104,37,11,0,1
+  M105,27,16,0,0
+  M106,44,6,2,1
+  M107,17,17,0,1
+  M108,23,21,0,0
+  M109,39,18,0,0
+  M110,8,14,1,0
+  M111,15,17,0,0
+  M112,17,28,0,0
+  M113,19,9,1,1
+  M114,38,18,1,0
+  M115,10,28,0,0
+  M116,12,12,0,1
+  M117,2,4,0,1
+  M118,27,14,0,0
+  M119,6,14,1,0
+  M120,25,7,1,1
+  M121,14,0,0,1
+  M122,7,12,1,0
+  M123,29,19,0,0
+  M124,30,9,0,0
+  M125,6,9,0,0
+  M126,40,9,0,0
+  M127,20,10,1,0
+  M128,44,0,1,1
+  M129,41,18,3,1
+  M130,17,0,1,1
+  M131,48,14,2,0
+  M132,39,17,0,0
+  M133,8,8,3,1
+  M134,27,18,0,0
+  M135,14,6,1,0
+  M136,18,12,1,1
+  M137,45,20,0,0
+  M138,20,8,0,0
+  M139,45,5,3,1
+  M140,10,14,1,1
+  M141,31,0,2,0
+  M142,44,22,1,0
+  M143,1,11,0,0
+  M144,41,10,0,0
+  M145,19,17,1,0
+  M146,22,0,0,1
+  M147,46,18,0,0
+  M148,23,16,2,0
+  M149,15,16,0,0
+  M150,25,25,2,0
+  M151,48,11,1,0
+  M152,46,23,2,0
+  M153,27,3,1,0
+  M154,36,31,1,0
+  M155,46,7,0,1
+  M156,23,26,0,0
+  M157,44,16,1,1
+  M158,13,12,3,0
+  M159,21,0,0,0
+  M160,13,10,1,1
+  M161,13,14,0,0
+  M162,25,14,1,1
+  M163,36,22,1,1
+  M164,27,23,0,0
+  M165,7,16,3,1
+  M166,40,21,2,0
+  M167,3,20,0,0
+  M168,18,20,0,0
+  M169,19,3,1,0
+  M170,33,6,0,0
+  M171,8,5,0,0
+  M172,14,11,1,0
+  M173,33,12,0,0
+  M174,48,9,1,0
+  M175,19,17,0,0
+  M176,44,10,0,0
+  M177,9,18,0,0
+  M178,2,20,0,0
+  M179,5,18,3,1
+  M180,45,20,0,0
+  M181,25,8,1,0
+  M182,7,13,1,0
+  M183,20,20,1,0
+  M184,32,19,1,0
+  M185,6,13,1,0
+  M186,19,12,0,0
+  M187,16,9,1,0
+  M188,17,11,0,0
+  M189,4,13,0,0
+  M190,2,14,3,1
+  M191,4,7,0,0
+  M192,29,7,0,0
+  M193,48,13,3,1
+  M194,48,26,2,0
+  M195,8,7,0,1
+  M196,43,1,0,1
+  M197,12,14,2,1
+  M198,44,2,0,0
+  M199,7,8,0,0
+  M200,17,7,0,0
+stages:
+- id: split
+  title: Keep a test part
+  level: warm-up
+  concept: train-test-split
+  story: 'Noor says: "First we hide a part of the members. We will test on them later, and the model must never see them before."'
+  task: 'Read the share for testing from the first line. Split the three columns `months`, `rides_per_month`, `complaints` (the inputs) and `left` (the label) with `train_test_split` and `random_state=0`. Print `Train: 150, test: 50, leavers in test: 12`, with the real numbers for this share.'
+  hints:
+  - Which function cuts the table in two parts, at random but always in the same way?
+  - '`train_test_split(inputs, label, test_size=..., random_state=0)` gives four parts: `x_train, x_test, y_train, y_test`. The share is a number: use `float(input())`.'
+  - '`leavers = int(y_test.sum())`, because the label is 1 for a leaver. Then print with an f-string and `len(x_train)`.'
+  mustUse:
+  - pattern: train_test_split
+    say: The numbers may be right, but the split must be made with `train_test_split`.
+  tests:
+  - stdin: |
+      0.25
+    expect: 'Train: 150, test: 50, leavers in test: 12'
+    about: the usual quarter for testing
+  - stdin: |
+      0.5
+    expect: 'Train: 100, test: 100, leavers in test: 21'
+    about: half of the members for testing
+  - stdin: |
+      0.1
+    expect: 'Train: 180, test: 20, leavers in test: 2'
+    about: a small test part
+    hidden: true
+  - stdin: |
+      0.2
+    expect: 'Train: 160, test: 40, leavers in test: 11'
+    about: one fifth for testing
+    hidden: true
+  solutionNotes: The leavers are 1 and the others 0, so the sum of the label is the number of leavers. The split is shuffled first, which is why the test part is a fair sample.
+  solution: |
+    # file: main.py
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: random_state=0
+    put: random_state=1
+    why: another random mix gives other counts
+  - find: test_size=fraction
+    put: test_size=0.25
+    why: the test share is fixed in the code, and the input is ignored
+  - find: int(y_test.sum())
+    put: int(y_train.sum())
+    why: the leavers of the training part are counted
+- id: lazy
+  title: The lazy answer
+  level: warm-up
+  concept: baseline
+  story: Before a model can be called good, Noor asks what the laziest program would score. That is the number to beat.
+  task: 'After the line of stage 1, print what a lazy program scores that says "nobody leaves" for every member of the test part: `Lazy answer: 38 of 50 right`.'
+  hints:
+  - A lazy program always says 0. When is 0 the right answer?
+  - Count the members of the test part whose label is 0.
+  - '`lazy = int((y_test == 0).sum())`.'
+  tests:
+  - stdin: |
+      0.25
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+    about: the usual quarter for testing
+  - stdin: |
+      0.5
+    expect: |-
+      Train: 100, test: 100, leavers in test: 21
+      Lazy answer: 79 of 100 right
+    about: half of the members for testing
+  - stdin: |
+      0.1
+    expect: |-
+      Train: 180, test: 20, leavers in test: 2
+      Lazy answer: 18 of 20 right
+    about: a small test part
+    hidden: true
+  - stdin: |
+      0.2
+    expect: |-
+      Train: 160, test: 40, leavers in test: 11
+      Lazy answer: 29 of 40 right
+    about: one fifth for testing
+    hidden: true
+  solutionNotes: The lazy answer is already right for 38 of 50 members, that is 76 percent, only because most members stay. Every model must be judged against this number.
+  solution: |
+    # file: main.py
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    lazy = int((y_test == 0).sum())
+    print(f"Lazy answer: {lazy} of {len(y_test)} right")
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: (y_test == 0).sum()
+    put: (y_test == 1).sum()
+    why: counts the leavers, not the members who stay
+  - find: (y_test == 0).sum()
+    put: (y_train == 0).sum()
+    why: counts the training part
+- id: model
+  title: A first model
+  level: core
+  concept: logistic-regression
+  story: Now the real model. It learns from the 150 training members and then guesses for the 50 that it has never seen.
+  task: 'After the lazy line, train `LogisticRegression(max_iter=1000)` on the training part and predict the test part with `predict`. Print `Model: 41 of 50 right`, then `Leavers found: 5 of 12`: how many of the real leavers in the test part got a prediction of 1.'
+  hints:
+  - Train on one part, and ask questions about the other part. Which two parts?
+  - '`model = LogisticRegression(max_iter=1000).fit(x_train, y_train)` and `predicted = model.predict(x_test)`. A member is found if the prediction is 1 **and** the label is 1.'
+  - '`found = int(((predicted == 1) & (y_test == 1)).sum())`. The round brackets around each comparison are needed.'
+  mustUse:
+  - pattern: LogisticRegression
+    say: Use the logistic regression of scikit-learn.
+  tests:
+  - stdin: |
+      0.25
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+    about: the usual quarter for testing
+  - stdin: |
+      0.5
+    expect: |-
+      Train: 100, test: 100, leavers in test: 21
+      Lazy answer: 79 of 100 right
+      Model: 78 of 100 right
+      Leavers found: 7 of 21
+    about: half of the members for testing
+  - stdin: |
+      0.1
+    expect: |-
+      Train: 180, test: 20, leavers in test: 2
+      Lazy answer: 18 of 20 right
+      Model: 18 of 20 right
+      Leavers found: 1 of 2
+    about: a small test part
+    hidden: true
+  - stdin: |
+      0.2
+    expect: |-
+      Train: 160, test: 40, leavers in test: 11
+      Lazy answer: 29 of 40 right
+      Model: 33 of 40 right
+      Leavers found: 4 of 11
+    about: one fifth for testing
+    hidden: true
+  solutionNotes: The model is right for 41 of 50, only a little better than the lazy 38. And it finds only 5 of the 12 leavers. Accuracy hides this, as the lessons on the confusion matrix said.
+  solution: |
+    # file: main.py
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    lazy = int((y_test == 0).sum())
+    print(f"Lazy answer: {lazy} of {len(y_test)} right")
+    model = LogisticRegression(max_iter=1000).fit(x_train, y_train)
+    predicted = model.predict(x_test)
+    right = int((predicted == y_test).sum())
+    found = int(((predicted == 1) & (y_test == 1)).sum())
+    print(f"Model: {right} of {len(y_test)} right")
+    print(f"Leavers found: {found} of {leavers}")
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: .fit(x_train, y_train)
+    put: .fit(x_test, y_test)
+    why: the model learns from the test part
+  - find: (predicted == 1) & (y_test == 1)
+    put: (predicted == 1)
+    why: every call counts as a found leaver, also a false alarm
+  - find: int((predicted == y_test).sum())
+    put: int((predicted == 0).sum())
+    why: counts the members who are expected to stay
+- id: threshold
+  title: Choose a threshold by cost
+  level: core
+  concept: threshold-and-cost
+  story: 'Sam says: "Five of twelve is not enough. I would rather call too many members than miss leavers. A missed leaver costs me 30. A useless call costs 5."'
+  task: 'Read the thresholds from the second line. `predict_proba(x_test)[:, 1]` gives the chance of leaving for each member. A member gets a call if the chance is **at least** the threshold. For each threshold, in the order of the input, print `Threshold 0.5: 2 false alarms, 7 missed, cost 220` (cost = 5 per false alarm + 30 per missed leaver). At the end print `Best threshold: 0.2, cost 145`, the threshold with the lowest cost.'
+  hints:
+  - A false alarm is a member who gets a call and did not leave. A missed leaver is a leaver who gets no call.
+  - '`call = chance >= threshold` is a True or False for each member. Combine it with `y_test == 0` or `y_test == 1`, and count with `.sum()`.'
+  - 'Keep the best so far in a variable that starts as `None`. For each threshold: `if best is None or cost < best[1]: best = (threshold, cost)`. `~call` means "no call".'
+  tests:
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+    about: four thresholds, one test part
+  - stdin: |
+      0.25
+      0.9
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.9: 0 false alarms, 12 missed, cost 360
+      Best threshold: 0.9, cost 360
+    about: one very high threshold
+  - stdin: |
+      0.25
+      0.4 0.25 0.15
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.4: 7 false alarms, 7 missed, cost 245
+      Threshold 0.25: 12 false alarms, 4 missed, cost 180
+      Threshold 0.15: 21 false alarms, 2 missed, cost 165
+      Best threshold: 0.15, cost 165
+    about: other thresholds
+    hidden: true
+  - stdin: |
+      0.5
+      0.5 0.3 0.2 0.1
+    expect: |-
+      Train: 100, test: 100, leavers in test: 21
+      Lazy answer: 79 of 100 right
+      Model: 78 of 100 right
+      Leavers found: 7 of 21
+      Threshold 0.5: 8 false alarms, 14 missed, cost 460
+      Threshold 0.3: 20 false alarms, 7 missed, cost 310
+      Threshold 0.2: 39 false alarms, 2 missed, cost 255
+      Threshold 0.1: 59 false alarms, 2 missed, cost 355
+      Best threshold: 0.2, cost 255
+    about: half of the members for testing
+    hidden: true
+  - stdin: |
+      0.25
+      0.1 0.2 0.3 0.5
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Best threshold: 0.2, cost 145
+    about: the same thresholds in another order
+    hidden: true
+  solutionNotes: 'The best threshold is not 0.5. Calling more members costs more false alarms, but each one is cheap. Below a point, the extra false alarms cost more than the leavers that are found. The cost curve goes down and up again: 220, 175, 145, 195.'
+  solution: |
+    # file: main.py
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    lazy = int((y_test == 0).sum())
+    print(f"Lazy answer: {lazy} of {len(y_test)} right")
+    model = LogisticRegression(max_iter=1000).fit(x_train, y_train)
+    predicted = model.predict(x_test)
+    right = int((predicted == y_test).sum())
+    found = int(((predicted == 1) & (y_test == 1)).sum())
+    print(f"Model: {right} of {len(y_test)} right")
+    print(f"Leavers found: {found} of {leavers}")
+    chance = model.predict_proba(x_test)[:, 1]
+    best = None
+    for text in input().split():
+        threshold = float(text)
+        call = chance >= threshold
+        false_alarms = int((call & (y_test == 0)).sum())
+        missed = int((~call & (y_test == 1)).sum())
+        cost = 5 * false_alarms + 30 * missed
+        print(f"Threshold {text}: {false_alarms} false alarms, {missed} missed, cost {cost}")
+        if best is None or cost < best[1]:
+            best = (threshold, cost)
+    print(f"Best threshold: {best[0]}, cost {best[1]}")
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: 5 * false_alarms + 30 * missed
+    put: 30 * false_alarms + 5 * missed
+    why: the two prices are swapped
+  - find: cost < best[1]
+    put: cost > best[1]
+    why: chooses the most expensive threshold
+  - find: ~call & (y_test == 1)
+    put: ~call & (y_test == 0)
+    why: counts quiet members who stay as missed leavers
+  - find: chance >= threshold
+    put: chance <= threshold
+    why: calls the members with the smallest chance
+- id: package
+  title: Pack the model
+  level: core
+  concept: model-package
+  story: Priyanka wants the checker to run without training every time. "Save everything the app needs in one file, and load it again."
+  task: 'After the best threshold, make a dictionary `package` with the keys `model`, `columns` (the list of three names), `low` and `high` (the smallest and largest value of each column in the **training** part, as lists) and `threshold` (the best one). Save it with `joblib.dump` to `package.joblib` and load it again. Print `Package keys: columns, high, low, model, threshold` (sorted), `Threshold saved: 0.2`, `Low: [1, 0, 0] High: [48, 34, 4]` and `Same answers after loading: yes` (the loaded model gives exactly the same chances for the test part).'
+  hints:
+  - What does the app need to know, besides the model itself? Think about which numbers it should accept, and when it should call.
+  - '`x_train.min().tolist()` gives the smallest value of each column as a list. `joblib.dump(package, "package.joblib")` saves, `joblib.load("package.joblib")` loads.'
+  - 'Compare the chances of the loaded model with those from before: `(loaded["model"].predict_proba(x_test)[:, 1] == chance).all()`, wrapped in `bool(...)`. `sorted(loaded)` gives the keys in order.'
+  mustUse:
+  - pattern: joblib\.dump
+    say: Save the package with `joblib.dump`.
+  - pattern: joblib\.load
+    say: Load it again with `joblib.load`.
+  tests:
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+    about: the best threshold is saved
+  - stdin: |
+      0.25
+      0.9
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.9: 0 false alarms, 12 missed, cost 360
+      Best threshold: 0.9, cost 360
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.9
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+    about: a single threshold
+  - stdin: |
+      0.25
+      0.4 0.25 0.15
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.4: 7 false alarms, 7 missed, cost 245
+      Threshold 0.25: 12 false alarms, 4 missed, cost 180
+      Threshold 0.15: 21 false alarms, 2 missed, cost 165
+      Best threshold: 0.15, cost 165
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.15
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+    about: other thresholds
+    hidden: true
+  - stdin: |
+      0.5
+      0.5 0.3 0.2 0.1
+    expect: |-
+      Train: 100, test: 100, leavers in test: 21
+      Lazy answer: 79 of 100 right
+      Model: 78 of 100 right
+      Leavers found: 7 of 21
+      Threshold 0.5: 8 false alarms, 14 missed, cost 460
+      Threshold 0.3: 20 false alarms, 7 missed, cost 310
+      Threshold 0.2: 39 false alarms, 2 missed, cost 255
+      Threshold 0.1: 59 false alarms, 2 missed, cost 355
+      Best threshold: 0.2, cost 255
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+    about: half of the members for testing
+    hidden: true
+  solutionNotes: 'The range of the training data goes into the package, so that the app can refuse members that are very unlike the training data. The threshold goes in too: it belongs to this model.'
+  solution: |
+    # file: main.py
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    lazy = int((y_test == 0).sum())
+    print(f"Lazy answer: {lazy} of {len(y_test)} right")
+    model = LogisticRegression(max_iter=1000).fit(x_train, y_train)
+    predicted = model.predict(x_test)
+    right = int((predicted == y_test).sum())
+    found = int(((predicted == 1) & (y_test == 1)).sum())
+    print(f"Model: {right} of {len(y_test)} right")
+    print(f"Leavers found: {found} of {leavers}")
+    chance = model.predict_proba(x_test)[:, 1]
+    best = None
+    for text in input().split():
+        threshold = float(text)
+        call = chance >= threshold
+        false_alarms = int((call & (y_test == 0)).sum())
+        missed = int((~call & (y_test == 1)).sum())
+        cost = 5 * false_alarms + 30 * missed
+        print(f"Threshold {text}: {false_alarms} false alarms, {missed} missed, cost {cost}")
+        if best is None or cost < best[1]:
+            best = (threshold, cost)
+    print(f"Best threshold: {best[0]}, cost {best[1]}")
+    package = {
+        "model": model,
+        "columns": COLUMNS,
+        "low": x_train.min().tolist(),
+        "high": x_train.max().tolist(),
+        "threshold": best[0],
+    }
+    joblib.dump(package, "package.joblib")
+    loaded = joblib.load("package.joblib")
+    print("Package keys:", ", ".join(sorted(loaded)))
+    print("Threshold saved:", loaded["threshold"])
+    print("Low:", loaded["low"], "High:", loaded["high"])
+    same = bool((loaded["model"].predict_proba(x_test)[:, 1] == chance).all())
+    print("Same answers after loading:", "yes" if same else "no")
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: '"threshold": best[0]'
+    put: '"threshold": 0.5'
+    why: the usual 0.5 is saved, not the chosen threshold
+  - find: '"low": x_train.min().tolist()'
+    put: '"low": x_test.min().tolist()'
+    why: the safe range comes from the test part
+  - find: '"high": x_train.max().tolist()'
+    put: '"high": x_train.min().tolist()'
+    why: the upper limit is the lowest value
+- id: answer
+  title: Answer one member
+  level: core
+  concept: model-in-an-app
+  story: Sam types the numbers of a member and wants a plain answer. Not a number with ten digits.
+  task: 'After the package lines, read each next line as a request: three numbers. Print `3 2 3 -> chance 87 percent: call this member` (the chance is at least the saved threshold) or `... -> chance 3 percent: no call needed`. Use only the loaded package. A bad request gets a plain answer and never a crash: `Please give 3 numbers: months, rides_per_month, complaints` (wrong count), `Please give numbers only.`, or `No answer: months 400.0 is outside 1 to 48` (a value outside the range of the package, named by its column; check the columns in their order and stop at the first one).'
+  hints:
+  - 'A person types the line, so everything can go wrong: too few numbers, a word instead of a number, a number far from anything the model has seen.'
+  - 'Check in this order: the count of the parts (`text.split()`), then `float(part)` inside `try` with `except ValueError`, then the range with `zip(columns, values, low, high)`. Only then ask the model.'
+  - 'The model needs a table with the same column names as in training: `pd.DataFrame([values], columns=loaded["columns"])`. The chance is `float(loaded["model"].predict_proba(row)[0, 1])`, and the percent is `round(chance * 100)`.'
+  tests:
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      3 2 3
+      40 25 0
+      18 12 1
+      3 2
+      x 2 3
+      400 12 1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      3 2 3 -> chance 87 percent: call this member
+      40 25 0 -> chance 3 percent: no call needed
+      18 12 1 -> chance 27 percent: call this member
+      3 2 -> Please give 3 numbers: months, rides_per_month, complaints
+      x 2 3 -> Please give numbers only.
+      400 12 1 -> No answer: months 400.0 is outside 1 to 48
+    about: six requests, four of them bad
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      1 0 0
+      48 34 4
+      0 5 1
+      49 5 1
+      3 2 3 4
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      1 0 0 -> chance 35 percent: call this member
+      48 34 4 -> chance 34 percent: call this member
+      0 5 1 -> No answer: months 0.0 is outside 1 to 48
+      49 5 1 -> No answer: months 49.0 is outside 1 to 48
+      3 2 3 4 -> Please give 3 numbers: months, rides_per_month, complaints
+    about: the edges of the safe range
+    hidden: true
+  - stdin: |
+      0.25
+      0.9
+      3 2 3
+      18 12 1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.9: 0 false alarms, 12 missed, cost 360
+      Best threshold: 0.9, cost 360
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.9
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      3 2 3 -> chance 87 percent: no call needed
+      18 12 1 -> chance 27 percent: no call needed
+    about: a high threshold calls fewer members
+    hidden: true
+  - stdin: |
+      0.5
+      0.4 0.25 0.15
+      18 12 1
+      20 3 2
+      10 20 0
+    expect: |-
+      Train: 100, test: 100, leavers in test: 21
+      Lazy answer: 79 of 100 right
+      Model: 78 of 100 right
+      Leavers found: 7 of 21
+      Threshold 0.4: 13 false alarms, 10 missed, cost 365
+      Threshold 0.25: 26 false alarms, 6 missed, cost 310
+      Threshold 0.15: 50 false alarms, 2 missed, cost 310
+      Best threshold: 0.25, cost 310
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.25
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      18 12 1 -> chance 29 percent: call this member
+      20 3 2 -> chance 72 percent: call this member
+      10 20 0 -> chance 7 percent: no call needed
+    about: other settings
+    hidden: true
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+    about: no request at all
+    hidden: true
+  solutionNotes: The model never sees a request that is not checked. Refusing is better than a confident answer for a member who is unlike every member in the training data.
+  solution: |
+    # file: main.py
+    import sys
+
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    lazy = int((y_test == 0).sum())
+    print(f"Lazy answer: {lazy} of {len(y_test)} right")
+    model = LogisticRegression(max_iter=1000).fit(x_train, y_train)
+    predicted = model.predict(x_test)
+    right = int((predicted == y_test).sum())
+    found = int(((predicted == 1) & (y_test == 1)).sum())
+    print(f"Model: {right} of {len(y_test)} right")
+    print(f"Leavers found: {found} of {leavers}")
+    chance = model.predict_proba(x_test)[:, 1]
+    best = None
+    for text in input().split():
+        threshold = float(text)
+        call = chance >= threshold
+        false_alarms = int((call & (y_test == 0)).sum())
+        missed = int((~call & (y_test == 1)).sum())
+        cost = 5 * false_alarms + 30 * missed
+        print(f"Threshold {text}: {false_alarms} false alarms, {missed} missed, cost {cost}")
+        if best is None or cost < best[1]:
+            best = (threshold, cost)
+    print(f"Best threshold: {best[0]}, cost {best[1]}")
+    package = {
+        "model": model,
+        "columns": COLUMNS,
+        "low": x_train.min().tolist(),
+        "high": x_train.max().tolist(),
+        "threshold": best[0],
+    }
+    joblib.dump(package, "package.joblib")
+    loaded = joblib.load("package.joblib")
+    print("Package keys:", ", ".join(sorted(loaded)))
+    print("Threshold saved:", loaded["threshold"])
+    print("Low:", loaded["low"], "High:", loaded["high"])
+    same = bool((loaded["model"].predict_proba(x_test)[:, 1] == chance).all())
+    print("Same answers after loading:", "yes" if same else "no")
+
+
+    def answer(text):
+        parts = text.split()
+        if len(parts) != len(loaded["columns"]):
+            return "Please give " + str(len(loaded["columns"])) + " numbers: " + ", ".join(loaded["columns"])
+        try:
+            values = [float(part) for part in parts]
+        except ValueError:
+            return "Please give numbers only."
+        for name, value, low, high in zip(loaded["columns"], values, loaded["low"], loaded["high"]):
+            if not low <= value <= high:
+                return "No answer: " + name + " " + str(value) + " is outside " + str(low) + " to " + str(high)
+        row = pd.DataFrame([values], columns=loaded["columns"])
+        p = float(loaded["model"].predict_proba(row)[0, 1])
+        if p >= loaded["threshold"]:
+            return "chance " + str(round(p * 100)) + " percent: call this member"
+        return "chance " + str(round(p * 100)) + " percent: no call needed"
+
+
+    for line in sys.stdin:
+        request = line.strip()
+        print(request, "->", answer(request))
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: 'if not low <= value <= high:'
+    put: 'if not low < value < high:'
+    why: a value on the edge of the range is refused
+  - find: len(parts) != len(loaded["columns"])
+    put: len(parts) < len(loaded["columns"])
+    why: too many numbers are accepted
+  - find: 'if p >= loaded["threshold"]:'
+    put: 'if p >= 0.5:'
+    why: the saved threshold is ignored
+  - find: 'str(round(p * 100)) + " percent: call'
+    put: 'str(round(p)) + " percent: call'
+    why: the chance is printed as 0 or 1 instead of percent
+- id: drift
+  title: Is the world still the same?
+  level: stretch
+  concept: drift
+  story: 'Months later, Amara asks: "How do we know that new members still look like the members that the model learned from?"'
+  task: 'After the answers, print `Drift check on 3 members` with the number of requests that were answered (only the good ones). If it is at least one, print one line for each column: its name, the **shift** rounded to 2 decimals, and `DRIFT` if the shift is larger than 0.5 or smaller than -0.5, otherwise `steady`: `rides_per_month -0.18 steady`. The shift is (mean of the answered members - mean of the training part) divided by the spread (`std` with `ddof=0`) of the training part.'
+  hints:
+  - Which members belong to the check? Only those that the app answered, not the bad requests.
+  - Keep their numbers in a list while you answer. Afterwards make a table with `pd.DataFrame(seen, columns=COLUMNS)`.
+  - '`shift = (now[name].mean() - x_train[name].mean()) / x_train[name].std(ddof=0)`. Compare `abs(shift)` with 0.5, and print `round(float(shift), 2)`.'
+  tests:
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      3 2 3
+      40 25 0
+      18 12 1
+      3 2
+      x 2 3
+      400 12 1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      3 2 3 -> chance 87 percent: call this member
+      40 25 0 -> chance 3 percent: no call needed
+      18 12 1 -> chance 27 percent: call this member
+      3 2 -> Please give 3 numbers: months, rides_per_month, complaints
+      x 2 3 -> Please give numbers only.
+      400 12 1 -> No answer: months 400.0 is outside 1 to 48
+      Drift check on 3 members
+      months -0.23 steady
+      rides_per_month -0.18 steady
+      complaints 0.45 steady
+    about: three good requests, three bad
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      20 3 1
+      30 4 1
+      15 2 2
+      40 5 1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      20 3 1 -> chance 50 percent: call this member
+      30 4 1 -> chance 47 percent: call this member
+      15 2 2 -> chance 73 percent: call this member
+      40 5 1 -> chance 44 percent: call this member
+      Drift check on 4 members
+      months 0.19 steady
+      rides_per_month -1.48 DRIFT
+      complaints 0.37 steady
+    about: members who ride much less than before
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      10 30 0
+      20 28 0
+      15 25 0
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      10 30 0 -> chance 2 percent: no call needed
+      20 28 0 -> chance 2 percent: no call needed
+      15 25 0 -> chance 3 percent: no call needed
+      Drift check on 3 members
+      months -0.6 DRIFT
+      rides_per_month 1.82 DRIFT
+      complaints -0.83 DRIFT
+    about: members who ride much more than before
+    hidden: true
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      3 2
+      x 2 3
+      400 12 1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      3 2 -> Please give 3 numbers: months, rides_per_month, complaints
+      x 2 3 -> Please give numbers only.
+      400 12 1 -> No answer: months 400.0 is outside 1 to 48
+      Drift check on 0 members
+    about: no request can be answered
+    hidden: true
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      24 14 1
+      30 15 1
+      18 13 1
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      24 14 1 -> chance 23 percent: call this member
+      30 15 1 -> chance 21 percent: call this member
+      18 13 1 -> chance 25 percent: call this member
+      Drift check on 3 members
+      months 0.03 steady
+      rides_per_month -0.04 steady
+      complaints 0.13 steady
+    about: members like the old ones
+    hidden: true
+  - stdin: |
+      0.25
+      0.5 0.3 0.2 0.1
+      5 12 4
+      8 10 4
+      6 14 3
+    expect: |-
+      Train: 150, test: 50, leavers in test: 12
+      Lazy answer: 38 of 50 right
+      Model: 41 of 50 right
+      Leavers found: 5 of 12
+      Threshold 0.5: 2 false alarms, 7 missed, cost 220
+      Threshold 0.3: 11 false alarms, 4 missed, cost 175
+      Threshold 0.2: 17 false alarms, 2 missed, cost 145
+      Threshold 0.1: 27 false alarms, 2 missed, cost 195
+      Best threshold: 0.2, cost 145
+      Package keys: columns, high, low, model, threshold
+      Threshold saved: 0.2
+      Low: [1, 0, 0] High: [48, 34, 4]
+      Same answers after loading: yes
+      5 12 4 -> chance 85 percent: call this member
+      8 10 4 -> chance 88 percent: call this member
+      6 14 3 -> chance 65 percent: call this member
+      Drift check on 3 members
+      months -1.21 DRIFT
+      rides_per_month -0.32 steady
+      complaints 2.68 DRIFT
+    about: many complaints
+    hidden: true
+  solutionNotes: 'This is the check from the lesson on drift, with a number that anybody can read. It needs no labels: nobody knows yet whether the new members leave. A shift that is large means that the model sees a world that it did not learn from.'
+  solution: |
+    # file: main.py
+    import sys
+
+    import joblib
+    import pandas as pd
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import train_test_split
+
+    COLUMNS = ["months", "rides_per_month", "complaints"]
+    members = pd.read_csv("members.csv")
+    fraction = float(input())
+    x_train, x_test, y_train, y_test = train_test_split(
+        members[COLUMNS], members["left"], test_size=fraction, random_state=0
+    )
+    leavers = int(y_test.sum())
+    print(f"Train: {len(x_train)}, test: {len(x_test)}, leavers in test: {leavers}")
+    lazy = int((y_test == 0).sum())
+    print(f"Lazy answer: {lazy} of {len(y_test)} right")
+    model = LogisticRegression(max_iter=1000).fit(x_train, y_train)
+    predicted = model.predict(x_test)
+    right = int((predicted == y_test).sum())
+    found = int(((predicted == 1) & (y_test == 1)).sum())
+    print(f"Model: {right} of {len(y_test)} right")
+    print(f"Leavers found: {found} of {leavers}")
+    chance = model.predict_proba(x_test)[:, 1]
+    best = None
+    for text in input().split():
+        threshold = float(text)
+        call = chance >= threshold
+        false_alarms = int((call & (y_test == 0)).sum())
+        missed = int((~call & (y_test == 1)).sum())
+        cost = 5 * false_alarms + 30 * missed
+        print(f"Threshold {text}: {false_alarms} false alarms, {missed} missed, cost {cost}")
+        if best is None or cost < best[1]:
+            best = (threshold, cost)
+    print(f"Best threshold: {best[0]}, cost {best[1]}")
+    package = {
+        "model": model,
+        "columns": COLUMNS,
+        "low": x_train.min().tolist(),
+        "high": x_train.max().tolist(),
+        "threshold": best[0],
+    }
+    joblib.dump(package, "package.joblib")
+    loaded = joblib.load("package.joblib")
+    print("Package keys:", ", ".join(sorted(loaded)))
+    print("Threshold saved:", loaded["threshold"])
+    print("Low:", loaded["low"], "High:", loaded["high"])
+    same = bool((loaded["model"].predict_proba(x_test)[:, 1] == chance).all())
+    print("Same answers after loading:", "yes" if same else "no")
+
+
+    seen = []
+
+
+    def answer(text):
+        parts = text.split()
+        if len(parts) != len(loaded["columns"]):
+            return "Please give " + str(len(loaded["columns"])) + " numbers: " + ", ".join(loaded["columns"])
+        try:
+            values = [float(part) for part in parts]
+        except ValueError:
+            return "Please give numbers only."
+        for name, value, low, high in zip(loaded["columns"], values, loaded["low"], loaded["high"]):
+            if not low <= value <= high:
+                return "No answer: " + name + " " + str(value) + " is outside " + str(low) + " to " + str(high)
+        seen.append(values)
+        row = pd.DataFrame([values], columns=loaded["columns"])
+        p = float(loaded["model"].predict_proba(row)[0, 1])
+        if p >= loaded["threshold"]:
+            return "chance " + str(round(p * 100)) + " percent: call this member"
+        return "chance " + str(round(p * 100)) + " percent: no call needed"
+
+
+    for line in sys.stdin:
+        request = line.strip()
+        print(request, "->", answer(request))
+
+    print("Drift check on", len(seen), "members")
+    if seen:
+        now = pd.DataFrame(seen, columns=COLUMNS)
+        for name in COLUMNS:
+            spread = x_train[name].std(ddof=0)
+            shift = (now[name].mean() - x_train[name].mean()) / spread
+            word = "DRIFT" if abs(shift) > 0.5 else "steady"
+            print(name, round(float(shift), 2), word)
+    # file: members.csv
+    member,months,rides_per_month,complaints,left
+    M001,25,14,0,0
+    M002,26,27,4,0
+    M003,14,7,2,0
+    M004,17,24,1,0
+    M005,10,9,3,1
+    M006,31,7,0,0
+    M007,14,23,2,0
+    M008,36,17,2,0
+    M009,43,6,2,1
+    M010,47,7,0,0
+    M011,16,15,1,1
+    M012,21,34,0,0
+    M013,19,11,2,0
+    M014,39,8,0,0
+    M015,21,8,0,0
+    M016,40,20,0,0
+    M017,9,27,2,0
+    M018,35,8,1,0
+    M019,16,24,1,0
+    M020,38,13,1,0
+    M021,23,24,0,0
+    M022,13,15,0,0
+    M023,11,7,0,1
+    M024,45,17,1,0
+    M025,39,13,1,0
+    M026,37,17,2,1
+    M027,39,34,0,0
+    M028,14,14,1,0
+    M029,40,19,0,0
+    M030,23,11,0,0
+    M031,45,19,0,0
+    M032,37,20,4,1
+    M033,44,17,1,1
+    M034,29,13,1,0
+    M035,33,24,0,0
+    M036,10,13,1,0
+    M037,3,10,2,1
+    M038,40,12,3,1
+    M039,40,19,1,0
+    M040,6,19,0,0
+    M041,41,2,1,0
+    M042,3,4,0,0
+    M043,3,15,1,0
+    M044,32,23,0,0
+    M045,21,11,2,0
+    M046,27,26,1,1
+    M047,47,15,3,1
+    M048,1,17,0,0
+    M049,34,10,1,1
+    M050,20,10,0,0
+    M051,26,13,3,0
+    M052,8,17,1,0
+    M053,23,17,2,1
+    M054,14,10,3,0
+    M055,3,26,1,0
+    M056,42,23,0,0
+    M057,14,9,0,0
+    M058,22,17,0,0
+    M059,3,13,1,0
+    M060,36,17,1,0
+    M061,20,18,0,0
+    M062,22,13,1,0
+    M063,22,26,0,0
+    M064,45,12,0,0
+    M065,10,24,0,0
+    M066,41,26,0,0
+    M067,25,22,1,0
+    M068,32,17,0,0
+    M069,15,20,2,0
+    M070,23,25,2,1
+    M071,34,3,0,0
+    M072,14,0,2,0
+    M073,7,17,1,1
+    M074,39,19,0,0
+    M075,34,0,0,0
+    M076,32,3,1,0
+    M077,1,3,3,1
+    M078,3,0,1,1
+    M079,25,3,2,1
+    M080,6,0,0,1
+    M081,20,29,0,0
+    M082,10,20,0,0
+    M083,34,4,1,0
+    M084,39,27,3,1
+    M085,35,21,4,0
+    M086,25,9,2,1
+    M087,1,14,1,0
+    M088,32,26,0,0
+    M089,25,25,0,0
+    M090,22,16,0,0
+    M091,39,12,0,0
+    M092,27,23,0,0
+    M093,10,25,0,0
+    M094,45,7,0,0
+    M095,32,16,1,0
+    M096,22,2,1,0
+    M097,9,22,0,0
+    M098,44,18,2,0
+    M099,3,16,2,0
+    M100,41,16,3,1
+    M101,2,25,1,0
+    M102,6,17,1,0
+    M103,34,8,0,0
+    M104,37,11,0,1
+    M105,27,16,0,0
+    M106,44,6,2,1
+    M107,17,17,0,1
+    M108,23,21,0,0
+    M109,39,18,0,0
+    M110,8,14,1,0
+    M111,15,17,0,0
+    M112,17,28,0,0
+    M113,19,9,1,1
+    M114,38,18,1,0
+    M115,10,28,0,0
+    M116,12,12,0,1
+    M117,2,4,0,1
+    M118,27,14,0,0
+    M119,6,14,1,0
+    M120,25,7,1,1
+    M121,14,0,0,1
+    M122,7,12,1,0
+    M123,29,19,0,0
+    M124,30,9,0,0
+    M125,6,9,0,0
+    M126,40,9,0,0
+    M127,20,10,1,0
+    M128,44,0,1,1
+    M129,41,18,3,1
+    M130,17,0,1,1
+    M131,48,14,2,0
+    M132,39,17,0,0
+    M133,8,8,3,1
+    M134,27,18,0,0
+    M135,14,6,1,0
+    M136,18,12,1,1
+    M137,45,20,0,0
+    M138,20,8,0,0
+    M139,45,5,3,1
+    M140,10,14,1,1
+    M141,31,0,2,0
+    M142,44,22,1,0
+    M143,1,11,0,0
+    M144,41,10,0,0
+    M145,19,17,1,0
+    M146,22,0,0,1
+    M147,46,18,0,0
+    M148,23,16,2,0
+    M149,15,16,0,0
+    M150,25,25,2,0
+    M151,48,11,1,0
+    M152,46,23,2,0
+    M153,27,3,1,0
+    M154,36,31,1,0
+    M155,46,7,0,1
+    M156,23,26,0,0
+    M157,44,16,1,1
+    M158,13,12,3,0
+    M159,21,0,0,0
+    M160,13,10,1,1
+    M161,13,14,0,0
+    M162,25,14,1,1
+    M163,36,22,1,1
+    M164,27,23,0,0
+    M165,7,16,3,1
+    M166,40,21,2,0
+    M167,3,20,0,0
+    M168,18,20,0,0
+    M169,19,3,1,0
+    M170,33,6,0,0
+    M171,8,5,0,0
+    M172,14,11,1,0
+    M173,33,12,0,0
+    M174,48,9,1,0
+    M175,19,17,0,0
+    M176,44,10,0,0
+    M177,9,18,0,0
+    M178,2,20,0,0
+    M179,5,18,3,1
+    M180,45,20,0,0
+    M181,25,8,1,0
+    M182,7,13,1,0
+    M183,20,20,1,0
+    M184,32,19,1,0
+    M185,6,13,1,0
+    M186,19,12,0,0
+    M187,16,9,1,0
+    M188,17,11,0,0
+    M189,4,13,0,0
+    M190,2,14,3,1
+    M191,4,7,0,0
+    M192,29,7,0,0
+    M193,48,13,3,1
+    M194,48,26,2,0
+    M195,8,7,0,1
+    M196,43,1,0,1
+    M197,12,14,2,1
+    M198,44,2,0,0
+    M199,7,8,0,0
+    M200,17,7,0,0
+  wrong:
+  - find: abs(shift) > 0.5
+    put: shift > 0.5
+    why: a drop is not noticed
+  - find: x_train[name].std(ddof=0)
+    put: x_test[name].std(ddof=0)
+    why: the spread is taken from the test part
+  - find: x_train[name].mean()
+    put: x_test[name].mean()
+    why: the new members are compared with the test part, not with the training part
+  - find: |2
+          seen.append(values)
+    put: ''
+    why: the drift check sees no member
+debrief:
+  idea: 'You went through the whole life of a model in one small program. **Split** first, so that the test part stays hidden. **Baseline** next: the lazy answer scores 38 of 50, and the model only 41, so the model must be judged against it. **Threshold** by cost: the best number depends on what each mistake costs, not on the model alone. **Package**: model, columns, range and threshold travel together. **Answer** in plain words, and refuse what the model has never seen. **Drift**: look at the new data with the same ruler as the old data.'
+  cost: 'Training takes a moment, but it happens once. Each answer is one small calculation, and the check of the range is cheaper still. The real cost is the cost of mistakes: with a threshold of 0.2, the checker makes 17 false alarms and misses 2 leavers, 145 in the made-up prices. The lazy answer misses all 12 leavers: 360. The cost of keeping the model alive is that somebody must look at the drift line and train again when it says DRIFT.'
+  other:
+  - title: A different cost
+    text: 'If a call costs 15 and a missed leaver 30, the best threshold moves up. Try other prices in the program: only one line changes. A model is never "good" alone, only good for the prices of one office.'
+  - title: A better test than one split
+    text: The test part has only 50 members and 12 leavers. One more or one less changes the cost a lot. Cross-validation tests on many splits and shows how much the number moves. For a real decision, use it.
+  - title: Choose the threshold on other data
+    text: Here the threshold was chosen with the test part, and the cost was measured with the same part. That is a little optimistic. A third part (the validation part) for choosing, and the test part only once at the end, is the honest way.
+  mistakes:
+  - Judging the model without the lazy baseline. 41 of 50 sounds good until you see that doing nothing gives 38.
+  - Choosing the threshold 0.5 because it is the default, without thinking what each mistake costs.
+  - Saving only the model. The app then forgets the column order, the range and the threshold.
+  - Taking the range of safe values from the test part, or from all members, instead of the training part.
+  - Answering every request, also one with months 400. The model gives a number for it, but the number means nothing.
+  spot: 'Whenever someone says "the model is 90 percent right", ask: compared with what, on which data, at what cost for each kind of mistake, and who watches it when the world changes?'

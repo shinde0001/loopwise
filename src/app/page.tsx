@@ -5,7 +5,7 @@ import { Wall, type Resume } from "@/components/home/Wall";
 import { accountsOn, currentUser } from "@/lib/auth";
 import { getDemos, getMistakes } from "@/lib/content/demo";
 import { getCourse, getLanguages, readLesson, writtenLessons } from "@/lib/content/load";
-import { LEVEL_NAMES, LEVELS, STEP_ABOUT, STEP_NAMES, STEPS } from "@/lib/content/schema";
+import { LEVEL_NAMES, levelsOf, STEP_ABOUT, STEP_NAMES, STEPS } from "@/lib/content/schema";
 import { searchItems } from "@/lib/content/search";
 import { courseStates, latestLesson } from "@/lib/mastery/progress";
 import { site } from "@/lib/site";
@@ -40,7 +40,7 @@ export default async function Home() {
   const user = await currentUser();
   const languages = getLanguages().map((l) => ({
     id: l.id, name: l.name, say: l.say,
-    levels: LEVELS.map((lv) => {
+    levels: levelsOf(l).map((lv) => {
       const ready = writtenLessons(l.id, lv).size;
       return { id: lv, name: LEVEL_NAMES[lv], ready: ready > 0, note: ready ? `${ready} ${ready === 1 ? "lesson" : "lessons"} ready` : "Coming later" };
     }),

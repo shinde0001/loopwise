@@ -1,0 +1,196 @@
+=== open | It worked in the morning
+
+Last night the service was busy for a few minutes. The training step failed, the chain stopped, and the status file said `failed`. In the morning, Ines started the job by hand, and it worked.
+
+<Say who="Tariq" role="Hill branch">So nothing was wrong with the job. Could it not just have tried again?</Say>
+
+Yes. But a job that tries again has its own dangers: it can go on for ever, it can ask too fast, it can try something that cannot work, and it can ask twice for the same thing.
+
+<Ask id="open-guess" />
+
+=== understand | Try again, with care
+
+A **retry** is a new try of the same call, after a failure. Four rules make it safe.
+
+### 1. A limit
+
+The job tries a fixed number of times, and then stops and reports. In the loop below, `attempt` counts the tries:
+
+<Code name="give-up" title="A limit, and a clear end" />
+
+The stand-in `flaky` is not a real service. It fails with the code 503 the first few times, and then works. A small file counts the calls, because each call runs in a shell of its own and could not remember the number otherwise.
+
+<Ask id="counter-out" />
+
+<Ask id="until-out" />
+
+### 2. A growing pause
+
+A pause between the tries gives the service time. The pause **doubles** after each failure: 1, 2, 4, 8, and so on, with a cap, so that it never grows to hours. This is called **exponential backoff**.
+
+<Code name="backoff" title="Doubling, with a cap" />
+
+<Ask id="double-out" />
+
+<Ask id="cap-out" />
+
+<Ask id="why-backoff" />
+
+In the lessons here, one second lasts a hundredth of a second, so that the run is quick. A real job sleeps for the real seconds.
+
+### 3. Only when it can help
+
+A failure that may pass is worth another try: a busy service (429, 503), or a call that was cut off. A failure that will not pass is not: a wrong key (401), a request the service does not accept (400), an address that does not exist (404).
+
+<Code name="no-retry" title="A bad key is not tried twice" />
+
+<Ask id="which-retry" />
+
+<Note>
+
+**The idea in three lines**
+
+- A retry loop has a limit, and ends with a clear message when the limit is reached.
+- The pause grows after each failure, up to a cap.
+- Only failures that may pass are tried again. A wrong key or address stops the job at once.
+
+</Note>
+
+=== inside | What a retry must not spoil
+
+### Step by step
+
+Here is the loop without the function. Watch the counter and the pause change:
+
+<Trace name="inside" />
+
+### A call that never answers
+
+Some failures are not codes at all: the call just does not come back. `timeout` ends a command after a time, with the status 124. Then the retry loop can go on:
+
+<Code name="timeout" title="A call with a time limit" />
+
+<Ask id="timeout-out" />
+
+### A result that is half written
+
+If the job fails after it started to write, the half result stays on the disk, and the next step may read it. The safe way is to write to a temporary file and to move it into place only when the job worked. `mv` inside one folder is one step: the file is there whole, or not at all.
+
+<Code name="atomic" title="Write, then move" />
+
+<Ask id="atomic-out" />
+
+### Asking twice
+
+A call may reach the service and still look like a failure, because the answer was lost on the way. Then the retry asks again, and the work is done and paid twice. So a job that makes many requests keeps the answers that it already has, and asks only for the titles without one.
+
+<Ask id="same-twice" />
+
+<Ask id="bug-endless" />
+
+<Deeper title="For the curious: jitter">
+
+If many jobs fail at the same moment, and all wait exactly 1, then 2, then 4 seconds, they all come back at the same moment too. Real systems add a small random part to each pause, called **jitter**, so that the jobs spread out. In these lessons we leave the random part out, because the output of a lesson must be the same on every run.
+
+</Deeper>
+
+=== read | A job that tries again
+
+<Read />
+
+Find the line that decides how long the job waits, and the line that stops it.
+
+=== predict | Before you run it
+
+<Ask id="order-loop" />
+
+=== write | Make it fail longer
+
+<Code name="write-it" title="Your script" edit />
+
+<Try>
+
+- Run it. After which attempt does it work?
+- Change `fail_first=1` to `fail_first=5`. What does the job say now?
+- Change `retry 3 flaky` to `retry 6 flaky`. What happens?
+- Set `fail_code=401` at the top. Does the loop know that this will not pass? What would you add?
+
+</Try>
+
+=== solve | Limit, choose, wait
+
+<Exercise id="count-attempts" />
+
+<Exercise id="retry-when-it-helps" />
+
+<Exercise id="backoff-list" />
+
+=== judge | Use it well
+
+Use a retry for calls to things that fail for a moment: services on the internet, files on other computers, a database that is busy. Always with a limit, a growing pause, and a clear message at the end.
+
+Do not retry a failure that comes from you. If the data is wrong or the key is wrong, ten tries make ten failures. And do not hide retries: the log must say how many attempts a step needed, because a job that always needs three tries has a problem that someone should look at.
+
+<Trap title="A loop without a limit">
+
+`while true` with a call inside is a job that never ends if the service stays down. Count the attempts.
+
+</Trap>
+
+<Trap title="The same pause every time">
+
+A fixed pause of one second, from a hundred jobs, is a hundred requests every second for a service that was already busy. Let the pause grow.
+
+</Trap>
+
+<Trap title="Retrying a wrong key">
+
+401 will be 401 again. Stop at once, and tell a person.
+
+</Trap>
+
+<Trap title="A half result">
+
+A job that fails after writing leaves a bad file for the next step. Write to a temporary file and move it when the job worked.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Download tools and package managers** try again when the network drops.
+- **Cloud libraries** have a retry with backoff built in, and a setting for the number of tries.
+- **Payment systems** use a request number, so that a retry does not charge twice.
+
+### Interview questions
+
+<Interview q="How do you build a safe retry in Bash?">
+A loop with a counter and a maximum, a pause that doubles up to a cap, a test of the code so that only failures that may pass are tried again, and a clear message and a status when the limit is reached.
+</Interview>
+
+<Interview q="Which failures should not be retried?">
+Those that will not pass: a wrong key (401), a request that is not accepted (400), a missing address (404). Trying again only repeats the failure, and may cost money.
+</Interview>
+
+<Interview q="What is the danger of retrying a call that has side effects?">
+The first call may have worked, and only the answer was lost. A retry then does the work twice. So the job checks what it already has, or uses a request number that the service knows.
+</Interview>
+
+### What this connects to
+
+Loops, `case` and `$?` come from earlier courses, `timeout` and the careful handling of failure from Bash Advanced. The codes are those of the lesson on answers and keys. New is the idea that a retry is a part of the job's design, with a limit, a pause and a reason.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | It finished. Is it right?
+
+The job runs at night, tries again when it must, and ends with the status `ok`. But `ok` only says that no step failed. The results may still be wrong: an empty file, one subject for every book, an accuracy far below last week.
+
+<Say who="Ines" role="system administrator">Before the library uses tomorrow's sorting, I want the computer to look at the results first, and to refuse them when they look wrong.</Say>
+
+**Next time:** checking the results before anybody uses them.
+
+<Finish />

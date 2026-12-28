@@ -1,0 +1,354 @@
+id: contours
+title: "Contours: the outline of a shape"
+tagline: Turn a photo into black and white, and let OpenCV walk around the edge of every shape.
+minutes: 33
+concepts: [binary-image, contour, outline-points, contour-area, bounding-box, retrieval-mode, hierarchy]
+requires: [finding-edges]
+goals:
+  - Turn a grey photo into a picture of only 0 and 255 with a threshold, and say what the limit does
+  - Find the outlines of all shapes with `cv::findContours`, and read them as lists of points
+  - Measure a shape with `contourArea`, `arcLength` and `boundingRect`, and say why the area is smaller than the pixel count
+  - Tell an outer outline from a hole with a retrieval mode
+example:
+  output: "outlines: 3\nshape 1: box 4x4 at column 1, row 1, corners 4, area 9, length 12, pixels 16\nshape 2: box 1x1 at column 2, row 8, corners 1, area 0, length 0, pixels 1\nshape 3: box 6x3 at column 7, row 6, corners 4, area 10, length 14, pixels 18\n"
+  lines:
+    "1": "Takes in the core of OpenCV."
+    "2": "Takes in `threshold`, `findContours` and the measuring functions."
+    "3": "This header gives `std::sort`."
+    "4": "For the output."
+    "5": "For `std::vector`, which holds the points of an outline."
+    "8": "A black photo of 10 rows and 14 columns."
+    "9": "A bright square of 4 by 4 pixels, with the grey value 220. The corners of the drawing are (1, 1) and (4, 4)."
+    "10": "A less bright bar: 6 pixels wide and 3 high, with the value 180."
+    "11": "One single bright pixel, in row 8 and column 2: a speck."
+    "13": "The place for the black and white picture."
+    "14": "Every pixel larger than 127 becomes 255, and all others become 0. Now the photo has only two values."
+    "16": "A list of outlines. Each outline is a list of points."
+    "17": "Finds the outlines. `RETR_EXTERNAL` asks only for the outer boundary of each shape, and `CHAIN_APPROX_SIMPLE` keeps only the corners of straight parts."
+    "18": "The order of the outlines is not fixed, so the program sorts them by the column of their box. A lambda says how to compare two of them."
+    "19": "An outline comes before another one if its box starts further to the left."
+    "20": "Ends the lambda and the call of `std::sort`."
+    "22": "How many shapes were found. The speck counts, too."
+    "23": "Goes through the outlines."
+    "24": "The smallest upright rectangle around the outline."
+    "25": "Prints the number of the shape and the width and height of its box."
+    "26": "Prints where the box begins: column first, then row."
+    "27": "The number of points that the outline needs. A rectangle needs four corners."
+    "28": "The area that the outline encloses. The square has 16 pixels, but its area is 9."
+    "29": "The length of the outline. `true` says that it is a closed loop."
+    "30": "The number of white pixels inside the box. This is the real size in pixels."
+    "31": "Ends the loop."
+demos:
+  corners: { output: "simple: 4 points\nnone:   12 points\n(1, 1) (1, 4) (4, 4) (4, 1) \n" }
+  outline-drawn: { output: ".......\n.#####.\n.#...#.\n.#...#.\n.#...#.\n.#####.\n.......\narea 16, pixels 25\n" }
+  washer: { output: "external: 1\nwith holes: 2\ncontour 0: outside\ncontour 1: hole\n" }
+  level: { output: "limit 50: 1 shape(s)\nlimit 127: 2 shape(s)\nlimit 230: 0 shape(s)\n" }
+  write-it: { output: "outlines: 2\nsum of the areas: 36\nwhite pixels: 55\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: contour
+    prompt: "The program must know where a crack-free part begins and ends on the belt. What is the outline of a shape for the program?"
+    options:
+      - { text: "A list of points that go once around the boundary", correct: true }
+      - { text: "A picture of the shape with the colours taken away", why: "A picture is still a table of numbers for every pixel. What would a short description of the boundary hold instead?", mistake: outline-is-picture }
+      - { text: "One number that says how big the shape is", why: "A size is one measurement that you can take from an outline. But what do you need to take it from?", mistake: outline-is-number }
+    explain: "An outline is a list of points around the shape. From the points, the program can calculate sizes, lengths and boxes, without looking at every pixel again."
+  - id: binary-count
+    type: blank
+    concept: binary-image
+    prompt: "A picture of only black and white has ____ different values."
+    accept: ["2"]
+    hint: "In OpenCV they are 0 and 255."
+    explain: "Two: 0 for background and 255 for the shape. It is called a **binary** image, and it is the starting point of finding shapes."
+  - id: threshold-out
+    type: output
+    concept: binary-image
+    prompt: "A photo of four pixels is turned into black and white with the limit 127. What does this print?"
+    code: |
+      #include <opencv2/core.hpp>
+      #include <opencv2/imgproc.hpp>
+      #include <iostream>
+
+      int main() {
+          cv::Mat photo = (cv::Mat_<uchar>(1, 4) << 90, 130, 127, 200);
+          cv::Mat shapes;
+          cv::threshold(photo, shapes, 127, 255, cv::THRESH_BINARY);
+          std::cout << cv::countNonZero(shapes);
+          return 0;
+      }
+    answer: "2"
+    hint: "Only pixels that are larger than the limit become 255. Is 127 larger than 127?"
+    explain: "130 and 200 are larger than 127, so they become 255. The pixel with exactly 127 becomes 0."
+  - id: limit-effect
+    type: choice
+    concept: binary-image
+    prompt: "A bright part has a darker side in the shadow. The limit is made much lower. What can happen?"
+    options:
+      - { text: "The shadow joins the part, and two parts may become one shape", correct: true }
+      - { text: "The part gets smaller, because the limit is more strict", why: "A lower limit lets more pixels pass, not fewer. Which pixels are the new ones?", mistake: limit-direction }
+      - { text: "Nothing changes, because the part is bright anyway", why: "The shadow is not bright. Where does it fall: above or below the new limit?", mistake: limit-no-effect }
+    explain: "A lower limit turns more pixels white, among them the grey shadow and the gap between parts. The `level` demo shows a limit of 50 that joins two parts into one shape."
+  - id: area-out
+    type: output
+    concept: contour-area
+    prompt: "A white rectangle of 5 pixels width and 3 pixels height is drawn. What does this print? (`std::cout` prints a `double` such as 8.0 as 8.)"
+    code: |
+      #include <opencv2/core.hpp>
+      #include <opencv2/imgproc.hpp>
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          cv::Mat shapes = cv::Mat::zeros(7, 9, CV_8UC1);
+          cv::rectangle(shapes, cv::Point(2, 1), cv::Point(6, 3), cv::Scalar(255), cv::FILLED);
+          std::vector<std::vector<cv::Point>> outlines;
+          cv::findContours(shapes, outlines, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+          std::cout << cv::contourArea(outlines[0]);
+          return 0;
+      }
+    answer: "8"
+    hint: "The outline goes through the centres of the outer pixels. How far is it from the first column to the last, and from the first row to the last?"
+    explain: "The corners are (2, 1), (6, 1), (6, 3) and (2, 3). The sides are 4 and 2 long, so the area is 8. The shape has 15 pixels."
+  - id: area-why
+    type: choice
+    concept: contour-area
+    prompt: "A square of 4 by 4 white pixels has `contourArea` 9, not 16. Why?"
+    options:
+      - { text: "The outline runs through the centres of the outer pixels, so its sides are 3 long", correct: true }
+      - { text: "OpenCV leaves out the pixels that touch the background", why: "The pixel count of the same shape is 16. Where does the difference come from: the pixels or the outline?", mistake: area-leaves-pixels }
+      - { text: "Areas are always a bit too small, because of rounding", why: "Look at the numbers: the area is 9, which is exactly 3 times 3. Is that rounding?", mistake: area-rounding }
+    explain: "The points of the outline are the centres of the outer pixels: (1, 1) to (4, 1) is a side of length 3. A half pixel at each side is not counted. The `outline-drawn` demo shows it."
+  - id: length-blank
+    type: blank
+    concept: contour-area
+    prompt: "The outline of the square of 4 by 4 pixels has the corners (1, 1), (4, 1), (4, 4) and (1, 4). Its length, as `arcLength` gives it, is ____."
+    accept: ["12"]
+    hint: "Four sides, each of the same length. How long is one side?"
+    explain: "Each side is 3 long, and there are four of them."
+  - id: simple-points
+    type: blank
+    concept: outline-points
+    prompt: "With `CHAIN_APPROX_SIMPLE`, how many points does the outline of a rectangle have? ____"
+    accept: ["4"]
+    hint: "Only the corners are kept."
+    explain: "Four corners. With `CHAIN_APPROX_NONE` the outline keeps every pixel on the way: 12 points for the square of 4 by 4."
+  - id: ext-count
+    type: choice
+    concept: retrieval-mode
+    prompt: "A washer is a disc with a hole in the middle. How many outlines does `RETR_EXTERNAL` find for one washer?"
+    options:
+      - { text: "1", correct: true }
+      - { text: "2, the outer one and the one of the hole", why: "The name of the mode says which boundaries it keeps. Does a hole lie on the outside?", mistake: external-includes-holes }
+      - { text: "0, because the washer is not solid", why: "The washer has white pixels, so there is a shape. Which boundary of it is the outer one?", mistake: external-needs-solid }
+    explain: "External means only the outermost boundary of each shape. `RETR_CCOMP` would also give the boundary of the hole."
+  - id: hole-count
+    type: blank
+    concept: hierarchy
+    prompt: "Three washers lie on the belt. `RETR_CCOMP` finds ____ outlines in all."
+    accept: ["6"]
+    hint: "Each washer has an outer boundary and a hole."
+    explain: "One outside and one hole for each washer: 3 times 2 is 6. The array `hierarchy` tells which is which: a hole has a parent."
+  - id: order-choice
+    type: choice
+    concept: contour
+    prompt: "A program prints the outlines in the order that `findContours` gives them. A new version of OpenCV is installed. What is the safe thought?"
+    options:
+      - { text: "The order is not promised, so sort the outlines by something you can name", correct: true }
+      - { text: "The order is always from top to bottom, as in the photo", why: "Is that written anywhere in the description of the function? Look at the sorting in the example.", mistake: contour-order-fixed }
+      - { text: "The order is always the order of the sizes", why: "Contours are found by walking along the image. Does this look at sizes at all?", mistake: contour-order-size }
+    explain: "The functions give the outlines in the order of their search, and this is not a promise. If the output matters, sort."
+  - id: bug-threshold
+    type: bug
+    concept: binary-image
+    prompt: "The program should print the number of bright blocks on the dark plate, 2. It prints 1. Choose the line with the mistake."
+    code: |
+      #include <opencv2/core.hpp>
+      #include <opencv2/imgproc.hpp>
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          cv::Mat photo(6, 10, CV_8UC1, cv::Scalar(10));
+          photo.colRange(1, 4).setTo(cv::Scalar(200));
+          photo.colRange(6, 9).setTo(cv::Scalar(200));
+          std::vector<std::vector<cv::Point>> outlines;
+          cv::findContours(photo, outlines, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+          std::cout << outlines.size();
+          return 0;
+      }
+    line: 11
+    hint: "`findContours` treats every pixel that is not 0 as part of a shape. What is the plate here?"
+    explain: "The plate is 10, not 0, so everything is one big shape. Make a picture of only 0 and 255 with `cv::threshold` first, and give that to `findContours`."
+  - id: speck-choice
+    type: choice
+    concept: contour-area
+    prompt: "In the example, the single bright pixel is an outline with the area 0. What does this tell you?"
+    options:
+      - { text: "It is a speck: a program that counts shapes can leave out outlines with a tiny area", correct: true }
+      - { text: "It is an error of OpenCV, because every shape has an area", why: "The outline of one pixel is one point. How much does a single point enclose?", mistake: area-zero-error }
+      - { text: "It is the largest shape, because 0 comes first", why: "An area of 0 is the smallest possible. What would you call such a shape?", mistake: area-zero-biggest }
+    explain: "A point encloses nothing. That is useful: noise that survived the filters often makes outlines with an area of 0 or a few pixels, and the program can drop them with a limit on the area."
+exercises:
+  - id: shape-count
+    title: How many shapes?
+    level: warm-up
+    concept: contour
+    story: The belt carries small parts, and the camera sees the bright parts on a dark plate. Edda wants to know how many parts are in each photo.
+    task: "Read the rows, the columns and the photo. Make a black and white picture with the limit 127 (a pixel is white if it is **larger than** 127). Find the outer outlines and print `Shapes: N`."
+    hints:
+      - "`findContours` needs a picture of only 0 and 255. How do you get it from the grey photo?"
+      - "`cv::threshold` with the limit 127 and the value 255, then `findContours` with `RETR_EXTERNAL`."
+      - "`cv::Mat shapes; cv::threshold(photo, shapes, 127, 255, cv::THRESH_BINARY); cv::findContours(shapes, outlines, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);`."
+    tests:
+      - { stdin: "6 10 0 0 0 0 0 0 0 0 0 0 0 200 200 200 0 0 0 0 0 0 0 200 200 200 0 0 200 200 200 0 0 200 200 200 0 0 200 200 200 0 0 0 0 0 0 0 200 200 200 0 0 0 0 0 0 0 0 0 0 0", expect: "Shapes: 2", about: "two bright blocks" }
+      - { stdin: "10 14 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 180 180 180 180 180 180 0 0 0 0 0 0 0 0 180 180 180 180 180 180 0 0 0 255 0 0 0 0 180 180 180 180 180 180 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", expect: "Shapes: 3", about: "a block, a bar and a speck" }
+      - { stdin: "3 4 100 100 100 100 100 100 100 100 100 100 100 100", expect: "Shapes: 0", hidden: true, about: "an empty plate" }
+      - { stdin: "6 6 0 0 0 0 0 0 0 200 200 0 0 0 0 200 200 0 0 0 0 0 0 200 200 0 0 0 0 200 200 0 0 0 0 0 0 0", expect: "Shapes: 1", hidden: true, about: "two blocks that touch at one corner" }
+      - { stdin: "5 8 0 0 0 0 0 0 0 0 0 127 127 0 0 128 128 0 0 127 127 0 0 128 128 0 0 127 127 0 0 128 128 0 0 0 0 0 0 0 0 0", expect: "Shapes: 1", hidden: true, about: "pixels that sit exactly at the limit" }
+      - { stdin: "9 9 0 0 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 0 0 255 255 255 255 255 255 255 0 0 255 255 0 0 0 255 255 0 0 255 255 0 0 0 255 255 0 0 255 255 0 0 0 255 255 0 0 255 255 255 255 255 255 255 0 0 255 255 255 255 255 255 255 0 0 0 0 0 0 0 0 0 0", expect: "Shapes: 1", hidden: true, about: "a ring" }
+    solutionNotes: "Two blocks that touch only at a corner are one shape: OpenCV counts pixels as neighbours when they touch at a corner, too. And a ring is one shape, because its hole is not an outer boundary."
+  - id: shape-sizes
+    title: Size of every shape
+    level: core
+    concept: contour-area
+    story: Rafael wants to know the size of each part. Big ones are bolts, small ones are rivets.
+    task: "Read the photo as before. Print `Shapes: N`, then one line for each shape, in the order of the **column of its box** (and if two have the same column, the smaller row first): `Shape 1: 4x4 at (1, 1), area 9.0, pixels 16`. This is width and height of the box, then the column and row where it begins, the area of the outline with one digit, and the number of white pixels inside the box."
+    hints:
+      - "The outlines come in any order. How do you sort a vector of outlines by something that you calculate for each of them?"
+      - "`std::sort` with a lambda that compares `cv::boundingRect(a).x` and `cv::boundingRect(b).x`, and `.y` if they are equal."
+      - "`cv::countNonZero(shapes(box))` counts the white pixels in the box, and `cv::contourArea(outlines[i])` is the area."
+    tests:
+      - { stdin: "6 10 0 0 0 0 0 0 0 0 0 0 0 200 200 200 0 0 0 0 0 0 0 200 200 200 0 0 200 200 200 0 0 200 200 200 0 0 200 200 200 0 0 0 0 0 0 0 200 200 200 0 0 0 0 0 0 0 0 0 0 0", expect: "Shapes: 2\nShape 1: 3x3 at (1, 1), area 4.0, pixels 9\nShape 2: 3x3 at (6, 2), area 4.0, pixels 9", about: "two blocks" }
+      - { stdin: "10 14 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 220 220 220 220 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 180 180 180 180 180 180 0 0 0 0 0 0 0 0 180 180 180 180 180 180 0 0 0 255 0 0 0 0 180 180 180 180 180 180 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", expect: "Shapes: 3\nShape 1: 4x4 at (1, 1), area 9.0, pixels 16\nShape 2: 1x1 at (2, 8), area 0.0, pixels 1\nShape 3: 6x3 at (7, 6), area 10.0, pixels 18", about: "the photo of the example" }
+      - { stdin: "7 7 0 0 0 0 0 0 0 0 200 200 0 0 0 0 0 200 200 0 0 0 0 0 200 200 200 200 200 0 0 200 200 200 200 200 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", expect: "Shapes: 1\nShape 1: 5x4 at (1, 1), area 6.5, pixels 14", hidden: true, about: "a shape that is not a rectangle" }
+      - { stdin: "7 12 0 0 0 0 0 0 0 0 0 0 0 0 0 255 255 255 0 0 255 255 255 0 0 0 0 255 0 255 0 0 255 0 255 0 0 0 0 255 255 255 0 0 255 255 255 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 255 255 0 0 0 0 0 0 0 0 0 0 255 255 0 0 0 0 0 0 0 0 0", expect: "Shapes: 3\nShape 1: 3x3 at (1, 1), area 4.0, pixels 8\nShape 2: 2x2 at (1, 5), area 1.0, pixels 4\nShape 3: 3x3 at (6, 1), area 4.0, pixels 8", hidden: true, about: "two columns that are equal" }
+      - { stdin: "3 4 100 100 100 100 100 100 100 100 100 100 100 100", expect: "Shapes: 0", hidden: true, about: "an empty plate" }
+    solutionNotes: "Look at the L-shape: its pixel count is 14 and its area is 6.5. They are different measures: one counts squares, the other measures the outline. For a size in pixels use the pixels; for a shape comparison, the area of the outline is fine, because it is the same for the same shapes."
+  - id: holes
+    title: Parts and holes
+    level: stretch
+    required: false
+    concept: hierarchy
+    story: The belt also carries washers. A washer without a hole is a defect, and a part with a hole where there should be none is a defect, too.
+    task: "Read the photo as before, with the limit 127. Print `Parts: P, holes: H`, where P is the number of outer outlines and H the number of holes. Use `RETR_CCOMP` and the hierarchy: an outline without a parent is a part, and one with a parent is a hole."
+    hints:
+      - "Which retrieval mode gives the holes, too? What does the hierarchy hold for every outline?"
+      - "`cv::findContours(shapes, outlines, tree, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE)` fills a `std::vector<cv::Vec4i> tree`. `tree[i][3]` is the number of the parent, or -1."
+      - "`if (tree[i][3] < 0) { ++solid; } else { ++holes; }`."
+    tests:
+      - { stdin: "9 9 0 0 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 0 0 255 255 255 255 255 255 255 0 0 255 255 0 0 0 255 255 0 0 255 255 0 0 0 255 255 0 0 255 255 0 0 0 255 255 0 0 255 255 255 255 255 255 255 0 0 255 255 255 255 255 255 255 0 0 0 0 0 0 0 0 0 0", expect: "Parts: 1, holes: 1", about: "one ring" }
+      - { stdin: "6 10 0 0 0 0 0 0 0 0 0 0 0 200 200 200 0 0 0 0 0 0 0 200 200 200 0 0 200 200 200 0 0 200 200 200 0 0 200 200 200 0 0 0 0 0 0 0 200 200 200 0 0 0 0 0 0 0 0 0 0 0", expect: "Parts: 2, holes: 0", about: "two solid blocks" }
+      - { stdin: "7 12 0 0 0 0 0 0 0 0 0 0 0 0 0 255 255 255 0 0 255 255 255 0 0 0 0 255 0 255 0 0 255 0 255 0 0 0 0 255 255 255 0 0 255 255 255 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 255 255 0 0 0 0 0 0 0 0 0 0 255 255 0 0 0 0 0 0 0 0 0", expect: "Parts: 3, holes: 2", hidden: true, about: "two rings and a block" }
+      - { stdin: "11 11 0 0 0 0 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 255 0 0 255 0 0 0 0 0 0 0 255 0 0 255 0 0 0 0 0 0 0 255 0 0 255 0 0 255 255 255 0 0 255 0 0 255 0 0 255 255 255 0 0 255 0 0 255 0 0 255 255 255 0 0 255 0 0 255 0 0 0 0 0 0 0 255 0 0 255 0 0 0 0 0 0 0 255 0 0 255 255 255 255 255 255 255 255 255 0 0 0 0 0 0 0 0 0 0 0 0", expect: "Parts: 2, holes: 1", hidden: true, about: "a bright block inside the hole of a ring" }
+      - { stdin: "3 4 100 100 100 100 100 100 100 100 100 100 100 100", expect: "Parts: 0, holes: 0", hidden: true, about: "an empty plate" }
+    solutionNotes: "With RETR_CCOMP there are only two levels: outside boundaries, and holes. A bright block that lies inside the hole of a ring is a part again, so it counts as a part. For deeper nesting there is `RETR_TREE`."
+ownWords:
+  prompt: "Explain to Rafael, without code: how does a program get from a grey photo to the list of the parts, and why is the area of an outline smaller than the number of pixels?"
+  model: "First the photo becomes black and white with a limit: bright pixels are the parts, and the rest is background. Then the program walks around each white area and keeps the points of the boundary. From these points it can calculate the area, the length and a box. The outline goes through the centres of the outer pixels, so half a pixel at each side is not counted, and the area is smaller than the pixel count. A hole is a boundary with a parent, and the mode decides whether the program gets it."
+check:
+  - id: c-count
+    type: blank
+    concept: binary-image
+    prompt: "A binary picture of a belt has three separate bright blocks and a speck of one pixel. `RETR_EXTERNAL` finds ____ outlines."
+    accept: ["4"]
+    hint: "The speck is a shape, too."
+    explain: "Three blocks and one speck are four separate groups of white pixels. The speck has the area 0, but it still has an outline."
+  - id: c-area
+    type: output
+    concept: contour-area
+    prompt: "What does this print? (A `double` such as 6.0 prints as 6.)"
+    code: |
+      #include <opencv2/core.hpp>
+      #include <opencv2/imgproc.hpp>
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          cv::Mat shapes = cv::Mat::zeros(8, 8, CV_8UC1);
+          cv::rectangle(shapes, cv::Point(1, 1), cv::Point(4, 3), cv::Scalar(255), cv::FILLED);
+          std::vector<std::vector<cv::Point>> outlines;
+          cv::findContours(shapes, outlines, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+          std::cout << cv::contourArea(outlines[0]);
+          return 0;
+      }
+    answer: "6"
+    hint: "The rectangle is 4 pixels wide and 3 high. The sides of the outline are one less."
+    explain: "The sides are 3 and 2 long, so the area is 6. The shape has 12 pixels."
+  - id: c-box
+    type: output
+    concept: bounding-box
+    prompt: "What does this print?"
+    code: |
+      #include <opencv2/core.hpp>
+      #include <opencv2/imgproc.hpp>
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          cv::Mat shapes = cv::Mat::zeros(8, 8, CV_8UC1);
+          cv::rectangle(shapes, cv::Point(2, 3), cv::Point(5, 4), cv::Scalar(255), cv::FILLED);
+          std::vector<std::vector<cv::Point>> outlines;
+          cv::findContours(shapes, outlines, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+          cv::Rect box = cv::boundingRect(outlines[0]);
+          std::cout << box.x << " " << box.y << " " << box.width << " " << box.height;
+          return 0;
+      }
+    answer: "2 3 4 2"
+    hint: "The box includes whole pixels: from column 2 to column 5, and from row 3 to row 4."
+    explain: "It begins at column 2 and row 3, and it is 4 pixels wide and 2 high. The box counts whole pixels, so the width is 4, even though the outline is 3 long."
+  - id: c-ext
+    type: choice
+    concept: retrieval-mode
+    prompt: "You want to know which parts have a hole. Which mode do you use?"
+    options:
+      - { text: "`RETR_EXTERNAL`", why: "This mode keeps only the outermost boundary of each shape. Would a hole show up?", mistake: external-includes-holes }
+      - { text: "`RETR_CCOMP`", correct: true }
+      - { text: "`CHAIN_APPROX_SIMPLE`", why: "This is not a retrieval mode, it only decides how many points of each outline are kept. What decides which outlines are returned?", mistake: approx-for-holes }
+    explain: "`RETR_CCOMP` returns the outside boundaries and the boundaries of holes, and the hierarchy says which belongs to which."
+  - id: c-bug
+    type: bug
+    concept: binary-image
+    prompt: "The program should count the parts that are brighter than 150, but it also counts a part with the value 100. Choose the line with the mistake."
+    code: |
+      #include <opencv2/core.hpp>
+      #include <opencv2/imgproc.hpp>
+      #include <iostream>
+      #include <vector>
+
+      int main() {
+          cv::Mat photo(6, 10, CV_8UC1, cv::Scalar(0));
+          photo.colRange(1, 4).setTo(cv::Scalar(200));
+          photo.colRange(6, 9).setTo(cv::Scalar(100));
+          cv::Mat shapes;
+          cv::threshold(photo, shapes, 50, 255, cv::THRESH_BINARY);
+          std::vector<std::vector<cv::Point>> outlines;
+          cv::findContours(shapes, outlines, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+          std::cout << outlines.size();
+          return 0;
+      }
+    line: 11
+    hint: "What does the second number of `threshold` do?"
+    explain: "A limit of 50 lets the part with 100 pass. The limit must be 150, so that only brighter pixels become white."
+  - id: c-order
+    type: choice
+    concept: contour
+    prompt: "Why does the example sort the outlines before it prints them?"
+    options:
+      - { text: "The order that `findContours` gives is not promised, and the output must always be the same", correct: true }
+      - { text: "The function gives the outlines from the largest to the smallest, and the program wants the opposite", why: "Does the function look at sizes at all? What does it follow while it searches?", mistake: contour-order-size }
+      - { text: "`std::vector` cannot be printed without sorting", why: "The loop prints the elements one by one. Does that need an order?", mistake: vector-needs-sort }
+    explain: "A list that is printed or compared should have a fixed order. Sorting by something you can name, like the column of the box, makes the output the same on every run."
+  - id: c-pixels
+    type: choice
+    concept: contour-area
+    prompt: "You want to know how many pixels of the photo a part covers. Which value do you use?"
+    options:
+      - { text: "`cv::contourArea` of its outline", why: "This is the area inside the line through the centres of the outer pixels. Does it count the pixels of the border?", mistake: area-is-pixels }
+      - { text: "`cv::countNonZero` of the white pixels of the shape", correct: true }
+      - { text: "`cv::arcLength` of its outline", why: "This is the length of the boundary, not the size of the inside.", mistake: length-is-area }
+    explain: "The area of the outline is a measure of the shape, but the pixel count is the real size. The two differ by about half a pixel along the whole boundary."
+references:
+  - { title: "OpenCV: Contours - getting started", url: "https://docs.opencv.org/4.5.4/d4/d73/tutorial_py_contours_begin.html" }
+  - { title: "OpenCV: findContours and contour features", url: "https://docs.opencv.org/4.5.4/d3/dc0/group__imgproc__shape.html" }
+  - { title: "Wikipedia: Binary image", url: "https://en.wikipedia.org/wiki/Binary_image" }

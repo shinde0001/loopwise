@@ -1,0 +1,393 @@
+id: how-chat-models-work
+title: "How models like ChatGPT work: tokens, embeddings, attention, transformers"
+tagline: Follow three words through a tiny hand-made model, and see why the big ones can be wrong and sound sure.
+minutes: 35
+concepts: [tokens, embeddings, attention, next-token, model-limits]
+requires: [a-model-as-maths, matrices-with-eigen, words-into-numbers, loss]
+goals:
+  - Say what a language model calculates, and how a whole answer comes out of it
+  - Cut a text into tokens, and explain what the list of numbers of a token is for
+  - Calculate attention for three words by hand and in C++, with scores, shares and a mix
+  - Explain why such a model can state something wrong with confidence, and what to do about it
+example:
+  output: |
+    the river bank: water 1.40, money 0.47
+       flooded 0.70
+       opened  0.11
+       is      0.19
+    the savings bank: water 0.47, money 1.40
+       flooded 0.11
+       opened  0.70
+       is      0.19
+  lines:
+    "1": "Gives `std::array`, a list with a fixed size."
+    "2": "`std::exp`, e to the power of a number, comes from this header."
+    "3": "Gives `std::setprecision` for the number of places."
+    "4": "Gives `std::cout`."
+    "5": "Announces `std::string`."
+    "6": "Announces `std::vector`."
+    "8": "A list of 2 numbers gets a short name: `List`."
+    "10": "Names for the token numbers: THE is 0, RIVER is 1, SAVINGS is 2, BANK is 3."
+    "12": "The words, only for the output. The calculation never looks at the letters."
+    "13": "The embeddings, one list for each word: water first, then money. Made by hand here, learned in a real model."
+    "14": "Three words that could come next."
+    "15": "One row of weights for each next word. \"flooded\" goes with water, \"opened\" with money, and \"is\" with a little of both."
+    "17": "Measures how well two lists match. They are only read, so they come as `const` references."
+    "18": "The sum starts at zero."
+    "19": "Once for each number of the lists."
+    "20": "Number times number, added up: the weighted sum of a neuron."
+    "22": "A large result means: these two fit together."
+    "25": "This is softmax: it turns any scores into shares that add up to 1. The vector is copied, so the caller keeps the scores."
+    "26": "The sum of all values, for the division below."
+    "27": "First round, over all scores. `float&` changes the value in the vector itself."
+    "28": "e to the power of the score. The result is positive, also for a negative score, and large scores win clearly."
+    "29": "Adds it to the total."
+    "31": "Second round."
+    "32": "Each value becomes its share of the total."
+    "34": "Gives the shares back."
+    "38": "Two texts with three tokens each. They differ in one word."
+    "39": "All numbers are printed with two places."
+    "40": "Once for each text."
+    "41": "One score for each token of the text."
+    "42": "Visits the three tokens: the two earlier ones, and the current one itself."
+    "43": "The score of this token for the last token, `bank`."
+    "45": "The scores become shares: this is how much `bank` takes from each token."
+    "47": "The new list of `bank`, still empty."
+    "48": "Once for each token of the text."
+    "49": "Once for each number of the list."
+    "50": "Adds this token's number, multiplied by its share."
+    "53": "Shows the text, and ..."
+    "54": "... the new meaning of `bank`."
+    "56": "One chance for each possible next word."
+    "57": "Once for each next word."
+    "58": "How well does the new list match the weights of this word? This is a matrix multiplication, row by row."
+    "60": "Softmax again: now the shares are the chances of the next word."
+    "61": "Once for each next word."
+    "62": "Shows the word and its chance."
+    "65": "Ends the program and reports that all went well."
+
+demos:
+  tokens: { output: "[un] is token 0\n[believ] is token 1\n[able] is token 2\n[ ] is token 5\n[bank] is token 3\n[s] is token 4\n" }
+  closeness: { output: "river and river  : 4.0\nriver and lake   : 3.6\nriver and savings: 0.0\nriver and bank   : 2.0\n" }
+  attention: { output: "the   score 0.0, e to the score 1.00\nriver score 2.0, e to the score 7.39\nbank  score 2.0, e to the score 7.39\nthe   share 0.06\nriver share 0.47\nbank  share 0.47\nbank was (1.00, 1.00) and is now (1.40, 0.47)\n" }
+  layers: { output: "after layer 0:  river (2.00, 0.00)  bank (1.00, 1.00)  there (0.00, 0.50)\nafter layer 1:  river (2.00, 0.00)  bank (1.50, 0.50)  there (0.93, 0.58)\nafter layer 2:  river (2.00, 0.00)  bank (1.81, 0.19)  there (1.59, 0.31)\nafter layer 3:  river (2.00, 0.00)  bank (1.92, 0.08)  there (1.84, 0.14)\n" }
+  confident: { output: "\"The branch opens at eight\": 0.05\n\"The branch opens at nine\": 0.90\n\"The branch opens at ten\": 0.05\nThe model says: nine\nThe sign on the door says: ten\n" }
+  write-it: { output: "flooded  0.67\nopened   0.09\nis       0.24\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: next-token
+    prompt: "What do you think: where did the chat program get the wrong opening hours from?"
+    options:
+      - { text: "It called the branch, and the person at the counter made a mistake", why: "Would it call you back with sources? Think about what the program was trained on.", mistake: model-looks-up }
+      - { text: "It wrote what sounds likely after the texts it was trained on", correct: true }
+      - { text: "It has an old table with the opening hours of all branches", why: "A table would be easy to correct. Is there a place in a network where you could look up one line?", mistake: model-looks-up }
+    explain: "It continues texts in a likely way. Often the likely thing is also true. When it is not, the sentence looks exactly the same. You will see why, station by station."
+  - id: one-job
+    type: choice
+    concept: next-token
+    prompt: "A model writes an answer with 200 tokens, one after the other. How often does it calculate the chances for a next token?"
+    options:
+      - { text: "Once, and then all 200 tokens are known", why: "What is the input when the second token is chosen? Is it the same as before?", mistake: whole-answer-at-once }
+      - { text: "Twice, for the question and for the answer", why: "Where in this description is there a difference between question and answer? It is one growing text.", mistake: whole-answer-at-once }
+      - { text: "About 200 times, each time with a longer text", correct: true }
+    explain: "One calculation gives the chances for one next token. That is why you can watch the answers of chat programs grow, piece by piece."
+  - id: why-pieces
+    type: choice
+    concept: tokens
+    prompt: "A customer types a name that appeared in no training text. Why can the model still read it?"
+    options:
+      - { text: "The name is built from smaller pieces that are in the list", correct: true }
+      - { text: "The name is added to the list with a new number", why: "The list belongs to the trained weights. Is there a trained list of numbers for a brand new entry?", mistake: vocabulary-grows }
+      - { text: "Unknown words are left out, and the rest is enough", why: "Then the model could never repeat the name in its answer. Think of `un`, `believ`, `able`.", mistake: unknown-dropped }
+    explain: "In the worst case the pieces are single letters or even single bytes. So every text can be written with the list, only with more tokens."
+  - id: bank-list
+    type: choice
+    concept: embeddings
+    prompt: "Before attention, how do the lists of `bank` in \"the river bank\" and in \"the savings bank\" differ?"
+    options:
+      - { text: "The first has more water, the second has more money", why: "That is the goal. But where is the list looked up, and has the token seen its neighbours yet?", mistake: embedding-knows-context }
+      - { text: "They do not differ, because it is the same token", correct: true }
+      - { text: "They differ by chance, because lists are random", why: "The lists start with random numbers before training. What about a finished model?", mistake: embedding-random }
+    explain: "The list is looked up with the token number, and nothing else. Only the next station, attention, brings in the other words."
+  - id: attention-savings
+    type: blank
+    concept: attention
+    prompt: "In \"the savings bank\", what is the **score** of `bank` (1, 1) with `savings` (0, 2)? ____"
+    accept: ["2", "2.0"]
+    hint: "Multiply number by number and add: 1 * 0 + 1 * 2."
+    explain: "The score is 2, as high as the one with `river`. The scores are equal, but this time the mix takes in money, not water."
+  - id: pipeline-order
+    type: order
+    concept: next-token
+    prompt: "Put the stations in order, from the text to the next token."
+    lines:
+      - Cut the text into tokens
+      - Look up the list of numbers for each token
+      - Go through many layers with attention
+      - Compare the last list with every token of the vocabulary
+      - Turn the scores into chances
+      - Pick one token and add it to the text
+    extra: ["Search the training texts for the same sentence"]
+    hint: "Letters, then numbers, then the look back, and only at the end the chances."
+    explain: "The training texts are not needed any more when the model runs. What it learned from them is in the weights."
+  - id: tokens-not-words
+    type: choice
+    concept: tokens
+    prompt: "The demo cuts \"unbelievable banks\" into how many tokens?"
+    options:
+      - { text: "2, because there are two words", why: "Count the lines of the output, not the words of the text.", mistake: token-is-word }
+      - { text: "6, and one of them is the space", correct: true }
+      - { text: "18, one for each letter", why: "That would be tokens of a single letter. How long are the pieces in the list?", mistake: token-is-letter }
+    explain: "`un`, `believ`, `able`, a space, `bank`, `s`. This is also why chat models can be bad at counting letters: they see token numbers, not letters."
+  - id: query-key
+    type: choice
+    concept: attention
+    prompt: "Why do real models calculate a query and a key with learned weights, and do not simply compare the plain lists as our toy does?"
+    options:
+      - { text: "Plain lists are too long for a multiplication", why: "The tables of weights also multiply these long lists. So length is not the reason.", mistake: size-reason }
+      - { text: "The plain lists are secret and must be hidden first", why: "Nothing is hidden here. Think of the word \"it\": which words is it interested in?", mistake: hidden-lists }
+      - { text: "What a token looks for is often different from what it is itself", correct: true }
+    explain: "The word \"it\" looks for a thing, but it is not similar to \"card\" or \"machine\". With learned tables the model can learn such searches. With plain lists, tokens would only find similar tokens."
+  - id: layers-why
+    type: choice
+    concept: attention
+    prompt: "In the demo, \"there\" gets closer to the water with each layer. Why does the second layer still change something?"
+    options:
+      - { text: "The word \"bank\" was changed by the first layer, so it has more to give now", correct: true }
+      - { text: "The second layer reads the text again and finds new words", why: "How many tokens are there before and after the first layer?", mistake: layer-reads-more }
+      - { text: "Each layer adds the same fixed amount of water", why: "Compare the steps of \"there\": 0.93, then 1.59, then 1.84. Are they equal?", mistake: layer-constant }
+    explain: "In layer 1, `bank` learns that it is a river bank. In layer 2, `there` can use this. Meaning travels from token to token, one round after the other."
+  - id: predict-score
+    type: output
+    concept: attention
+    prompt: "Which token matches best? What does this print?"
+    code: |
+      #include <iostream>
+
+      int main() {
+          int now[2] = {1, 2};
+          int lists[3][2] = {{3, 0}, {1, 1}, {0, 2}};
+          int best = 0;
+          int best_score = -100;
+          for (int i = 0; i < 3; i++) {
+              int score = now[0] * lists[i][0] + now[1] * lists[i][1];
+              if (score > best_score) {
+                  best_score = score;
+                  best = i;
+              }
+          }
+          std::cout << best << " " << best_score;
+          return 0;
+      }
+    answer: "2 4"
+    hint: "Calculate the three scores: 1 * 3 + 2 * 0, then the other two."
+    explain: "The scores are 3, 3 and 4. Token 2 has the highest one."
+  - id: predict-mix
+    type: output
+    concept: attention
+    prompt: "The shares are 0.25 and 0.75. What does this print?"
+    code: |
+      #include <iomanip>
+      #include <iostream>
+
+      int main() {
+          float share[2] = {0.25f, 0.75f};
+          float lists[2][2] = {{4, 0}, {0, 2}};
+          float mix[2] = {0, 0};
+          for (int i = 0; i < 2; i++) {
+              for (int k = 0; k < 2; k++) {
+                  mix[k] += share[i] * lists[i][k];
+              }
+          }
+          std::cout << std::fixed << std::setprecision(1) << mix[0] << " " << mix[1];
+          return 0;
+      }
+    answer: "1.0 1.5"
+    hint: "First number: 0.25 * 4 + 0.75 * 0."
+    explain: "The mix is (1.0, 1.5). The second token has the larger share, but the first one brings the larger number."
+  - id: softmax-shift
+    type: choice
+    concept: next-token
+    prompt: "Three next tokens have the scores 1, 1 and 1. What are their chances after softmax?"
+    options:
+      - { text: "1.00 each, because all scores are 1", why: "What must the chances add up to?", mistake: shares-not-one }
+      - { text: "0.33 each, because all scores are equal", correct: true }
+      - { text: "2.72 each, because e to the power of 1 is 2.72", why: "That is right for the first half of softmax. Which step comes after it?", mistake: softmax-half }
+    explain: "2.72 divided by 3 * 2.72 is one third. Only the differences between the scores matter: three times 5 would give the same chances."
+  - id: bug-later
+    type: bug
+    concept: attention
+    prompt: "In this model each token `t` may look only at itself and at **earlier** tokens. The function returns the best match for token `t`. Choose the line that breaks the rule."
+    code: |
+      int best_match(int n, const float lists[][2], int t) {
+          int best = 0;
+          float best_score = -1000.0f;
+          for (int i = 0; i < n; i++) {
+              float score = lists[t][0] * lists[i][0] + lists[t][1] * lists[i][1];
+              if (score > best_score) {
+                  best_score = score;
+                  best = i;
+              }
+          }
+          return best;
+      }
+    line: 4
+    hint: "Up to which token does the loop go? Up to which one may it go?"
+    explain: "It must be `i <= t`. Otherwise, in training, the model could look at the very token that it should guess. That is data leakage, inside of the network."
+  - id: confident-wrong
+    type: choice
+    concept: model-limits
+    prompt: "A chat model writes: \"The fee is 3 percent.\" It gave the token `3` a chance of 0.95. What does this number tell you?"
+    options:
+      - { text: "`3` is a very likely continuation, judging by the training and the text so far", correct: true }
+      - { text: "The statement is true in 95 of 100 banks", why: "Did the model visit or count any banks? What did it learn from?", mistake: chance-is-truth }
+      - { text: "The model has checked the fee and is nearly sure", why: "Go through the stations again. Which of them checks something outside of the text?", mistake: chance-is-truth }
+    explain: "The chance belongs to the token. If the text so far contains the right price list, a likely token is probably also a true one. Without it, look into the price list yourself."
+exercises:
+  - id: word-ids
+    title: From words to numbers
+    level: warm-up
+    concept: tokens
+    story: The first station needs a table and a search. Rafael wants to see what happens to words that are not in the table.
+    task: "The table contains `unknown`, `the`, `card`, `machine` and `is`. The program reads words until the input ends. Complete `id_of`, so that it returns the place of the word in the table, from 1 to 4. For every word that is not among these four, also for the word `unknown` itself, return 0."
+    hints:
+      - "Which kind of search do you need for a table with five entries?"
+      - "Search the table from place 1 on, and compare each entry with the word. `std::string` can be compared with `==`. Start the loop at place 1."
+      - "`for (std::size_t i = 1; i < words.size(); i++) { if (word == words[i]) { return static_cast<int>(i); } }`, and after the loop `return 0;`"
+    tests:
+      - { stdin: "the card is", expect: "1\n2\n4", about: "three known words" }
+      - { stdin: "the green machine", expect: "1\n0\n3", about: "one word is missing in the table" }
+      - { stdin: "Card cards car unknown machine", expect: "0\n0\n0\n0\n3", hidden: true, about: "words that are nearly the same" }
+    solutionNotes: "`Card` and `cards` become 0, and their meaning is lost. This is the weakness of whole words, and the reason why real models use smaller pieces."
+  - id: chances
+    title: Scores become chances
+    level: core
+    concept: next-token
+    story: Softmax appears twice in our program. Now you write it for any number of tokens, and it must survive large scores.
+    task: "Read n (1 to 10) and then n scores. Print the chance of each one with two places, one in each line: e to the power of the score, divided by the sum of all of them. Scores can be as large as 1,000, and `std::exp(1000.0f)` is too large for a `float`. So first take the **largest** score away from every score. This does not change the chances."
+    hints:
+      - "What is e to the power of 0? What is the largest value that `std::exp` has to calculate after the subtraction?"
+      - "Three loops: find the largest score, calculate `std::exp(score - biggest)` and the total, print the shares."
+      - "`s = std::exp(s - biggest); total += s;` with `total` starting at 0, and then print `s / total`."
+    mustUse: [{ pattern: "\\bexpf?\\s*\\(", say: "The output is right. Use `std::exp`, so that it works for every score." }]
+    tests:
+      - { stdin: "3 3 1 2", expect: "0.67\n0.09\n0.24", about: "the scores from the lesson" }
+      - { stdin: "2 0 0", expect: "0.50\n0.50", about: "two equal scores" }
+      - { stdin: "1 -7", expect: "1.00", hidden: true, about: "only one possible token" }
+      - { stdin: "3 1000 999 -1000", expect: "0.73\n0.27\n0.00", hidden: true, about: "very large scores" }
+      - { stdin: "4 -1 -1 -1 -3", expect: "0.32\n0.32\n0.32\n0.04", hidden: true, about: "only negative scores" }
+    solutionNotes: "Without the subtraction, `std::exp(1000)` is infinite, and infinite divided by infinite is not a number. Real programs use the same trick."
+  - id: look-back
+    title: Every token looks back
+    level: stretch
+    required: false
+    concept: attention
+    story: So far only the last word used attention. In a real layer every token does it, but each one sees only itself and the tokens before it.
+    task: "Read n (1 to 10) and then n lists of 2 numbers. For each token t, in order: calculate the score with each token from 0 to t (sum of products), turn the scores into shares with `std::exp`, and mix the **original** lists with these shares. Print the new list with two places, for example `1.40 0.47`."
+    hints:
+      - "Do the first token by hand. How many tokens can it see, and what is its share?"
+      - "Two loops inside each other: t from 0 to n - 1, and i from 0 to t. You can add `std::exp(score) * number` first, and divide by the total at the end."
+      - "In the inner loop: `float weight = std::exp(lists[t][0] * lists[i][0] + lists[t][1] * lists[i][1]); total += weight; mix[0] += weight * lists[i][0]; mix[1] += weight * lists[i][1];`, with `total` starting at 0."
+    tests:
+      - { stdin: "3 0 0 2 0 1 1", expect: "0.00 0.00\n1.96 0.00\n1.40 0.47", about: "the river bank" }
+      - { stdin: "1 0.5 -0.5", expect: "0.50 -0.50", about: "a single token sees only itself" }
+      - { stdin: "2 1 0 0 1", expect: "1.00 0.00\n0.27 0.73", hidden: true, about: "two tokens that have nothing in common" }
+      - { stdin: "4 1 0 0 1 1 0 0 0", expect: "1.00 0.00\n0.27 0.73\n0.84 0.16\n0.50 0.25", hidden: true, about: "a last token that asks for nothing takes the same from everybody" }
+    solutionNotes: "If you overwrite the lists while you still read them, later tokens see changed neighbours. That is why the mix is printed and not stored in the table."
+ownWords:
+  prompt: "A passenger asks Rafael again: \"What is inside a chat program like ChatGPT, and may I believe what it says?\" Answer in a few sentences, without technical words that you do not explain."
+  model: "It is a very large calculation that guesses the next piece of a text. It cuts your question into small pieces and turns them into numbers. Then it works out which earlier pieces matter at this moment, and gives a chance to every possible next piece. It picks one and starts again, until the answer is complete. It learned this from an enormous amount of text. But it writes what is likely, and nothing in the calculation checks if it is true. So use it for drafts and explanations, and check important facts at the source."
+check:
+  - id: c-token
+    type: choice
+    concept: tokens
+    prompt: "What is a token?"
+    options:
+      - { text: "A piece of text, such as a word or a part of one, with a number in a fixed list", correct: true }
+      - { text: "Always exactly one word, with the spaces around it removed", why: "What happened to \"unbelievable\"?", mistake: token-is-word }
+      - { text: "A number that says how important a word is in the sentence", why: "That sounds like a share in attention. What does the first station do?", mistake: token-is-share }
+    explain: "The list is fixed before the training of the model, and the number is only a place in it."
+  - id: c-embedding
+    type: choice
+    concept: embeddings
+    prompt: "In a trained model, where do the numbers in the list of a token come from?"
+    options:
+      - { text: "Experts describe each token with fitting numbers", why: "We did that in this lesson, for four words. Would it work for a hundred thousand tokens and a thousand numbers each?", mistake: numbers-by-hand }
+      - { text: "They are calculated from the letters of the token", why: "\"river\" and \"lake\" share hardly any letters. How close were their lists?", mistake: numbers-from-letters }
+      - { text: "They were found in training, step by step, like all weights", correct: true }
+    explain: "They start as random numbers. Tokens that are used in similar ways are pushed towards similar lists, because this makes the loss smaller."
+  - id: c-shares
+    type: output
+    concept: attention
+    prompt: "Two tokens have the same score. What does this print?"
+    code: |
+      #include <cmath>
+      #include <iomanip>
+      #include <iostream>
+
+      int main() {
+          float a = std::exp(1.5f);
+          float b = std::exp(1.5f);
+          float lists[2] = {4.0f, 8.0f};
+          float mix = a / (a + b) * lists[0] + b / (a + b) * lists[1];
+          std::cout << std::fixed << std::setprecision(1) << mix;
+          return 0;
+      }
+    answer: "6.0"
+    hint: "You do not need the value of `std::exp(1.5f)`. How large is each share?"
+    explain: "Equal scores give equal shares, 0.5 each. The mix is 0.5 * 4 + 0.5 * 8 = 6."
+  - id: c-attention
+    type: choice
+    concept: attention
+    prompt: "What does attention do for the current token?"
+    options:
+      - { text: "It removes the tokens that are not important from the text", why: "The word `the` had a share of 0.06. Was it removed?", mistake: attention-deletes }
+      - { text: "It mixes in something from the tokens it may see, more from those that match", correct: true }
+      - { text: "It chooses the single best token and copies its list", why: "Look at the shares 0.06, 0.47 and 0.47. Did only one of them count?", mistake: attention-copies }
+    explain: "All visible tokens give something, each according to its share. The shares add up to 1."
+  - id: c-training-label
+    type: choice
+    concept: next-token
+    prompt: "In the basic training on texts, what is the **label** for one example?"
+    options:
+      - { text: "A mark from a person who rates the text from 1 to 10", why: "Ratings come later, for the chat behaviour. Who could rate billions of examples?", mistake: labels-by-hand }
+      - { text: "The topic of the text, such as sport or money", why: "What does the model have to guess at each place of the text?", mistake: label-is-topic }
+      - { text: "The token that really comes next in the text", correct: true }
+    explain: "The text itself contains the right answer for each place. That is why so much training data is available without any work by hand."
+  - id: c-largest
+    type: blank
+    concept: next-token
+    prompt: "Fill the gap, so that the program picks the most likely next word and prints `safe`."
+    code: |
+      #include <iostream>
+      #include <string>
+
+      int main() {
+          std::string words[3] = {"open", "safe", "green"};
+          float chance[3] = {0.30f, 0.60f, 0.10f};
+          int best = 0;
+          for (int i = 1; i < 3; i++) {
+              if (____) {
+                  best = i;
+              }
+          }
+          std::cout << words[best];
+          return 0;
+      }
+    accept: ["chance[i] > chance[best]", "chance[best] < chance[i]", "chance[i] >= chance[best]", "chance[best] <= chance[i]"]
+    hint: "Compare the chance of this word with the chance of the best one so far."
+    explain: "This is the search for the largest value. Always picking the most likely token is called greedy. Drawing with the chances gives more variety."
+  - id: c-check-facts
+    type: choice
+    concept: model-limits
+    prompt: "The bank wants to use a chat model for questions about fees. Which plan is the most honest?"
+    options:
+      - { text: "Give it the current price list as part of the input, show the source, and test the answers", correct: true }
+      - { text: "Tell it in the first line that it must never say anything wrong", why: "The line becomes part of the text. Which station would check the fee against reality?", mistake: order-makes-truth }
+      - { text: "Show only answers whose tokens had chances above 0.9", why: "What was the chance of \"nine\" in the demo with the old texts?", mistake: chance-is-truth }
+    explain: "With the right text in the input, attention can take the fee from there. It still makes mistakes sometimes, so people need the source, and the bank needs tests."
+references:
+  - { title: "Attention Is All You Need (the 2017 paper)", url: "https://arxiv.org/abs/1706.03762" }
+  - { title: "Wikipedia: Large language model", url: "https://en.wikipedia.org/wiki/Large_language_model" }
+  - { title: "Wikipedia: Softmax function", url: "https://en.wikipedia.org/wiki/Softmax_function" }

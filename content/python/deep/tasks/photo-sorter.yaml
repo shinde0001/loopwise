@@ -1,0 +1,444 @@
+id: photo-sorter
+kind: project
+title: Photo sorter
+tagline: Sort a day of bike frame photos with a model that someone else trained, and let people decide what it must not.
+minutes: 120
+after: using-a-trained-model
+context:
+- "Sam has a box of work: every returned bike was photographed, and each photo has to go into a pile: **fine**, **crack** or **dirty**. Priyanka's model file is ready, the same as in the last lesson: input `photo` with rows of 64 numbers, output three scores in the order fine, crack, dirty."
+- "You build the sorter in four stages: sort the photos, catch the failures of the camera, send unsure photos to a person, and at last check against a mechanic's answers which cracks the sorter would have missed."
+- "`model.txt` holds the model file written as text, and `bikephotos.py` draws the 30 photos of a day with `today(day)`. It returns `photos` (30 photos of 8 by 8 pixels) and `answers` (the mechanic's answers: 0 fine, 1 crack, 2 dirty, -1 camera failed). Do not change these two files."
+- "The input is two lines: the day, a whole number, and the limit in percent. Read both from the start; you use the limit in stage 3."
+rules:
+- The first line is a whole number from 1 to 30. The second is a whole number from 0 to 100.
+- "Before a photo goes to the model, put its pixels into one row of 64 numbers and divide them by the brightest pixel of that photo."
+- Photos are numbered from 0 to 29.
+starter: |
+  # file: main.py
+  import base64
+
+  import numpy as np
+  import onnxruntime as ort
+
+  from bikephotos import NAMES, today
+
+  with open("model.txt") as file:
+      model = base64.b64decode(file.read())
+  session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+
+
+  def chances(inputs):
+      """Rows of 64 numbers in, three chances for each row out."""
+      scores = session.run(["scores"], {"photo": inputs.astype(np.float32)})[0]
+      powers = np.exp(scores)
+      return powers / powers.sum(axis=1, keepdims=True)
+
+
+  day = int(input())
+  limit = int(input()) / 100
+  photos, answers = today(day)
+
+  # Stage 1: prepare each photo, ask the model, and count the piles.
+  # file: bikephotos.py
+  import numpy as np
+
+  NAMES = ["fine", "crack", "dirty"]
+
+
+  def today(day):
+      """The 30 photos of one day. The camera fails now and then and gives an almost black photo."""
+      photos, answers = take(day, 30, light=0.6)
+      for i in range(30):
+          if (i + day) % 9 == 4:
+              photos[i] = photos[i] // 20
+              answers[i] = -1
+      return photos, answers
+
+
+  def take(seed, count, light=1.0):
+      """Made-up 8x8 photos of a frame tube, and the right answer for each."""
+      rng = np.random.default_rng(seed)
+      photos, answers = [], []
+      for i in range(count):
+          kind = i % 3
+          photo = rng.integers(20, 60, size=(8, 8)).astype(float)
+          photo[2:6, :] = rng.integers(180, 240, size=(4, 8))
+          if kind == 1:
+              column = int(rng.integers(1, 7))
+              for row in range(2, 6):
+                  photo[row, column] = rng.integers(20, 70)
+          if kind == 2:
+              top = int(rng.integers(2, 5))
+              left = int(rng.integers(0, 6))
+              photo[top:top + 2, left:left + 3] = rng.integers(90, 130, size=(2, 3))
+          photos.append((photo * light).round().astype(int))
+          answers.append(kind)
+      return np.array(photos), np.array(answers)
+  # file: model.txt
+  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
+stages:
+- id: piles
+  title: "Sort the pile"
+  level: warm-up
+  concept: "preprocessing"
+  story: "Sam wants to know first how big each pile is."
+  task: "Ask the model for each photo of the day and put its number into the pile with the biggest chance. Print three lines, `fine: 8`, `crack: 9`, `dirty: 13` (your numbers), in the order of `NAMES`."
+  hints:
+  - "What does the model need for one photo: which shape, and which scaling?"
+  - "`for number, photo in enumerate(photos):` then `chances(photo.reshape(1, 64) / photo.max())[0]` gives three chances."
+  - "Keep `piles = {name: [] for name in NAMES}` and `piles[NAMES[found.argmax()]].append(number)`. Then print the length of each pile."
+  mustUse: [{"pattern": "chances\\s*\\(", "say": "Ask the model with `chances(...)`."}]
+  tests: [{"stdin": "1\n80\n", "expect": "fine: 14\ncrack: 9\ndirty: 7\n", "about": "day 1"}, {"stdin": "2\n80\n", "expect": "fine: 14\ncrack: 8\ndirty: 8\n", "about": "day 2"}, {"stdin": "5\n80\n", "expect": "fine: 13\ncrack: 10\ndirty: 7\n", "about": "day 5", "hidden": true}, {"stdin": "21\n80\n", "expect": "fine: 12\ncrack: 9\ndirty: 9\n", "about": "day 21", "hidden": true}]
+  solution: |
+    # file: main.py
+    import base64
+
+    import numpy as np
+    import onnxruntime as ort
+
+    from bikephotos import NAMES, today
+
+    with open("model.txt") as file:
+        model = base64.b64decode(file.read())
+    session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+
+
+    def chances(inputs):
+        """Rows of 64 numbers in, three chances for each row out."""
+        scores = session.run(["scores"], {"photo": inputs.astype(np.float32)})[0]
+        powers = np.exp(scores)
+        return powers / powers.sum(axis=1, keepdims=True)
+
+
+    day = int(input())
+    limit = int(input()) / 100
+    photos, answers = today(day)
+
+    piles = {name: [] for name in NAMES}
+    for number, photo in enumerate(photos):
+        found = chances(photo.reshape(1, 64) / photo.max())[0]
+        piles[NAMES[found.argmax()]].append(number)
+
+    for name, numbers in piles.items():
+        print(f"{name}: {len(numbers)}")
+    # file: bikephotos.py
+    import numpy as np
+
+    NAMES = ["fine", "crack", "dirty"]
+
+
+    def today(day):
+        """The 30 photos of one day. The camera fails now and then and gives an almost black photo."""
+        photos, answers = take(day, 30, light=0.6)
+        for i in range(30):
+            if (i + day) % 9 == 4:
+                photos[i] = photos[i] // 20
+                answers[i] = -1
+        return photos, answers
+
+
+    def take(seed, count, light=1.0):
+        """Made-up 8x8 photos of a frame tube, and the right answer for each."""
+        rng = np.random.default_rng(seed)
+        photos, answers = [], []
+        for i in range(count):
+            kind = i % 3
+            photo = rng.integers(20, 60, size=(8, 8)).astype(float)
+            photo[2:6, :] = rng.integers(180, 240, size=(4, 8))
+            if kind == 1:
+                column = int(rng.integers(1, 7))
+                for row in range(2, 6):
+                    photo[row, column] = rng.integers(20, 70)
+            if kind == 2:
+                top = int(rng.integers(2, 5))
+                left = int(rng.integers(0, 6))
+                photo[top:top + 2, left:left + 3] = rng.integers(90, 130, size=(2, 3))
+            photos.append((photo * light).round().astype(int))
+            answers.append(kind)
+        return np.array(photos), np.array(answers)
+    # file: model.txt
+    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
+  wrong: [{"find": "photo.reshape(1, 64) / photo.max()", "put": "photo.reshape(1, 64) / 255", "why": "divides by 255, although these photos are darker"}]
+  solutionNotes: "The counts look reasonable. But are they? Stage 2 shows that some of these \"cracks\" are not photos of anything."
+- id: retake
+  title: "The camera fails"
+  level: core
+  concept: "input-check"
+  story: "Sam finds photos in the crack pile that are completely black. The model was sure about every one of them."
+  task: "Before asking the model, check each photo: if its brightest pixel is below 60, put its number into a fourth pile `retake` and do not ask the model. Print the four piles: fine, crack, dirty, retake."
+  hints:
+  - "Which single number tells you that a photo is almost black?"
+  - "`if photo.max() < 60:` add the number to `piles[\"retake\"]` and `continue` with the next photo."
+  - "Make the piles from `NAMES + [\"retake\"]`, so that they print in the right order."
+  mustUse: [{"pattern": "\\.max\\s*\\(", "say": "Look at the brightest pixel with `photo.max()`."}]
+  tests: [{"stdin": "1\n80\n", "expect": "fine: 11\ncrack: 9\ndirty: 7\nretake: 3\n", "about": "day 1: the camera failed three times"}, {"stdin": "2\n80\n", "expect": "fine: 12\ncrack: 8\ndirty: 6\nretake: 4\n", "about": "day 2"}, {"stdin": "5\n80\n", "expect": "fine: 10\ncrack: 10\ndirty: 7\nretake: 3\n", "about": "day 5", "hidden": true}, {"stdin": "21\n80\n", "expect": "fine: 12\ncrack: 5\ndirty: 9\nretake: 4\n", "about": "day 21", "hidden": true}]
+  solution: |
+    # file: main.py
+    import base64
+
+    import numpy as np
+    import onnxruntime as ort
+
+    from bikephotos import NAMES, today
+
+    with open("model.txt") as file:
+        model = base64.b64decode(file.read())
+    session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+
+
+    def chances(inputs):
+        """Rows of 64 numbers in, three chances for each row out."""
+        scores = session.run(["scores"], {"photo": inputs.astype(np.float32)})[0]
+        powers = np.exp(scores)
+        return powers / powers.sum(axis=1, keepdims=True)
+
+
+    day = int(input())
+    limit = int(input()) / 100
+    photos, answers = today(day)
+
+    piles = {name: [] for name in NAMES + ["retake"]}
+    for number, photo in enumerate(photos):
+        if photo.max() < 60:
+            piles["retake"].append(number)
+            continue
+        found = chances(photo.reshape(1, 64) / photo.max())[0]
+        piles[NAMES[found.argmax()]].append(number)
+
+    for name, numbers in piles.items():
+        print(f"{name}: {len(numbers)}")
+    # file: bikephotos.py
+    import numpy as np
+
+    NAMES = ["fine", "crack", "dirty"]
+
+
+    def today(day):
+        """The 30 photos of one day. The camera fails now and then and gives an almost black photo."""
+        photos, answers = take(day, 30, light=0.6)
+        for i in range(30):
+            if (i + day) % 9 == 4:
+                photos[i] = photos[i] // 20
+                answers[i] = -1
+        return photos, answers
+
+
+    def take(seed, count, light=1.0):
+        """Made-up 8x8 photos of a frame tube, and the right answer for each."""
+        rng = np.random.default_rng(seed)
+        photos, answers = [], []
+        for i in range(count):
+            kind = i % 3
+            photo = rng.integers(20, 60, size=(8, 8)).astype(float)
+            photo[2:6, :] = rng.integers(180, 240, size=(4, 8))
+            if kind == 1:
+                column = int(rng.integers(1, 7))
+                for row in range(2, 6):
+                    photo[row, column] = rng.integers(20, 70)
+            if kind == 2:
+                top = int(rng.integers(2, 5))
+                left = int(rng.integers(0, 6))
+                photo[top:top + 2, left:left + 3] = rng.integers(90, 130, size=(2, 3))
+            photos.append((photo * light).round().astype(int))
+            answers.append(kind)
+        return np.array(photos), np.array(answers)
+    # file: model.txt
+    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
+  wrong: [{"find": "photo.max() < 60", "put": "photo.max() < 1", "why": "only a perfectly black photo counts as failed"}, {"find": "photo.max() < 60", "put": "photo.max() < 150", "why": "sends every dim photo back to the camera"}]
+  solutionNotes: "A check in front of the model is often the cheapest improvement of all. The model has no answer called \"this is not a frame\", so the program around it must have one."
+- id: person
+  title: "Ask a person"
+  level: core
+  concept: "unsure-threshold"
+  story: "Noor: \"A cracked frame that rides again can hurt somebody. When the model hesitates, a mechanic looks.\""
+  task: "Read the limit (it is already in `limit`, as a number from 0 to 1). A photo whose biggest chance is below the limit goes into a pile `person`. Print the five piles fine, crack, dirty, person, retake, then `cracked: 1 19 22 25`: the numbers in the crack pile, or `none`."
+  hints:
+  - "Which number of `found` do you compare with `limit`?"
+  - "`if found.max() < limit:` goes to `person`, otherwise to the pile of the best answer."
+  - "The last line: `\" \".join(str(n) for n in piles[\"crack\"]) or \"none\"`."
+  mustUse: [{"pattern": "limit", "say": "Use the limit that the user typed."}]
+  tests: [{"stdin": "1\n80\n", "expect": "fine: 6\ncrack: 4\ndirty: 3\nperson: 14\nretake: 3\ncracked: 1 19 22 25\n", "about": "a careful limit"}, {"stdin": "5\n50\n", "expect": "fine: 10\ncrack: 10\ndirty: 7\nperson: 0\nretake: 3\ncracked: 1 4 7 10 13 16 22 25 28 29\n", "about": "almost no limit"}, {"stdin": "2\n80\n", "expect": "fine: 11\ncrack: 3\ndirty: 4\nperson: 8\nretake: 4\ncracked: 7 25 28\n", "about": "day 2", "hidden": true}, {"stdin": "8\n95\n", "expect": "fine: 9\ncrack: 1\ndirty: 0\nperson: 17\nretake: 3\ncracked: 1\n", "about": "very careful", "hidden": true}, {"stdin": "12\n0\n", "expect": "fine: 13\ncrack: 6\ndirty: 7\nperson: 0\nretake: 4\ncracked: 4 13 16 17 20 25\n", "about": "never ask a person", "hidden": true}]
+  solution: |
+    # file: main.py
+    import base64
+
+    import numpy as np
+    import onnxruntime as ort
+
+    from bikephotos import NAMES, today
+
+    with open("model.txt") as file:
+        model = base64.b64decode(file.read())
+    session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+
+
+    def chances(inputs):
+        """Rows of 64 numbers in, three chances for each row out."""
+        scores = session.run(["scores"], {"photo": inputs.astype(np.float32)})[0]
+        powers = np.exp(scores)
+        return powers / powers.sum(axis=1, keepdims=True)
+
+
+    day = int(input())
+    limit = int(input()) / 100
+    photos, answers = today(day)
+
+    piles = {name: [] for name in NAMES + ["person", "retake"]}
+    for number, photo in enumerate(photos):
+        if photo.max() < 60:
+            piles["retake"].append(number)
+            continue
+        found = chances(photo.reshape(1, 64) / photo.max())[0]
+        if found.max() < limit:
+            piles["person"].append(number)
+        else:
+            piles[NAMES[found.argmax()]].append(number)
+
+    for name, numbers in piles.items():
+        print(f"{name}: {len(numbers)}")
+    print("cracked:", " ".join(str(n) for n in piles["crack"]) or "none")
+    # file: bikephotos.py
+    import numpy as np
+
+    NAMES = ["fine", "crack", "dirty"]
+
+
+    def today(day):
+        """The 30 photos of one day. The camera fails now and then and gives an almost black photo."""
+        photos, answers = take(day, 30, light=0.6)
+        for i in range(30):
+            if (i + day) % 9 == 4:
+                photos[i] = photos[i] // 20
+                answers[i] = -1
+        return photos, answers
+
+
+    def take(seed, count, light=1.0):
+        """Made-up 8x8 photos of a frame tube, and the right answer for each."""
+        rng = np.random.default_rng(seed)
+        photos, answers = [], []
+        for i in range(count):
+            kind = i % 3
+            photo = rng.integers(20, 60, size=(8, 8)).astype(float)
+            photo[2:6, :] = rng.integers(180, 240, size=(4, 8))
+            if kind == 1:
+                column = int(rng.integers(1, 7))
+                for row in range(2, 6):
+                    photo[row, column] = rng.integers(20, 70)
+            if kind == 2:
+                top = int(rng.integers(2, 5))
+                left = int(rng.integers(0, 6))
+                photo[top:top + 2, left:left + 3] = rng.integers(90, 130, size=(2, 3))
+            photos.append((photo * light).round().astype(int))
+            answers.append(kind)
+        return np.array(photos), np.array(answers)
+    # file: model.txt
+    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
+  wrong: [{"find": "found.max() < limit", "put": "found.max() < 0.5", "why": "the limit of the user is ignored"}, {"find": "for n in piles[\"crack\"]) or \"none\"", "put": "for n in piles[\"crack\"][:3]) or \"none\"", "why": "only the first three cracks are listed"}]
+  solutionNotes: "With a high limit the sorter decides less and asks more. That is not a failure: it is the price of caution, and the workshop chooses it."
+- id: check
+  title: "What would slip through?"
+  level: stretch
+  required: false
+  concept: "own-test-set"
+  story: "Before the sorter goes into use, a mechanic checks a whole day by hand. The number that matters most: how many cracked frames would have been called fine or dirty?"
+  task: "After the earlier lines, print `model right: 13 of 13`: of the photos that the model decided itself (the piles fine, crack and dirty), how many are right according to `answers`. Then `missed cracks: 10 19`: the numbers, from small to large, of truly cracked photos that the model put into fine or dirty, or `none`."
+  hints:
+  - "Which piles hold the decisions of the model, and which hold none?"
+  - "For each `kind, name in enumerate(NAMES)`, and each number in `piles[name]`, compare `answers[number]` with `kind`."
+  - "Missed: `[n for n in piles[\"fine\"] + piles[\"dirty\"] if answers[n] == 1]`, then `sorted`."
+  mustUse: [{"pattern": "answers\\s*\\[", "say": "Compare with the mechanic's `answers`."}]
+  tests: [{"stdin": "1\n80\n", "expect": "fine: 6\ncrack: 4\ndirty: 3\nperson: 14\nretake: 3\ncracked: 1 19 22 25\nmodel right: 13 of 13\nmissed cracks: none\n", "about": "nothing missed"}, {"stdin": "2\n80\n", "expect": "fine: 11\ncrack: 3\ndirty: 4\nperson: 8\nretake: 4\ncracked: 7 25 28\nmodel right: 15 of 18\nmissed cracks: 10 19\n", "about": "two cracks are missed"}, {"stdin": "12\n0\n", "expect": "fine: 13\ncrack: 6\ndirty: 7\nperson: 0\nretake: 4\ncracked: 4 13 16 17 20 25\nmodel right: 19 of 26\nmissed cracks: 7 22\n", "about": "never ask a person", "hidden": true}, {"stdin": "5\n50\n", "expect": "fine: 10\ncrack: 10\ndirty: 7\nperson: 0\nretake: 3\ncracked: 1 4 7 10 13 16 22 25 28 29\nmodel right: 25 of 27\nmissed cracks: 19\n", "about": "a low limit", "hidden": true}, {"stdin": "21\n70\n", "expect": "fine: 11\ncrack: 4\ndirty: 5\nperson: 6\nretake: 4\ncracked: 13 16 22 25\nmodel right: 19 of 20\nmissed cracks: none\n", "about": "day 21", "hidden": true}]
+  solution: |
+    # file: main.py
+    import base64
+
+    import numpy as np
+    import onnxruntime as ort
+
+    from bikephotos import NAMES, today
+
+    with open("model.txt") as file:
+        model = base64.b64decode(file.read())
+    session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+
+
+    def chances(inputs):
+        """Rows of 64 numbers in, three chances for each row out."""
+        scores = session.run(["scores"], {"photo": inputs.astype(np.float32)})[0]
+        powers = np.exp(scores)
+        return powers / powers.sum(axis=1, keepdims=True)
+
+
+    day = int(input())
+    limit = int(input()) / 100
+    photos, answers = today(day)
+
+    piles = {name: [] for name in NAMES + ["person", "retake"]}
+    for number, photo in enumerate(photos):
+        if photo.max() < 60:
+            piles["retake"].append(number)
+            continue
+        found = chances(photo.reshape(1, 64) / photo.max())[0]
+        if found.max() < limit:
+            piles["person"].append(number)
+        else:
+            piles[NAMES[found.argmax()]].append(number)
+
+    for name, numbers in piles.items():
+        print(f"{name}: {len(numbers)}")
+    print("cracked:", " ".join(str(n) for n in piles["crack"]) or "none")
+
+    decided = right = 0
+    for kind, name in enumerate(NAMES):
+        for number in piles[name]:
+            decided += 1
+            right += answers[number] == kind
+    print(f"model right: {right} of {decided}")
+    missed = [n for n in piles["fine"] + piles["dirty"] if answers[n] == 1]
+    print("missed cracks:", " ".join(str(n) for n in sorted(missed)) or "none")
+    # file: bikephotos.py
+    import numpy as np
+
+    NAMES = ["fine", "crack", "dirty"]
+
+
+    def today(day):
+        """The 30 photos of one day. The camera fails now and then and gives an almost black photo."""
+        photos, answers = take(day, 30, light=0.6)
+        for i in range(30):
+            if (i + day) % 9 == 4:
+                photos[i] = photos[i] // 20
+                answers[i] = -1
+        return photos, answers
+
+
+    def take(seed, count, light=1.0):
+        """Made-up 8x8 photos of a frame tube, and the right answer for each."""
+        rng = np.random.default_rng(seed)
+        photos, answers = [], []
+        for i in range(count):
+            kind = i % 3
+            photo = rng.integers(20, 60, size=(8, 8)).astype(float)
+            photo[2:6, :] = rng.integers(180, 240, size=(4, 8))
+            if kind == 1:
+                column = int(rng.integers(1, 7))
+                for row in range(2, 6):
+                    photo[row, column] = rng.integers(20, 70)
+            if kind == 2:
+                top = int(rng.integers(2, 5))
+                left = int(rng.integers(0, 6))
+                photo[top:top + 2, left:left + 3] = rng.integers(90, 130, size=(2, 3))
+            photos.append((photo * light).round().astype(int))
+            answers.append(kind)
+        return np.array(photos), np.array(answers)
+    # file: model.txt
+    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
+  wrong: [{"find": "piles[\"fine\"] + piles[\"dirty\"] if", "put": "piles[\"fine\"] if", "why": "forgets cracks that were called dirty"}, {"find": "for n in sorted(missed)", "put": "for n in missed", "why": "the numbers are not in order"}, {"find": "answers[n] == 1", "put": "answers[n] == 2", "why": "looks for dirt instead of cracks"}]
+  solutionNotes: "A total such as 19 of 20 hides what matters. Report the missed cracks on their own, and choose the limit by them."
+debrief:
+  idea: "The model is one part of the sorter. Around it stand the preparation of the photo, a check for impossible input, a limit for unsure answers, and a person."
+  cost: "One run of a network this small takes far less than a millisecond. The real cost is the time of the mechanic, and the harm of a missed crack."
+  other: [{"title": "One call for all photos", "text": "The file has a free first size, so `chances` can take all 30 rows at once. Prepare the whole table, then loop over the results."}, {"title": "A limit only for fine", "text": "Ask a person when the model says anything but a very sure `fine`. Then doubt costs time, but never safety."}]
+  mistakes: ["Copying the preprocessing of the note without testing it on your own photos.", "Letting the model judge a black photo, and believing its sure answer.", "Reporting only the total of right answers, not the cracks that were missed."]
+  spot: "Whenever a program uses a model, ask: what goes into it, what happens when the input is wrong, and who decides when it is unsure?"

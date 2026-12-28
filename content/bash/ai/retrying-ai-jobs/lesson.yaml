@@ -1,0 +1,325 @@
+id: retrying-ai-jobs
+title: "Trying again when a job fails"
+tagline: "Try again with a limit and a growing pause, and never on a failure that will not pass."
+minutes: 30
+concepts: [retry-loop, backoff, retry-or-stop, atomic-result, timeout]
+requires: [scheduling-ai-jobs]
+goals:
+  - Write a retry loop with a limit on the attempts
+  - Let the pause between attempts double, up to a cap
+  - Retry only the failures that may pass, and stop at once on the others
+  - Write a result only when the job succeeded, and cut a call that hangs with `timeout`
+example:
+  output: "attempt 1: code 503\nwaiting 1 s, then trying again\nattempt 2: code 503\nwaiting 2 s, then trying again\nattempt 3: code 200\nretry ended with status 0\n"
+  lines:
+    "1": "The first line says: this file is a Bash script."
+    "2": "A comment: flaky is a stand-in for a call to a service. It fails at first, and then works."
+    "3": "A comment: a counter file counts the calls, because a call inside $( ) runs in a shell of its own. Here one second lasts a hundredth of a second."
+    "4": "The first 2 calls fail."
+    "5": "They fail with the code 503: the service has a problem."
+    "6": "The stand-in. It prints the status code of a call."
+    "7": "A name for this function only."
+    "8": "Reads how many calls there were (0 if the file does not exist yet)."
+    "9": "This is one more."
+    "10": "Writes the new number back into the file."
+    "11": "The first calls print the failing code. Later ones print 200."
+    "12": "End of the function."
+    "13": "pause waits. The number of seconds is divided by 100 here, so that the lesson is quick. A real job would sleep the seconds."
+    "14": "retry runs a command again and again, up to a limit."
+    "15": "The maximum, the number of this attempt, the pause, and the code of the answer."
+    "16": "shift removes the maximum, so that the rest is the command to call."
+    "17": "A loop that goes on while the attempts are not used up."
+    "18": "Calls the command, and keeps the code it prints."
+    "19": "Says which attempt it was and what came back."
+    "20": "A 200 means success..."
+    "21": "...and the function ends with status 0."
+    "22": "End of the if."
+    "23": "Only when another attempt will follow..."
+    "24": "...it says how long it waits..."
+    "25": "...waits..."
+    "26": "...and doubles the pause for next time."
+    "27": "End of the if."
+    "28": "One more attempt is used."
+    "29": "End of the loop."
+    "30": "All attempts failed: say so."
+    "31": "...and end with status 1."
+    "32": "End of the function."
+    "33": "Tries at most 4 times."
+    "34": "Shows the status of retry: 0 means that it worked in the end."
+demos:
+  give-up: { output: "attempt 1: code 503\nwaiting 1 s, then trying again\nattempt 2: code 503\nwaiting 2 s, then trying again\nattempt 3: code 503\ngave up after 3 attempts\nretry ended with status 1\n" }
+  no-retry: { output: "attempt 1: code 401\nnot retried: 401 will not get better\nretry ended with status 2\ncalls made: 1\n" }
+  backoff: { output: "after failure 1: wait 1 seconds\nafter failure 2: wait 2 seconds\nafter failure 3: wait 4 seconds\nafter failure 4: wait 8 seconds\nafter failure 5: wait 16 seconds\nafter failure 6: wait 30 seconds\nafter failure 7: wait 30 seconds\n" }
+  atomic: { output: "--- writing straight into results.csv\njob status: 1, results.csv has 2 lines\n--- writing into a temporary file, and moving it only on success\njob failed, no results.csv was written\nresults.csv does not exist\n" }
+  timeout: { output: "the call ended with status 124\na quick call\nthe call ended with status 0\n" }
+  inside: { output: "attempt 1: fail, next pause 1\nattempt 2: fail, next pause 2\nattempt 3: ok, next pause 4\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: retry-loop
+    prompt: "The job failed at night because the service was busy, and worked in the morning when Ines started it again. What would have saved the night?"
+    options:
+      - { text: "A bigger computer", why: "The computer was not the problem. The service was busy for a moment.", mistake: bigger-computer }
+      - { text: "The job trying again by itself, a few times, with a pause", correct: true }
+      - { text: "The job trying again without any limit, until it works", why: "If the service stays down, the job would never end, and may cost money all night.", mistake: endless-retry }
+    explain: "Many failures of a service pass by themselves. A few tries with a pause make the job strong against them."
+  - id: which-retry
+    type: choice
+    concept: retry-or-stop
+    prompt: "Which failure is worth another try?"
+    options:
+      - { text: "401: the key is not valid", why: "The same key gives the same answer.", mistake: retry-bad-key }
+      - { text: "404: the address does not exist", why: "A wrong address stays wrong.", mistake: retry-not-found }
+      - { text: "503: the service has a problem", correct: true }
+    explain: "A try helps only when the failure may pass. A problem of the service may; a wrong key or address will not."
+  - id: counter-out
+    type: output
+    concept: retry-loop
+    prompt: "A counter file counts calls. What does this print?"
+    code: |
+      echo 0 > calls.count
+      for _ in 1 2 3; do
+        n=$(( $(cat calls.count) + 1 ))
+        echo "$n" > calls.count
+      done
+      cat calls.count
+    answer: "3"
+    hint: "Each pass reads the number, adds one and writes it back."
+    explain: "The file keeps the number between the calls, even when each call runs in a shell of its own."
+  - id: until-out
+    type: output
+    concept: retry-loop
+    prompt: "What does this print?"
+    code: |
+      n=0
+      until (( n >= 3 )); do
+        n=$((n + 1))
+      done
+      echo "$n"
+    answer: "3"
+    hint: "until goes on while the test is false."
+    explain: "The loop stops when n is 3 or more, so n is 3."
+  - id: double-out
+    type: output
+    concept: backoff
+    prompt: "The pause doubles after every failure. What does this print?"
+    code: |
+      delay=1
+      for _ in 1 2 3 4; do
+        echo "$delay"
+        delay=$((delay * 2))
+      done
+    answer: "1\n2\n4\n8"
+    hint: "Print first, then double."
+    explain: "The first pause is 1, and each one is twice the one before."
+  - id: cap-out
+    type: output
+    concept: backoff
+    prompt: "A cap of 30 seconds. What does this print?"
+    code: |
+      delay=16
+      delay=$(( delay * 2 > 30 ? 30 : delay * 2 ))
+      echo "$delay"
+    answer: "30"
+    hint: "a ? b : c gives b when a is true, and c otherwise."
+    explain: "Twice 16 is 32, which is more than 30, so the cap of 30 is taken."
+  - id: why-backoff
+    type: choice
+    concept: backoff
+    prompt: "Why does the pause grow with each failure, and not stay the same?"
+    options:
+      - { text: "A busy service needs time, and many jobs that try again at once keep it busy", correct: true }
+      - { text: "A longer pause makes the next call faster", why: "The speed of a call does not depend on the pause.", mistake: pause-faster }
+      - { text: "Bash needs more time for each loop", why: "Bash loops do not slow down.", mistake: bash-slower }
+    explain: "A growing pause gives the service room to recover, and keeps your jobs from piling on it."
+  - id: timeout-out
+    type: output
+    concept: timeout
+    prompt: "The call needs 5 seconds, and timeout allows 0.2. What does this print?"
+    code: |
+      timeout 0.2 sleep 5
+      echo "status $?"
+    answer: "status 124"
+    hint: "timeout ends the command and reports a special status."
+    explain: "124 is the status that timeout uses when the time ran out."
+  - id: bug-endless
+    type: bug
+    concept: retry-loop
+    prompt: "At night the service is down, and the job is still running in the morning. Which line is the cause?"
+    code: |
+      #!/bin/bash
+      while true; do
+        code=$(flaky)
+        [[ $code == 200 ]] && break
+        sleep 1
+      done
+    line: 2
+    hint: "Which line has no limit?"
+    explain: "while true goes on for ever when the service never answers. Count the attempts, and stop at a maximum."
+  - id: atomic-out
+    type: output
+    concept: atomic-result
+    prompt: "The job fails after it started to write. What does this print?"
+    code: |
+      { echo "title;subject"; false; } > results.tmp || rm -f results.tmp
+      [[ -e results.tmp ]] && echo "half result is there" || echo "no half result"
+    answer: "no half result"
+    hint: "The group ends with the status of its last command."
+    explain: "false makes the group fail, so rm removes the temporary file. A half result never stays."
+  - id: order-loop
+    type: order
+    concept: retry-loop
+    prompt: "Count three attempts in a loop. Put the lines in order."
+    lines:
+      - "attempt=1"
+      - "while (( attempt <= 3 )); do"
+      - "  echo \"attempt $attempt\""
+      - "  attempt=$((attempt + 1))"
+      - "done"
+    hint: "Set the counter, open the loop, use the counter, add one, close the loop."
+    explain: "It prints attempt 1, attempt 2 and attempt 3, and then the test is false."
+  - id: same-twice
+    type: choice
+    concept: retry-or-stop
+    prompt: "A call has reached the service, but the answer got lost on the way. The job tries again. What may happen?"
+    options:
+      - { text: "Nothing: the service forgets the first request", why: "It may have done its work and counted it.", mistake: service-forgets }
+      - { text: "The same work is done and paid twice, so a job should check what it already has before it asks again", correct: true }
+      - { text: "The service refuses all later requests", why: "It does not do this by itself.", mistake: service-refuses }
+    explain: "A retry sends the same request again. Keep the answers that you have, and ask only for the titles without one."
+exercises:
+  - id: count-attempts
+    title: Try, with a limit
+    level: warm-up
+    concept: retry-loop
+    story: "Tariq's job tried once, failed, and gave up. Ines wants up to four tries."
+    task: "Each input line is the code that one attempt got. Try at most 4 times. Print `attempt N: code C` for each attempt. After a `200`, print `succeeded on attempt N` and stop. When no attempt gave `200`, print `gave up after N attempts`."
+    hints:
+      - "Which loop stops after a limit, and how do you read one line for each attempt?"
+      - "A while loop with a counter and read in its test."
+      - "`while (( attempt < max )) && read -r code; do attempt=$((attempt + 1)); ...; done`"
+    tests:
+      - { stdin: "503\n503\n200\n", expect: "attempt 1: code 503\nattempt 2: code 503\nattempt 3: code 200\nsucceeded on attempt 3", about: "success on the third try" }
+      - { stdin: "503\n503\n503\n503\n200\n", expect: "attempt 1: code 503\nattempt 2: code 503\nattempt 3: code 503\nattempt 4: code 503\ngave up after 4 attempts", about: "the limit is reached" }
+      - { stdin: "200\n", expect: "attempt 1: code 200\nsucceeded on attempt 1", hidden: true, about: "success at once" }
+    solutionNotes: "The limit is part of the loop test, so the job cannot run for ever, whatever the service does."
+  - id: retry-when-it-helps
+    title: Only when it can help
+    level: core
+    concept: retry-or-stop
+    story: "A job with a wrong key tried again three times, and the service counted all three."
+    task: "Each input line is the code that one attempt got. Try at most 3 times. Print `attempt N: code C` for each attempt. After `200`, print `succeeded on attempt N` and stop. After `400`, `401`, `403` or `404`, print `stop: C will not get better` and stop. After any other code, try again. If 3 attempts are used, print `gave up after 3 attempts`."
+    hints:
+      - "Which failures must end the loop at once?"
+      - "A case with the codes that will not get better, and exit or break in it."
+      - "`400|401|403|404) echo \"stop: $code will not get better\"; exit 2 ;;`"
+    mustUse: [{ pattern: "\\bcase\\b", say: "Sort the codes with a case." }]
+    tests:
+      - { stdin: "503\n200\n", expect: "attempt 1: code 503\nattempt 2: code 200\nsucceeded on attempt 2", about: "a failure that passes" }
+      - { stdin: "401\n200\n", expect: "attempt 1: code 401\nstop: 401 will not get better", about: "a bad key" }
+      - { stdin: "429\n429\n429\n200\n", expect: "attempt 1: code 429\nattempt 2: code 429\nattempt 3: code 429\ngave up after 3 attempts", hidden: true, about: "too many requests, three times" }
+    solutionNotes: "Retrying a bad key only makes more noise and more cost. A retry helps against trouble that goes away."
+  - id: backoff-list
+    title: Wait longer each time
+    level: stretch
+    required: false
+    concept: backoff
+    story: "Wren asks: how long will the job wait in total, and does it ever wait for hours?"
+    task: "The number of attempts arrives on standard input. Print one line for each pause: `before attempt K: wait S`, with K from 2 on. The first wait is 1, each one is twice the one before, and none is more than 8. With one attempt, print `no pause needed`."
+    hints:
+      - "How many pauses are there for N attempts?"
+      - "A loop from 2 to N. Double the delay, but keep it at 8 at most."
+      - "`delay=$(( delay * 2 > 8 ? 8 : delay * 2 ))`"
+    tests:
+      - { stdin: "4\n", expect: "before attempt 2: wait 1\nbefore attempt 3: wait 2\nbefore attempt 4: wait 4", about: "three pauses, no cap yet" }
+      - { stdin: "6\n", expect: "before attempt 2: wait 1\nbefore attempt 3: wait 2\nbefore attempt 4: wait 4\nbefore attempt 5: wait 8\nbefore attempt 6: wait 8", about: "the cap is used" }
+      - { stdin: "1\n", expect: "no pause needed", hidden: true, about: "no retry at all" }
+    solutionNotes: "A cap keeps one bad night from waiting for hours, and the sum of the pauses is easy to work out."
+ownWords:
+  prompt: "Explain to Tariq how a job should try again when a call fails, and when it should not."
+  model: "The job tries up to a fixed number of times, in a loop with a counter, and waits between the tries, with a pause that doubles up to a cap. It tries again only after failures that may pass, such as 429 and the 5 codes, and stops at once after a wrong key or a wrong address. A call that hangs is cut with timeout. The result is written to a temporary file and moved only when the job worked, and before asking again the job looks at which answers it already has."
+check:
+  - id: c-count
+    type: output
+    concept: retry-loop
+    prompt: "Each failed call leaves a line. What does this print?"
+    code: |
+      attempt=1
+      while (( attempt <= 3 )); do
+        echo "failed $attempt" >> tries.log
+        attempt=$((attempt + 1))
+      done
+      wc -l < tries.log
+    answer: "3"
+    hint: "How often does the loop run?"
+    explain: "It runs for 1, 2 and 3, so the log has three lines."
+  - id: c-which
+    type: choice
+    concept: retry-or-stop
+    prompt: "A call gets the code 429. What does a careful retry do?"
+    options:
+      - { text: "Waits, then tries again, with a limit", correct: true }
+      - { text: "Stops at once, because 4 means a wrong request", why: "429 is the one 4 code that asks you to slow down.", mistake: four-never-retry }
+      - { text: "Tries again at once, many times", why: "That is the opposite of slow down.", mistake: hammer }
+    explain: "429 means too many requests. The answer is a pause, not a stop."
+  - id: c-timeout
+    type: blank
+    concept: timeout
+    prompt: "Fill the gap with the command that ends a call that takes more than 0.2 seconds."
+    code: |
+      ____ 0.2 sleep 5
+      echo "status $?"
+    accept: ["timeout"]
+    hint: "The name says what it does."
+    explain: "timeout ends the command after the time, and its status is 124."
+  - id: c-bug
+    type: bug
+    concept: atomic-result
+    prompt: "After a failed night, the report reads a half-written results.csv. Which line is the cause?"
+    code: |
+      #!/bin/bash
+      train_and_check > results.tmp
+      echo "finished"
+      cat results.tmp > results.csv
+    line: 4
+    hint: "Which line copies the result without asking whether the job worked?"
+    explain: "The copy is made even when the job failed. Use if train_and_check > results.tmp; then mv results.tmp results.csv; fi."
+  - id: c-order
+    type: order
+    concept: atomic-result
+    prompt: "Write a result so that a failed job leaves no half result. Put the lines in order."
+    lines:
+      - "job() { echo \"title;subject\"; echo \"Ten Bridges;history\"; }"
+      - "if job > results.tmp; then"
+      - "  mv results.tmp results.csv"
+      - "fi"
+      - "wc -l < results.csv"
+    hint: "The job first, then the check with its move, then the count."
+    explain: "The job works, the file is moved, and the count is 2."
+  - id: c-cap
+    type: output
+    concept: backoff
+    prompt: "Three pauses with a cap of 5. What does this print?"
+    code: |
+      delay=1
+      for _ in 1 2 3; do
+        echo "wait $delay"
+        delay=$(( delay * 2 > 5 ? 5 : delay * 2 ))
+      done
+    answer: "wait 1\nwait 2\nwait 4"
+    hint: "The cap is used only when twice the pause is more than 5."
+    explain: "1, then 2, then 4. The next one would be 5, but the loop is over."
+  - id: c-limit
+    type: choice
+    concept: retry-loop
+    prompt: "Why must a retry loop always have a limit?"
+    options:
+      - { text: "Without a limit, a service that stays down keeps the job running and may keep costing money", correct: true }
+      - { text: "Bash cannot run more than three loops", why: "Bash has no such rule.", mistake: bash-limit }
+      - { text: "A limit makes every try faster", why: "A limit changes no speed.", mistake: limit-faster }
+    explain: "A job that tries for ever is a job that never reports. After the limit, it must stop and tell a person."
+references:
+  - { title: "GNU coreutils: timeout", url: "https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html" }
+  - { title: "Bash manual: Looping constructs", url: "https://www.gnu.org/software/bash/manual/html_node/Looping-Constructs.html" }
+  - { title: "Wikipedia: Exponential backoff", url: "https://en.wikipedia.org/wiki/Exponential_backoff" }

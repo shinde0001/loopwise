@@ -1,0 +1,236 @@
+=== open | The evening is gone
+
+The best settings were found late in the evening. The training ran, the queue model was good, and somebody closed the program.
+
+<Say who="Rafael" role="control room">I started it again this morning, to show it to the night shift. It is training from the beginning. Do we have to do this every time, on every screen in the station?</Say>
+
+<Say who="Edda" role="chief engineer">A variable lives as long as its program. You know that since the first lessons. The model is a handful of variables, so it dies with the program. It has to go into a file.</Say>
+
+<Ask id="open-guess" />
+
+You can already write and read files. What is new is a question: **what exactly is the model**, and how do you notice that the file holds something else?
+
+A note about this course: on Loopwise, a program can write a file and read it in the same run, and then the folder is empty again for the next run. On your own computer, the file stays on the disk, and that is the point of this lesson.
+
+=== understand | What belongs into the file
+
+### A model is numbers, and numbers can be written down
+
+A trained cook can write down a recipe, and another cook can follow it in another kitchen. The second cook does not need the years of practice. They need the recipe, **complete**: "bake it for 40 minutes" is useless without the temperature.
+
+A model file is such a recipe. The training may take hours. The result is a short list of numbers.
+
+Let us take a small model that fits on paper. The control room wants to know the queue at the gate. The input is the number of visitors in the busiest hour. Before the training, the inputs were scaled: minus **250**, then divided by **100**. (These are the `mean` and the `spread` of the training part. Here they are round numbers, so that the sums stay easy.) The training found the weight **2** and the bias **6**.
+
+| Visitors | x after the scaling | 2 * x + 6 |
+|---|---|---|
+| 100 | -1.5 | 3 minutes |
+| 250 | 0 | 6 minutes |
+| 400 | 1.5 | 9 minutes |
+
+It is the line that you know from the training lessons, 2 times the hundreds of visitors plus 1, written for scaled inputs.
+
+<Ask id="hand-scaled" />
+
+### The part that everybody forgets
+
+Now somebody saves only the weight and the bias. The next program loads them and gets the question "400 visitors". Nobody told it about the scaling, so it takes 400 as `x`:
+
+<Code name="no-scaling" title="The same weights, with and without the scaling" edit />
+
+<Ask id="hand-forgotten" />
+
+The weights are right in both lines. But a weight is an answer to the question "how much does **this kind of x** count?". Give it another kind of x, and it answers a question that nobody asked. So everything that was done to the inputs before the training belongs into the file as well.
+
+### The list
+
+A good model file holds:
+
+- **What it is**: a word at the start, so that a letter or a photo is not taken for a model.
+- **The version** of the format. If you change the order of the lines next year, old programs can notice it.
+- **The sizes**: how many inputs, and for a bigger model the sizes of its layers.
+- **The scaling numbers** and every other step of the preparation.
+- **The weights and biases**, with enough digits.
+- **The meaning of the outputs**, when there is more than one.
+
+<Ask id="version-why" />
+
+### Trust is good, a comparison is better
+
+Did everything arrive? There is a simple proof. Before you save, ask the trained model a question and note the answer. After loading, ask the loaded model the same question. If the answers are the same, bit for bit, for several inputs, then nothing was lost.
+
+And if the file is not right, a program should **refuse** it: say what is wrong, and not predict at all. A program without a model is a small problem that everybody notices. A program with a wrong model is a large problem that nobody notices.
+
+<Note>
+
+**The idea in three lines**
+
+- A model file holds everything that a prediction needs: version, sizes, scaling, weights and biases.
+- Ask the same question before saving and after loading: the answers must be the same.
+- A file with a wrong version, a wrong size or missing numbers is refused, with a clear message.
+
+</Note>
+
+=== inside | From float to text and back
+
+A `float` is 32 bits. A text file holds letters. So saving means turning bits into digits, and loading turns digits into bits again. How many digits are enough?
+
+<Code name="digits-count" title="One weight, four lengths" edit />
+
+<Ask id="digits-choice" />
+
+The weight was typed as 1.98765432, and the file says 1.98765433. That is not a mistake. A float cannot hold 1.98765432 exactly. It holds a neighbour, and nine digits describe this neighbour well enough to find it again. `std::setprecision(9)` counts **significant** digits, from the first one that is not 0, so a tiny weight like 0.000123 keeps its digits too.
+
+<Ask id="blank-nine" />
+
+This program writes two numbers into a `std::stringstream`, a text that behaves like a file, and reads them again. A real file works in the same way, with `std::ofstream` to write and `std::ifstream` to read:
+
+<Code name="round-trip" title="Two numbers, to the text and back" edit />
+
+### What a loader checks
+
+Reading with `>>` tells you whether it worked: `in >> number` is `false` when no number could be read. That is all it knows. It does not know that the first number should be a weight. So each check is yours:
+
+<Code name="refuse" title="Five files, one of them good" edit />
+
+<Ask id="half-model" />
+
+<Deeper title="For the curious: binary model files">
+
+A model can also be saved as raw bytes: all weights, as they are in memory, with `write` and `read`. This is much smaller and faster, and no digit can be lost, because no digits are made. A weight as text needs around 12 characters, and as bytes it needs 4. For large models, binary files are the normal choice.
+
+The price: you cannot read the file with your eyes, and the program that loads must agree on the byte order and the exact layout. So a binary model file begins with a header: a few fixed bytes that say what it is (a "magic number"), the version, and the sizes.
+
+**A warning that matters at work.** Some model formats in the Python world, those built on "pickle", can contain program code that runs while the file is being loaded. Never load such a file from a stranger. Our text file has only numbers, and that is a strength.
+
+</Deeper>
+
+=== read | Save, load, compare
+
+Now the real thing: the queue model with its scaling. The program trains it for 20 epochs, writes it into the file `queue.model`, shows the file, forgets the model, loads it again, and asks the same question each time: how long will the queue be for 310 visitors?
+
+<Read />
+
+<Code name="example" title="A model, to a file and back" edit />
+
+Look at the lines that start with `|`: this is the file, as a person can read it. The weight is 1.99365747 and not 2, because 20 epochs are not enough to arrive. In the middle the program sets the model to zero, as if it had ended and started again. The answer is then 0. After loading, the first answer is back, digit for digit.
+
+Two experiments. First: in `save`, change `9` to `3` and run it. The last digits of the answer change. Second: let `save` write `inputs 2`. Who notices it, and what does the program say?
+
+=== predict | What comes back?
+
+<Ask id="predict-two-digits" />
+
+<Ask id="predict-missing" />
+
+<Ask id="predict-order" />
+
+<Ask id="bug-direct" />
+
+=== write | A model file of your own
+
+<Code name="write-it" title="Change the format, and see who complains" edit />
+
+<Try>
+
+- Change `9` to `2` in `setprecision`. By how much does the prediction change?
+- Leave out the line with the scaling. What does the program say, and why does it not predict?
+- Write `queue-model 2`. This loader does not mind. Add the check of the version.
+- Swap `weight` and `bias` when writing. No message appears. Which test would find this mistake?
+- Add a second weight for the snow, write it and read it back, and check that the file has one more number.
+
+</Try>
+
+=== solve | A loader for the screens
+
+<Exercise id="enough-digits" />
+
+<Exercise id="careful-load" />
+
+<Exercise id="load-a-table" />
+
+=== judge | Use it well
+
+### When text and when binary
+
+- **Text** for small models, for learning, and when people should be able to read and compare the files.
+- **Binary** for thousands of weights and more, or on devices with little memory.
+- **Neither**, if the model never changes: a small device can have its weights as a `const` array in the program. You will see that in a later module.
+
+In every case, keep the old file when a new model comes. If the new one disappoints, you can go back in a minute.
+
+<Ask id="order-save" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Only the weights are saved">
+
+The scaling, the order of the inputs and the meaning of the outputs are part of the model. If they live only in the training program, somebody will copy them by hand, and one day they will be different.
+
+</Trap>
+
+<Trap title="The right numbers in the wrong places">
+
+<Code name="wrong-order" title="Written in one order, read in another" edit />
+
+8 minutes became 6.5. That is not absurd, so nobody becomes suspicious. A word in front of each number, as in our files ("scaling", "line"), makes the reader stop when the order is wrong. A comparison before and after finds it too.
+
+</Trap>
+
+<Trap title="The old model is damaged by a bad file">
+
+A loader that writes directly into the model in use leaves a mixture behind when the file ends too early. Read into a fresh struct, check everything, and copy it at the end.
+
+</Trap>
+
+<Trap title="NaN in the file">
+
+If a training has exploded, the model holds `nan`, and `out << number` writes the word `nan` into the file. Reading it back with `in >> number` **fails**, and the number becomes 0. A loader that checks every read refuses the file, which is good. One that does not check goes on with a model full of zeros. A `spread` of 0 is just as bad: the scaling divides by it.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every AI product** that you use loads a model file at the start. The training happened somewhere else, long ago.
+- **Phones** contain dozens of small model files, for the keyboard, the camera and the voice.
+- **Games and office programs** save version numbers in their files for the same reason as we do.
+
+### Interview questions
+
+<Interview q="What do you store in a model file besides the weights?">
+Everything that a prediction needs and everything that protects against confusion: a format name and version, the sizes of all layers, the scaling numbers and other steps of the preparation, and the meaning of the outputs. It is also useful to note when it was trained and on which data.
+</Interview>
+
+<Interview q="How do you test that saving and loading works?">
+A round trip: compute predictions for a fixed set of inputs, save, load in a new process, compute again, and compare. With enough digits or a binary format they must be equal bit for bit on the same machine. Then I test bad files: cut off, wrong version, wrong size.
+</Interview>
+
+<Interview q="How many decimal digits do you need to write a float as text without loss?">
+Nine significant digits for a 32-bit float, and 17 for a 64-bit double. C++ names these numbers `std::numeric_limits<float>::max_digits10` and `std::numeric_limits<double>::max_digits10`.
+</Interview>
+
+### What this connects to
+
+**What a model is** said that a model is a set of numbers: today you held them in a file. **Scaling** gave the two numbers that everybody forgets. The checks are those of the lessons about files and errors. In the next lesson, the loaded model meets a day that it has never seen.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The queue model is trained once, and its file is copied to every screen. Loading takes a moment, and each screen checks the version, the size and one known answer before it starts.
+
+<Say who="Rafael" role="control room">Then we are ready! I have a list of days from this morning. Some of them are quite unusual.</Say>
+
+<Say who="Edda" role="chief engineer">What does your model do with an unusual one?</Say>
+
+<Say who="Rafael" role="control room">It says a number. It always says a number.</Say>
+
+**Next time:** predictions on new data, and the most useful answer that a model can give: "I am not sure".
+
+<Finish />

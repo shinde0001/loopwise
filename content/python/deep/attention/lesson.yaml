@@ -1,0 +1,305 @@
+id: attention
+title: "Attention: which words matter now"
+tagline: Let each word look at the other words, and take from them what it needs.
+minutes: 35
+concepts: [attention, softmax-shares, query-key-value, causal-mask, attention-heads]
+requires: [embeddings]
+goals:
+  - Compute scores, shares and a new list for one word by hand
+  - Say what the query, the key and the value are for, and which of them training learns
+  - Explain the mask that stops a writing model from looking ahead, and why several heads are used
+  - Read the attention of a real model, and say what it can and cannot tell you
+example:
+  output: |
+    the river bank
+      scores [0, 2, 2]
+      shares [0.06, 0.47, 0.47]
+      bank becomes [1.4, 0.47]
+    the savings bank
+      scores [0, 2, 2]
+      shares [0.06, 0.47, 0.47]
+      bank becomes [0.47, 1.4]
+    the the bank
+      scores [0, 0, 2]
+      shares [0.11, 0.11, 0.79]
+      bank becomes [0.79, 0.79]
+  lines:
+    "1": "For `exp`, the power of e used in softmax."
+    "3": "The made-up lists of the lesson: the first number means water, the second money."
+    "6": "Softmax: turns any scores into shares."
+    "7": "e to the power of each score, so that every number is above 0."
+    "8": "Each power divided by the total, so that the shares add up to 1."
+    "11": "Sum of products of two lists."
+    "12": "The first times the first, plus the second times the second."
+    "15": "One word looks at all the words of a text."
+    "16": "A score for each word: how well it matches the word that looks."
+    "17": "The scores become shares."
+    "18": "The new list starts empty."
+    "19": "Each word gives a part of its list..."
+    "20": "...as large as its share: the water number."
+    "21": "The money number."
+    "22": "Gives back everything, to be printed."
+    "25": "Three texts, each ending with `bank`."
+    "26": "Splits the text into words."
+    "27": "The word `bank` looks at all of them."
+    "28": "Shows the text."
+    "29": "The scores."
+    "30": "The shares, rounded."
+    "31": "The new list of `bank`: its meaning in this text."
+demos:
+  inside: { output: "[1.4, 0.47]\n" }
+  qkv: { output: "bank asks: [2.0, 0.0]\n  the    share 0.05\n  river  share 0.77\n  bank   share 0.19\nbank takes: [0.19, 1.72]\n" }
+  mask: { output: "[1.0, 0.0, 0.0]\n[0.27, 0.73, 0.0]\n[0.21, 0.21, 0.58]\n" }
+  order: { output: "the river bank   bank becomes [1.4, 0.47]\nriver the bank   bank becomes [1.4, 0.47]\nbank river the   bank becomes [1.4, 0.47]\n" }
+  real: { output: "shape (heads, words, words): (12, 7, 7)\nhead  2: bank gives 1.00 to the\nhead  4: bank gives 0.69 to river\nhead 10: bank gives 0.64 to river\n" }
+  real-all: { output: "the bank of the river\n  [CLS]  0.33\n  the    0.15\n  bank   0.07\n  of     0.05\n  the    0.05\n  river  0.18\n  [SEP]  0.17\nthe bank lends money\n  [CLS]  0.35\n  the    0.15\n  bank   0.07\n  lend   0.18\n  ##s    0.03\n  money  0.06\n  [SEP]  0.16\n" }
+  write-it: { output: "the    0.06\nriver  0.47\nbank   0.47\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: attention
+    prompt: "`bank` has one row in the table. How could a model give it a different meaning in `river bank` than in `savings bank`?"
+    options:
+      - { text: "Let it change its numbers by mixing in numbers of the words around it", correct: true }
+      - { text: "Keep two rows for bank and let a programmer choose one", why: "Which of thousands of words would need two rows, or ten? Who would choose?", mistake: hand-written-senses }
+      - { text: "Read the sentence a second time", why: "The same rows are read again. What would change?", mistake: repeat-reading }
+    explain: "That mixing step is called attention. The row from the table is only the start."
+  - id: score-hand
+    type: output
+    concept: attention
+    prompt: "A score is the sum of products. What does this print for `bank` = `[1, 1]` looking at `river` = `[2, 0]`?"
+    code: |
+      bank = [1, 1]
+      river = [2, 0]
+      print(bank[0] * river[0] + bank[1] * river[1])
+    answer: "2"
+    hint: "1 times 2, plus 1 times 0."
+    explain: "2 + 0 = 2. A higher score means: this word matters more to the one looking."
+  - id: shares-hand
+    type: output
+    concept: softmax-shares
+    prompt: "The powers of e for the scores 0, 2 and 2 are about 1.00, 7.39 and 7.39. What does this print?"
+    code: |
+      powers = [1.00, 7.39, 7.39]
+      print([round(p / sum(powers), 2) for p in powers])
+    answer: "[0.06, 0.47, 0.47]"
+    hint: "The sum is 15.78. Divide each power by it."
+    explain: "7.39 / 15.78 = 0.47. The shares add up to 1, like the slices of one cake."
+  - id: mix-hand
+    type: output
+    concept: attention
+    prompt: "The new list is the mix of the lists with these shares. What does this print for the water number?"
+    code: |
+      water = [0, 2, 1]
+      shares = [0.06, 0.47, 0.47]
+      print(round(sum(s * w for s, w in zip(shares, water)), 2))
+    answer: "1.41"
+    hint: "0.06 * 0 + 0.47 * 2 + 0.47 * 1."
+    explain: "0.94 + 0.47 = 1.41. The program, which keeps more places, gets 1.40."
+  - id: softmax-equal
+    type: choice
+    concept: softmax-shares
+    prompt: "All four scores are 0. What are the shares?"
+    options:
+      - { text: "0.25 each: every word counts the same", correct: true }
+      - { text: "0 each: nothing is interesting", why: "e to the power of 0 is 1, not 0.", mistake: zero-score-zero-share }
+      - { text: "1 each", why: "Shares add up to what?", mistake: shares-not-one }
+    explain: "Each power is 1, and each share is 1 of 4. Softmax always hands out the whole cake."
+  - id: query-role
+    type: choice
+    concept: query-key-value
+    prompt: "In a real model each word makes a query, a key and a value. What is the **key** for?"
+    options:
+      - { text: "Other words' queries are compared with it, to get the score", correct: true }
+      - { text: "It is the information that is handed over", why: "That is the role of another of the three. Which list is mixed at the end?", mistake: key-is-value }
+      - { text: "It is the word's place in the sentence", why: "Positions are added at the start. What is scored against the query?", mistake: key-is-position }
+    explain: "Query: what am I looking for? Key: what do I offer? Value: what do I hand over?"
+  - id: who-learns
+    type: choice
+    concept: query-key-value
+    prompt: "Who decides that `bank` should look at `river`?"
+    options:
+      - { text: "Training: the weights that make queries and keys were adjusted to reduce the loss", correct: true }
+      - { text: "A list of related words written by the makers of the model", why: "No person writes such lists. What did the loss change?", mistake: hand-written-senses }
+      - { text: "The tokenizer, by how it cuts the words", why: "The tokenizer only cuts and numbers.", mistake: tokenizer-understands }
+    explain: "The three weight matrices are learned. The model finds by itself what is worth looking at."
+  - id: order-blind
+    type: choice
+    concept: attention
+    prompt: "In the toy, what happens when the words of `the river bank` are put in another order?"
+    options:
+      - { text: "Nothing: `bank` gets the same new list", correct: true }
+      - { text: "`bank` changes a lot, because `river` is now farther away", why: "Which part of the score uses the place of a word?", mistake: attention-knows-order }
+      - { text: "The program stops with an error", why: "The demo ran three orders. What did it print?", mistake: order-errors }
+    explain: "Scores and mix do not use positions. Real models add a row for each position to the word rows before the first layer."
+  - id: mask-row
+    type: output
+    concept: causal-mask
+    prompt: "A writing model may not look at words that come later. Which words may word number 1 (counting from 0) see?"
+    code: |
+      words = ["the", "river", "bank"]
+      position = 1
+      print(words[:position + 1])
+    answer: "['the', 'river']"
+    hint: "A slice stops before its end."
+    explain: "Itself and everything before it. Later words are not written yet. Models that only read, such as MiniLM, look both ways."
+  - id: heads-why
+    type: choice
+    concept: attention-heads
+    prompt: "MiniLM's layer has 12 **heads**. What is the point of several heads?"
+    options:
+      - { text: "Each head has its own weights, so each can look for something different", correct: true }
+      - { text: "Twelve copies of the same head check each other", why: "The demo shows different heads choosing different words.", mistake: heads-are-copies }
+      - { text: "Each head handles one twelfth of the sentence", why: "The shape of the result is (12, 7, 7). What do the two 7s say about what each head sees?", mistake: heads-split-words }
+    explain: "Each head works with 32 of the 384 numbers, and all heads see all words. Their results are put side by side."
+  - id: bug-shares
+    type: bug
+    concept: softmax-shares
+    prompt: "This should turn scores into shares that add up to 1. The printed total is far too big. Choose the wrong line."
+    code: |
+      import math
+      scores = [0, 2, 2]
+      powers = [math.exp(s) for s in scores]
+      shares = [p for p in powers]
+      print(round(sum(shares), 2))
+    line: 4
+    hint: "What is missing to make a share of the whole?"
+    explain: "Each power must be divided by the total: `p / sum(powers)`."
+  - id: peek
+    type: choice
+    concept: causal-mask
+    prompt: "How is the mask made in practice?"
+    options:
+      - { text: "The scores of later words are set to minus infinity, so their share is 0", correct: true }
+      - { text: "The later words are removed from the text", why: "Each word needs a different view. Can one removal give all of them?", mistake: mask-deletes }
+      - { text: "Their scores are set to 0", why: "e to the power of 0 is 1. What share would they get?", mistake: zero-score-zero-share }
+    explain: "e to the power of minus infinity is 0, so the masked words take no part in the mix."
+exercises:
+  - id: shares
+    title: Scores into shares
+    level: warm-up
+    concept: softmax-shares
+    story: "Priyanka wants the softmax step on its own, so that it can be checked."
+    task: "Read a line of scores, such as `0 2 2`, and print the shares with 2 decimals, separated by spaces: `0.06 0.47 0.47`."
+    hints:
+      - "Which number is always above 0, even for a negative score?"
+      - "`powers = [math.exp(s) for s in scores]`, then divide each by the total."
+      - "`print(\" \".join(f\"{p / sum(powers):.2f}\" for p in powers))`."
+    mustUse:
+      - { pattern: "exp\\s*\\(", say: "Use `math.exp` for the powers." }
+    tests:
+      - { stdin: "0 2 2", expect: "0.06 0.47 0.47", about: "the lesson's scores" }
+      - { stdin: "1 1 1 1", expect: "0.25 0.25 0.25 0.25", about: "all equal" }
+      - { stdin: "5 0", expect: "0.99 0.01", about: "one much bigger" }
+      - { stdin: "-1 -2 -3", expect: "0.67 0.24 0.09", hidden: true, about: "negative scores" }
+      - { stdin: "7", expect: "1.00", hidden: true, about: "one score" }
+    solutionNotes: "Only the **differences** between scores matter. Add 10 to all of them and the shares stay the same."
+  - id: look-around
+    title: The last word looks
+    level: core
+    concept: attention
+    story: "Sam types short word lists and wants to see what the last word takes from them."
+    task: "Read words that have a list in `LISTS`, separated by spaces. The **last** word looks at all of them, itself included. Print the shares with 2 decimals, then the new list of the last word with 2 decimals, such as `1.40 0.47`. If a word has no list, or the line is empty, print `unknown word`."
+    hints:
+      - "Which list is the query here?"
+      - "`shares = softmax([dot(LISTS[words[-1]], LISTS[w]) for w in words])`."
+      - "The new list: `sum(s * LISTS[w][k] for s, w in zip(shares, words))` for `k` 0 and 1."
+    mustUse:
+      - { pattern: "softmax\\s*\\(", say: "Make the shares with `softmax`." }
+    tests:
+      - { stdin: "the river bank", expect: "0.06 0.47 0.47\n1.40 0.47", about: "water" }
+      - { stdin: "the savings bank", expect: "0.06 0.47 0.47\n0.47 1.40", about: "money" }
+      - { stdin: "the the bank", expect: "0.11 0.11 0.79\n0.79 0.79", about: "no help" }
+      - { stdin: "the lake", expect: "unknown word", hidden: true, about: "a word without a list" }
+      - { stdin: "savings bank river", expect: "0.02 0.12 0.87\n1.85 0.15", hidden: true, about: "the last word is river" }
+    solutionNotes: "This is one head of attention with the simplest possible query, key and value: the word list itself."
+  - id: no-peeking
+    title: No peeking
+    level: stretch
+    required: false
+    concept: causal-mask
+    story: "A model that writes text must not look at what comes later. Noor asks for attention with that rule."
+    task: "Read words. For **every** word, in order, let it look only at itself and the words before it. Print the word and its new list with 2 decimals, such as `bank 1.40 0.47`."
+    hints:
+      - "Which slice of the word list may the word at `position` see?"
+      - "`for position, word in enumerate(words):` and `seen = words[:position + 1]`."
+      - "Shares and mix as before, but with `seen` in place of all words."
+    mustUse:
+      - { pattern: "\\[\\s*:", say: "Use a slice, so that each word sees only the words up to itself." }
+    tests:
+      - { stdin: "the river bank", expect: "the 0.00 0.00\nriver 1.96 0.00\nbank 1.40 0.47", about: "three words" }
+      - { stdin: "bank river", expect: "bank 1.00 1.00\nriver 1.88 0.12", about: "bank comes first" }
+      - { stdin: "savings bank the", expect: "savings 0.00 2.00\nbank 0.50 1.50\nthe 0.33 1.00", hidden: true, about: "other words" }
+    solutionNotes: "A word at the front can only look at itself. The last word sees everything, which is why a writing model uses it to choose the next word."
+ownWords:
+  prompt: "Sam asks: \"How can the same word mean a river bank in one message and a money bank in another?\" Answer in a few sentences."
+  model: "At the start the word has one list of numbers from the table. In attention, it compares itself with every word of the message, gets a score for each, and turns the scores into shares that add up to one. Then it mixes the lists of the words with those shares. Next to river it takes in water-like numbers, next to savings money-like ones. Which words to look at was learned in training."
+check:
+  - id: c-steps
+    type: order
+    concept: attention
+    prompt: "Build a program that does the three steps of attention for one word and prints `[1.5]`."
+    lines: ["scores = [1, 1]", "shares = [s / sum(scores) for s in scores]", "values = [1, 2]", "print([sum(s * v for s, v in zip(shares, values))])"]
+    hint: "Scores first, then shares, then the mix of the values."
+    explain: "Equal scores give equal shares of 0.5, and the mix of 1 and 2 is 1.5. A real model takes powers of e before dividing."
+  - id: c-shares
+    type: blank
+    concept: softmax-shares
+    prompt: "The shares of one word over all the words add up to ____."
+    accept: ["1", "1.0", "one", "100%"]
+    hint: "Like the slices of one cake."
+    explain: "Softmax makes positive numbers that add up to 1."
+  - id: c-output
+    type: output
+    concept: attention
+    prompt: "What does this print? The shares are 0.5 and 0.5."
+    code: |
+      shares = [0.5, 0.5]
+      lists = [[2, 0], [0, 4]]
+      print([sum(s * row[k] for s, row in zip(shares, lists)) for k in range(2)])
+    answer: "[1.0, 2.0]"
+    hint: "Half of each list, added place by place."
+    explain: "0.5 * [2, 0] + 0.5 * [0, 4] = [1, 2]."
+  - id: c-qkv
+    type: choice
+    concept: query-key-value
+    prompt: "Which of the three is mixed into the new list?"
+    options:
+      - { text: "The values", correct: true }
+      - { text: "The keys", why: "Keys are compared with the query. What is added up with the shares?", mistake: key-is-value }
+      - { text: "The queries", why: "The query only asks.", mistake: query-is-value }
+    explain: "The score comes from query and key, the mix from the values."
+  - id: c-mask
+    type: choice
+    concept: causal-mask
+    prompt: "Why does a model that writes text use a mask?"
+    options:
+      - { text: "When it predicts the next word, later words do not exist yet", correct: true }
+      - { text: "To make the sums shorter for the computer", why: "The main reason is about what the model is allowed to know when it learns.", mistake: mask-is-speed }
+      - { text: "To remove words that are not useful", why: "Which words are removed, and by what rule?", mistake: mask-deletes }
+    explain: "During training the whole text is there, so without a mask the model could copy the answer."
+  - id: c-bug
+    type: bug
+    concept: attention
+    prompt: "`bank` should look at `river`: the score is a sum of products. Choose the wrong line."
+    code: |
+      bank = [1, 1]
+      river = [2, 0]
+      score = bank[0] * river[0] + bank[0] * river[1]
+      print(score)
+    line: 3
+    hint: "Each place is multiplied with the same place."
+    explain: "The second product must be `bank[1] * river[1]`. Here the value happens to be the same, but not in general."
+  - id: c-explain
+    type: choice
+    concept: attention-heads
+    prompt: "A real model gives much of its attention to `[CLS]` and `[SEP]`. What should you conclude?"
+    options:
+      - { text: "Attention shares do not simply say what the model finds important", correct: true }
+      - { text: "`[CLS]` and `[SEP]` are the most meaningful words of the sentence", why: "They carry no words at all.", mistake: attention-is-explanation }
+      - { text: "The model is broken", why: "It does this in the sentences it handles well, too.", mistake: bug-not-feature }
+    explain: "Models often park share on such tokens. Reading attention can give hints, not proofs."
+references:
+  - { title: "Attention Is All You Need (paper)", url: "https://arxiv.org/abs/1706.03762" }
+  - { title: "The Illustrated Transformer", url: "https://jalammar.github.io/illustrated-transformer/" }
+  - { title: "What Does BERT Look At? (paper)", url: "https://arxiv.org/abs/1906.04341" }

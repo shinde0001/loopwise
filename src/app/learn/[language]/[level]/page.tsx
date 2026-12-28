@@ -13,7 +13,8 @@ const LABEL: Record<LessonState, string> = { done: "Complete", started: "Continu
 function find(language: string, level: string) {
   const l = getLanguages().find((x) => x.id === language);
   const lv = LEVELS.find((x) => x === level);
-  return l && lv ? { l, levelName: LEVEL_NAMES[lv], name: `${l.name} ${LEVEL_NAMES[lv]}`, plan: l.levels[lv] } : null;
+  const plan = l && lv && l.levels[lv];
+  return l && lv && plan ? { l, levelName: LEVEL_NAMES[lv], name: `${l.name} ${LEVEL_NAMES[lv]}`, plan } : null;
 }
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { language, level } = await params;

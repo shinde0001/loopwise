@@ -1,0 +1,228 @@
+=== open | The first run goes wrong
+
+Ines has shown the student what the new tool needs. Now Bo wants the first real run. Bo did not train anything yet, but typed the call that looked right:
+
+```text
+./smallai predict --input new.txt
+smallai: cannot read the model ''
+```
+
+<Say who="Bo" role="library desk">It says model, and the two quotes are empty. I gave it my titles. What else does it want?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Two steps and one file between them
+
+### Train, then predict
+
+A model does not exist on the first day. First the tool must **learn** from examples, and that step is called **training**. The examples are lines with the right answer: here a subject and a title. Training writes the **model file**. Only then can the tool **predict**: it reads the model, reads new titles, and prints an answer for each.
+
+```text
+loans.csv  --train-->  titles.model  --predict-->  answers
+                             ^                        ^
+                       the file between          new titles
+```
+
+The model file is the link between the two steps. Each step is a separate call of the tool. Between them, the tool remembers nothing: all that it learned is in the file.
+
+The training data of today comes from the loans of the library. Every loan has a subject and a title, and `sort -u` removes doubles:
+
+```bash
+awk -F';' 'NR > 1 { print $3 ";" $2 }' loans.csv | sort -u > books.csv
+```
+
+The first line of `loans.csv` is a header, so `NR > 1` skips it. That leaves 10 different titles, each with its subject.
+
+<Ask id="full-path" />
+
+### Options: some take a value, some do not
+
+An option starts with a dash. Many tools have a short and a long name: `-m` and `--model` are the same in many programs. `smallai` knows only the long ones.
+
+| Option | Needs a value? | Meaning |
+|---|---|---|
+| `--data FILE` | yes | the file to learn from, or to test with |
+| `--out MODEL` | yes | the model file to write |
+| `--model MODEL` | yes | the model file to read |
+| `--input FILE` | yes | the titles to label; standard input if left out |
+| `--scores` | no | print a score for each answer |
+
+An option with a value takes the **next word**. An option without a value (a **switch**) stands alone. If you give a switch a value, the value is read as an option of its own.
+
+<Ask id="which-value" />
+
+### Input from a file or from a pipe
+
+Without `--input`, the tool reads **standard input**. So these two have the same effect:
+
+```text
+./smallai predict --model titles.model --input new.txt
+./smallai predict --model titles.model < new.txt
+```
+
+And a pipe works too: `printf ... | ./smallai predict --model titles.model`.
+
+<Ask id="pipe-or-file" />
+
+### Output: three places
+
+The **answers** go to standard output. The **messages** go to the error channel. The **status** is a number. In a night job nobody watches the screen, so you send each into its own place: `> sorted.txt` for the answers, `2> errors.txt` for the messages, and `$?` for the status. `2>&1` joins the two channels in one place.
+
+<Ask id="both-channels" />
+
+<Ask id="apart-files" />
+
+### A score is a clue
+
+With `--scores` each line has three parts: the label, a score, and the title. In `smallai`, each known word of the title splits one vote between the labels that it was seen with. The score is the share of the label in all the votes. A title with no known word has no votes, and its label is `unknown`.
+
+<Code name="scores" title="Scores, unknown, and a tie" />
+
+`Salt Hour` has two known words: `salt` was seen with history, `hour` with a novel. Each label gets one vote, and the score is 0.50. On a tie, the label that comes first in the alphabet wins, and that is history.
+
+<Ask id="scores-read" />
+
+<Ask id="unknown-answer" />
+
+<Note>
+
+**The idea in three lines**
+
+- A tool is run in two steps: train writes a model file, and predict reads it again.
+- An option with a value takes the next word; a switch stands alone; without --input the tool reads standard input.
+- Answers, messages and status are three different things: keep each in its own place.
+
+</Note>
+
+=== inside | How a tool reads its options
+
+A tool is a script or a program, and it gets your words in the list `$@`: `$1` is the first, `$2` the second, and `$#` counts them. The tool goes through the list in a loop. In each round it looks at the first word. An option with a value uses `$2` and then does an extra `shift`, so that the value is gone too. At the end of the round, `shift` removes the option itself.
+
+<Code name="parse-options" title="Reading options, one round at a time" />
+
+<Trace name="parse-options" />
+
+Watch the three variables. `model` and `input` change in the rounds that take a value, and `scores` changes in the round of the switch. The order of the options on the line does not matter, but a value must come right after its option.
+
+<Ask id="parse-output" />
+
+<Ask id="flag-with-value" />
+
+### What the tool says when it is called wrongly
+
+A good tool says what is wrong and ends with a status that is not 0. Here are all the messages of `smallai`:
+
+<Code name="errors" title="Five wrong calls" />
+
+Every wrong call ends with status 2. Status 2 is the usual "wrong use". The message names the problem: no model, an unknown option, a missing value.
+
+<Deeper title="For the curious: getopts and long options">
+
+The Bash built-in `getopts` reads short options such as `-m model.txt` and does the loop for you. It does not know long options like `--model`. That is why many tools, including this stand-in, use their own loop with `case` and `shift`. For real tools in other languages, the option reading is done by a library, but the rules for values and switches are the same.
+
+</Deeper>
+
+=== read | The whole run
+
+The example installs the tool, trains it on the loans, and labels six new arrivals. The answers go into a file and the messages into another file. Then the script prints the status, the answers, the number of messages, and the same titles again with scores.
+
+<Read />
+
+Look at the answers. `Planets` is `unknown`: no word of it is in the 10 titles. `Old Gates of Oslo` is a novel because of `oslo`, and `A Quiet House` is a novel because of one word, `a`. The tool sorted all six, but how many of its answers are right, nobody has checked yet. That comes in a later lesson.
+
+<Ask id="weak-one-word" />
+
+=== predict | What will the job say?
+
+<Ask id="guard" />
+
+=== write | Count the subjects of the day
+
+<Code name="write-it" title="Your sorting job" edit />
+
+<Try>
+
+- Run it. How many titles are `unknown`?
+- Add `--scores` to the predict line. What do the counts show now, and why?
+- Add the title `Water of the City` to the six titles. Which label does it get?
+- Change `titles.model` in the predict line to `old.model`. What do you see, and what does the count show?
+
+</Try>
+
+=== solve | Three jobs with the tool
+
+<Exercise id="train-and-label" />
+
+<Exercise id="keep-and-report" />
+
+<Exercise id="only-the-sure-ones" />
+
+=== judge | Use it well
+
+Always write the full chain of a job in one script: build the data, train, predict, save answers and messages, look at the status. Use full paths or `cd` to a known folder, and write the version of the tool into the log. When one step fails, the next step must not run.
+
+<Trap title="A model from yesterday">
+
+If `train` fails, an old `titles.model` is still on the disk, and `predict` happily reads it. Remove the old model first, or train into a new name and move it when training worked.
+
+</Trap>
+
+<Trap title="One file for two channels">
+
+`> out.txt 2> out.txt` opens the file twice, and each write starts at the beginning. They overwrite each other. Use two files, or `> out.txt 2>&1`.
+
+</Trap>
+
+<Trap title="Reading a score as a chance">
+
+0.67 means 67 percent of the votes, not a 67 percent chance. A score tells nothing about being right until you test the tool on titles with known answers.
+
+</Trap>
+
+<Trap title="Forgetting the status">
+
+`train` can fail and `predict` can still run on an old model. `train && predict`, or a check of `$?` after each step, stops the chain.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Training scripts** write a model file, and a second script reads it to answer.
+- **llama.cpp** and **Ollama** take a model file with an option and a prompt as input, and print the answer on standard output.
+- **Night jobs** of every kind keep answers, messages and status apart.
+
+### Interview questions
+
+<Interview q="What is the difference between training and predicting?">
+Training reads examples with the right answers and writes a model. Predicting reads the model and new input and prints answers. The model file is what connects them.
+</Interview>
+
+<Interview q="How do you make sure that a night job stops when training fails?">
+Chain the steps with && or check $? after each step and exit with a message. Otherwise the next step may run on an old model.
+</Interview>
+
+<Interview q="Why keep the messages of a tool apart from its answers?">
+The answers are data that the next step reads. A message in the middle of them would be read as data. Messages go to a log file, where a person can read them.
+</Interview>
+
+### What this connects to
+
+Redirects with `2>` and `2>&1`, `shift` and `case`, pipes and `$?` come from the earlier Bash courses. New here is the order of work of an AI tool: train, keep the model file, predict, and look at three different results.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+<Check />
+
+=== next | The data is not ready
+
+The first run worked, but Ines looks at the training file with a frown.
+
+<Say who="Ines" role="system administrator">Ten titles are far too few. Each branch has its own loan list, with many columns that the tool does not need, doubles, and empty fields. Before we train on real loans, the data needs work.</Say>
+
+The tool only reads two columns. The loan lists have seven.
+
+**Next time:** choosing the columns you need, with `cut`.
+
+<Finish />

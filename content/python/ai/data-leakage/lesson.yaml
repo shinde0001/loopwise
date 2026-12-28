@@ -1,0 +1,321 @@
+id: data-leakage
+title: "Data leakage, the hidden mistake"
+tagline: Find the side doors through which the answer reaches the model, before a test result fools you.
+minutes: 35
+concepts: [leakage, twins, answer-in-disguise, split-first, future-information]
+requires: [train-validation-test]
+goals:
+  - Say what data leakage is, and why it makes a bad model look wonderful
+  - Find the same member in both parts, and cut the data by member instead of by record
+  - Spot a column that is the answer in disguise with the question "will I know this when the model answers?"
+  - Prepare the data after the split, and keep tomorrow out of today
+example:
+  output: |
+    M005 answer 1 true 1
+    M008 answer 0 true 0
+    in both parts: ['M005']
+  lines:
+    "1": "A function that finds the most similar training member and copies its label. This method is called the nearest neighbour."
+    "2": "Nothing is the best one yet."
+    "3": "Goes through the training members. The first value, the member id, is not used for the comparison, so it gets the name `_`."
+    "4": "The gap: the difference in months plus the difference in rides. A small gap means a similar member."
+    "5": "The first member always wins, and later ones win only if their gap is smaller."
+    "6": "Keeps the best gap and its label together."
+    "7": "Gives back the label of the closest member."
+    "10": "Three members for training: id, months, rides per month and left (1 means left)."
+    "11": "Two members for testing. M005 is the same person as in training, written down again a month later with one more ride."
+    "13": "Goes through the test members one by one."
+    "14": "Prints the id, the answer of the program and the true label."
+    "16": "The ids of the training members, as a set."
+    "17": "The ids of the test members."
+    "18": "The `&` of two sets keeps what is in both. Anything printed here means a member that the model has already seen."
+demos:
+  nearest:
+    output: "closest gap 2 label 1\n"
+  twins:
+    output: |
+      records: 400 members: 200
+      cut by record:   93 of 100 - members in both parts: 66
+      cut by member:   71 of 100 - members in both parts: 0
+      lazy answer:     76 of 100
+  disguise:
+    output: |
+      goodbye_sent differs from left in 3 rows
+      without the column: 41 of 50
+      with the column:    48 of 50
+      in real use:        38 of 50
+  scaler-hand:
+    output: |
+      train only - mean 12.0 spread 2.0 - value 30 becomes 9.0
+      all data - mean 18.67 spread 9.64 - value 30 becomes 1.18
+  scaler-members:
+    output: |
+      whole table - mean of months 24.22 - right: 36 of 50
+      training part - mean of months 23.57 - right: 35 of 50
+  tomorrow:
+    output: |
+      days: 8
+      past three days:   average miss 4.92
+      with tomorrow in:  average miss 1.37
+  write-it:
+    output: |
+      cut by position, test part: ['M003', 'M004']
+      members in both parts: ['M003', 'M004']
+      cut by member, in both parts: []
+      records: 4 for training, 4 for testing
+asks:
+  - id: open-guess
+    type: choice
+    concept: twins
+    prompt: "The score is 93 right out of 100, and the lazy answer \"nobody leaves\" gets 76. Noor asks Sam how many records each member has in the table. Why does Noor ask this?"
+    options:
+      - { text: "If one member has two records, one can be in training and the other in the test, and then the model has seen the person it is tested on", correct: true }
+      - { text: "More records per member would make the model slower to train", why: "Speed is not what the score is about. What does a model do with a test member that it has already seen?", mistake: speed-reason }
+      - { text: "A member with two records counts twice in the accuracy, so the score is only a little too small", why: "A twin in training helps the model. Does that make the score smaller or bigger?", mistake: wrong-direction }
+    explain: "A model that has met the person before does not need to read the person. It can recognise them. The test then measures memory, not understanding."
+  - id: nearest-hand
+    type: blank
+    concept: twins
+    prompt: "Three training members are (24 months, 14 rides, stayed 0), (3, 2, left 1) and (30, 3, left 1). A new member has 25 months and 13 rides. The gap to a member is the difference in months plus the difference in rides. Which label does the nearest member give? Write 0 or 1."
+    accept: ["0"]
+    hint: "Work out all three gaps. The first one is |25 - 24| + |13 - 14|."
+    explain: "The gaps are 2, 33 and 15. The smallest is 2, the first member, and its label is 0."
+  - id: which-number
+    type: choice
+    concept: twins
+    prompt: "The same data and the same method gave 93 of 100 and 71 of 100. Which number tells Noor how the model will do for the members who join next year?"
+    options:
+      - { text: "71 of 100, because the test members are people the model has never seen", correct: true }
+      - { text: "93 of 100, because it is the higher number and the model got more right", why: "Next year's members are new people. In which test was every person new?", mistake: higher-is-better }
+      - { text: "The mean of the two, because both are real runs", why: "Both are real runs, but only one of them asked the right question. Which one?", mistake: average-both }
+    explain: "A new member has no twin in the table. Only the test with no shared members asks that question."
+  - id: lazy-gap
+    type: blank
+    concept: twins
+    prompt: "The honest score is 71 of 100. The lazy answer \"nobody leaves\" gets 76 of 100 on the same members. How many answers does the honest model get fewer than the lazy answer? Write the number."
+    accept: ["5"]
+    hint: "Subtract the smaller number from the bigger one."
+    explain: "76 - 71 = 5. The nearest-neighbour model is worse than doing nothing on new members. Leakage had hidden this."
+  - id: disguise-use
+    type: choice
+    concept: answer-in-disguise
+    prompt: "Noor adds a column `goodbye_sent`: 1 when the desk has sent the goodbye letter to a member. The test goes from 41 to 48 right out of 50. When the model is used on current members, what is in this column?"
+    options:
+      - { text: "0 for everybody, because the letter is only sent after the member has left", correct: true }
+      - { text: "1 for everybody who is about to leave, so the model can use it", why: "The letter is sent after the decision. Is the member about to leave already written to?", mistake: knows-future }
+      - { text: "The same as in the table, because a column does not change", why: "The table is about the past. What is known about a member who has not left yet?", mistake: column-fixed }
+    explain: "The column is filled in only after the thing that the model must predict. It is the answer in disguise."
+  - id: disguise-result
+    type: choice
+    concept: answer-in-disguise
+    prompt: "In real use, the model with the new column gets 38 of 50 right, and the lazy answer also gets 38 of 50. Why is it no better than the lazy answer?"
+    options:
+      - { text: "It learned to rely on the letter column, and when the column is 0 it says that nobody leaves", correct: true }
+      - { text: "The model forgot the months and the complaints", why: "The model keeps every weight. Which weight is by far the largest, and what does that column hold in real use?", mistake: forgot-columns }
+      - { text: "The test part of members is much harder in real use", why: "These are the same 50 members. Only one column changed. Which one?", mistake: harder-test }
+    explain: "The leak did not only make the test look better. It also made the model worse, because it learned to trust a column that is empty in real life."
+  - id: ask-when
+    type: choice
+    concept: answer-in-disguise
+    prompt: "A model must say which members will leave next month, using what the desk knows on the first day of the month. Which column cannot be used as an input?"
+    options:
+      - { text: "The number of rides a member made during the month that has not started yet", correct: true }
+      - { text: "The number of complaints in the months before", why: "These are written down before the first day of the month. Will the desk know them then?", mistake: past-is-leak }
+      - { text: "The months since the member joined", why: "That is known on any day. Does it depend on next month?", mistake: known-is-leak }
+    explain: "The test for every column: will I know this value at the moment when the model must answer? Rides of a month that has not started do not exist yet."
+  - id: split-first
+    type: choice
+    concept: split-first
+    prompt: "In the demo, 30 becomes 9.0 with the numbers of the training part, and 1.18 with the numbers of the whole table. What does the second number do to a person who reads the test?"
+    options:
+      - { text: "It hides that 30 is far outside what the training part has seen, because the test values have moved the ruler", correct: true }
+      - { text: "It makes the value 30 smaller, so the model makes fewer mistakes", why: "The value of the member did not change, only the ruler. What does the ruler say now?", mistake: smaller-value }
+      - { text: "Nothing: the whole table is a better ruler because it has more values", why: "The test values are in the whole table. Would new values in real use be in it?", mistake: more-is-better }
+    explain: "The training part would never have seen such a value. A ruler that includes the test already knows that something big is coming."
+  - id: spread-train
+    type: blank
+    concept: split-first
+    prompt: "The training part has the mean 12 and the spread 2. The test value 34 is scaled with these numbers. What is the result? Write the number."
+    accept: ["11", "11.0"]
+    hint: "(value - mean) / spread."
+    explain: "(34 - 12) / 2 = 11. Eleven spreads above the mean: a clear warning."
+  - id: scaler-real
+    type: choice
+    concept: split-first
+    prompt: "On the real members, the scaler fitted on the whole table gave 36 of 50 and the one fitted on the training part gave 35 of 50. What is the honest way to read this?"
+    options:
+      - { text: "The difference is small here, but you cannot know that before you have looked, so the rule stays: split first, then prepare", correct: true }
+      - { text: "Fitting on the whole table is better because it got one more right", why: "One answer of 50 is within the noise of a small test. Which of the two rulers could be used for a new member?", mistake: one-more-wins }
+      - { text: "The leak does not exist, because the scores are nearly equal", why: "The test part did influence the ruler. Is the leak gone because it is small this time?", mistake: small-means-none }
+    explain: "A small effect on one table says nothing about the next one. Splitting first costs nothing."
+  - id: future-column
+    type: choice
+    concept: future-information
+    prompt: "A forecast for day 5 uses the mean of days 4, 5 and 6. In the table of last year this looks fine. What is wrong with it?"
+    options:
+      - { text: "On day 5 the days 5 and 6 have not happened, and day 5 is the very thing the forecast must tell", correct: true }
+      - { text: "Three days are too few for a good mean", why: "A longer mean would still use the future if it reaches beyond the day. What does the window contain?", mistake: window-size }
+      - { text: "The mean of three days is always lower than one day", why: "A mean can be higher or lower. Which days are in this window?", mistake: mean-lower }
+    explain: "Tomorrow is not known today. The honest forecast uses days that are already written down."
+  - id: predict-future
+    type: output
+    concept: future-information
+    prompt: "A forecast for the third day uses the mean of the two days before it. What miss does this program print?"
+    code: |
+      boxes = [10, 20, 60, 40]
+      forecast = sum(boxes[0:2]) / 2
+      print(abs(forecast - boxes[2]))
+    answer: "45.0"
+    hint: "The forecast is the mean of 10 and 20. The day itself has 60."
+    explain: "The forecast is 15.0, and 60 - 15 = 45.0. With the day itself in the window, the miss would be far smaller, and false."
+  - id: bug-split
+    type: bug
+    concept: twins
+    prompt: "Every member has a record from the first month and one from the last month. The program cuts the table in training and test and then counts the members in both parts. It prints 2, and it should print 0. Choose the line that must be repaired."
+    code: |
+      members = ["M01", "M02", "M03", "M04"]
+      records = [(m, "first") for m in members] + [(m, "last") for m in members]
+      train, test = records[:6], records[6:]
+      shared = {r[0] for r in train} & {r[0] for r in test}
+      print(len(shared))
+    line: 3
+    hint: "Which line decides which records go where?"
+    explain: "Cutting by position puts the last records in the test, and their first records are in training. Cut by member: choose members for the test, and take all their records."
+  - id: order-scale
+    type: order
+    concept: split-first
+    prompt: "Build a program that scales a test value with the training part only, and prints `9.0`. One line does not belong."
+    lines: ["train = [10, 14, 10, 14]", "test = [30]", "mean = sum(train) / len(train)", "spread = 2.0", "print((test[0] - mean) / spread)"]
+    extra: ["mean = sum(train + test) / len(train + test)"]
+    hint: "Which values may the mean come from?"
+    explain: "The extra line would put the test value into the mean. The mean must come from the training values."
+  - id: too-good
+    type: choice
+    concept: leakage
+    prompt: "Four people report a result. Which one should you check for a leak first?"
+    options:
+      - { text: "A model for a task where trained people get 80 right out of 100 gets 99 right on the test", correct: true }
+      - { text: "A model gets 62 out of 100 where the lazy answer gets 60", why: "That is a weak model, not a leak. Is it too good to be true?", mistake: weak-is-leak }
+      - { text: "A model gets 80 out of 100 on the first try, and 79 out of 100 on a second try with other test members", why: "Two similar results on different test members are a good sign. What would a leak do?", mistake: stable-is-leak }
+    explain: "A result far above what people can do is a reason to look for the hole before you celebrate. A stable, modest result is believable."
+exercises:
+  - id: in-both
+    title: Is anyone in both parts?
+    level: warm-up
+    concept: twins
+    story: "Noor gives you the ids of the members in the training part and in the test part. Is anyone in both?"
+    task: "Read two lines of ids, separated by spaces: the training ids and the test ids. Count the test ids that also appear in the training ids. Print `Shared: ` and the count. On the next line print `Leak` if the count is more than 0, otherwise `Clean`. Use `input()` without a prompt."
+    hints:
+      - "Each line comes in as text. What does `.split()` give you?"
+      - "Go through the test ids, and keep the ones for which `member in train` is true."
+      - "`print(\"Shared:\", len(shared))`, then an `if shared:` with the two words."
+    mustUse:
+      - { pattern: "\\bin\\b", say: "The output is right. Now ask the question \"is this id in the training ids?\" with `in` yourself." }
+    tests:
+      - { stdin: "M1 M2 M3\nM3 M4", expect: "Shared: 1\nLeak", about: "one member is in both parts" }
+      - { stdin: "M1 M2\nM3 M4", expect: "Shared: 0\nClean", about: "no member in both" }
+      - { stdin: "M1 M2\nM2 M1 M2", expect: "Shared: 3\nLeak", hidden: true, about: "the same test id twice counts twice" }
+      - { stdin: "M1\n\n", expect: "Shared: 0\nClean", hidden: true, about: "empty test part" }
+    solutionNotes: "This is the check to run before any test: no member may be in both parts. In pandas it is `set(train) & set(test)`."
+  - id: split-by-member
+    title: Cut by member, not by record
+    level: core
+    concept: twins
+    story: "Priyanka has a list with one line per record. A member may have many records. The test part must get whole members."
+    task: "The first line is a number `count`. Every next line is the member id of one record. The first `count` different members, in order of first appearance, go to the test part, with all their records. Print `train: ` and the number of records for training, and on the next line `test: ` and the number of records for testing. Use `input()` without a prompt."
+    hints:
+      - "Keep a list of the members chosen for the test. Look at each record: is it a new member, and is there still room?"
+      - "`if member not in test_members and len(test_members) < count:` then `append`."
+      - "After the loop: `test = [m for m in records if m in test_members]`, and the same with `not in` for training."
+    mustUse:
+      - { pattern: "not in|in test", say: "The output is right. Now use `in` to decide which part a record goes to." }
+    tests:
+      - { stdin: "1\nM1\nM2\nM1\nM3", expect: "train: 2\ntest: 2", about: "M1 has two records" }
+      - { stdin: "2\nM1\nM2\nM3\nM1\nM2\nM3\nM3", expect: "train: 3\ntest: 4", about: "two members to the test" }
+      - { stdin: "0\nM1\nM2", expect: "train: 2\ntest: 0", hidden: true, about: "no test members" }
+      - { stdin: "5\nM1\nM2", expect: "train: 0\ntest: 2", hidden: true, about: "more test members than members" }
+    solutionNotes: "The unit of the split is the member, not the record. Everything that belongs to one person goes to the same part. This is what `GroupShuffleSplit` and `GroupKFold` of scikit-learn do."
+  - id: past-mean
+    title: A forecast that does not look ahead
+    level: stretch
+    required: false
+    concept: future-information
+    story: "Amara wants a daily forecast of the boxes of notes: the mean of the three days before. She wants the average miss, too."
+    task: "Read one line of numbers, the boxes of each day. For every day from the 4th on, print `day ` the day number (the 4th day is `day 4`), `: forecast ` and the mean of the three days before it with one decimal. Then print `Average miss: ` and the mean of the absolute differences between forecast and real value, with two decimals. If there are fewer than 4 days, print `Too few days`. Use `input()` without a prompt."
+    hints:
+      - "For the day with index 3 you need the days with index 0, 1 and 2."
+      - "`sum(boxes[day - 3:day]) / 3`. The slice stops before `day`, so the day itself is not in it."
+      - "Collect `abs(forecast - boxes[day])` in a list, and print its mean after the loop."
+    mustUse:
+      - { pattern: "day - 3", say: "The output is right. Now take the three days before the day with a slice that ends before it." }
+    tests:
+      - { stdin: "12 14 13 18 22", expect: "day 4: forecast 13.0\nday 5: forecast 15.0\nAverage miss: 6.00", about: "five days" }
+      - { stdin: "10 10 10 10", expect: "day 4: forecast 10.0\nAverage miss: 0.00", about: "a flat series" }
+      - { stdin: "1 2 3", expect: "Too few days", hidden: true, about: "three days" }
+      - { stdin: "12 14 13 18 22 21", expect: "day 4: forecast 13.0\nday 5: forecast 15.0\nday 6: forecast 17.7\nAverage miss: 5.11", hidden: true, about: "six days" }
+    solutionNotes: "The slice `boxes[day - 3:day]` ends before `day`: only the past goes in. Writing `day + 2` as the end would put the answer into the forecast, and the average miss would look wonderful."
+ownWords:
+  prompt: "Sam says: \"The test gave 93 of 100, so we are done.\" Explain what data leakage is, give two of the ways it happens, and what you would check before you trust the number."
+  model: "Data leakage is information in the training that the model will not have when it is really used: the same member in both parts, a column that is the answer in disguise, a ruler made with the test data, or the future. It makes the test result look wonderful, and in real use the model is bad, and there is no error message. Before I trust 93 of 100, I compare it with the lazy answer and with what a person can do. I check that no member is in both parts, I ask for every column whether it is known at the moment of the answer, and I make sure that every number used for preparation comes from the training part only. Then I test again on members the model has never seen."
+check:
+  - id: c-what
+    type: choice
+    concept: leakage
+    prompt: "What is data leakage?"
+    options:
+      - { text: "The model gets information in training that it will not have in real use", correct: true }
+      - { text: "Rows of the table are lost when the file is saved", why: "That is lost data. In leakage, the model has too much information. About what?", mistake: lost-rows }
+      - { text: "A test that is run too many times", why: "Running often is another problem. What does leakage give the model while it learns?", mistake: many-tests }
+    explain: "Leakage is too much knowledge in training: what the model will not have when it is used."
+  - id: c-twin
+    type: choice
+    concept: twins
+    prompt: "A table has two records for every member. How should the table be cut into training and test?"
+    options:
+      - { text: "By member: both records of a member go into the same part", correct: true }
+      - { text: "By record: shuffle, then cut, so that the parts are fair", why: "Shuffling puts one record of a member in each part. Is a member in the test then new to the model?", mistake: shuffle-fair }
+      - { text: "By month: all first records in training, all last records in test", why: "Every member is then in both parts. Is any test member new?", mistake: by-month }
+    explain: "What belongs together stays together: two records of a member, all rides of a day."
+  - id: c-column
+    type: choice
+    concept: answer-in-disguise
+    prompt: "What question finds a column that is the answer in disguise?"
+    options:
+      - { text: "Will I know this value at the moment when the model must answer?", correct: true }
+      - { text: "Does this column have the biggest numbers?", why: "Big numbers are a scaling matter. What matters for a leak?", mistake: biggest-numbers }
+      - { text: "Does this column have missing values?", why: "Missing values need cleaning, not a leak check. What is the question about time?", mistake: missing-values }
+    explain: "A value that is only known after the answer cannot be an input in real use."
+  - id: c-scaler
+    type: output
+    concept: split-first
+    prompt: "The training part is [2, 4]. A test value 9 is scaled with the numbers of the training part. What does this program print?"
+    code: |
+      train = [2, 4]
+      mean = sum(train) / len(train)
+      spread = (sum((v - mean) ** 2 for v in train) / len(train)) ** 0.5
+      print((9 - mean) / spread)
+    answer: "6.0"
+    hint: "The mean is 3 and the spread is 1."
+    explain: "The distances from 3 are -1 and 1, the spread is 1, and (9 - 3) / 1 = 6.0."
+  - id: c-future
+    type: choice
+    concept: future-information
+    prompt: "Which window may a forecast for day 10 use?"
+    options:
+      - { text: "Days 7, 8 and 9", correct: true }
+      - { text: "Days 9, 10 and 11", why: "Days 10 and 11 are not known on day 10, and 10 is the answer. Which days are already written down?", mistake: window-with-future }
+      - { text: "Days 8, 9 and 10", why: "Day 10 is the day that the forecast must tell. Can it be in the window?", mistake: window-with-today }
+    explain: "Only days before the day. Anything else uses tomorrow or the answer itself."
+  - id: c-suspect
+    type: choice
+    concept: leakage
+    prompt: "A model gets 99 right out of 100 on a task that is hard for people. What do you do first?"
+    options:
+      - { text: "Look for the hole: twins, a column that holds the answer, a ruler made with the test, the future", correct: true }
+      - { text: "Publish it, because 99 is a very high score", why: "A result far above what is believable needs a check first. What could make it too good?", mistake: celebrate }
+      - { text: "Add more training data until the score is 100", why: "More data does not close a leak. Where does the extra knowledge come from?", mistake: more-data }
+    explain: "A score that is too good is a warning. Look for the leak before you show anybody the number."
+references:
+  - { title: "scikit-learn: Common pitfalls, data leakage", url: "https://scikit-learn.org/stable/common_pitfalls.html" }
+  - { title: "scikit-learn: GroupShuffleSplit", url: "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GroupShuffleSplit.html" }
+  - { title: "Wikipedia: Leakage (machine learning)", url: "https://en.wikipedia.org/wiki/Leakage_(machine_learning)" }

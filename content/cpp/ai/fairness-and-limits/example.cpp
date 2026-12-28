@@ -1,0 +1,73 @@
+#include <array>
+#include <iostream>
+#include <random>
+#include <string>
+#include <vector>
+
+using Picture = std::array<std::string, 5>;
+
+struct Reference {
+    Picture shape;
+    int digit;
+};
+
+const Picture zero = {".###.", "#...#", "#...#", "#...#", ".###."};
+const Picture one = {"..#..", ".##..", "..#..", "..#..", ".###."};
+const Picture seven = {"#####", "....#", "...#.", "..#..", "..#.."};
+const Picture seven_with_bar = {"####.", "..#..", "####.", "..#..", ".#..."};
+
+int different_pixels(const Picture& a, const Picture& b) {
+    int count = 0;
+    for (std::size_t r = 0; r < a.size(); ++r) {
+        for (std::size_t c = 0; c < a[r].size(); ++c) {
+            count += a[r][c] != b[r][c];
+        }
+    }
+    return count;
+}
+
+int read(const std::vector<Reference>& references, const Picture& card) {
+    int best_digit = references[0].digit;
+    int best_distance = different_pixels(references[0].shape, card);
+    for (const Reference& reference : references) {
+        int distance = different_pixels(reference.shape, card);
+        if (distance < best_distance) {
+            best_distance = distance;
+            best_digit = reference.digit;
+        }
+    }
+    return best_digit;
+}
+
+// A card as a visitor might write it: about 1 pixel in 10 is wrong.
+Picture messy(const Picture& clean, std::mt19937& rng) {
+    Picture card = clean;
+    for (std::string& row : card) {
+        for (char& pixel : row) {
+            if (rng() % 10 == 0) {
+                pixel = pixel == '#' ? '.' : '#';
+            }
+        }
+    }
+    return card;
+}
+
+int right_of(const std::vector<Reference>& references, const Picture& clean, int digit, int cards,
+             std::mt19937& rng) {
+    int right = 0;
+    for (int i = 0; i < cards; ++i) {
+        right += read(references, messy(clean, rng)) == digit;
+    }
+    return right;
+}
+
+int main() {
+    const std::vector<Reference> references = {{zero, 0}, {one, 1}, {seven, 7}};
+    std::mt19937 rng(1);
+    int without = right_of(references, seven, 7, 900, rng);
+    int with = right_of(references, seven_with_bar, 7, 100, rng);
+    std::cout << "all sevens:    " << without + with << " of 1000 right\n";
+    std::cout << "without a bar: " << without << " of 900 right\n";
+    std::cout << "with a bar:    " << with << " of 100 right\n";
+    return 0;
+}

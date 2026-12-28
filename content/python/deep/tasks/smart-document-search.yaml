@@ -1,0 +1,924 @@
+id: smart-document-search
+kind: project
+title: Smart document search
+tagline: 'Build a search by meaning over the help documents: pieces, an index, a lowest score, one hit per document, and a test.'
+minutes: 120
+after: small-search-engine
+context:
+- The help texts of the bike hire service are in one file, `docs.txt`. Members type questions in their own words. You build the search engine that finds the right part of the right document, or says that it has no answer.
+- 'The program comes in three parts. In `main.py` you write. `docs.txt` holds the documents: do not change it. `minilm.py` is the model from the lessons: `embed(text)` returns 384 numbers of length 1.'
+- 'The program reads commands, one on each line: `list TITLE`, `ask QUESTION`, `limit NUMBER` and `check QUESTION|TITLE`. Each stage adds one of them. Scores are printed with 2 decimals.'
+rules:
+- Every line is one of the commands of the stages you have built. A limit is a number from 0 to 1.
+- The text of a question is at least one word.
+starter: |
+  # file: main.py
+  import sys
+  import torch
+  from minilm import embed
+
+
+  def read_pieces(path):
+      """Returns a list of (title, number, text), one for each paragraph."""
+      # Stage 1: read the file and build the list.
+      return []
+
+
+  pieces = read_pieces("docs.txt")
+  for line in sys.stdin.read().splitlines():
+      command, _, rest = line.partition(" ")
+      # Stage 1: handle the command `list`.
+  # file: docs.txt
+  # Refunds
+  A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+
+  Refunds go back to the card that paid. It takes a few days.
+
+  # Damaged bikes
+  A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+
+  Do not ride a damaged bike. Leave it at the nearest station and take another one.
+
+  # Stolen bikes
+  If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+
+  # Full stations
+  When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+
+  # Your account
+  To pay with another card, open Payments, press Cards and add the new one.
+
+  To stop being a member, open Profile and press Close account. Open charges must be paid first.
+
+  # Lost property
+  Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+  # file: minilm.py
+  import torch
+  import torch.nn.functional as F
+  from safetensors.torch import load_file
+  from tokenizers import Tokenizer
+
+  FOLDER = "/models/minilm"
+  tokenizer = Tokenizer.from_file(FOLDER + "/tokenizer.json")
+  tokenizer.no_padding()
+  w = load_file(FOLDER + "/model.safetensors")
+
+
+  def dense(x, name):
+      return x @ w[name + ".weight"].T + w[name + ".bias"]
+
+
+  def norm(x, name):
+      return F.layer_norm(x, (384,), w[name + ".weight"], w[name + ".bias"], 1e-12)
+
+
+  def embed(text):
+      ids = torch.tensor(tokenizer.encode(text).ids)
+      x = (w["embeddings.word_embeddings.weight"][ids]
+           + w["embeddings.position_embeddings.weight"][:len(ids)]
+           + w["embeddings.token_type_embeddings.weight"][0])
+      x = norm(x, "embeddings.LayerNorm")
+      for i in range(6):
+          layer = f"encoder.layer.{i}."
+          q, k, v = [dense(x, layer + "attention.self." + n).view(len(ids), 12, 32).transpose(0, 1)
+                     for n in ("query", "key", "value")]
+          share = torch.softmax(q @ k.transpose(1, 2) / 32 ** 0.5, dim=2)
+          mixed = (share @ v).transpose(0, 1).reshape(len(ids), 384)
+          x = norm(x + dense(mixed, layer + "attention.output.dense"), layer + "attention.output.LayerNorm")
+          y = F.gelu(dense(x, layer + "intermediate.dense"))
+          x = norm(x + dense(y, layer + "output.dense"), layer + "output.LayerNorm")
+      meaning = x.mean(dim=0)
+      return meaning / meaning.norm()
+stages:
+- id: read-pieces
+  title: Read the documents and cut them into pieces
+  level: warm-up
+  concept: index
+  story: Priyanka saves the help texts in one file, `docs.txt`. A whole document is too much for one vector, so the engine works with its paragraphs.
+  task: 'Write `read_pieces`. A line that starts with `# ` gives the title of a document. Every other line that is not empty is one piece of that document, numbered from 1 in each document. Return a list of `(title, number, text)`. Then handle the command `list TITLE`: print each piece of that document as `1. text`, or `No such document`. Titles must match exactly.'
+  hints:
+  - What must happen to the number when a new title begins?
+  - 'Keep two names while you read the lines: the current title and the current number. Skip empty lines.'
+  - '`if line.startswith("# "):` sets `title = line[2:]` and `number = 0`, `elif line:` adds 1 to `number` and appends the tuple.'
+  tests:
+  - stdin: list Refunds
+    expect: |-
+      1. A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+      2. Refunds go back to the card that paid. It takes a few days.
+    about: a document with two pieces
+  - stdin: |-
+      list Lost property
+      list Your account
+    expect: |-
+      1. Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+      1. To pay with another card, open Payments, press Cards and add the new one.
+      2. To stop being a member, open Profile and press Close account. Open charges must be paid first.
+    about: a title of two words, two commands
+  - stdin: |-
+      list Nothing
+      list refunds
+    expect: |-
+      No such document
+      No such document
+    about: unknown titles
+    hidden: true
+  - stdin: |-
+      list Damaged bikes
+      list Stolen bikes
+    expect: |-
+      1. A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+      2. Do not ride a damaged bike. Leave it at the nearest station and take another one.
+      1. If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+    about: numbering starts again
+    hidden: true
+  solution: |
+    # file: main.py
+    import sys
+    import torch
+    from minilm import embed
+
+
+    def read_pieces(path):
+        """Returns a list of (title, number, text), one for each paragraph."""
+        pieces = []
+        title = ""
+        number = 0
+        with open(path, encoding="utf-8") as file:
+            for line in file:
+                line = line.strip()
+                if line.startswith("# "):
+                    title = line[2:]
+                    number = 0
+                elif line:
+                    number += 1
+                    pieces.append((title, number, line))
+        return pieces
+
+
+    pieces = read_pieces("docs.txt")
+    for line in sys.stdin.read().splitlines():
+        command, _, rest = line.partition(" ")
+        if command == "list":
+            found = [(number, text) for title, number, text in pieces if title == rest]
+            if not found:
+                print("No such document")
+            for number, text in found:
+                print(f"{number}. {text}")
+    # file: docs.txt
+    # Refunds
+    A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+
+    Refunds go back to the card that paid. It takes a few days.
+
+    # Damaged bikes
+    A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+
+    Do not ride a damaged bike. Leave it at the nearest station and take another one.
+
+    # Stolen bikes
+    If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+
+    # Full stations
+    When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+
+    # Your account
+    To pay with another card, open Payments, press Cards and add the new one.
+
+    To stop being a member, open Profile and press Close account. Open charges must be paid first.
+
+    # Lost property
+    Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+    # file: minilm.py
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import load_file
+    from tokenizers import Tokenizer
+
+    FOLDER = "/models/minilm"
+    tokenizer = Tokenizer.from_file(FOLDER + "/tokenizer.json")
+    tokenizer.no_padding()
+    w = load_file(FOLDER + "/model.safetensors")
+
+
+    def dense(x, name):
+        return x @ w[name + ".weight"].T + w[name + ".bias"]
+
+
+    def norm(x, name):
+        return F.layer_norm(x, (384,), w[name + ".weight"], w[name + ".bias"], 1e-12)
+
+
+    def embed(text):
+        ids = torch.tensor(tokenizer.encode(text).ids)
+        x = (w["embeddings.word_embeddings.weight"][ids]
+             + w["embeddings.position_embeddings.weight"][:len(ids)]
+             + w["embeddings.token_type_embeddings.weight"][0])
+        x = norm(x, "embeddings.LayerNorm")
+        for i in range(6):
+            layer = f"encoder.layer.{i}."
+            q, k, v = [dense(x, layer + "attention.self." + n).view(len(ids), 12, 32).transpose(0, 1)
+                       for n in ("query", "key", "value")]
+            share = torch.softmax(q @ k.transpose(1, 2) / 32 ** 0.5, dim=2)
+            mixed = (share @ v).transpose(0, 1).reshape(len(ids), 384)
+            x = norm(x + dense(mixed, layer + "attention.output.dense"), layer + "attention.output.LayerNorm")
+            y = F.gelu(dense(x, layer + "intermediate.dense"))
+            x = norm(x + dense(y, layer + "output.dense"), layer + "output.LayerNorm")
+        meaning = x.mean(dim=0)
+        return meaning / meaning.norm()
+  wrong:
+  - find: if title == rest
+    put: if title.lower() == rest.lower()
+    why: titles match without looking at capital letters
+  - find: |2
+                      number = 0
+    put: |2
+                      number = number
+    why: the numbers run on across documents
+  solutionNotes: Splitting a long text into pieces is called chunking. Too large a piece mixes several topics into one vector. Too small a piece loses what it is about.
+- id: best-piece
+  title: Find the best piece
+  level: core
+  concept: index
+  story: Now the engine must answer. Noor wants to see the score next to the answer, so that the team can judge it.
+  task: 'Turn every piece into a vector **once**, before reading commands: embed the title, a full stop, a space and the text. Then handle `ask QUESTION`: print the piece with the highest score as `0.68 Refunds, piece 1`.'
+  hints:
+  - How many times should the pages be embedded when ten questions arrive?
+  - Build a matrix with `torch.stack`, one row for each piece. Multiply it by the vector of the question.
+  - '`scores = vectors @ embed(rest)`, then `best = scores.argmax().item()` and unpack `pieces[best]`.'
+  tests:
+  - stdin: |-
+      ask money back for a wrong payment
+      ask somebody grabbed my bike
+    expect: |-
+      0.68 Refunds, piece 1
+      0.63 Stolen bikes, piece 1
+    about: two questions
+  - stdin: |-
+      ask the station has no space
+      ask cancel my membership
+    expect: |-
+      0.40 Full stations, piece 1
+      0.63 Your account, piece 2
+    about: the answer can be a second piece
+  - stdin: |-
+      ask I got a new bank card
+      list Full stations
+    expect: |-
+      0.63 Your account, piece 1
+      1. When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+    about: a question and a list
+    hidden: true
+  - stdin: |-
+      ask report a broken bike
+      ask how do I get money back
+    expect: |-
+      0.68 Damaged bikes, piece 2
+      0.60 Refunds, piece 1
+    about: more questions
+    hidden: true
+  solution: |
+    # file: main.py
+    import sys
+    import torch
+    from minilm import embed
+
+
+    def read_pieces(path):
+        """Returns a list of (title, number, text), one for each paragraph."""
+        pieces = []
+        title = ""
+        number = 0
+        with open(path, encoding="utf-8") as file:
+            for line in file:
+                line = line.strip()
+                if line.startswith("# "):
+                    title = line[2:]
+                    number = 0
+                elif line:
+                    number += 1
+                    pieces.append((title, number, line))
+        return pieces
+
+
+    pieces = read_pieces("docs.txt")
+    vectors = torch.stack([embed(title + ". " + text) for title, number, text in pieces])
+    for line in sys.stdin.read().splitlines():
+        command, _, rest = line.partition(" ")
+        if command == "list":
+            found = [(number, text) for title, number, text in pieces if title == rest]
+            if not found:
+                print("No such document")
+            for number, text in found:
+                print(f"{number}. {text}")
+        elif command == "ask":
+            scores = vectors @ embed(rest)
+            best = scores.argmax().item()
+            title, number, text = pieces[best]
+            print(f"{scores[best].item():.2f} {title}, piece {number}")
+    # file: docs.txt
+    # Refunds
+    A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+
+    Refunds go back to the card that paid. It takes a few days.
+
+    # Damaged bikes
+    A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+
+    Do not ride a damaged bike. Leave it at the nearest station and take another one.
+
+    # Stolen bikes
+    If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+
+    # Full stations
+    When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+
+    # Your account
+    To pay with another card, open Payments, press Cards and add the new one.
+
+    To stop being a member, open Profile and press Close account. Open charges must be paid first.
+
+    # Lost property
+    Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+    # file: minilm.py
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import load_file
+    from tokenizers import Tokenizer
+
+    FOLDER = "/models/minilm"
+    tokenizer = Tokenizer.from_file(FOLDER + "/tokenizer.json")
+    tokenizer.no_padding()
+    w = load_file(FOLDER + "/model.safetensors")
+
+
+    def dense(x, name):
+        return x @ w[name + ".weight"].T + w[name + ".bias"]
+
+
+    def norm(x, name):
+        return F.layer_norm(x, (384,), w[name + ".weight"], w[name + ".bias"], 1e-12)
+
+
+    def embed(text):
+        ids = torch.tensor(tokenizer.encode(text).ids)
+        x = (w["embeddings.word_embeddings.weight"][ids]
+             + w["embeddings.position_embeddings.weight"][:len(ids)]
+             + w["embeddings.token_type_embeddings.weight"][0])
+        x = norm(x, "embeddings.LayerNorm")
+        for i in range(6):
+            layer = f"encoder.layer.{i}."
+            q, k, v = [dense(x, layer + "attention.self." + n).view(len(ids), 12, 32).transpose(0, 1)
+                       for n in ("query", "key", "value")]
+            share = torch.softmax(q @ k.transpose(1, 2) / 32 ** 0.5, dim=2)
+            mixed = (share @ v).transpose(0, 1).reshape(len(ids), 384)
+            x = norm(x + dense(mixed, layer + "attention.output.dense"), layer + "attention.output.LayerNorm")
+            y = F.gelu(dense(x, layer + "intermediate.dense"))
+            x = norm(x + dense(y, layer + "output.dense"), layer + "output.LayerNorm")
+        meaning = x.mean(dim=0)
+        return meaning / meaning.norm()
+  wrong:
+  - find: scores.argmax()
+    put: scores.argmin()
+    why: the worst piece is shown
+  - find: embed(title + ". " + text)
+    put: embed(title)
+    why: only the titles are embedded, so the pieces of one document look alike
+  solutionNotes: The vectors are built once, outside the loop over the commands. That is the whole idea of an index.
+- id: top-and-limit
+  title: Show three, and know when to stop
+  level: core
+  concept: score-limit
+  story: Sam wants a short list, and nothing at all for questions that have no answer.
+  task: 'Write `search(question, limit)`: it returns up to three hits, the best first, only with a score of at least `limit`. `ask` prints each hit, or `No answer: please ask the hire desk`. The limit starts at 0.25. The command `limit 0.3` changes it for the questions that follow.'
+  hints:
+  - Which two things can make the list shorter than three?
+  - Sort all positions by score, keep those that reach the limit, then take the first three.
+  - '`for i in scores.argsort(descending=True).tolist():` with an `if`, and `return hits[:3]`.'
+  tests:
+  - stdin: ask money back for a wrong payment
+    expect: |-
+      0.68 Refunds, piece 1
+      0.53 Refunds, piece 2
+      0.34 Your account, piece 1
+    about: three hits
+  - stdin: |-
+      ask where is the toilet
+      ask the station has no space
+    expect: |-
+      No answer: please ask the hire desk
+      0.40 Full stations, piece 1
+    about: no answer, and one hit
+  - stdin: |-
+      limit 0.6
+      ask money back for a wrong payment
+      ask cancel my membership
+    expect: |-
+      0.68 Refunds, piece 1
+      0.63 Your account, piece 2
+    about: a higher limit
+    hidden: true
+  - stdin: |-
+      limit 0.9
+      ask somebody grabbed my bike
+      limit 0.1
+      ask my chain broke
+    expect: |-
+      No answer: please ask the hire desk
+      0.39 Damaged bikes, piece 1
+      0.38 Damaged bikes, piece 2
+      0.25 Stolen bikes, piece 1
+    about: the limit changes twice
+    hidden: true
+  solution: |
+    # file: main.py
+    import sys
+    import torch
+    from minilm import embed
+
+
+    def read_pieces(path):
+        """Returns a list of (title, number, text), one for each paragraph."""
+        pieces = []
+        title = ""
+        number = 0
+        with open(path, encoding="utf-8") as file:
+            for line in file:
+                line = line.strip()
+                if line.startswith("# "):
+                    title = line[2:]
+                    number = 0
+                elif line:
+                    number += 1
+                    pieces.append((title, number, line))
+        return pieces
+
+
+    def search(question, limit):
+        """Returns up to three hits as (score, title, number), the best first."""
+        scores = vectors @ embed(question)
+        hits = []
+        for i in scores.argsort(descending=True).tolist():
+            title, number, text = pieces[i]
+            if scores[i].item() >= limit:
+                hits.append((scores[i].item(), title, number))
+        return hits[:3]
+
+
+    pieces = read_pieces("docs.txt")
+    vectors = torch.stack([embed(title + ". " + text) for title, number, text in pieces])
+    limit = 0.25
+    for line in sys.stdin.read().splitlines():
+        command, _, rest = line.partition(" ")
+        if command == "list":
+            found = [(number, text) for title, number, text in pieces if title == rest]
+            if not found:
+                print("No such document")
+            for number, text in found:
+                print(f"{number}. {text}")
+        elif command == "limit":
+            limit = float(rest)
+        elif command == "ask":
+            hits = search(rest, limit)
+            if not hits:
+                print("No answer: please ask the hire desk")
+            for score, title, number in hits:
+                print(f"{score:.2f} {title}, piece {number}")
+    # file: docs.txt
+    # Refunds
+    A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+
+    Refunds go back to the card that paid. It takes a few days.
+
+    # Damaged bikes
+    A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+
+    Do not ride a damaged bike. Leave it at the nearest station and take another one.
+
+    # Stolen bikes
+    If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+
+    # Full stations
+    When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+
+    # Your account
+    To pay with another card, open Payments, press Cards and add the new one.
+
+    To stop being a member, open Profile and press Close account. Open charges must be paid first.
+
+    # Lost property
+    Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+    # file: minilm.py
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import load_file
+    from tokenizers import Tokenizer
+
+    FOLDER = "/models/minilm"
+    tokenizer = Tokenizer.from_file(FOLDER + "/tokenizer.json")
+    tokenizer.no_padding()
+    w = load_file(FOLDER + "/model.safetensors")
+
+
+    def dense(x, name):
+        return x @ w[name + ".weight"].T + w[name + ".bias"]
+
+
+    def norm(x, name):
+        return F.layer_norm(x, (384,), w[name + ".weight"], w[name + ".bias"], 1e-12)
+
+
+    def embed(text):
+        ids = torch.tensor(tokenizer.encode(text).ids)
+        x = (w["embeddings.word_embeddings.weight"][ids]
+             + w["embeddings.position_embeddings.weight"][:len(ids)]
+             + w["embeddings.token_type_embeddings.weight"][0])
+        x = norm(x, "embeddings.LayerNorm")
+        for i in range(6):
+            layer = f"encoder.layer.{i}."
+            q, k, v = [dense(x, layer + "attention.self." + n).view(len(ids), 12, 32).transpose(0, 1)
+                       for n in ("query", "key", "value")]
+            share = torch.softmax(q @ k.transpose(1, 2) / 32 ** 0.5, dim=2)
+            mixed = (share @ v).transpose(0, 1).reshape(len(ids), 384)
+            x = norm(x + dense(mixed, layer + "attention.output.dense"), layer + "attention.output.LayerNorm")
+            y = F.gelu(dense(x, layer + "intermediate.dense"))
+            x = norm(x + dense(y, layer + "output.dense"), layer + "output.LayerNorm")
+        meaning = x.mean(dim=0)
+        return meaning / meaning.norm()
+  wrong:
+  - find: 'if scores[i].item() >= limit:'
+    put: 'if scores[i].item() >= 0:'
+    why: the limit is not used
+  - find: return hits[:3]
+    put: return hits[:1]
+    why: only the best hit is shown
+  solutionNotes: The limit 0.25 was chosen for this example. With your own documents you would choose it with test questions, as in the lesson.
+- id: one-per-document
+  title: One hit for each document
+  level: core
+  concept: top-results
+  story: For `money back`, two of the three hits can come from the same document. Sam would rather see three different documents.
+  task: Change `search` so that each document appears at most once, with its best piece. Still up to three hits, the best first, and only from the limit upwards.
+  hints:
+  - When you walk through the pieces from best to worst, which piece of a document do you meet first?
+  - Remember the titles you have taken. Skip a piece whose title is already there.
+  - 'A set `seen`: add the title when you keep a hit, and test `title not in seen`.'
+  tests:
+  - stdin: ask money back for a wrong payment
+    expect: |-
+      0.68 Refunds, piece 1
+      0.34 Your account, piece 1
+    about: two pieces of one document
+  - stdin: |-
+      ask report a broken bike
+      ask cancel my membership
+    expect: |-
+      0.68 Damaged bikes, piece 2
+      0.58 Stolen bikes, piece 1
+      0.45 Lost property, piece 1
+      0.63 Your account, piece 2
+      0.33 Refunds, piece 1
+    about: two more questions
+  - stdin: |-
+      limit 0.1
+      ask my chain broke
+    expect: |-
+      0.39 Damaged bikes, piece 1
+      0.25 Stolen bikes, piece 1
+      0.22 Lost property, piece 1
+    about: a low limit
+    hidden: true
+  - stdin: |-
+      ask where is the toilet
+      ask I left my hat in the basket
+    expect: |-
+      No answer: please ask the hire desk
+      0.29 Lost property, piece 1
+    about: nothing to show, then one question
+    hidden: true
+  solution: |
+    # file: main.py
+    import sys
+    import torch
+    from minilm import embed
+
+
+    def read_pieces(path):
+        """Returns a list of (title, number, text), one for each paragraph."""
+        pieces = []
+        title = ""
+        number = 0
+        with open(path, encoding="utf-8") as file:
+            for line in file:
+                line = line.strip()
+                if line.startswith("# "):
+                    title = line[2:]
+                    number = 0
+                elif line:
+                    number += 1
+                    pieces.append((title, number, line))
+        return pieces
+
+
+    def search(question, limit):
+        """Returns up to three hits, at most one for each document."""
+        scores = vectors @ embed(question)
+        hits = []
+        seen = set()
+        for i in scores.argsort(descending=True).tolist():
+            title, number, text = pieces[i]
+            if scores[i].item() >= limit and title not in seen:
+                seen.add(title)
+                hits.append((scores[i].item(), title, number))
+        return hits[:3]
+
+
+    pieces = read_pieces("docs.txt")
+    vectors = torch.stack([embed(title + ". " + text) for title, number, text in pieces])
+    limit = 0.25
+    for line in sys.stdin.read().splitlines():
+        command, _, rest = line.partition(" ")
+        if command == "list":
+            found = [(number, text) for title, number, text in pieces if title == rest]
+            if not found:
+                print("No such document")
+            for number, text in found:
+                print(f"{number}. {text}")
+        elif command == "limit":
+            limit = float(rest)
+        elif command == "ask":
+            hits = search(rest, limit)
+            if not hits:
+                print("No answer: please ask the hire desk")
+            for score, title, number in hits:
+                print(f"{score:.2f} {title}, piece {number}")
+    # file: docs.txt
+    # Refunds
+    A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+
+    Refunds go back to the card that paid. It takes a few days.
+
+    # Damaged bikes
+    A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+
+    Do not ride a damaged bike. Leave it at the nearest station and take another one.
+
+    # Stolen bikes
+    If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+
+    # Full stations
+    When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+
+    # Your account
+    To pay with another card, open Payments, press Cards and add the new one.
+
+    To stop being a member, open Profile and press Close account. Open charges must be paid first.
+
+    # Lost property
+    Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+    # file: minilm.py
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import load_file
+    from tokenizers import Tokenizer
+
+    FOLDER = "/models/minilm"
+    tokenizer = Tokenizer.from_file(FOLDER + "/tokenizer.json")
+    tokenizer.no_padding()
+    w = load_file(FOLDER + "/model.safetensors")
+
+
+    def dense(x, name):
+        return x @ w[name + ".weight"].T + w[name + ".bias"]
+
+
+    def norm(x, name):
+        return F.layer_norm(x, (384,), w[name + ".weight"], w[name + ".bias"], 1e-12)
+
+
+    def embed(text):
+        ids = torch.tensor(tokenizer.encode(text).ids)
+        x = (w["embeddings.word_embeddings.weight"][ids]
+             + w["embeddings.position_embeddings.weight"][:len(ids)]
+             + w["embeddings.token_type_embeddings.weight"][0])
+        x = norm(x, "embeddings.LayerNorm")
+        for i in range(6):
+            layer = f"encoder.layer.{i}."
+            q, k, v = [dense(x, layer + "attention.self." + n).view(len(ids), 12, 32).transpose(0, 1)
+                       for n in ("query", "key", "value")]
+            share = torch.softmax(q @ k.transpose(1, 2) / 32 ** 0.5, dim=2)
+            mixed = (share @ v).transpose(0, 1).reshape(len(ids), 384)
+            x = norm(x + dense(mixed, layer + "attention.output.dense"), layer + "attention.output.LayerNorm")
+            y = F.gelu(dense(x, layer + "intermediate.dense"))
+            x = norm(x + dense(y, layer + "output.dense"), layer + "output.LayerNorm")
+        meaning = x.mean(dim=0)
+        return meaning / meaning.norm()
+  wrong:
+  - find: ' and title not in seen'
+    put: ''
+    why: a document can appear twice
+  - find: seen.add(title)
+    put: pass
+    why: the titles are never remembered
+  solutionNotes: Real systems often do the same, or keep at most two pieces of one document, so that one long document cannot fill the whole list.
+- id: test-the-search
+  title: Test the search
+  level: stretch
+  concept: fresh-questions
+  required: false
+  story: Noor will not put the engine in front of members before it is measured.
+  task: 'Handle `check QUESTION|TITLE`: search with the current limit. The result is the title of the first hit, or `none` when there is none. When it is not the wanted title, print `Miss: question (got X, wanted Y)`. After all commands, if there was at least one `check`, print `Right: 6 of 8`.'
+  hints:
+  - How do you split the question from the wanted title?
+  - 'Count two numbers while you read the commands: how many checks, and how many were right. Print the summary after the loop.'
+  - '`question, _, wanted = rest.partition("|")` and `found = hits[0][1] if hits else "none"`.'
+  tests:
+  - stdin: |-
+      check how do I get money back|Refunds
+      check where is the toilet|none
+    expect: 'Right: 2 of 2'
+    about: all right
+  - stdin: |-
+      check my bike was taken|Stolen bikes
+      check do you sell helmets|none
+      check I left my hat in the basket|Lost property
+    expect: |-
+      Miss: my bike was taken (got Damaged bikes, wanted Stolen bikes)
+      Right: 2 of 3
+    about: two misses
+  - stdin: |-
+      limit 0.9
+      check money back|Refunds
+      check hello|none
+    expect: |-
+      Miss: money back (got none, wanted Refunds)
+      Right: 1 of 2
+    about: a limit that hides everything
+    hidden: true
+  - stdin: ask the station has no space
+    expect: 0.40 Full stations, piece 1
+    about: no check, so no summary
+    hidden: true
+  - stdin: |-
+      check there is no space to park the bike|Full stations
+      check cancel my membership|Your account
+    expect: |-
+      Miss: there is no space to park the bike (got Stolen bikes, wanted Full stations)
+      Right: 1 of 2
+    about: a miss on a station question
+    hidden: true
+  solution: |
+    # file: main.py
+    import sys
+    import torch
+    from minilm import embed
+
+
+    def read_pieces(path):
+        """Returns a list of (title, number, text), one for each paragraph."""
+        pieces = []
+        title = ""
+        number = 0
+        with open(path, encoding="utf-8") as file:
+            for line in file:
+                line = line.strip()
+                if line.startswith("# "):
+                    title = line[2:]
+                    number = 0
+                elif line:
+                    number += 1
+                    pieces.append((title, number, line))
+        return pieces
+
+
+    def search(question, limit):
+        """Returns up to three hits, at most one for each document."""
+        scores = vectors @ embed(question)
+        hits = []
+        seen = set()
+        for i in scores.argsort(descending=True).tolist():
+            title, number, text = pieces[i]
+            if scores[i].item() >= limit and title not in seen:
+                seen.add(title)
+                hits.append((scores[i].item(), title, number))
+        return hits[:3]
+
+
+    pieces = read_pieces("docs.txt")
+    vectors = torch.stack([embed(title + ". " + text) for title, number, text in pieces])
+    right = 0
+    asked = 0
+    limit = 0.25
+    for line in sys.stdin.read().splitlines():
+        command, _, rest = line.partition(" ")
+        if command == "list":
+            found = [(number, text) for title, number, text in pieces if title == rest]
+            if not found:
+                print("No such document")
+            for number, text in found:
+                print(f"{number}. {text}")
+        elif command == "limit":
+            limit = float(rest)
+        elif command == "ask":
+            hits = search(rest, limit)
+            if not hits:
+                print("No answer: please ask the hire desk")
+            for score, title, number in hits:
+                print(f"{score:.2f} {title}, piece {number}")
+        elif command == "check":
+            question, _, wanted = rest.partition("|")
+            hits = search(question, limit)
+            found = hits[0][1] if hits else "none"
+            asked += 1
+            if found == wanted:
+                right += 1
+            else:
+                print(f"Miss: {question} (got {found}, wanted {wanted})")
+    if asked:
+        print(f"Right: {right} of {asked}")
+    # file: docs.txt
+    # Refunds
+    A wrong charge can be returned. Open Payments, choose the charge and press Ask for a refund.
+
+    Refunds go back to the card that paid. It takes a few days.
+
+    # Damaged bikes
+    A flat tyre or a broken chain must be reported in the app. Open your trip and press Report a problem.
+
+    Do not ride a damaged bike. Leave it at the nearest station and take another one.
+
+    # Stolen bikes
+    If a bike is taken from you, call the hire desk at once. Then tell the police and keep the trip number.
+
+    # Full stations
+    When every dock is taken, press Extra time in the app. Then ride to the nearest station with a free dock.
+
+    # Your account
+    To pay with another card, open Payments, press Cards and add the new one.
+
+    To stop being a member, open Profile and press Close account. Open charges must be paid first.
+
+    # Lost property
+    Things left in a basket are kept for 30 days. Tell the hire desk the bike number and the time.
+    # file: minilm.py
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import load_file
+    from tokenizers import Tokenizer
+
+    FOLDER = "/models/minilm"
+    tokenizer = Tokenizer.from_file(FOLDER + "/tokenizer.json")
+    tokenizer.no_padding()
+    w = load_file(FOLDER + "/model.safetensors")
+
+
+    def dense(x, name):
+        return x @ w[name + ".weight"].T + w[name + ".bias"]
+
+
+    def norm(x, name):
+        return F.layer_norm(x, (384,), w[name + ".weight"], w[name + ".bias"], 1e-12)
+
+
+    def embed(text):
+        ids = torch.tensor(tokenizer.encode(text).ids)
+        x = (w["embeddings.word_embeddings.weight"][ids]
+             + w["embeddings.position_embeddings.weight"][:len(ids)]
+             + w["embeddings.token_type_embeddings.weight"][0])
+        x = norm(x, "embeddings.LayerNorm")
+        for i in range(6):
+            layer = f"encoder.layer.{i}."
+            q, k, v = [dense(x, layer + "attention.self." + n).view(len(ids), 12, 32).transpose(0, 1)
+                       for n in ("query", "key", "value")]
+            share = torch.softmax(q @ k.transpose(1, 2) / 32 ** 0.5, dim=2)
+            mixed = (share @ v).transpose(0, 1).reshape(len(ids), 384)
+            x = norm(x + dense(mixed, layer + "attention.output.dense"), layer + "attention.output.LayerNorm")
+            y = F.gelu(dense(x, layer + "intermediate.dense"))
+            x = norm(x + dense(y, layer + "output.dense"), layer + "output.LayerNorm")
+        meaning = x.mean(dim=0)
+        return meaning / meaning.norm()
+  wrong:
+  - find: 'if found == wanted:'
+    put: 'if wanted in found or found == "none":'
+    why: a missed answer counts as right
+  - find: |
+      if asked:
+    put: |
+      if True:
+    why: a summary appears without any check
+  solutionNotes: 'Read the misses, not only the count. `my bike was taken` lands on the page about damaged bikes: the texts share much, and only a small margin separates them.'
+debrief:
+  idea: 'A search engine by meaning is four small steps: **cut** the documents into pieces, **embed** each piece once, **compare** each question with that index, and **decide** what is good enough to show. A test with known answers tells you whether your choices help.'
+  cost: The index costs one model run for each piece, once. Each question costs one model run and one dot product for each piece. Twelve pieces are nothing; millions of pieces need an approximate nearest neighbour index. The model must stay the same for the index and the questions.
+  other:
+  - title: Add exact words
+    text: Station names and codes are matched better by exact words. Add a small bonus for shared words, and test whether it helps.
+  - title: Keep the index
+    text: Save the vectors with `torch.save` and the name of the model. Build them again only when a document or the model changes.
+  - title: Answer in words
+    text: Many systems give the best pieces to a large model and ask it to answer only from them. You learn how to ask next, in the lesson on prompts.
+  mistakes:
+  - Embedding all pieces again for every question.
+  - Believing that the first hit always answers the question.
+  - Choosing the limit and judging it with the same questions.
+  - Changing the model and keeping the old vectors.
+  spot: 'You will meet the same shape in help centres, shop search and assistants that answer from company files. Ask: what is one piece, when is the index rebuilt, what happens when nothing fits, and how is it tested?'

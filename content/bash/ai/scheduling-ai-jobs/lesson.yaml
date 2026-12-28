@@ -1,0 +1,300 @@
+id: scheduling-ai-jobs
+title: "Running AI jobs on a schedule"
+tagline: "Tell the computer when to start the job, and write the job so that it works alone, at night."
+minutes: 35
+concepts: [cron-line, bare-environment, job-chain, one-run-at-a-time]
+requires: [ai-answers-keys-and-costs]
+goals:
+  - "Read a `cron` line: five time fields and a command"
+  - Write a job that does not depend on your terminal, your folder, your PATH or your key
+  - Chain the steps of a job, log each one, and stop at the first step that fails
+  - Keep a second run from starting while the first one is still going, with `flock -n`
+example:
+  output: "2026-06-01 02:00 prep ok\n2026-06-01 02:00 train ok\n2026-06-01 02:00 check ok\nlast run: ok\n"
+  lines:
+    "1": "The first line says: this file is a Bash script."
+    "2": "A comment for people: what the job is."
+    "3": "A comment: smalltrain is a stand-in for a real training program."
+    "4": "A function that plays the training program."
+    "5": "awk does the arithmetic. n is the number of epochs, and rate is the size of each step."
+    "6": "For each epoch, it measures the loss on four points of the line 2x + 1."
+    "7": "Prints the epoch and the loss, then moves the weight and the bias a little."
+    "8": "End of the function."
+    "9": "Writes a small list of titles, with one title twice. The data of the job."
+    "10": "A fixed text for the time. A real job would ask the clock, but then its output would change on every run."
+    "11": "A function step runs one step of the job and writes one line into the log."
+    "12": "The first word is the name of the step."
+    "13": "shift removes it, so that the rest is the command itself."
+    "14": "Runs the command with all its words, and throws its screen text away. A good status means: the step worked."
+    "15": "Then the log gets a line with ok."
+    "16": "Otherwise..."
+    "17": "...the log gets a line with FAILED..."
+    "18": "...and step ends with a status that is not 0."
+    "19": "End of the if."
+    "20": "End of the function."
+    "21": "Step 1: clean the titles. sort -u keeps each title once."
+    "22": "Step 2: train for 5 epochs with the rate 0.05. The text goes into train.log."
+    "23": "Step 3: check the result. The last loss must be below 1. awk ends with status 0 when it is."
+    "24": "Runs the three steps one after the other. && means: go on only when the one before worked."
+    "25": "Everything worked: the status file says ok."
+    "26": "Otherwise..."
+    "27": "...the status file says failed."
+    "28": "End of the if."
+    "29": "Shows the log of the night."
+    "30": "Shows the status in one line."
+demos:
+  chain-fail: { output: "2026-06-01 02:00 prep ok\n2026-06-01 02:00 train ok\n2026-06-01 02:00 check FAILED\nlast run: failed\n" }
+  explain: { output: "minute: at 30, hour: at 2, day-of-month: every, month: every, weekday: every\nminute: at 0, hour: at 6, day-of-month: every, month: every, weekday: at 1-5\nminute: every 15, hour: every, day-of-month: every, month: every, weekday: every\nminute: at 0, hour: at 3, day-of-month: every, month: every, weekday: at 0\n" }
+  validate: { output: "ok\nbad: minute 60 is out of range\nbad: hour 25 is out of range\nbad: no command\nbad: hour two is not a number\n" }
+  bare-env: { output: "--- in my terminal\nkey: demo-key-1234\nsmallai: found\n--- the way cron starts it (empty environment, short PATH)\nkey: missing\nsmallai: NOT found\n" }
+  lock: { output: "second run: skipped, the first one is still going\nthe job ran\nafter the first one is done:\nthe job ran\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: cron-line
+    prompt: "Ines wants the chain to run at two o'clock every night while she sleeps. What does the computer need?"
+    options:
+      - { text: "A person who types the command at two o'clock", why: "That is exactly what Ines wants to avoid.", mistake: person-types }
+      - { text: "A list of times and commands that a program on the computer reads and follows", correct: true }
+      - { text: "A script with a very long sleep in it", why: "A sleep loop dies with the terminal, and the first reboot ends it.", mistake: long-sleep }
+    explain: "On Linux, a program called cron reads such a list, the crontab, and starts each command at its time."
+  - id: field-order
+    type: choice
+    concept: cron-line
+    prompt: "What does the line `30 2 * * * /home/ines/ai/nightly.sh` say?"
+    options:
+      - { text: "Run the script every day at 02:30", correct: true }
+      - { text: "Run the script on the 30th of February", why: "The first two fields are not a date. Which fields are the minute and the hour?", mistake: fields-as-date }
+      - { text: "Run the script every 30 hours", why: "Hours are the second field, and it says 2.", mistake: fields-as-interval }
+    explain: "The fields are minute, hour, day of the month, month and weekday. A star means every. The command comes after them."
+  - id: cron-out
+    type: output
+    concept: cron-line
+    prompt: "What does this print?"
+    code: |
+      echo "30 2 * * * /home/ines/ai/nightly.sh" | awk '{ print $2 ":" $1 }'
+    answer: "2:30"
+    hint: "$1 is the first field, the minute."
+    explain: "The hour is the second field and the minute is the first, so it prints 2:30."
+  - id: weekday-line
+    type: choice
+    concept: cron-line
+    prompt: "Which line runs at 06:00 from Monday to Friday?"
+    options:
+      - { text: "`0 6 1-5 * * /home/ines/ai/report.sh`", why: "The third field is the day of the month. This is the 1st to the 5th.", mistake: dom-for-weekday }
+      - { text: "`6 0 * * 1-5 /home/ines/ai/report.sh`", why: "The minute comes first. This one runs at 00:06.", mistake: minute-hour-swapped }
+      - { text: "`0 6 * * 1-5 /home/ines/ai/report.sh`", correct: true }
+    explain: "Minute 0, hour 6, any day of the month, any month, and weekdays 1 to 5 (Monday is 1)."
+  - id: step-line
+    type: choice
+    concept: cron-line
+    prompt: "What does `*/15 * * * * /home/ines/ai/check.sh` do?"
+    options:
+      - { text: "Runs the script at every minute that fits 15, so four times an hour", correct: true }
+      - { text: "Runs the script once, at 15 minutes past midnight", why: "That would be 15 0 * * *. The slash means every, not at.", mistake: slash-is-at }
+      - { text: "Runs the script every 15 hours", why: "The slash stands in the minute field.", mistake: slash-in-hours }
+    explain: "*/15 in the minute field means every 15 minutes: at 0, 15, 30 and 45."
+  - id: env-out
+    type: output
+    concept: bare-environment
+    prompt: "The key is set in the terminal. What does this print?"
+    code: |
+      export LIBRARY_AI_KEY=demo-key-1234
+      env -i PATH=/usr/bin:/bin bash -c 'echo "key: ${LIBRARY_AI_KEY:-missing}"'
+    answer: "key: missing"
+    hint: "env -i starts the command with an empty environment."
+    explain: "cron starts jobs in this way. Nothing from your terminal is there: no key, no variables, a short PATH."
+  - id: bug-relative
+    type: bug
+    concept: bare-environment
+    prompt: "The script works in the terminal, and fails under cron with: sort: cannot read: titles.txt. Which line is the cause?"
+    code: |
+      #!/bin/bash
+      # nightly job
+      sort -u titles.txt > clean.txt
+    line: 3
+    hint: "Which folder does cron start the job in?"
+    explain: "cron starts a job in the home folder, not in the folder of the script. Use full paths, or begin with cd and a full path."
+  - id: lock-out
+    type: output
+    concept: one-run-at-a-time
+    prompt: "A first run holds the lock for 0.4 seconds. What does this print?"
+    code: |
+      flock -n lock.file sleep 0.4 &
+      sleep 0.1
+      flock -n lock.file echo "ran" || echo "busy"
+      wait
+    answer: "busy"
+    hint: "-n means: do not wait for the lock."
+    explain: "The second flock cannot get the lock and ends with a status that is not 0, so the busy line runs."
+  - id: chain-out
+    type: output
+    concept: job-chain
+    prompt: "Step b fails. What does the chain print?"
+    code: |
+      a() { return 0; }
+      b() { return 1; }
+      c() { echo "c ran"; }
+      if a && b && c; then echo "ok"; else echo "failed"; fi
+    answer: "failed"
+    hint: "&& goes on only when the command before it worked."
+    explain: "b fails, so c is never started, and the else branch runs."
+  - id: log-blank
+    type: blank
+    concept: job-chain
+    prompt: "Fill the gap so that cron's lines have no screen to go to, and both streams are added to the log."
+    code: |
+      { echo "out"; echo "err" >&2; } >> nightly.log ____
+      wc -l < nightly.log
+    accept: ["2>&1"]
+    hint: "Stream 2 goes where stream 1 goes."
+    explain: "cron has no screen. At the end of a cron line, >> file 2>&1 keeps everything in a file."
+  - id: order-script
+    type: order
+    concept: bare-environment
+    prompt: "Make a job script, make it runnable, and run it. Put the lines in order."
+    lines:
+      - "mkdir -p jobs"
+      - "printf '#!/bin/bash\\necho \"job ran\"\\n' > jobs/nightly.sh"
+      - "chmod +x jobs/nightly.sh"
+      - "jobs/nightly.sh"
+    hint: "A folder, a file, a right to run, and then the run."
+    explain: "It prints job ran. Without chmod +x, the last line would be refused."
+  - id: why-log
+    type: choice
+    concept: job-chain
+    prompt: "Why does every step of the nightly job write a line into a log?"
+    options:
+      - { text: "Because bash needs a log to run a function", why: "Bash does not need it.", mistake: log-needed }
+      - { text: "In the morning, the log is the only way to see which step failed and when", correct: true }
+      - { text: "To make the steps run in the right order", why: "The order comes from the script itself.", mistake: log-orders }
+    explain: "Nobody sees the screen of a job at night. The log carries what happened."
+exercises:
+  - id: read-the-line
+    title: When does it run?
+    level: warm-up
+    concept: cron-line
+    story: "Ines has a file of cron lines, and wants to know which jobs run every day at a fixed time."
+    task: "Each input line is a cron line. If the minute and the hour are numbers and the other three time fields are `*`, print the time as `HH:MM`, for example `02:30`. For every other line print `not daily`."
+    hints:
+      - "Which fields must be a star, and which a number?"
+      - "awk can test the fields with == and with a pattern for numbers."
+      - "`$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 == \"*\" && $4 == \"*\" && $5 == \"*\"` and printf %02d."
+    tests:
+      - { stdin: "30 2 * * * /x/nightly.sh\n0 14 * * 1-5 /x/report.sh\n*/15 * * * * /x/check.sh\n", expect: "02:30\nnot daily\nnot daily", about: "a daily, a weekday and a repeating line" }
+      - { stdin: "0 0 * * * /x/a\n", expect: "00:00", about: "midnight" }
+      - { stdin: "5 23 * * * a b c\n", expect: "23:05", hidden: true, about: "a command with several words" }
+    solutionNotes: "The star is the only part that says every. A script that reads cron lines must handle the others too, even if only to say that it does not."
+  - id: check-line
+    title: A line that cannot work
+    level: core
+    concept: cron-line
+    story: "Wren found a cron line with the hour 25. It never ran, and nothing said so."
+    task: "Each input line is a cron line, with `*` or a whole number in each time field. Print `ok` for a good line. Print `bad: no command` when the line has fewer than 6 words. Print `bad: minute M is out of range` when the minute is above 59, and `bad: hour H is out of range` when the hour is above 23. Check the minute first."
+    hints:
+      - "How many words does a good line have at least, and which awk variable counts them?"
+      - "Test NF first, then the minute, then the hour. A star is allowed everywhere."
+      - "`if (NF < 6) { print \"bad: no command\"; next }` and one if for each of the two fields."
+    tests:
+      - { stdin: "0 2 * * * /x/n.sh\n60 2 * * * /x/n.sh\n0 25 * * * /x/n.sh\n", expect: "ok\nbad: minute 60 is out of range\nbad: hour 25 is out of range", about: "a good line and two with wrong numbers" }
+      - { stdin: "* * * * * /x/a\n59 23 * * * /x/a\n", expect: "ok\nok", about: "stars and the highest allowed values" }
+      - { stdin: "0 2 * * *\n", expect: "bad: no command", hidden: true, about: "a line without a command" }
+    solutionNotes: "A check that is run before the line goes into the crontab is cheaper than a night that never happens."
+  - id: one-at-a-time
+    title: Not twice at once
+    level: stretch
+    required: false
+    concept: one-run-at-a-time
+    story: "Last night's job took longer than usual, and cron started the next one on top of it."
+    task: "The first run is started in the background, and the second run starts 0.1 seconds later. Use `flock -n lock.file` so that the second run does not start while the first one is going. It prints `skipped: another run is going` instead."
+    hints:
+      - "Which command gives a lock to only one run?"
+      - "flock -n lock.file followed by the command. -n means: do not wait."
+      - "`flock -n lock.file bash job.sh &` for the first, and `flock -n lock.file bash job.sh || echo \"skipped: another run is going\"` for the second."
+    mustUse: [{ pattern: "\\bflock\\b", say: "Use flock for the lock." }]
+    tests:
+      - { expect: "skipped: another run is going\njob ran", about: "two starts, one run" }
+    solutionNotes: "The lock belongs to the file and not to the script, so two different scripts can share it. When the first run ends, the lock is free again."
+ownWords:
+  prompt: "Explain to Ines how the nightly chain is started by itself, and what the job must not depend on."
+  model: "A crontab line has five time fields, minute, hour, day of the month, month and weekday, and then the command. cron starts the command with a small environment: another folder, a short PATH and none of my variables, so the script uses full paths and gets its key and settings in a way that works there. The steps run one after the other with &&, each writes a line into the log, and the first failure stops the chain and writes failed into a status file. flock -n keeps a second run from starting while the first one is still going."
+check:
+  - id: c-time
+    type: choice
+    concept: cron-line
+    prompt: "Which line runs every day at 23:45?"
+    options:
+      - { text: "`23 45 * * * /x/job.sh`", why: "The minute comes first. This one means minute 23 and hour 45, which does not exist.", mistake: minute-hour-swapped }
+      - { text: "`45 23 * * * /x/job.sh`", correct: true }
+      - { text: "`* 23:45 * * * /x/job.sh`", why: "A field holds one number or a pattern, not a time with a colon.", mistake: colon-time }
+    explain: "The order is minute, hour: 45 23."
+  - id: c-env
+    type: output
+    concept: bare-environment
+    prompt: "A script tests a variable under an empty environment. What does this print?"
+    code: |
+      export MODE=night
+      env -i bash -c 'echo "mode: ${MODE:-unset}"'
+    answer: "mode: unset"
+    hint: "env -i removes every variable."
+    explain: "The variable MODE does not exist in the empty environment, so the standard text is used."
+  - id: c-chain
+    type: output
+    concept: job-chain
+    prompt: "Step b is the one that fails. What does this print?"
+    code: |
+      a() { echo "a"; }
+      b() { echo "b"; return 1; }
+      c() { echo "c"; }
+      a && b && c
+      echo "status: $?"
+    answer: "a\nb\nstatus: 1"
+    hint: "c never starts. The status is the one of the last command that ran."
+    explain: "b fails with status 1, c is skipped, and && gives the status of b."
+  - id: c-bug
+    type: bug
+    concept: bare-environment
+    prompt: "The job works when Ines types it, and fails under cron with: smallai: command not found. Which line is the cause?"
+    code: |
+      #!/bin/bash
+      # nightly job, started by cron
+      cd /home/ines/ai || exit 1
+      smallai model.txt < titles.txt > guess.txt
+    line: 4
+    hint: "Where does cron look for a program, and where does Ines's terminal?"
+    explain: "smallai lives in a folder that is in Ines's PATH but not in cron's short one. Write its full path, or set the PATH at the top of the script."
+  - id: c-blank
+    type: blank
+    concept: one-run-at-a-time
+    prompt: "Fill the gap so that the command does not wait for a lock that is taken."
+    code: |
+      flock ____ lock.file echo "ran"
+    accept: ["-n"]
+    hint: "One letter, for no wait."
+    explain: "-n gives up at once when the lock is taken. Without it, flock waits."
+  - id: c-order
+    type: order
+    concept: job-chain
+    prompt: "Run two steps and write the status. Put the lines in order."
+    lines:
+      - "prep() { true; }"
+      - "if prep && echo \"train\"; then"
+      - "  echo \"ok\" > last-run.txt"
+      - "fi"
+      - "cat last-run.txt"
+    hint: "The function first, then the if with its body, then fi, then the file is shown."
+    explain: "The steps work, so the file says ok."
+  - id: c-lock
+    type: choice
+    concept: one-run-at-a-time
+    prompt: "Why does a nightly job need a lock?"
+    options:
+      - { text: "So that cron can find it", why: "cron finds the job by its line.", mistake: lock-for-cron }
+      - { text: "A slow night must not start the next run on top of it, with both writing the same files", correct: true }
+      - { text: "So that the job can run faster", why: "A lock changes no speed.", mistake: lock-faster }
+    explain: "Two runs at once may write into the same log and model files, and one spoils the other."
+references:
+  - { title: "man7.org: crontab(5)", url: "https://man7.org/linux/man-pages/man5/crontab.5.html" }
+  - { title: "man7.org: flock(1)", url: "https://man7.org/linux/man-pages/man1/flock.1.html" }
+  - { title: "Wikipedia: Cron", url: "https://en.wikipedia.org/wiki/Cron" }

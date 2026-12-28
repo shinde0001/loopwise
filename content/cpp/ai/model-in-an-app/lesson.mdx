@@ -1,0 +1,253 @@
+=== open | One line, typed by a tired person
+
+The model for the queue is good, and it lies in a file. The night shift at the valley station wants to try it. Somebody types how many visitors they expect in the busiest hour, and the program says how long the queue at the gate will be.
+
+<Say who="Rafael" role="control room">I tried your test program at the end of my shift. I typed 300, but with the letter O in place of the zeros. My fingers do this at night. The screen said: queue about 1 minute.</Say>
+
+<Say who="Edda" role="chief engineer">And did the program say that something was strange?</Say>
+
+<Say who="Rafael" role="control room">No. It was very polite about it. I almost sent the second gate home.</Say>
+
+<Ask id="open-guess" />
+
+The model is right, the weights are right, and still the station would have had one gate for a full day. Today you build what is missing around the model.
+
+=== understand | Four steps around a model
+
+### The model is one part of a kitchen
+
+A restaurant has a wonderful cook. The cook can cook, and that is all they do. Somebody has to open the kitchen in the morning, look at the vegetables before they are used, decide which plates may leave, and write down what was served. Without these people, a wonderful cook makes a bad restaurant.
+
+A model is the cook. The program around it has four jobs, and each one becomes a function:
+
+| Step | Question | If the answer is no |
+|---|---|---|
+| **load** | Is the right model there, and complete? | no model today: Rafael decides, as before |
+| **prepare** | Is the input a number that the model can know? | Rafael decides |
+| **predict** | (no question, only the calculation) | |
+| **decide** | May we act on this prediction? | Rafael decides |
+
+A fifth thing goes with all four: a **log**, a file in which the program writes down what it decided.
+
+### One request, by hand
+
+The model file says: mean 250, spread 100, weight 2, bias 6. The training has seen busiest hours from 100 to 400 visitors. The company rule says: **8 minutes or more, open the second gate.** Somebody types **300**.
+
+1. **prepare**: "300" is a number, and it lies between 100 and 400. x = (300 - 250) / 100 = **0.5**.
+2. **predict**: p = 2 * 0.5 + 6 = **7** minutes.
+3. **decide**: 7 is below 8. **One gate is enough.**
+4. **log**: model 1, input "300", p 7.0, one gate.
+
+<Ask id="hand-request" />
+
+### Predicting is not deciding
+
+`predict` and `decide` look like one step, but they belong to different people. The prediction comes from the data. The decision comes from the company: from 8 minutes on, a second gate. If the company changes the rule to 6 minutes, the model stays the same.
+
+<Ask id="which-function" />
+
+This border also protects you. If a file is damaged and the weight is 200 in place of 2, the prediction for 300 visitors is 106 minutes. `decide` stops it, because no queue is longer than 20 minutes. The model can be wrong, and the answer is still not absurd.
+
+### What if the model is not there?
+
+A file can be missing. A disk can be full. For such days the program needs a plan that works **without** the model. This plan is called the **fallback**. A good fallback is nearly always the way in which people worked before.
+
+<Code name="no-model" title="A day without a model" edit />
+
+<Ask id="missing-model" />
+
+### The memory of the program
+
+One day, somebody will ask: "Why did we open the second gate on that Tuesday?" A program that only prints an answer has forgotten it by then. A **log** line for each request answers the question:
+
+```text
+model 1, input "400", p 9.0, second gate
+```
+
+It holds the **version** of the model, the **input** as it was typed, the **prediction** and the **decision**. With these four, you can calculate everything again, months later.
+
+<Ask id="log-content" />
+
+A log is also dangerous, because many people can read it and copies of it live long. So it does not hold names, addresses or ticket numbers of visitors.
+
+<Ask id="log-private" />
+
+<Note>
+
+**The idea in three lines**
+
+- A model needs a program around it: load, prepare, predict, decide, and a log.
+- The model predicts, the rules of the company decide, and a person takes over when something is strange.
+- The log keeps the version, the input, the prediction and the decision, but no private data.
+
+</Note>
+
+=== inside | How "3OO" became one minute
+
+This is roughly what Rafael had on their screen:
+
+<Code name="one-big-main" title="Everything in one place, nothing checked" edit />
+
+`std::stof` reads a number from the start of a text. For `"3OO"` it reads the 3 and stops at the first letter O, and it does not complain. So 3 visitors were scaled to -2.47, the line gave 1.1 minutes, and the screen said that one gate is enough. For an empty text, `std::stof` throws an exception, and the code above turned that into 0 visitors: also a quiet wrong answer.
+
+`std::stof` can also tell you **where it stopped**, if you give it a place for this number:
+
+```cpp
+std::size_t used = 0;
+float visitors = std::stof(text, &used);
+if (used != text.size()) {
+    // something is left behind the number
+}
+```
+
+`used` is the number of characters that belong to the number. If it is smaller than the whole text, something was left. A text with no number at all makes `std::stof` throw, and `prepare` catches that and says "refused".
+
+<Ask id="blank-end" />
+
+<Ask id="predict-stof" />
+
+### Not a number, or not a number that makes sense
+
+Look at the check in the example: `!(visitors >= m.lowest && visitors <= m.highest)`. Why not simply `visitors < m.lowest || visitors > m.highest`? Because `std::stof` also reads the text `"nan"` (short for "not a number"), and every comparison with `nan` is false. The simple form lets `nan` pass. The form with `!(... && ...)` refuses it, because "inside the range" is false for `nan`. Ask for what you accept, and refuse everything else.
+
+### A test before the doors open
+
+One mistake is still possible: the file is complete, the version is right, and the numbers are wrong, because somebody mixed up two lines. Each number alone looks fine. So the program can ask the model two questions with **known answers** before it starts:
+
+<Code name="self-test" title="Two questions with known answers" edit />
+
+This is a **self-test**. It takes no noticeable time, and it finds a wrong file, a forgotten scaling and a changed `predict`. The known answers were written down right after the training: 100 visitors gave 3 minutes, and 400 gave 9.
+
+<Deeper title="For the curious: one program, or a service?">
+
+Our program has the model inside. Many companies put the model into a program of its own, a **service**: other programs send it a request over the network and get the prediction back. A new model is then installed in one place only. The price is that the network can fail, so the fallback becomes even more important.
+
+A careful way to start is a **shadow run**: the program gets every real request and writes its decision into the log, but nobody acts on it. Rafael works as before. After some weeks, you compare the log with what Rafael really did.
+
+</Deeper>
+
+=== read | The whole program
+
+It is the longest program of this level so far, and each function is short. Read `handle` first: it is the way of one request. Then look at the functions that it calls.
+
+<Read />
+
+<Code name="example" title="Load, prepare, predict, decide, log" edit />
+
+Four requests: two answers and two refusals. The user sees the same sentence twice, "Rafael decides." The log shows the input of each request, so you can see the letters in one and the extra zero in the other. Now change the weight in the model text from `2` to `200`. Which function saves the station, and how does the log line change?
+
+=== predict | What will the program do?
+
+<Ask id="predict-decide" />
+
+<Ask id="predict-log" />
+
+<Ask id="bug-load-each" />
+
+<Ask id="order-steps" />
+
+=== write | A program that you can talk to
+
+This version reads what you type, one request in each line, until the input ends:
+
+<Talk name="write-it" title="Visitors expected" />
+
+<Try>
+
+- Type the numbers 100 and 400, then 99 and 401. Where exactly is the border?
+- Type a number with a space behind it. Is it refused? Is that what you want? `std::stof` skips spaces in front of a number, but not behind it.
+- Type `nan`, and then `1e2`. Which one is refused, and why is the other one accepted?
+- Add the function `decide` with the limit of 8 minutes. With this model and this range, which answers can it give? Why is it still useful?
+- Print the version of the model in each answer.
+
+</Try>
+
+=== solve | Build the parts
+
+<Exercise id="decide-gates" />
+
+<Exercise id="prepare-text" />
+
+<Exercise id="whole-day" />
+
+=== judge | Use it well
+
+### How much program does a model need?
+
+- **For your own experiment**: a `main` and a `std::cout` are enough. Throw it away afterwards.
+- **For other people**: checked inputs, clear messages, a fallback and a log. Always.
+- **When it acts alone**, without a person who looks at each answer: also hard limits in `decide`, a self-test, and a switch with which a person can turn it off.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The rule hides inside the model">
+
+Somebody trains the model with queues that were already cut at 20 minutes by a barrier. Now the limit of the old gate is mixed into the weights, and nobody can change it. Train with what was measured, and put the limit into `decide`.
+
+</Trap>
+
+<Trap title="A default value that nobody sees">
+
+"If the file is missing, use weight 0 and bias 6." The program says 6 minutes on every day, quietly, for weeks. A fallback must be visible: on the screen, in the log, and best in both.
+
+</Trap>
+
+<Trap title="Only the good answers are logged">
+
+If refused requests leave no line, the log looks perfect. But the refusals are the most useful part. Many of them on one day can mean that the input has changed, and this is the topic of the next lesson.
+
+</Trap>
+
+<Trap title="The log believes the user">
+
+A user types a text, and it goes into the log. If this text could contain a line break, somebody could write a false log line. `std::getline` reads only one line and removes its line break, so it is safe here. If the text comes from the network, check it before you write it down.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Online shops**: a model suggests, and rules decide. A product that is sold out is not shown, whatever the model says.
+- **Cars that help with driving**: the model sees a line on the road, and simpler code limits how strongly the car may steer.
+- **Banks**: a model marks a strange payment. A person or a fixed rule decides whether it is stopped, and the reason is stored.
+
+### Interview questions
+
+<Interview q="How would you structure a program that uses a trained model?">
+I load the model once at the start, check version and size, and run a small self-test. For each request there are separate steps: validate and prepare the input, predict, and apply the business rules. Every step can say no, and then a defined fallback is used. Each decision is logged with the model version, the input and the result.
+</Interview>
+
+<Interview q="What do you log for each prediction, and what do you leave out?">
+The model version, the inputs or a reference to them, the raw prediction, the final decision and whether a fallback was used. I leave out everything that identifies a person and is not needed to explain the decision. How long logs may be kept is a rule that the company must set.
+</Interview>
+
+<Interview q="The model service is down. What should the application do?">
+It should notice this quickly, use a fallback that does not depend on the model, such as a simple rule or a person, and make the situation visible. It should not wait forever, and it should not invent a prediction.
+</Interview>
+
+### What this connects to
+
+**`std::optional`** and **exceptions** gave you functions that can say "no value". `load` comes from **saving and loading a model**, and `prepare` from **predicting on new data**. The log that you write today becomes the raw material of the next lesson.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The night shift has used the program for a week. Two nights had letters in place of zeros, and both times Rafael decided. The log has one line for every request.
+
+<Say who="Rafael" role="control room">It works. Then we put it on every screen and never think about it again?</Say>
+
+<Say who="Edda" role="chief engineer">A normal program does the same on every day until somebody changes it. A model is different. Nobody touches it, and it can still become wrong.</Say>
+
+<Say who="Rafael" role="control room">How can it become wrong if nobody touches it?</Say>
+
+<Say who="Edda" role="chief engineer">Because everything around it moves.</Say>
+
+**Next time:** drift, and how to notice that the world has changed.
+
+<Finish />

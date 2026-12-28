@@ -1,0 +1,243 @@
+=== open | Monday, nine o'clock
+
+The chat help has a budget and a ceiling. On Monday at nine, half the city asks at once, and the company that rents you the model is busy too.
+
+<Say who="Sam" role="hire desk">The help box shows `Error 529` to members. One of them asked me whether their money is gone.</Say>
+
+<Ask id="open-guess" />
+
+<Say who="Priyanka" role="maintenance">A program that calls another computer must expect a no. We decide before it happens what we do then.</Say>
+
+=== understand | Which no is it?
+
+### Errors have numbers
+
+When a web service cannot do what you ask, it answers with a **status number**. These are the ones you are likely to meet:
+
+| Status | Meaning | Try again? |
+|---|---|---|
+| 400 | the request is badly formed or too long | no: change the request |
+| 401 | the key is missing or wrong | no: fix the key |
+| 403, 404 | not allowed, or no such model | no |
+| 413 | the request is too large | no: send less |
+| 429 | too many requests, or a spending cap | yes, after a wait, if it is the rate |
+| 500 | the service has a fault | yes, after a wait |
+| 504 | the request took too long | yes, after a wait |
+| 529 | the service is overloaded (this number is used by some providers) | yes, after a wait |
+
+Also possible: **no answer at all**, because the network broke or the time ran out. That is worth another try too.
+
+<Ask id="status-family" />
+
+### Wait longer each time
+
+If a busy service gets the same request again at once, from thousands of programs, it becomes busier. So the program **waits**, and doubles the wait after each failure: 1, 2, 4 seconds. This is **exponential backoff**. If the service says how long to wait, in the `retry-after` header, use that. And stop after a few tries.
+
+Think of a busy phone line. You do not redial every second for an hour. You wait a little, then longer, and in the end you write a letter.
+
+<RetryLabDeep />
+
+### When no try works
+
+Then your program still owes the member something: a **fallback**. Here it is easy: the search of the last lessons runs on your own server and can show the help page.
+
+<Note>
+
+**The idea in three lines**
+
+Some errors pass with time, others stay until you change the request.\
+Retry only the first kind, with growing waits and a limit on tries.\
+When there is no good reply, give an honest message and something that still helps.
+
+</Note>
+
+=== inside | A service that fails on purpose
+
+A real service fails when you do not expect it. To practise, use a **stand-in** that fails when told: `flaky.py`. `FlakyService("529", "ok")` fails once and then answers. Its errors are exceptions of the class `ServiceError`.
+
+<Code name="one-try" title="One try, one apology" />
+
+<Ask id="predict-catch" />
+
+Now with a retry loop. No program here really sleeps: it prints the wait that a real one would take.
+
+<Code name="retry" title="Retry with growing waits" />
+
+Watch the wait grow and stop growing:
+
+<Trace name="inside" />
+
+<Ask id="waits" />
+
+<Ask id="retry-after" />
+
+### The same with a real service
+
+Anthropic's Python package already retries: by default twice, when a retry can help. You set the number and the time limit, and catch what is left. **Not run here: needs the internet and a paid key.**
+
+```python
+import anthropic
+
+client = anthropic.Anthropic(timeout=20.0, max_retries=2)
+
+try:
+    response = client.messages.create(
+        model="claude-opus-5-6", max_tokens=1024, messages=messages
+    )
+except anthropic.RateLimitError as error:
+    print("slow down, advised wait:", error.response.headers.get("retry-after"))
+except anthropic.APIStatusError as error:
+    print("the service said no:", error.status_code)
+except anthropic.APIConnectionError:
+    print("no answer: network or time limit")
+```
+
+The order matters: the special case `RateLimitError` stands before the general `APIStatusError`.
+
+<Ask id="stacked" />
+
+<Deeper title="For the curious: jitter and circuit breakers">
+
+If many programs fail at the same moment and all wait exactly 1 second, they all return at the same moment. A small random part in each wait, called **jitter**, spreads them out. A **circuit breaker** goes further: after several failures it stops calling for a while and uses the fallback at once. You build a small one in the stretch exercise.
+
+</Deeper>
+
+=== read | Decide in one place
+
+This program holds the decision as one function, so that every part of the system behaves alike.
+
+<Read />
+
+What would `plan(529, 2)` answer? Say it first, then add the case.
+
+<Code name="example" title="Retry, wait or give up" edit />
+
+=== predict | What happens to the member
+
+First the errors that never pass, then one that passes too late:
+
+<Code name="kinds" title="Three failing services" />
+
+With `401` and `400` there is one call and no retry. With a long overload, there are four calls, then the program stops. Now what the member sees:
+
+<Code name="fallback" title="A fallback that still helps" />
+
+<Ask id="fallback-why" />
+
+<Ask id="log-what" />
+
+A call can succeed and still give a reply that must not be shown:
+
+<Code name="bad-reply" title="No error, but no good answer" />
+
+<Ask id="cut-check" />
+
+<Ask id="check-empty" />
+
+<Ask id="bug-loop" />
+
+=== write | Break it yourself
+
+Change the script of the stand-in and watch the program react.
+
+<Code name="write-it" title="Your own bad day" edit />
+
+<Try>
+
+- Use `FlakyService("529", "529", "529", "529")`. How many calls, and what is printed at the end?
+- Put `"401"` first. How many calls now?
+- Change `tries=4` to `tries=2` in the call of `ask_with_retry`.
+- Add `504` twice. Does the program retry it?
+
+</Try>
+
+=== solve | Be ready for Monday
+
+<Exercise id="retry-or-not" />
+
+<Exercise id="wait-longer" />
+
+<Exercise id="circuit-breaker" />
+
+=== judge | Use it well
+
+### What to do with each kind
+
+| The trouble | The program | The team |
+|---|---|---|
+| 429, 500, 504, 529, no answer | wait and retry, then fall back | watch how often it happens |
+| 400, 413 | do not retry, fall back | fix the code that builds the request |
+| 401, 403 | do not retry, fall back | check the key and the account at once |
+| cut, declined or empty reply | do not show it | look at the prompt and the limits |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Catching everything and saying nothing">
+
+`except Exception: pass` hides a wrong key for weeks. Catch the errors you know, and log them.
+
+</Trap>
+
+<Trap title="Making the member wait too long">
+
+Four tries with long timeouts can take minutes. A person at a screen needs an answer or a fallback in seconds. Background jobs may wait longer.
+
+</Trap>
+
+<Trap title="Retrying an action that was already done">
+
+Asking for text twice costs money but changes nothing. If a call also **does** something, such as sending a mail, find out whether it happened before you repeat it.
+
+</Trap>
+
+<Trap title="Never testing the failures">
+
+The error paths run only on bad days. Use a stand-in like this one in your tests, so that they also run on good days.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every program that calls a service**: payments, maps, mail.
+- **Your phone**, when an app says it will try again.
+- **Big systems** combine retries, circuit breakers and fallbacks so that one slow part does not stop the rest.
+
+### Interview questions
+
+<Interview q="Which errors of an API would you retry?">
+Those that can pass: rate limits, server faults, overload, timeouts and broken connections, with exponential backoff, jitter and a maximum number of tries, honouring retry-after. I would not retry invalid requests or authentication errors.
+</Interview>
+
+<Interview q="What is a fallback, and give an example for an AI feature.">
+A simpler path used when the main one fails. For an AI help box: show the documents found by the search with an honest message, or pass the question to a person.
+</Interview>
+
+<Interview q="The provider's SDK retries automatically. Is your own retry loop still a good idea?">
+Usually not. Loops multiply each other. Configure the SDK's retries and timeout, and handle what it gives back to you with logging and a fallback.
+</Interview>
+
+### What this connects to
+
+Rate limits and budgets come from the last lesson, the fallback from your search engine, and `try` with your own exceptions from Python Intermediate.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | A new model arrives
+
+The help box now stays polite on bad days. You can search, ask a rented model, count the cost and handle its failures.
+
+Then a message from the provider: the model you use will be replaced by a newer one.
+
+<Say who="Noor" role="data work">Newer is not the same as better for us. And our own models change too. Which version answered that member last week?</Say>
+
+<Say who="Amara" role="servers">If you cannot tell, you cannot go back.</Say>
+
+**Next time:** versions of models.
+
+<Finish />

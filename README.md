@@ -11,19 +11,32 @@ Loopwise is a learning platform for C, C++, Python, Bash and Rust. It is made fo
 | Language | Beginner | Intermediate | Advanced | AI & Real Work | Projects and challenges |
 |---|---|---|---|---|---|
 | **C** | 41 lessons | 36 lessons | 31 lessons | 35 lessons | 19 |
-| **C++** | 41 lessons | 37 lessons | 36 lessons | *planned* | 18 |
-| **Python** | 42 lessons | 38 lessons | 31 lessons | *planned* | 22 |
-| **Bash** | 33 lessons | 33 lessons | 23 lessons | *planned* | 21 |
+| **C++** | 41 lessons | 37 lessons | 36 lessons | 39 lessons | 21 |
+| **Python** | 42 lessons | 38 lessons | 31 lessons | 41 lessons | 25 |
+| **Bash** | 33 lessons | 33 lessons | 23 lessons | 15 lessons | 23 |
 | **Rust** | 40 lessons | 36 lessons | 30 lessons | *planned* | 11 |
 
-**563 lessons** in total. Every example, answer and exercise is run and checked automatically.
+Python has a fifth level, **Deep Learning & Modern AI**, with 33 lessons and 3 more projects (see below).
+
+**691 lessons** in total. Every example, answer and exercise is run and checked automatically.
 
 ### AI & Real Work
 
 A 4th level for every language: machine learning from raw data to a working program, with the work before, during and after training explained in full.
 
 - **C is finished:** 35 lessons and 2 projects. A small neural network built from nothing but numbers, arrays and loops, from the first neuron to saving, testing, fairness and how models like ChatGPT work.
-- **C++, Python, Rust and Bash:** the topics are on the site; the lessons are not written yet. See [content/plans/ai.md](content/plans/ai.md).
+- **C++ is finished:** 39 lessons and 3 projects. Small models as plain C++ and as matrices with Eigen, photos as numbers with OpenCV, and how trained models run, are measured and made smaller.
+- **Python is finished:** 41 lessons and 3 projects (a house price predictor, a spam sorter and a customer churn checker), using NumPy, pandas and scikit-learn.
+- **Bash is finished:** 15 lessons and 2 projects. Preparing data with command-line tools, training jobs that run by themselves, and checking results before anyone uses them.
+- **Rust:** the topics are on the site; the lessons are not written yet. See [content/plans/ai.md](content/plans/ai.md).
+
+### Python: Deep Learning & Modern AI
+
+A fifth Python level with 33 lessons and 3 projects (a digit reader, a photo sorter and a smart document search): neural networks from scratch, then with PyTorch, images with OpenCV, networks that see, ready-made models with ONNX, how ChatGPT-like models work (tokens, embeddings, attention, a real small model), search by meaning, using AI services, running models in production, and responsible AI.
+
+What runs where: the lessons use real libraries inside the sandbox. Big models cannot run on a normal computer, so they are explained and a small real model (MiniLM) is used. There is no internet in the sandbox: code for online AI services is shown as text and marked "not run here", and the exercises use a small stand-in.
+
+The AI libraries (NumPy, pandas, scikit-learn, PyTorch, OpenCV, ONNX Runtime) are not installed by Loopwise. The sandbox reads them from the `~/.local` Python folder of the user who runs the server (`pip install --user numpy pandas scikit-learn torch torchvision opencv-python onnx onnxruntime tokenizers safetensors`). Without them those lessons show a normal "module not found" error. The small text model (`sentence-transformers/all-MiniLM-L6-v2`) is read from the Hugging Face cache (`~/.cache/huggingface`). C++ lessons need Eigen and OpenCV headers (`libeigen3-dev`, `libopencv-dev`).
 
 ---
 

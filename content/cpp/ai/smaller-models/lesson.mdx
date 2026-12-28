@@ -1,0 +1,245 @@
+=== open | The model does not fit
+
+The cameras at the top station run on a small box, bolted to a pole. It has little memory, and it is not fast. The lab has sent a model for the new camera. It is good, and it is far too big for the box.
+
+<Say who="Rafael" role="control room">The file is bigger than the whole memory of the box. Do we have to buy a bigger box? Or can we make the model smaller?</Say>
+
+<Say who="Edda" role="chief engineer">We can make it smaller, but nothing is free. Every trick loses something. Our job is to find out how much, with numbers, and not with a feeling.</Say>
+
+<Ask id="open-guess" />
+
+One honest word before we start. **The tools that shrink real model files need the ONNX Runtime library, and it does not run in this course.** So we do the work on a small model of our own, in plain C++, with real numbers measured by real programs. The ideas are exactly the ones that the tools use. At the end you see what the tool call looks like, as text.
+
+=== understand | Three ways to make a model smaller
+
+### First count
+
+A model is a list of numbers, and each number needs bytes. So the size is simple:
+
+**size = (how many numbers) times (how many bytes for each number)**
+
+Our toy model answers one question: is the visitor standing in the circle around the gate scanner? It gets four sensor numbers. Only two of them matter, and the model has to find that out. Each hidden neuron has 4 weights, 1 bias and 1 output weight, so 6 numbers. At the very end comes one more bias.
+
+<Ask id="count-hand" />
+
+<Ask id="bytes-hand" />
+
+A `float` has 4 bytes. Here is the same count for bigger models, and for a model like the ones in the news:
+
+<Code name="count-bytes" title="Numbers and bytes" edit />
+
+With 8 bits (1 byte) each, the same model is four times smaller, and with 4 bits it is eight times smaller. A model with 7 billion numbers needs 28 GB as floats. With 4 bits it is 3.5 GB, and that is the size that can fit on a laptop. This is what tools like llama.cpp do.
+
+### Trick 1: fewer bits for each number (quantisation)
+
+The idea: do not store each weight as a float. Store a **whole number of steps**. Choose the step so that the biggest weight just fits:
+
+**step = biggest number / number of steps on each side**
+
+With 127 steps on each side, the weights can be stored as whole numbers from -127 to 127. That is 255 values, which fit into **8 bits**. To use a weight, multiply the whole number by the step. The result is a little different from the original weight. This is called **quantisation**, and the difference is the **rounding error**.
+
+<Code name="round-by-hand" title="Four weights, rounded by hand" edit />
+
+<Ask id="round-hand" />
+
+The step is 0.1, so each number is at most 0.05 away from its original. For 12.7 that is nothing. For 0.07 it is a lot: it became 0.10.
+
+<Ask id="small-weight" />
+
+### Trick 2: remove small numbers (pruning)
+
+Many weights are small. A weight of 0 adds nothing to a sum, so you can set the smallest weights to 0, and the model gives nearly the same answers. This is called **pruning**. A pruned model is smaller only if the file does not store the zeros, for example with a compression, or a format for such tables.
+
+### Trick 3: a smaller network
+
+Instead of changing the numbers of the big model, train a **new model with fewer neurons**. This is the only trick that needs a new training. It is often the best one, because the training can search for the best small model. It costs time, and it needs the data.
+
+<Note>
+
+**The idea in three lines**
+
+- Size is the number of numbers times the bytes of each number.
+- Fewer bits, zeros for the small numbers, or fewer neurons: each trick buys size and costs accuracy.
+- Measure the cost on the same fixed test rows, before and after.
+
+</Note>
+
+=== inside | What each trick costs
+
+### Rounding to fewer and fewer bits
+
+Our big model has 49 numbers. It is tested with 200 rows that it never saw in training. The program rounds it to fewer and fewer steps and counts the right rows:
+
+<Code name="levels" title="From 8 bits down to 3 steps" edit />
+
+First, the line with 144: a model that **always says "no"** is right in 144 of 200 rows, because most visitors are not in the circle. This is the number to beat. At 3 steps on each side, the rounded model is worse than that.
+
+<Ask id="baseline" />
+
+Down to 63 steps (7 bits), nothing is lost. After that, the loss comes slowly, and then fast. This is typical: a model has more precision than it needs, up to a point.
+
+### The weak spot of one step for all
+
+The step is made from the **biggest** number. So what happens when one number is far bigger than the others?
+
+<Code name="outlier" title="One big number among small ones" edit />
+
+<Ask id="outlier" />
+
+### Removing the smallest numbers
+
+<Code name="prune" title="Set the smallest numbers to 0" edit />
+
+Ten percent of the numbers go, and two rows are lost. Half of them go, and the model is far worse than always saying "no". We removed the numbers **without training again**. A real project would train a little more after the cut. And the models of real projects have millions of numbers, so there are many small ones that hardly matter.
+
+<Ask id="prune-choice" />
+
+<Deeper title="For the curious: what the real tools do">
+
+- **Groups.** To protect the small weights from the outlier, real tools often use one step for each row or each small group of weights. The price is a few more numbers to store.
+- **Activations too.** Our program rounded only the weights. Real tools can also round the numbers that flow between the layers. Then a calculation can run with whole numbers only, which is fast on small processors. The steps for these numbers are found by running the model on a few typical inputs.
+- **Sparse files.** A pruned model only becomes small, if the zeros are not stored. Some processors can also skip the zeros while calculating.
+- **Distillation.** A big model teaches a small one: the small one is trained to give the answers of the big one. This is how many small models for phones are made.
+
+</Deeper>
+
+=== read | Size and accuracy in one table
+
+This program puts the measurements in one table. The big model is shown as it is and rounded to 8, 6 and 4 bits. The small model with 3 hidden neurons, trained in the same way, is shown as it is and with 8 bits.
+
+<Read />
+
+<Code name="example" title="Bytes and right answers, for six models" edit />
+
+Read the table line by line. The 8 bit model is four times smaller, plus 4 bytes for the step, and gets exactly the same 191 rows right. The 4 bit model loses 27 rows. The small model needs 76 bytes and gets 179 right, and with 8 bits it needs 23 bytes and still gets 179. Now compare two lines: the big model with 4 bits (29 bytes, 164 right) and the small model with 8 bits (23 bytes, 179 right). In this case, few neurons with enough bits beat many neurons with too few bits.
+
+Two experiments. First: add the line `show("small 4 bit", round_weights(small, 7), 4, rows);` after the last `show`. Work out the bytes by hand first, then run it. Second: add `show("big 5 bit", round_weights(big, 15), 5, rows);` and do the same.
+
+=== predict | Follow the numbers
+
+<Ask id="predict-round" />
+
+<Ask id="predict-bytes" />
+
+<Ask id="predict-prune" />
+
+<Ask id="bug-step" />
+
+=== write | Make the file smaller yourself
+
+Take the example and change one thing at a time.
+
+<Try>
+
+- Remove `show("big 32 bit", ...)`, run, and put it back. Why must the first line always be there?
+- Use `round_weights(big, 3)`. How many rows does the model get right? Compare with the number of the "always no" model, 144.
+- Change `i >= 400` to `i < 400` in `make_test_rows`. These are the rows that the model was trained with. Is the model better there than on the test rows? Why would that be a bad way to judge it?
+- Write a function that counts how many numbers of a model are exactly 0, and print it for a rounded model with 3 steps. Is it more than for the first model?
+- Change the order of the tests: first prune, then round. Is the result the same as round, then prune? Try it, and say why.
+
+</Try>
+
+=== solve | Size, steps and zeros
+
+<Exercise id="bytes-needed" />
+
+<Exercise id="round-weights" />
+
+<Exercise id="prune-count" />
+
+=== judge | Use it well
+
+### Which trick first?
+
+- **Start with rounding to 8 bits.** It is easy, it makes the file four times smaller, and it often costs nothing visible. You can do it without the training data, or with a few typical rows.
+- **Go lower only if you must**, and measure each step. Below 8 bits the loss comes quickly.
+- **Prune** for big models, and plan to train again after it.
+- **Train a smaller network** when the box is very small, or when you need a big saving. Then you control everything, but you need the data and the time.
+
+<Ask id="shrink-order" />
+
+### What you would call in a real project
+
+The tools that do this for a real model file are in the ONNX Runtime library. This is the shape of the call, from the Python side. **It is not run here: it needs Python and the `onnxruntime` package, and a real model file.**
+
+```text
+from onnxruntime.quantization import quantize_dynamic, QuantType
+
+quantize_dynamic("model.onnx", "model.int8.onnx", weight_type=QuantType.QInt8)
+```
+
+The first name is the big model file, and the second one is the new file. `QInt8` means: store the weights as 8-bit whole numbers, as in our program. Afterwards you would do what we did: run both files on the same fixed test rows, and compare size, accuracy and speed.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Measuring the small model on other rows">
+
+If the first model is measured on 200 rows and the small one on another 200, a difference of 5 rows may come from the rows and not from the model. Use **the same fixed rows** for every model.
+
+</Trap>
+
+<Trap title="Measuring on the training rows">
+
+A model has seen these rows, and it looks better there than it is. Rounding or pruning is also best checked on rows that were never part of the training.
+
+</Trap>
+
+<Trap title="No baseline">
+
+"The small model gets 80 percent right" sounds fine. If 80 percent of the rows are "no", the model learned nothing. Always write down the number of the simplest answer, as we did with 144.
+
+</Trap>
+
+<Trap title="Smaller means faster">
+
+Fewer bytes help, but speed also depends on the processor and on the library that runs the model. A rounded model can even be slower if the processor must change the numbers back each time. Measure it on the real box. The lesson before this one showed how to count the work of a model.
+
+</Trap>
+
+<Ask id="test-rows" />
+
+<Ask id="fast-choice" />
+
+### Where you meet it outside this lesson
+
+- **Phones and cameras** run small, rounded models for faces, speech and keyboards.
+- **Programs for a laptop**, such as llama.cpp, use 4 bit and 5 bit numbers, so that a model with billions of numbers fits into the memory of a normal laptop.
+- **Cars and machines** need models that fit into a small chip and answer in a fraction of a second.
+
+### Interview questions
+
+<Interview q="What is quantisation?">
+Storing the numbers of a model with fewer bits, for example 8 instead of 32. Each weight becomes a whole number of steps, and the step is stored with it. The model is smaller and often faster, and it loses a little precision.
+</Interview>
+
+<Interview q="How do you know that a smaller model is still good enough?">
+I compare both models on the same fixed test data, which was not used for training, and I compare with the simplest possible answer. I look at size, accuracy and speed together, and I test on the real device at the end.
+</Interview>
+
+<Interview q="Why does one very large weight hurt quantisation?">
+The step is made from the biggest number, so one huge weight makes the steps wide. The small weights then round to 0 or to the same few values. Tools use a step for each row or group of weights to avoid it.
+</Interview>
+
+### What this connects to
+
+**Saving and loading a model** said what is in a model file: this lesson makes the numbers in it smaller. **Accuracy** gave the count of right rows, and the baseline that you must beat. **Overfitting** is the reason to measure on rows that were not in the training. **How models like ChatGPT work** ended with a model too big for a laptop: now you know how it gets there.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can count the size of a model, round its numbers, prune it, and say what each trick costs, with numbers that you measured.
+
+<Say who="Rafael" role="control room">I can tell the lab what we need: a model rounded to 8 bits, and a test that shows what it costs. Can we now build the real thing for the camera?</Say>
+
+<Say who="Edda" role="chief engineer">Yes. A small, fast classifier for the images of the camera, with its size and its speed counted, and its accuracy measured on rows that it never saw. That is the project of this module.</Say>
+
+**Next time:** the project "Fast image classifier".
+
+<Finish />

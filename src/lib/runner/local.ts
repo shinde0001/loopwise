@@ -1,3 +1,4 @@
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile, mkdir, realpath, readdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -36,6 +37,67 @@ async function withWorkspace<T>(fn: (dir: string) => Promise<T>): Promise<T> {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * Python libraries for the AI lessons, bound read-only into the sandbox at /pylibs (only these folders:
+ * the same site-packages also holds huge packages such as torch, which stay hidden). scipy, matplotlib
+ * and their helpers come from the system's dist-packages, which the sandbox already sees.
+ */
+const PY_USER_SITE = path.join(homedir(), ".local", "lib", "python3.10", "site-packages");
+const PY_LIBS = ["numpy", "numpy.libs", "pandas", "sklearn", "scikit_learn.libs", "joblib", "threadpoolctl.py", "pytz", "dateutil", "tzdata"];
+/** Debian keeps matplotlib's settings and the font list (fontconfig) in /etc, which the sandbox does not see. */
+const MPL_RC = "/etc/matplotlibrc";
+const pyLibs = (): Record<string, string> =>
+  Object.fromEntries([...PY_LIBS.map((n) => [path.join(PY_USER_SITE, n), `/pylibs/${n}`]), [MPL_RC, "/mplrc/matplotlibrc"], ["/etc/fonts", "/etc/fonts"]].filter(([host]) => existsSync(host)));
+/** One thread, so that numbers do not change and the task limit holds. scipy 1.8 warns about numpy 1.26 on every import: silenced. */
+const PY_ENV = {
+  PYTHONPATH: "/pylibs", MATPLOTLIBRC: "/mplrc", LD_LIBRARY_PATH: "/usr/lib/x86_64-linux-gnu/lapack:/usr/lib/x86_64-linux-gnu/blas", MPLBACKEND: "Agg", MPLCONFIGDIR: "/tmp/mpl",
+  OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1", MKL_NUM_THREADS: "1", NUMEXPR_NUM_THREADS: "1",
+  PYTHONWARNINGS: "ignore:A NumPy version >=1.17.3 and <1.25.0 is required:UserWarning",
+};
+/** Programs that use the data libraries need more room: loading scikit-learn takes about 1 s and 150 MB. */
+const usesDataLibs = (code: string) => /^[ \t]*(?:import|from)[ \t]+(?:numpy|pandas|sklearn|scipy|matplotlib|joblib)\b/m.test(code);
+
+/**
+ * PyTorch, OpenCV, ONNX and the small ready-made text model for "Deep Learning & Modern AI". These folders are
+ * bound only for programs that import them, and such programs run one at a time: each needs up to 1.5 GB.
+ */
+const DEEP_LIBS = ["torch", "torchgen", "torchvision", "torchvision.libs", "functorch", "nvidia", "triton", "typing_extensions.py", "sympy", "mpmath", "networkx", "jinja2", "markupsafe", "filelock", "fsspec",
+  "cv2", "opencv_python.libs", "onnx", "onnxruntime", "onnxruntime.libs", "ml_dtypes", "google", "flatbuffers", "tokenizers", "safetensors"];
+const usesDeepLibs = (code: string) => /^[ \t]*(?:import|from)[ \t]+(?:torch|torchvision|cv2|onnx|onnxruntime|tokenizers|safetensors)\b/m.test(code);
+/** all-MiniLM-L6-v2 (sentence meaning as 384 numbers), if this machine has it. The lessons read it from /models/minilm. */
+const MINILM = path.join(homedir(), ".cache", "huggingface", "hub", "models--sentence-transformers--all-MiniLM-L6-v2");
+const deepLibs = (): Record<string, string> => {
+  const found: Record<string, string> = Object.fromEntries(DEEP_LIBS.map((n) => [path.join(PY_USER_SITE, n), `/pylibs/${n}`]).filter(([host]) => existsSync(host)));
+  try {
+    const snap = path.join(MINILM, "snapshots", readdirSync(path.join(MINILM, "snapshots"))[0]);
+    for (const n of ["model.safetensors", "tokenizer.json", "config.json"]) if (existsSync(path.join(snap, n))) found[realpathSync(path.join(snap, n))] = `/models/minilm/${n}`;
+  } catch { /* the model is not on this machine */ }
+  return found;
+};
+let deepTurn: Promise<unknown> = Promise.resolve();
+const oneAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
+  const mine = deepTurn.then(fn);
+  deepTurn = mine.catch(() => undefined);
+  return mine;
+};
+
+/**
+ * Eigen and OpenCV for the C++ AI lessons. Headers and libraries live under /usr, which the sandbox already sees
+ * read-only, so nothing needs binding; programs are linked only when they include the headers (and only if the
+ * machine has them: otherwise the compile error shows the missing header). Headless: only core, imgproc, imgcodecs.
+ */
+const HAS_EIGEN = existsSync("/usr/include/eigen3/Eigen/Dense");
+const HAS_OPENCV = existsSync("/usr/include/opencv4/opencv2/core.hpp");
+const usesEigen = (code: string) => HAS_EIGEN && /#\s*include\s*<Eigen\//.test(code);
+const usesOpenCv = (code: string) => HAS_OPENCV && /#\s*include\s*<opencv2\//.test(code);
+const cppLibFlags = (code: string) => [
+  ...(usesEigen(code) ? ["-isystem", "/usr/include/eigen3"] : []),
+  ...(usesOpenCv(code) ? ["-isystem", "/usr/include/opencv4", "-lopencv_core", "-lopencv_imgproc", "-lopencv_imgcodecs", ...BLAS_PATH.split(":").map((d) => `-L${d}`), "-llapack", "-lblas"] : []),
+];
+/** liblapack.so.3 and libblas.so.3 are links through /etc/alternatives, which the sandbox does not see. */
+const BLAS_PATH = "/usr/lib/x86_64-linux-gnu/lapack:/usr/lib/x86_64-linux-gnu/blas";
+const usesCppLibs = (code: string) => usesEigen(code) || usesOpenCv(code);
 
 /** The practice folder of the Bash course. Every run starts with a fresh copy. */
 const WORLD = path.join(SRC, "runner", "world");
@@ -76,13 +138,14 @@ async function compile(dir: string, language: "c" | "cpp", code: string, mode: "
   const r = await runInSandbox({
     argv: [
       language === "c" ? "gcc" : "g++", language === "c" ? "-std=c17" : "-std=c++20",
-      "-O0", "-g", "-Wall", "-Wextra", "-fdiagnostics-format=json",
+      "-O0", language === "cpp" && usesCppLibs(code) ? "-g1" : "-g", "-Wall", "-Wextra", "-fdiagnostics-format=json",
       ...(mode === "run" ? ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] : ["-no-pie"]),
-      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", "-lm", "-pthread", ...(/#\s*include\s*<sqlite3\.h>/.test(code) ? ["-lsqlite3"] : []),
+      ...sources, "/lib-loopwise/prelude.c", "-o", "/out/main", ...(language === "cpp" ? cppLibFlags(code) : []), "-lm", "-pthread", ...(/#\s*include\s*<sqlite3\.h>/.test(code) ? ["-lsqlite3"] : []),
     ],
     readOnly: { ...work, [PRELUDE]: "/lib-loopwise/prelude.c" },
     writable: { [path.join(/*turbopackIgnore: true*/ dir, "out")]: "/out" },
-    wallMs: 15_000, cpuSeconds: 12, memoryMb: 900, maxTasks: 32, maxOutputBytes: 512 * 1024,
+    ...(language === "cpp" && usesCppLibs(code) ? { wallMs: 60_000, cpuSeconds: 50, memoryMb: 2_000 } : { wallMs: 15_000, cpuSeconds: 12, memoryMb: 900 }),
+    maxTasks: 32, maxOutputBytes: 512 * 1024,
   });
   const diagnostics = pointAtUnfinishedLine(parseGcc(r.stderr, files), code);
   if (r.killedBy || r.signal) {
@@ -301,18 +364,23 @@ export class LocalRunner implements Runner {
         let diagnostics: Diagnostic[] = [];
         let argv: string[];
         let readOnly: Record<string, string>;
+        let limits = { wallMs: 5_000, cpuSeconds: 3, memoryMb: 256 };
         if (language === "python") {
+          const deep = usesDeepLibs(code), libs = { ...pyLibs(), ...(deep ? deepLibs() : {}) };
+          if (deep) limits = { wallMs: 45_000, cpuSeconds: 35, memoryMb: 1_500 };
+          else if (usesDataLibs(code)) limits = { wallMs: 20_000, cpuSeconds: 15, memoryMb: 900 };
           const files = filesOf(language, code), problem = files && filesProblem(files);
           if (problem) return stdins.map(() => failed("compile_error", [{ severity: "error", message: `The program cannot be built: ${problem}` }]));
           argv = ["python3", "-B", "-s", "-u", "/app/main.py"];
           readOnly = { [path.join(/*turbopackIgnore: true*/ dir, "main.py")]: "/app/main.py" };
+          Object.assign(readOnly, libs);
           if (files) {
             // Every run gets its own copy, so that a program can also change its data files.
             const src = path.join(/*turbopackIgnore: true*/ dir, "src");
             await mkdir(src);
             for (const f of files) await writeFile(path.join(/*turbopackIgnore: true*/ src, f.name), f.text);
             argv = ["sh", "-c", "cp -r --no-preserve=mode /src/. /work && exec python3 -B -s -u /work/main.py"];
-            readOnly = { [src]: "/src" };
+            readOnly = { [src]: "/src", ...libs };
           }
         } else if (language === "bash") {
           // Like a real terminal, the screen shows results and errors in the order in which they happen.
@@ -331,6 +399,7 @@ export class LocalRunner implements Runner {
             argv = ["sh", "-c", `for f in ${data.map((f) => f.name).join(" ")}; do cp /src/$f /work/$f; chmod u+w /work/$f; done && exec /app/main`];
           }
         } else {
+          if (language === "cpp" && usesCppLibs(code)) limits = { wallMs: 20_000, cpuSeconds: 15, memoryMb: 900 };
           const c = await compile(dir, language, code, "run");
           diagnostics = c.diagnostics;
           if (!c.ok) return stdins.map(() => failed("compile_error", diagnostics));
@@ -339,11 +408,12 @@ export class LocalRunner implements Runner {
         }
         const results: RunResult[] = [];
         for (const stdin of stdins) {
-          const raw = await runInSandbox({
+          const turn = language === "python" && usesDeepLibs(code) ? oneAtATime : <T>(fn: () => Promise<T>) => fn();
+          const raw = await turn(() => runInSandbox({
             argv, stdin, readOnly, home: language === "bash" ? SHELL_HOME : undefined,
-            wallMs: 5_000, cpuSeconds: 3, memoryMb: 256, maxTasks: 24, maxOutputBytes: MAX_OUTPUT,
-            env: { RUST_BACKTRACE: "0", ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never", ...(language === "bash" ? SHELL_ENV : {}) },
-          });
+            ...limits, maxTasks: 24, maxOutputBytes: MAX_OUTPUT,
+            env: { ...(language === "python" ? PY_ENV : language === "cpp" ? { LD_LIBRARY_PATH: BLAS_PATH, OMP_NUM_THREADS: "1", OPENCV_LOG_LEVEL: "SILENT", OPENCV_FFMPEG_LOGLEVEL: "-8" } : {}), RUST_BACKTRACE: "0", ASAN_OPTIONS: "detect_leaks=0:color=never", UBSAN_OPTIONS: "print_stacktrace=0:color=never", ...(language === "bash" ? SHELL_ENV : {}) },
+          }));
           results.push(language === "bash" ? shellResult(raw) : language === "rust" ? rustResult(raw, diagnostics, splitFiles(code)) : toResult(raw, diagnostics, filesOf(language, code)));
         }
         return results;

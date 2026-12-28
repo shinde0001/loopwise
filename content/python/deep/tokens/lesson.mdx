@@ -1,0 +1,227 @@
+=== open | A machine that reads messages
+
+The photo sorter runs. Now Sam brings a new kind of problem: hundreds of **written** messages from members every week.
+
+<Say who="Sam" role="hire desk">"My ebike's kickstand is broken." "Can't unlock, help!" "Überweisung fehlt 😡". I want a machine that reads these and tells me what they are about.</Say>
+
+<Say who="Noor" role="data work">Every network you have built takes numbers. A sentence is not a number. So the very first question is the simplest one.</Say>
+
+<Ask id="open-guess" />
+
+This module opens the machines behind ChatGPT and its relatives, one part at a time. Today: how text is cut into pieces. Next: what the numbers of the pieces mean.
+
+=== understand | Cutting text into pieces
+
+### Whole words, letters, or something between?
+
+A model needs a **fixed list** of things it knows. It is called the **vocabulary**. Each entry is a **token**, and its place in the list is its **token ID**.
+
+<Ask id="why-pieces" />
+
+<Ask id="why-not-letters" />
+
+The answer used by modern models is **pieces of words**. Common words are one token. Rare words are built from several.
+
+### Splitting by hand
+
+Take a tiny vocabulary of 12 entries. Pieces that start with `##` continue a word, the others begin one:
+
+| ID | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| token | `[UNK]` | `un` | `lock` | `##lock` | `##ed` | `##s` | `ride` | `##r` | `##able` | `bike` | `e` | `##bike` |
+
+The rule: at each place, take the **longest** piece of the list that fits. For `unlocked`:
+
+1. At the start: `unlocked`, `unlocke`, ... `un` fits. Take `un`.
+2. Next place: `##locked` is not in the list, `##locke` neither, `##lock` is. Take it.
+3. The rest is `ed`: `##ed` is in the list.
+
+<Ask id="split-unlocked" />
+
+<Ask id="ids-of" />
+
+`[UNK]` means "unknown". If any part of a word cannot be built, the whole word becomes `[UNK]`.
+
+<Code name="toy" title="The toy vocabulary at work" edit />
+
+<Ask id="unk-word" />
+
+<TokenLabDeep />
+
+### Where does the list come from?
+
+Nobody writes it. It is **learned** from a very large amount of text, before the model itself is trained. A simple method:
+
+1. Start with single letters as the pieces.
+2. Count which two neighbouring pieces occur together most often.
+3. Join them into a new piece.
+4. Repeat until the list is as large as wanted.
+
+By hand, with the words `ride` (seen 5 times), `rid` (2 times) and `kid` (2 times):
+
+<Ask id="count-pairs" />
+
+So `i` and `d` are joined first. Then the next pair:
+
+<Ask id="merge-result" />
+
+<Code name="merges" title="Three steps of learning pieces" edit />
+
+After three steps the list holds `id`, `rid` and `ride` beside the letters. This method is called **byte-pair encoding**. MiniLM uses a close relative, **WordPiece**, which chooses the pair by a slightly different score.
+
+### A real tokenizer
+
+MiniLM is a small model for sentences, and its tokenizer has 30,522 tokens. Look how it cuts words from our world:
+
+<Code name="real" title="Real pieces" />
+
+Some pieces look odd (`kicks ##tan ##d`). They follow what was frequent in the training text, not the rules of a dictionary.
+
+<Note>
+
+**The idea in three lines**
+
+Text is cut into tokens, pieces from a fixed list, and each token has a number.\
+Common words are one token, rare words are built from several pieces.\
+The list is learned from text, by joining pieces that often stand together.
+
+</Note>
+
+=== inside | The cutting loop
+
+Step through the split of `unlocked`: watch `start` move forward and `end` shrink until a piece fits.
+
+<Trace name="inside" />
+
+<Ask id="bug-split" />
+
+<Deeper title="For the curious: before the pieces">
+
+MiniLM's tokenizer first cleans the text: all letters become small, accents are removed, and punctuation is split off as tokens of its own. Then WordPiece cuts each word. Larger chat models often keep capitals and work with bytes, so that no character is ever unknown. They also count differently: check the tokenizer of the model you really use.
+
+</Deeper>
+
+=== read | Three messages
+
+`[CLS]` and `[SEP]` are two special tokens: they mark the start and the end. The model was trained with them, so the tokenizer adds them.
+
+<Read />
+
+<Code name="example" title="Messages as tokens" edit />
+
+Change the second message to use `tyre` and then `tire`. Are the IDs the same?
+
+=== predict | What gets lost?
+
+<Ask id="special-tokens" />
+
+Now encode and decode again, and compare with what went in:
+
+<Code name="lost" title="There and back" />
+
+<Ask id="decode-loses" />
+
+This tokenizer file also cuts long texts after 128 tokens:
+
+<Code name="length" title="A very long message" />
+
+<Ask id="long-text" />
+
+=== write | Count your own
+
+<Code name="write-it" title="Words and tokens" edit />
+
+<Try>
+
+- Type your own sentence. Which words are cut into pieces?
+- Add an emoji. What happens to it?
+- Write a word in ALL CAPITALS. Does the number of tokens change?
+- Make up a word, such as `snorfle`. Which pieces does it get?
+
+</Try>
+
+=== solve | Work with tokens
+
+<Exercise id="count-tokens" />
+
+<Exercise id="split-a-word" />
+
+<Exercise id="best-pair" />
+
+=== judge | Test a tokenizer before you trust it
+
+A model can only be as good as what its tokenizer lets through. So test it with **your** texts, not with neat English sentences:
+
+<Code name="test-it" title="A small test of the tokenizer" />
+
+Names and codes and German need many tokens. The emoji, which may say how angry a member is, is simply lost.
+
+| Question | What to check |
+|---|---|
+| How many tokens do typical texts need? | Cost and speed, and the limit |
+| Which signs become `[UNK]`? | Emojis, rare alphabets, special signs |
+| What is cut off? | Long texts: split them first |
+| Does case or an accent carry meaning for you? | This tokenizer removes both |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Counting words and calling them tokens">
+
+A service that charges by the token charges for pieces. A German message or a code can need two or three times as many tokens as words.
+
+</Trap>
+
+<Trap title="Not noticing truncation">
+
+No error appears. The model simply answers about the first part of the text.
+
+</Trap>
+
+<Trap title="Using another model's tokenizer">
+
+Each model was trained with its own list. The ID 7997 means `bike` here, and something else elsewhere. Always load the tokenizer that belongs to the model.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Chat services** count prices and limits in tokens.
+- **Search and translation tools** cut text into pieces in the same way.
+
+### Interview questions
+
+<Interview q="Why do language models use subword tokens?">
+A word list cannot hold every word, name or typo, and single characters make sequences very long. Subword pieces keep a fixed, moderate vocabulary and can still build any common alphabet string.
+</Interview>
+
+<Interview q="How is a subword vocabulary learned?">
+Start from characters, count adjacent pairs in a large corpus, merge the most useful pair into a new symbol, and repeat until the vocabulary has the wanted size.
+</Interview>
+
+<Interview q="What happens to text beyond the context limit?">
+It is truncated or refused, depending on the tool. With silent truncation the model never sees it, so long documents must be split into parts.
+</Interview>
+
+### What this connects to
+
+The IDs are only places in a list, like the codes you gave to words in "Turning categories and text into numbers". A network cannot use a place number as a quantity. It needs something that says what a token is like.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | Numbers with meaning
+
+A message is now a row of IDs: `[101, 2026, 7997, 2003, 3714, 1012, 102]`.
+
+<Say who="Sam" role="hire desk">But 7997 for bike and 7998 for the next entry in the list. Are those two nearly the same word?</Say>
+
+<Say who="Noor" role="data work">Not at all. An ID is a seat number. The meaning comes in the next step, when each ID is exchanged for a list of numbers.</Say>
+
+**Next time:** embeddings, the lists of numbers that put similar words near each other.
+
+<Finish />

@@ -1,0 +1,490 @@
+id: nightly-data-prep-job
+kind: project
+title: Nightly data-prep job
+tagline: One job that turns the joined exports of five branches into three clean files, tells how many lines it kept, and stops when too much is wrong.
+minutes: 120
+after: splitting-the-data
+context:
+  - Every night at midnight the five branches send their loan exports. They are joined into one text and arrive on standard input. The AI tool starts training at one o'clock, and Ines does not want to prepare anything by hand.
+  - "You build the job stage by stage: choose the columns, remove doubles, check the values, stop when too much is wrong, and cut the data into train, validation and test. Every run starts with fresh files, so nothing can break."
+rules:
+  - "Every input line has seven columns separated by semicolons: `id;date;branch;member;title;subject;days`. A header line is a line that starts with `id;`, and it can be anywhere in the input."
+  - "The first stage can rely on clean input. From the stage on checks, lines may be damaged: they may have another number of fields, an empty subject, an unknown branch or days that are not possible."
+starter: |
+  #!/bin/bash
+  # Nightly data-prep job. The joined exports of the five branches arrive on standard input.
+  # Columns: id;date;branch;member;title;subject;days
+  # A header line starts with id;
+  cat
+stages:
+  - id: columns
+    title: Only what the tool needs
+    level: warm-up
+    concept: choose-columns
+    story: 'Ines: "The five exports are joined into one file, with a header from each branch. The tool needs the subject, the title and the days, and nothing else."'
+    task: Skip every header line (it starts with `id;`). For every other line print `SUBJECT;TITLE;DAYS`, in the order of the input. The columns of the input are `id;date;branch;member;title;subject;days`.
+    hints:
+      - "Two jobs: remove the header lines, and take three columns in a new order. Which tool can change the order of fields?"
+      - "`grep -v '^id;'` drops the headers. awk with `-F';'` and `-v OFS=';'` prints fields 6, 5 and 7."
+      - "`grep -v '^id;' | awk -F';' -v OFS=';' '{ print $6, $5, $7 }'`"
+    solution: |
+      #!/bin/bash
+      # Nightly data-prep job. The joined exports of the five branches arrive on standard input.
+      # Columns: id;date;branch;member;title;subject;days
+      # A header line starts with id;
+      grep -v '^id;' | awk -F';' -v OFS=';' '{ print $6, $5, $7 }'
+    tests:
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          201;2026-03-02;harbour;Amara;Water;science;12
+        about: one header, two loans
+        expect: |
+          novel;Blue Hour;31
+          science;Water;12
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          id;date;branch;member;title;subject;days
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+        about: a header in the middle too
+        expect: |
+          science;The Night Sky;5
+          history;Ten Bridges;44
+      - stdin: |
+          205;2026-03-06;park;Emil;The Long River;novel;17
+          206;2026-03-09;oak;Farah;How Bees Think;science;14
+          207;2026-03-10;river;Amara;Bread and Salt;history;36
+          208;2026-03-11;river;Luis;Rain, a story;novel;9
+        hidden: true
+        about: no header, a comma in a title
+        expect: |
+          novel;The Long River;17
+          science;How Bees Think;14
+          history;Bread and Salt;36
+          novel;Rain, a story;9
+    wrong:
+      - find: "grep -v '^id;' | "
+        put: ""
+        why: headers stay in the data
+      - find: $6, $5, $7
+        put: $5, $6, $7
+        why: the title comes before the subject
+      - find: $6, $5, $7
+        put: $6, $5
+        why: days is missing
+    solutionNotes: cut cannot change the order, so awk prints the three fields. The header lines are removed wherever they are, because every branch brings its own.
+  - id: doubles
+    title: Each loan once, in a fixed order
+    level: core
+    concept: sort-uniq
+    story: 'Bo: "The Harbour branch sent its week twice. A book that is counted twice looks twice as popular."'
+    task: "Some loans are in the input more than once: the same loan number in the first field. Keep only the first line of each number. Then print `SUBJECT;TITLE;DAYS` for each loan, sorted as text, so that the same data always gives the same output."
+    hints:
+      - Which tool keeps one line for each key, and which keeps the output in a fixed order?
+      - "`sort -u -t';' -k1,1` keeps one line for each loan number. Sort again at the end, because the output is in the order of the number."
+      - "`grep -v '^id;' | sort -u -t';' -k1,1 | awk ... | sort`"
+    solution: |
+      #!/bin/bash
+      # Nightly data-prep job. The joined exports of the five branches arrive on standard input.
+      # Columns: id;date;branch;member;title;subject;days
+      # A header line starts with id;
+      grep -v '^id;' | sort -u -t';' -k1,1 | awk -F';' -v OFS=';' '{ print $6, $5, $7 }' | sort
+    tests:
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          201;2026-03-02;harbour;Amara;Water;science;12
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          201;2026-03-02;harbour;Amara;Water;science;12
+        about: one loan sent twice
+        expect: |
+          novel;Blue Hour;31
+          science;The Night Sky;5
+          science;Water;12
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          201;2026-03-02;harbour;Amara;Water;science;99
+        about: "the same number with other days: the first stays"
+        expect: |
+          novel;Blue Hour;31
+          science;Water;12
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          209;2026-03-12;oak;Chen;Water;science;28
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          201;2026-03-02;harbour;Amara;Water;science;12
+          id;date;branch;member;title;subject;days
+          207;2026-03-10;river;Amara;Bread and Salt;history;36
+          209;2026-03-12;oak;Chen;Water;science;28
+        hidden: true
+        about: three doubles and two headers, to be sorted
+        expect: |
+          history;Bread and Salt;36
+          history;Ten Bridges;44
+          science;Water;12
+          science;Water;28
+    wrong:
+      - find: sort -u -t';' -k1,1
+        put: sort -u
+        why: a loan with the same number but other days stays twice
+      - find: |2
+           | sort
+        put: |+
+          
+        why: the output is not in a fixed order
+      - find: -k1,1
+        put: -k5,5
+        why: doubles are searched by title and not by number
+    solutionNotes: The number is the key of a loan, not the whole line. The last sort makes the output the same on every night, whatever order the branches sent their files in.
+  - id: checks
+    title: Check every loan
+    level: core
+    concept: awk-checks
+    story: 'Ines: "Loan 203 has no subject, and one export stopped in the middle. Bad lines must not reach the tool, and I want to know how many there were."'
+    task: "A loan is good when it has 7 fields, the branch is `harbour`, `hill`, `oak`, `park` or `river`, the subject is not empty and not only spaces, and days is a whole number from 1 to 90. Leave out the bad lines and the header lines. Of the good lines, a second line with a number that was already used is a double. Print the good, non-double lines as before (`SUBJECT;TITLE;DAYS`, sorted), then `kept: K`, `rejected: R` and `doubles: D`: K lines printed, R bad lines, D doubles."
+    hints:
+      - Every line goes through the checks first. A bad line is counted as bad, and nothing else is done with it. Only the good ones can be doubles.
+      - "In awk: one rule that skips the headers, one that counts bad lines and goes on with `next`, one that counts doubles with an array of the numbers seen."
+      - Print the kept lines into `sort` with `| "sort"`, and call `close("sort")` in END before the three report lines.
+    solution: |
+      #!/bin/bash
+      # Nightly data-prep job. The joined exports of the five branches arrive on standard input.
+      # Columns: id;date;branch;member;title;subject;days
+      # A header line starts with id;
+      awk -F';' '
+        $1 == "id" { next }
+        !(NF == 7 && $3 ~ /^(harbour|hill|oak|park|river)$/ && $6 !~ /^ *$/ && $7 ~ /^[0-9]+$/ && $7 >= 1 && $7 <= 90) { bad++; next }
+        $1 in seen { dup++; next }
+        { seen[$1] = 1; kept++; print $6 ";" $5 ";" $7 | "sort" }
+        END {
+          close("sort")
+          print "kept: " kept + 0
+          print "rejected: " bad + 0
+          print "doubles: " dup + 0
+        }
+      '
+    tests:
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          203;2026-03-03;hill;Chen;The Night Sky;;5
+          --- export stopped ---
+          204;2026-03-05;mill;Dana;Ten Bridges;history;44
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+        about: an empty subject, damage and an unknown branch
+        expect: |
+          novel;Blue Hour;31
+          science;Water;12
+          kept: 2
+          rejected: 3
+          doubles: 0
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+        about: doubles are counted, and not rejected
+        expect: |
+          novel;Blue Hour;31
+          science;The Night Sky;5
+          science;Water;12
+          kept: 3
+          rejected: 0
+          doubles: 2
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          211;2026-03-14;oak;Amara;Water;science;0
+          212;2026-03-14;oak;Amara;Water;science;91
+          213;2026-03-14;oak;Amara;Water;science;90
+          214;2026-03-14;oak;Amara;Water;science;abc
+          215;2026-03-14;oak;Amara;Water;science;07
+          216;2026-03-14;oak;Amara;Water;  ;7
+          217;2026-03-14;Oak;Amara;Water;science;7
+          218;2026-03-14;oak;Amara;Water;science;7;x
+          219;2026-03-14;oak;Amara;Water;science;5x
+        hidden: true
+        about: the limits of days, spaces, a capital letter and an extra field
+        expect: |
+          science;Water;07
+          science;Water;90
+          kept: 2
+          rejected: 7
+          doubles: 0
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;mill;Amara;Water;science;12
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+        hidden: true
+        about: a bad line with a number that is used again by a good line
+        expect: |
+          novel;Blue Hour;31
+          science;Water;12
+          kept: 2
+          rejected: 1
+          doubles: 0
+    wrong:
+      - find: "$7 >= 1 && "
+        put: ""
+        why: days of 0 and below pass
+      - find: " && $7 <= 90"
+        put: ""
+        why: days above 90 pass
+      - find: "NF == 7 && "
+        put: ""
+        why: lines with an extra field or no fields are not caught
+      - find: $6 !~ /^ *$/
+        put: $6 != ""
+        why: a subject of only spaces passes
+      - find: "$7 ~ /^[0-9]+$/ && "
+        put: ""
+        why: text in days passes
+      - find: /^(harbour|hill|oak|park|river)$/
+        put: /^[a-z]+$/
+        why: an unknown branch passes
+    solutionNotes: "The checks come before the doubles: a bad line never takes the number of a good line. The report says what was left out and why, so that a person can judge the night."
+  - id: alert
+    title: Stop when too much is wrong
+    level: core
+    concept: alert-on-bad-data
+    story: 'Wren: "If most of an export is bad, something is broken. I do not want a model trained on what is left."'
+    task: "Count all lines except the header lines as the total T (good, bad and doubles). If the bad lines R are more than 20 percent of T (R * 100 > T * 20), print only `ALERT: R of T lines rejected` and stop with status 1: no data lines and no report. Otherwise do the same as before."
+    hints:
+      - The decision can only be made after the last line. What must the program keep until then?
+      - "Keep the good lines in an array, count the total, and decide in END: print the alert and `exit 1`, or print the lines and the report."
+      - '`if (bad * 100 > total * 20) { print "ALERT: " bad " of " total " lines rejected"; exit 1 }`'
+    solution: |
+      #!/bin/bash
+      # Nightly data-prep job. The joined exports of the five branches arrive on standard input.
+      # Columns: id;date;branch;member;title;subject;days
+      # A header line starts with id;
+      awk -F';' '
+        $1 == "id" { next }
+        { total++ }
+        !(NF == 7 && $3 ~ /^(harbour|hill|oak|park|river)$/ && $6 !~ /^ *$/ && $7 ~ /^[0-9]+$/ && $7 >= 1 && $7 <= 90) { bad++; next }
+        $1 in seen { dup++; next }
+        { seen[$1] = 1; kept++; good[kept] = $6 ";" $5 ";" $7 }
+        END {
+          if (bad * 100 > total * 20) {
+            print "ALERT: " bad " of " total " lines rejected"
+            exit 1
+          }
+          for (i = 1; i <= kept; i++) print good[i] | "sort"
+          close("sort")
+          print "kept: " kept + 0
+          print "rejected: " bad + 0
+          print "doubles: " dup + 0
+        }
+      '
+    tests:
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          205;2026-03-06;park;Emil;The Long River;novel;17
+          206;2026-03-09;oak;Farah;How Bees Think;;14
+        about: "one bad line in six: no alert"
+        expect: |
+          history;Ten Bridges;44
+          novel;Blue Hour;31
+          novel;The Long River;17
+          science;The Night Sky;5
+          science;Water;12
+          kept: 5
+          rejected: 1
+          doubles: 0
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;;5
+          --- export stopped ---
+        about: "two of four lines are bad: alert"
+        expect: |
+          ALERT: 2 of 4 lines rejected
+      - stdin: |
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          205;2026-03-06;mill;Emil;The Long River;novel;17
+        hidden: true
+        about: "exactly one in five: not more than 20 percent, no alert"
+        expect: |
+          history;Ten Bridges;44
+          novel;Blue Hour;31
+          science;The Night Sky;5
+          science;Water;12
+          kept: 4
+          rejected: 1
+          doubles: 0
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          x
+          y
+        hidden: true
+        about: two bad lines of five is more than 20 percent
+        expect: |
+          ALERT: 2 of 5 lines rejected
+    wrong:
+      - find: bad * 100 > total * 20
+        put: bad * 100 >= total * 20
+        why: exactly 20 percent already gives an alert
+      - find: "{ total++ }"
+        put: "{ total += 0 }"
+        why: the total is never counted
+    solutionNotes: A few bad lines are normal. A big share means that the export or the checks are broken, and then no data is better than wrong data. Status 1 lets the scheduler and the alert tools notice.
+  - id: split
+    title: Shuffle and cut
+    level: stretch
+    required: false
+    concept: train-validation-test
+    story: 'Ines: "The last step: three files for the tool. Sorted by subject is a bad order to cut, so shuffle first, the same way every night."'
+    task: "When there is no alert, do not print the sorted lines any more. Take the good lines (sorted), shuffle them with the fixed rule (key `(line number * 37) % 101` in front, sort by the key as a number, take the key away), and cut in order: the first 60 percent (rounded down) are train, the next 20 percent (rounded down) validation, the rest test. Print `train: L1|L2`, `validation: ...`, `test: ...` (the lines joined by `|`), and then the three report lines. At most 100 good lines. The alert stays as it was."
+    hints:
+      - Which two parts of the program can stay as they are, and which one changes?
+      - The checks and the report stay. The good lines now go into a file, and the shuffle and the cut work on that file after awk has finished.
+      - "`sort good.txt | awk '{ print (NR * 37) % 101 \";\" $0 }' | sort -t';' -k1,1n | cut -d';' -f2-`, then the cut from the lesson on splitting."
+    solution: |
+      #!/bin/bash
+      # Nightly data-prep job. The joined exports of the five branches arrive on standard input.
+      # Columns: id;date;branch;member;title;subject;days
+      # A header line starts with id;
+      awk -F';' '
+        $1 == "id" { next }
+        { total++ }
+        !(NF == 7 && $3 ~ /^(harbour|hill|oak|park|river)$/ && $6 !~ /^ *$/ && $7 ~ /^[0-9]+$/ && $7 >= 1 && $7 <= 90) { bad++; next }
+        $1 in seen { dup++; next }
+        { seen[$1] = 1; kept++; print $6 ";" $5 ";" $7 > "good.txt" }
+        END {
+          if (bad * 100 > total * 20) {
+            print "ALERT: " bad " of " total " lines rejected"
+            exit 1
+          }
+          print "kept: " kept + 0
+          print "rejected: " bad + 0
+          print "doubles: " dup + 0
+        }
+      ' > report.txt
+      status=$?
+      if [[ $status -ne 0 ]]; then
+        cat report.txt
+        exit "$status"
+      fi
+      touch good.txt
+      sort good.txt | awk '{ print (NR * 37) % 101 ";" $0 }' | sort -t';' -k1,1n | cut -d';' -f2- |
+        awk '{ line[NR] = $0 }
+        END {
+          a = int(NR * 60 / 100); b = a + int(NR * 20 / 100)
+          for (i = 1; i <= NR; i++) {
+            p = (i <= a) ? "train" : (i <= b) ? "validation" : "test"
+            out[p] = out[p] (out[p] == "" ? "" : "|") line[i]
+          }
+          print "train: " out["train"]; print "validation: " out["validation"]; print "test: " out["test"]
+        }'
+      cat report.txt
+    tests:
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          205;2026-03-06;park;Emil;The Long River;novel;17
+          206;2026-03-09;oak;Farah;How Bees Think;science;14
+          207;2026-03-10;river;Amara;Bread and Salt;history;36
+          208;2026-03-11;river;Luis;Glass Harbour;novel;9
+          209;2026-03-12;oak;Chen;Water;science;28
+          210;2026-03-13;park;Dana;A Winter in Oslo;novel;21
+        about: "ten loans: 6, 2 and 2"
+        expect: |
+          train: novel;A Winter in Oslo;21|novel;The Long River;17|science;Water;12|history;Bread and Salt;36|novel;Blue Hour;31|science;How Bees Think;14
+          validation: science;Water;28|history;Ten Bridges;44
+          test: novel;Glass Harbour;9|science;The Night Sky;5
+          kept: 10
+          rejected: 0
+          doubles: 0
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;science;5
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          205;2026-03-06;park;Emil;The Long River;novel;17
+          201;2026-03-02;harbour;Amara;Water;science;12
+          206;2026-03-09;oak;Farah;How Bees Think;;14
+        about: five loans, a double and a bad line
+        expect: |
+          train: novel;The Long River;17|history;Ten Bridges;44|science;The Night Sky;5
+          validation: novel;Blue Hour;31
+          test: science;Water;12
+          kept: 5
+          rejected: 1
+          doubles: 1
+      - stdin: |
+          id;date;branch;member;title;subject;days
+          201;2026-03-02;harbour;Amara;Water;science;12
+          202;2026-03-02;harbour;Luis;Blue Hour;novel;31
+          203;2026-03-03;hill;Chen;The Night Sky;;5
+          --- export stopped ---
+        about: an alert stops everything
+        expect: |
+          ALERT: 2 of 4 lines rejected
+      - stdin: |
+          210;2026-03-13;park;Dana;A Winter in Oslo;novel;21
+          209;2026-03-12;oak;Chen;Water;science;28
+          208;2026-03-11;river;Luis;Glass Harbour;novel;9
+          207;2026-03-10;river;Amara;Bread and Salt;history;36
+          206;2026-03-09;oak;Farah;How Bees Think;science;14
+          205;2026-03-06;park;Emil;The Long River;novel;17
+          204;2026-03-05;hill;Dana;Ten Bridges;history;44
+          211;2026-03-14;oak;Amara;Water;science;0
+        hidden: true
+        about: seven loans and one bad line, no header
+        expect: |
+          train: novel;A Winter in Oslo;21|science;How Bees Think;14|history;Bread and Salt;36|novel;Glass Harbour;9
+          validation: science;Water;28
+          test: history;Ten Bridges;44|novel;The Long River;17
+          kept: 7
+          rejected: 1
+          doubles: 0
+    wrong:
+      - find: (NR * 37) % 101
+        put: NR
+        why: "no shuffle: the sorted order is cut"
+      - find: int(NR * 60 / 100)
+        put: int(NR * 70 / 100)
+        why: the train part is too big
+      - find: int(NR * 20 / 100)
+        put: int(NR * 30 / 100)
+        why: the validation part is too big
+      - find: "sort good.txt | "
+        put: "cat good.txt | "
+        why: the good lines are not sorted before the shuffle
+    solutionNotes: The split is the last step because everything before it decides what the three files contain. The fixed shuffle makes the files the same every night for the same data.
+debrief:
+  idea: "**Data work is a chain, and every link has a job.** Choose only the columns that the tool needs, remove doubles by their key, check each value, stop when too much is wrong, and cut with a fixed rule. Each step is small, and the order is part of the design."
+  cost: A few more lines for each step, and a report that somebody must read. In return, a bad export is caught at midnight and not found in a strange result a week later.
+  other:
+    - title: Data tools
+      text: "In other languages the same chain is done with libraries for tables, which also read quoted CSV fields correctly. The steps stay the same: choose, remove doubles, check, split."
+    - title: Schedulers and alerts
+      text: A job that ends with a status other than 0 can be noticed by cron mails, systemd or a monitoring tool. The ALERT line and the status are what they look at.
+  mistakes:
+    - Checking days with a comparison before checking that it is made of digits, so that text passes.
+    - Counting doubles as popularity, or rejecting a good line because a bad line used its number first.
+    - Cutting a sorted file without a shuffle, so that the test file holds one subject only.
+    - Letting the job go on after an alert, so that a model learns from a broken export.
+  spot: "Every night job that feeds data to a model, a report or a database: imports from other systems, exports of sales, logs and sensors."

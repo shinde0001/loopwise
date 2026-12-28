@@ -41,6 +41,10 @@ import { CleanupLab, CouplingLab, HideLab } from "@/components/lesson/designing"
 import { BenchLab, HotSpotLab, OptLab } from "@/components/lesson/speeding";
 import { CleanLabCai, CodeLabCai, CollectLabCai, LeakLabCai, RowLabCai, ScaleLabCai, SplitLabCai } from "@/components/lesson/caidata";
 import { BallLabCai, BatchLabCai, KnobLabCai, LineLabCai } from "@/components/lesson/caitrain";
+import { BallLabAi, BatchLabAi, KnobLabAi, LineLabAi } from "@/components/lesson/pyaitrain";
+import { ArrayLabAi, CsvLabAi, HistLabAi, TableLabAi } from "@/components/lesson/pyaidata";
+import { CurveLabDeep, FilterLabDeep, OutlineLabDeep, PixelLabDeep, ShapeLabDeep, SlideLabDeep, TrustLabDeep } from "@/components/lesson/pydsee";
+import { ArrowLabDeep, ThresholdLabDeep, PromptLabDeep, CostLabDeep, RetryLabDeep } from "@/components/lesson/pydeepsearch";
 import { AskLabPy, BranchLabPy, GateLabPy, RuleLabPy } from "@/components/lesson/pydeciding";
 import { CharLabCpp, DeduceCpp, FitLabCpp, JoinLabCpp, NumberLabCpp } from "@/components/lesson/cppvalues";
 import { ConvertLabPy, JoinLabPy, LabelLabPy, NameLabPy, NumberLabPy } from "@/components/lesson/pyvalues";
@@ -117,6 +121,10 @@ import { BreakLabCpp, ErrorChoiceLabCpp, FutureLabCpp, GatesLabCpp, LastSeatLabC
 import { BucketLabCpp, FoldLabCpp, GrowthLabCpp, InstanceLabCpp, QueueLabCpp, RequireLabCpp, RouteLabCpp, TraitLabCpp, TreeLabCpp } from "@/components/lesson/cppaspeed";
 import { AllOrNothingLabCpp, CacheWalkLabCpp, FramingLabCpp, NoiseLabCpp, PhoneLineLabCpp, PropertyLabCpp, ReviewLabCpp, SelectLabCpp } from "@/components/lesson/cppaworld";
 import { DrawDigitLabCai, FloatLabCai, InkRuleLabCai, MatrixLabCai, NeuronLabCai, WeightGridLabCai } from "@/components/lesson/caistart";
+import { ChooseLabAi, CutLabAi, ErrorLabAi, KindLabAi, RouteLabAi, VenvLabAi } from "@/components/lesson/pyaistart";
+import { NeuronLabDeep, LayerLabDeep, BendLabDeep, BackLabDeep, MatmulLabDeep, CountLabDeep, LoopLabDeep, FitLabDeep } from "@/components/lesson/pydeepfirst";
+import { LampLabDeep, SortLabDeep, TokenLabDeep, EmbedLabDeep, AttendLabDeep, NormLabDeep } from "@/components/lesson/pydeepwords";
+import { FairLabDeep, FiveLabDeep, GateLabDeep, MonitorLabDeep, PrivacyLabDeep, SafetyLabDeep, VersionLabDeep } from "@/components/lesson/pydeepcare";
 import { requireUser } from "@/lib/auth";
 import { getCourse, getLesson, lessonKey, writtenLessons } from "@/lib/content/load";
 import { publicExercise, publicQuestion } from "@/lib/content/public";
@@ -125,7 +133,9 @@ import { courseStates, getProgress, solvedItems } from "@/lib/mastery/progress";
 type Props = { params: Promise<{ language: string; level: string; lesson: string }> };
 
 const components = {
+  LampLabDeep, SortLabDeep, TokenLabDeep, EmbedLabDeep, AttendLabDeep, NormLabDeep,
   DrawDigitLabCai, FloatLabCai, InkRuleLabCai, MatrixLabCai, NeuronLabCai, WeightGridLabCai,
+  ChooseLabAi, CutLabAi, ErrorLabAi, KindLabAi, RouteLabAi, VenvLabAi,
   AttackLabSh, DryRunLabSh, HalvingLabSh, HostLoopLabSh, LayersLabSh, LeakLabSh, ModeBitsLabSh, ProgramCountLabSh, ReviewLabSh, RunOrSourceLabSh, SlotLabSh, TestRunLabSh, TwoShellsLabSh,
   CallLabPy, CoresLabPy, HandlerLabPy, HttpLabPy, LimitLabPy, LoopLabPy, RaceLabPy, RestLabPy, TimelineLabPy,
   AllOrNothingLabCpp, CacheWalkLabCpp, FramingLabCpp, NoiseLabCpp, PhoneLineLabCpp, PropertyLabCpp, ReviewLabCpp, SelectLabCpp,
@@ -219,6 +229,12 @@ const components = {
   BenchLab, HotSpotLab, OptLab,
   CleanLabCai, CodeLabCai, CollectLabCai, LeakLabCai, RowLabCai, ScaleLabCai, SplitLabCai,
   BallLabCai, BatchLabCai, KnobLabCai, LineLabCai,
+  BallLabAi, BatchLabAi, KnobLabAi, LineLabAi,
+  NeuronLabDeep, LayerLabDeep, BendLabDeep, BackLabDeep, MatmulLabDeep, CountLabDeep, LoopLabDeep, FitLabDeep,
+  ArrayLabAi, CsvLabAi, HistLabAi, TableLabAi,
+  CurveLabDeep, FilterLabDeep, OutlineLabDeep, PixelLabDeep, ShapeLabDeep, SlideLabDeep, TrustLabDeep,
+  ArrowLabDeep, ThresholdLabDeep, PromptLabDeep, CostLabDeep, RetryLabDeep,
+  VersionLabDeep, GateLabDeep, MonitorLabDeep, FairLabDeep, PrivacyLabDeep, SafetyLabDeep, FiveLabDeep,
   CleanupLab, CouplingLab, HideLab,
   AttendLabCai, BlockLabCai, DrawLabCai, FitLabCai, FixedLabCai, LoopLabCai,
   AskLabPy, BranchLabPy, GateLabPy, RuleLabPy,

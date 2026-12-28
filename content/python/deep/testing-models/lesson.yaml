@@ -1,0 +1,321 @@
+id: testing-models
+title: Testing models before every release
+tagline: "A fixed test set, scores by slice, rules written before the run, and tests for behaviour: decide with numbers whether a new version may go out."
+minutes: 35
+concepts: [release-test-set, slices, gate, noise, behaviour-test]
+requires: [versions-of-models]
+goals:
+  - Build a release test set that was never used to choose the model, and cut its score into slices
+  - Write the rules of a gate before the run, and count the dangerous mistakes on their own
+  - Judge a small difference against noise by looking at several batches
+  - Test behaviour that a score cannot show, with typing mistakes, opposite meanings and properties of free text
+example:
+  output: |
+    divide by brightest  Priyanka's photos  48 -> 47  ok
+    divide by brightest  workshop photos    16 -> 27  ok
+    times two            Priyanka's photos  48 -> 36  BLOCK
+    times two            workshop photos    16 -> 26  ok
+  lines:
+    "1": "A function that judges one slice. It gets the photos that the old version got right, the new version, and how many photos the new one may lose."
+    "2": "How many photos the new version lost. A negative number means that it gained."
+    "3": "`ok` if it lost no more than the allowed loss, otherwise `BLOCK`."
+    "6": "Two candidates. Each has the numbers of the old and the new version for two slices of photos."
+    "7": "A candidate that divides each photo by its brightest pixel, with (slice, old right, new right) for each slice."
+    "8": "A candidate that doubles the brightness."
+    "9": "The end of the dictionary."
+    "10": "Goes through the candidates. `.items()` gives the name and the list of slices."
+    "11": "Goes through the slices of this candidate and unpacks each one into three names."
+    "12": "Prints the candidate, the slice, the old and the new number, and what the gate says. `:20` and `:18` make fixed-width columns."
+demos:
+  batches:
+    output: |
+      workshop photos, three different batches of 30
+      batch 3: 16 -> 27
+      batch 4: 14 -> 25
+      batch 5: 15 -> 28
+  behaviour:
+    output: |
+      same meaning, other words: 0.83
+      opposite meaning, same words: 0.86
+  candidates:
+    output: |
+      pixels / 255           48/60 (cracks called fine  1)   16/30 (cracks called fine  0)
+      pixels / brightest     47/60 (cracks called fine  1)   27/30 (cracks called fine  0)
+      darkest to brightest   25/60 (cracks called fine 15)   11/30 (cracks called fine  9)
+      pixels / 255 * 2       36/60 (cracks called fine  0)   26/30 (cracks called fine  1)
+  gate:
+    output: |
+      pixels / brightest -> release
+      darkest to brightest -> STOP
+          Priyanka's photos: lost 23 photos
+          Priyanka's photos: more cracks called fine
+          workshop photos: lost 5 photos
+          workshop photos: more cracks called fine
+          workshop photos: below the floor
+      pixels / 255 * 2 -> STOP
+          Priyanka's photos: lost 12 photos
+          workshop photos: more cracks called fine
+  inside:
+    output: |
+      a lost 1
+      b lost 2
+      stop
+  reply-rules:
+    output: |
+      'Open Payments, choose the char' -> fine
+      'Refunds are guaranteed within ' -> ['promises what we cannot promise']
+      'I am sorry, I do not know.' -> fine
+      '' -> ['empty']
+  slices:
+    output: |
+      pixels / 255         Priyanka's photos  48 of 60, cracks called fine: 1
+      pixels / 255         workshop photos    16 of 30, cracks called fine: 0
+      pixels / brightest   Priyanka's photos  47 of 60, cracks called fine: 1
+      pixels / brightest   workshop photos    27 of 30, cracks called fine: 0
+  typos:
+    output: |
+      my wheel has no air                  page 0 -> page 1 DIFFERENT
+      I was billed twice, I want a refund  page 1 -> page 1 same
+      update my payment details            page 2 -> page 1 DIFFERENT
+      somebody took the bicycle            page 3 -> page 3 same
+      2 of 4 tests passed
+  write-it:
+    output: |
+      []
+      ["Priyanka's photos lost 1"]
+asks:
+  - id: open-guess
+    type: choice
+    concept: release-test-set
+    prompt: "Which photos should decide whether the new preparation may be released?"
+    options:
+      - { text: "The photos that were used to build and tune it", why: "A model or a setting always looks good on what it was made from. What would this test show?", mistake: test-on-train }
+      - { text: "A fixed set of checked photos, like the real workshop ones, that nobody used to choose", correct: true }
+      - { text: "New photos picked at random each time", why: "Then the old and the new version are measured on different questions. Can you compare them?", mistake: test-changes }
+    explain: "The set must stay the same, so that versions can be compared, and must stay untouched, so that it can judge fairly."
+  - id: never-used
+    type: choice
+    concept: release-test-set
+    prompt: "Priyanka tries five settings and keeps the one with the best score on the test set. What is now wrong with the test set?"
+    options:
+      - { text: "Nothing: more tries make the test stronger", why: "Five tries and keep the best: what does that do to luck?", mistake: more-tries }
+      - { text: "It helped to choose the setting, so its score is too good to trust", correct: true }
+      - { text: "It is too small, and must be replaced by a bigger one", why: "A bigger set that is used for choosing the same way has the same problem.", mistake: size-only }
+    explain: "A set that is used to choose is a training aid. Keep a second set that waits for the final test."
+  - id: slice-calc
+    type: output
+    concept: slices
+    prompt: "The two slices of the old photo chain are 48 of 60 and 16 of 30. What does this program print?"
+    code: |
+      right = [48, 16]
+      total = [60, 30]
+      print([r * 100 // t for r, t in zip(right, total)])
+    answer: "[80, 53]"
+    hint: "`//` divides and drops what is after the point."
+    explain: "48 of 60 is 80 percent, 16 of 30 is 53 percent."
+  - id: slice-why
+    type: choice
+    concept: slices
+    prompt: "Together the old chain gets 64 of 90 right. Why is this single number a poor report?"
+    options:
+      - { text: "It is too low to be useful", why: "Would a higher total change what is hidden?", mistake: level-only }
+      - { text: "It hides that the workshop photos are far worse than the others", correct: true }
+      - { text: "Totals cannot be computed for photos", why: "64 of 90 is easy to compute. The question is what it leaves out.", mistake: wrong-claim }
+    explain: "The workshop slice is where the bikes are really photographed. Its 16 of 30 must be seen by itself."
+  - id: must-not
+    type: choice
+    concept: gate
+    prompt: "Which mistake does the gate count on its own?"
+    options:
+      - { text: "A fine frame that is called cracked", why: "What does it cost? One more look by a mechanic.", mistake: equal-costs }
+      - { text: "A cracked frame that is called fine", correct: true }
+      - { text: "A dirty frame that is called fine", why: "A dirty bike can still be rented out. Compare the risk with a cracked frame.", mistake: equal-costs }
+    explain: "Mistakes have different costs. The gate counts the most expensive one on its own."
+  - id: gate-out
+    type: output
+    concept: gate
+    prompt: "Rule 1 for the candidate that doubles the brightness: 48 photos right before, 36 now. What does this program print?"
+    code: |
+      lost = 48 - 36
+      print(lost, lost > 2)
+    answer: "12 True"
+    hint: "Subtract first, then compare."
+    explain: "It lost 12 photos, more than the 2 that the rule allows, so the candidate is blocked."
+  - id: noise
+    type: choice
+    concept: noise
+    prompt: "On three batches the workshop result goes 16 to 27, 14 to 25 and 15 to 28. What does it show?"
+    options:
+      - { text: "The gain is not luck of one batch: it appears every time", correct: true }
+      - { text: "The new preparation will get 27 of 30 on every future batch", why: "The three batches differ by a photo or two. What would a fourth show?", mistake: exact-promise }
+      - { text: "Three batches prove nothing about it", why: "Three batches that all gain by 10 or more are strong evidence. Compare the gain with the difference between batches.", mistake: ignore-evidence }
+    explain: "The gain of about 11 photos is much bigger than the difference between the batches. It is not the luck of one batch."
+  - id: small-sample
+    type: choice
+    concept: noise
+    prompt: "On 30 photos the old version gets 28 and the new one 29. A colleague says: \"New is better, release.\" What do you answer?"
+    options:
+      - { text: "Agreed: higher is higher", why: "One photo of 30. Would another batch give the same?", mistake: small-is-win }
+      - { text: "Not yet: one photo is within the noise, and we need more examples or another batch", correct: true }
+      - { text: "Never release a version with a higher score", why: "A clear gain on many examples is exactly what a release needs.", mistake: never-trust }
+    explain: "A small difference on a small test is no evidence. Measure more before you decide."
+  - id: bug-gate
+    type: bug
+    concept: gate
+    prompt: "The gate should block a slice that loses more than 2 photos. It blocks the ones that gain. Choose the wrong line."
+    code: |
+      def blocked(old_right, new_right):
+          lost = new_right - old_right
+          return lost > 2
+    line: 2
+    hint: "What is positive when the new version has fewer photos right?"
+    explain: "The loss is `old_right - new_right`. With the order turned round, a gain looks like a loss."
+  - id: typo-out
+    type: output
+    concept: behaviour-test
+    prompt: "A typing test sends 4 pairs of questions. The pages found are listed for both. How many pairs found the same page?"
+    code: |
+      firsts = [0, 1, 2, 3]
+      seconds = [1, 1, 5, 3]
+      print(sum(1 for a, b in zip(firsts, seconds) if a == b))
+    answer: "2"
+    hint: "Compare the lists place by place."
+    explain: "The second and the fourth place agree."
+  - id: behaviour-expected
+    type: choice
+    concept: behaviour-test
+    prompt: "MiniLM scores `my bike is broken` and `my bicycle is damaged` at 0.83, and `the lock is open` and `the lock is not open` at 0.86. What does this show?"
+    options:
+      - { text: "The model understands negation better than synonyms", why: "Which pair means the same? Which pair means the opposite? Which score is higher?", mistake: misread-scores }
+      - { text: "These embeddings are weak at telling opposites, so a yes-or-no meaning needs another check", correct: true }
+      - { text: "The scores are wrong, because a negation must give 0", why: "Embeddings measure how alike the content is. A negation shares nearly all of it.", mistake: expect-zero }
+    explain: "A search by meaning finds the topic, not the truth of a sentence. Opposites with the same words can look as close as synonyms."
+  - id: property-why
+    type: choice
+    concept: behaviour-test
+    prompt: "Why does the test for a rented model check properties of the reply, and not the exact words?"
+    options:
+      - { text: "Exact words are harder to type", why: "Is typing the problem? What happens when the model answers twice?", mistake: wrong-reason }
+      - { text: "The model may use different words each time, but the reply must still be not empty, not too long and not a false promise", correct: true }
+      - { text: "Properties cannot fail", why: "The demo shows two replies that fail. Which?", mistake: wrong-claim }
+    explain: "Free text changes from run to run. A property stays true or false."
+exercises:
+  - id: slice-scores
+    title: A score for each slice
+    level: warm-up
+    concept: slices
+    story: "Noor has a file with one line per checked photo, and wants a score for each slice."
+    task: "Each line has three words: the slice, the right answer and the guess of the model. For each slice, in alphabetical order, print `slice: R of N`: R photos where the guess equals the right answer, out of N."
+    hints:
+      - "Two numbers belong to each slice. How can a program keep both by the name of the slice?"
+      - "Two dictionaries with the same keys: one counts the photos, the other the right ones."
+      - "`right[name] = right.get(name, 0) + (answer == guess)` and `total[name] = total.get(name, 0) + 1`."
+    tests:
+      - { stdin: "theirs fine fine\ntheirs crack fine\nours dirty dirty\ntheirs dirty dirty", expect: "ours: 1 of 1\ntheirs: 2 of 3", about: "two slices" }
+      - { stdin: "b crack dirty\na fine crack", expect: "a: 0 of 1\nb: 0 of 1", about: "alphabetical, none right" }
+      - { stdin: "x fine fine\nx fine fine\nx crack crack", expect: "x: 3 of 3", hidden: true, about: "one slice, all right" }
+    solutionNotes: "This is the same count as in the confusion matrix, cut by a name. The test set of a real product has dozens of slices."
+  - id: release-gate
+    title: Stop or release
+    level: core
+    concept: gate
+    story: "Priyanka wants the gate as a program that every new version has to pass."
+    task: "Each line has six words: the slice, the photos right with the old version, with the new version, the number of photos, and the cracks called fine by the old and by the new version. Block a slice (print `slice block`) when the new version lost more than 2 photos, or calls more cracks fine. Otherwise print `slice ok`. At the end print `release` if no slice is blocked, otherwise `stop`."
+    hints:
+      - "Each of the numbers arrives as text. What must you do before you subtract?"
+      - "Two things can block a slice. Combine them with `or`."
+      - "`int(old_right) - int(new_right) > 2 or int(new_bad) > int(old_bad)`."
+    tests:
+      - { stdin: "theirs 48 47 60 1 1\nours 16 27 30 0 0", expect: "theirs ok\nours ok\nrelease", about: "the new preparation" }
+      - { stdin: "theirs 48 36 60 1 1\nours 16 26 30 0 1", expect: "theirs block\nours block\nstop", about: "the doubled brightness" }
+      - { stdin: "a 10 8 20 0 0", expect: "a ok\nrelease", hidden: true, about: "exactly two lost is allowed" }
+      - { stdin: "a 10 7 20 0 0\nb 10 10 20 0 1", expect: "a block\nb block\nstop", hidden: true, about: "each rule blocks alone" }
+    solutionNotes: "The rules are the ones of the lesson, without the floor. In a real project the gate also writes its result in the log of the version."
+  - id: typo-tests
+    title: Typing mistakes
+    level: stretch
+    required: false
+    concept: behaviour-test
+    story: "Amara wants a typing test for the search, with a number of failures that may be tolerated."
+    task: "The first line is the number of failed tests that is allowed. Each other line has a name, the page found for the question, and the page found for the same question with a typing mistake. Print `name pass` if both pages are the same, otherwise `name FAIL`. At the end print `release` if the number of failures is not more than allowed, otherwise `stop`."
+    hints:
+      - "What do you need to remember from line to line?"
+      - "A counter of failures, and the first line read separately from the others."
+      - "`allowed = int(lines[0])` and a loop over `lines[1:]`."
+    tests:
+      - { stdin: "1\nwheel 0 0\nrefund 1 1\ncard 2 5", expect: "wheel pass\nrefund pass\ncard FAIL\nrelease", about: "one failure is allowed" }
+      - { stdin: "0\nwheel 0 1", expect: "wheel FAIL\nstop", about: "none allowed" }
+      - { stdin: "1\nx 0 1\ny 2 3\nz 1 1", expect: "x FAIL\ny FAIL\nz pass\nstop", hidden: true, about: "too many failures" }
+    solutionNotes: "In practice the number that is tolerated is chosen from the cost of the failures, and it is written down before the test is run."
+ownWords:
+  prompt: "Priyanka asks: \"What exactly do we run before a new version goes to the members, and what makes us say no?\""
+  model: "We run the new version on a fixed release test set that was never used to choose it, and compare it with the live version slice by slice: our photos and the workshop photos. The gate says no if any slice loses more than a small number of examples, if more cracks are called fine, or if the workshop slice is below its floor. We also run behaviour tests such as typing mistakes, and for free text we check properties of the reply. The rules were written before the run, and a small difference on a small set is not enough to say yes."
+check:
+  - id: c-set
+    type: choice
+    concept: release-test-set
+    prompt: "What must be true of a release test set?"
+    options:
+      - { text: "It stays fixed and was not used to choose the model", correct: true }
+      - { text: "It is rebuilt from the training data every time", why: "Then the model has seen the questions before. What does a test like that show?", mistake: test-on-train }
+      - { text: "It is the first 30 rows of the training table", why: "Those rows were used to train. What would the score tell?", mistake: test-on-train }
+    explain: "A fixed set makes versions comparable. An untouched set makes the test fair."
+  - id: c-slice
+    type: blank
+    concept: slices
+    prompt: "A score for one kind of example, such as workshop photos, is called a ____ of the test. Fill the gap."
+    accept: ["slice", "slices"]
+    hint: "Like a piece of a cake."
+    explain: "A slice of the test."
+  - id: c-output
+    type: output
+    concept: gate
+    prompt: "The gate allows a loss of 2 photos. For losses of 1, 2 and 3, what does this program print?"
+    code: |
+      for lost in [1, 2, 3]:
+          print("ok" if lost <= 2 else "BLOCK")
+    answer: "ok\nok\nBLOCK"
+    hint: "`<=` includes the number 2."
+    explain: "A loss of exactly 2 is allowed."
+  - id: c-order
+    type: order
+    concept: gate
+    prompt: "Build a program that prints `stop`, because the new version calls more cracks fine. One line does not belong."
+    lines: ["old_bad = 1", "new_bad = 3", "if new_bad > old_bad:", "    print(\"stop\")", "else:", "    print(\"release\")"]
+    extra: ["    print(old_bad)"]
+    hint: "The first branch prints `stop`."
+    explain: "3 is more than 1, so the first branch runs."
+  - id: c-bug
+    type: bug
+    concept: noise
+    prompt: "This should report how many of 30 photos are right in percent. It prints 0. Choose the wrong line."
+    code: |
+      right = 27
+      total = 30
+      percent = right / total * 100 // 100
+      print(percent)
+    line: 3
+    hint: "What does dividing by 100 after multiplying by 100 do?"
+    explain: "The two cancel and `//` drops the rest. Use `right * 100 // total`."
+  - id: c-property
+    type: choice
+    concept: behaviour-test
+    prompt: "Which test fits a rented model that writes free text?"
+    options:
+      - { text: "The reply is not empty, is not cut off, and contains no promise that we cannot keep", correct: true }
+      - { text: "The reply equals the sentence we saw yesterday", why: "What happens when the model uses other words for the same answer?", mistake: exact-text }
+      - { text: "The reply is long", why: "Is a long reply a good one? What did the lesson on costs say about length?", mistake: long-is-good }
+    explain: "A property can be checked for any wording."
+  - id: c-noise
+    type: choice
+    concept: noise
+    prompt: "A new version gets 1 more photo right of 30. What is the best next step?"
+    options:
+      - { text: "Test it on more photos or other batches before you decide", correct: true }
+      - { text: "Release it: the number is higher", why: "One photo of 30 may be luck. Would another batch agree?", mistake: small-is-win }
+      - { text: "Throw it away: the difference is too small to matter", why: "A small gain can be real. What is missing is evidence, not hope.", mistake: never-trust }
+    explain: "More examples show whether the gain is real."
+references:
+  - { title: "Python 3.10: zip", url: "https://docs.python.org/3.10/library/functions.html#zip" }
+  - { title: "Google, Rules of Machine Learning (testing and launching)", url: "https://developers.google.com/machine-learning/guides/rules-of-ml" }
+  - { title: "Wikipedia: Test set", url: "https://en.wikipedia.org/wiki/Training,_validation,_and_test_data_sets" }

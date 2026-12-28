@@ -1,0 +1,251 @@
+=== open | A network that must travel
+
+Priyanka has trained a small network on their own computer. It looks at a photo of the front lamp of a returned bike and says whether the lamp **shines** or is **dark**. It works well on Priyanka's screen.
+
+The workshop has a small old computer next to the ramp, where the bikes come back. The training program is not on it.
+
+<Say who="Amara" role="servers">Do I have to install PyTorch and Priyanka's whole program on that machine? And on the next one, and on the phone app?</Say>
+
+<Say who="Priyanka" role="maintenance">No. I will send you one file.</Say>
+
+<Say who="Sam" role="hire desk">One file that can look at a lamp? What on earth is in it?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | A recipe with numbers
+
+### Training and using are two jobs
+
+A **trained model** is what is left when training has finished: the **steps** of the calculation, and the **weights** that training found. The photos, the loss and the training loop are no longer needed. Using a model is called **inference**: numbers go in, the steps run once, an answer comes out. Nothing is learned during inference.
+
+### The lamp model, on paper
+
+So that you can check everything, our lamp model is tiny, and its weights were written by hand instead of being learned. A real training would find numbers in the same places.
+
+The camera program gives four brightness numbers from 0 (black) to 1 (white): the surround on the left, the surround on the right, the lamp on the left, the lamp on the right.
+
+1. **First layer** (2 neurons). Neuron 1 asks "is the lamp brighter than the surround?": it adds the two lamp numbers and subtracts the two surround numbers. Neuron 2 asks the opposite.
+2. **relu**: a number below 0 becomes 0.
+3. **Second layer** (2 neurons): the score "shines" is 3 times neuron 1. The score "dark" is 3 times neuron 2, plus 1.
+
+For a working lamp, photo `[0.1, 0.2, 0.9, 0.8]`:
+
+<Ask id="brighter" />
+
+<Ask id="relu-other" />
+
+So the hidden numbers are 1.4 and 0. The scores are 3 * 1.4 = **4.2** for "shines" and 3 * 0 + 1 = **1.0** for "dark". Here are both a working and a dead lamp, in plain Python:
+
+<Code name="by-hand" title="The whole model in a few lines" edit />
+
+Softmax, which you know from the lessons on networks, turns scores into chances that add up to 1:
+
+<Code name="softmax" title="From scores to chances" />
+
+### Why not just send the weights?
+
+PyTorch can save the weights of a network into a file:
+
+<Code name="state-file" title="Only the weights" />
+
+<Ask id="state-missing" />
+
+(`weights_only=True` tells `torch.load` to read numbers only. You saw in "Saving and loading a model" why loading a file from a stranger can be dangerous.)
+
+A file for other programs needs the steps too. **ONNX** (Open Neural Network Exchange, say "onnix") is an agreed format for that. An ONNX file holds:
+
+| Part | What it says | In the lamp model |
+|---|---|---|
+| Inputs | name, type, **shape** | `photo`, float, `[1, 4]` |
+| Nodes | the steps, in order | Gemm, Relu, Gemm |
+| Weights | the learned numbers | 16 of them |
+| Outputs | name and shape | `scores`, `[1, 2]` |
+
+**Gemm** is ONNX's name for a dense layer: multiply by the weights and add the bias. The list of nodes with their connections is called the **graph**.
+
+### Writing the file
+
+PyTorch writes the graph for you:
+
+```python
+torch.onnx.export(net, torch.zeros(1, 4), "lamp.onnx",
+                  input_names=["photo"], output_names=["scores"], dynamo=False)
+```
+
+`dynamo=False` picks the simpler of PyTorch's two exporters, the one that works here without extra packages. Newer versions of PyTorch may want the other one and an extra package: read the message they print.
+
+<Ask id="dummy-input" />
+
+### Running the file
+
+**ONNX Runtime** is a library whose only job is to run ONNX files. It does not need PyTorch. It exists for Python, C++, Java, web pages and phones, so the same file travels everywhere.
+
+```python
+session = ort.InferenceSession("lamp.onnx", providers=["CPUExecutionProvider"])
+scores = session.run(["scores"], {"photo": photo})[0]
+```
+
+A **session** reads the file once. After that, you call `run` as often as you like. The **provider** says which hardware does the work: here the normal processor.
+
+<Ask id="input-name" />
+
+<LampLabDeep />
+
+<Note>
+
+**The idea in three lines**
+
+A trained model is a list of steps plus learned numbers.\
+An ONNX file holds both, with the names and shapes of what goes in and out.\
+ONNX Runtime runs the file, without the program that trained it.
+
+</Note>
+
+=== inside | Look into the file
+
+`onnx.load` opens a file so that you can read it. This network has random weights, but the same structure as the lamp model:
+
+<Code name="inside-file" title="What is in the file" />
+
+A runner keeps a small table of named values. It starts with the input. Each node reads some names, computes, and writes a new name. When the last node has run, the output is in the table. Step through this copy with whole numbers (the photo `[1, 2, 9, 8]`):
+
+<Trace name="graph" />
+
+<Ask id="predict-graph" />
+
+<Ask id="bug-relu" />
+
+<Deeper title="For the curious: more about the format">
+
+The file is binary, not text. It also records an **opset**, the version of the list of step kinds that it uses. A runtime that is older than the file may not know a step, and then it says so and stops.
+
+Before a model is exported, call `net.eval()`, so that parts which behave differently in training (such as dropout) are switched to their use behaviour. Free tools can draw the graph of an `.onnx` file as boxes and arrows.
+
+</Deeper>
+
+=== read | Export, open, run
+
+The program builds the lamp network with the hand-made weights, writes the file, reads its steps, runs it, and compares with PyTorch.
+
+<Read />
+
+<Code name="example" title="The lamp model leaves PyTorch" edit />
+
+Change the photo to `[0.6, 0.5, 0.3, 0.2]`, a dead lamp by daylight. Predict both score lists first.
+
+=== predict | What does the file accept?
+
+A file is strict about some things and blind to others. Here is the strict part:
+
+<Code name="wrong-shape" title="Four numbers, then three" />
+
+<Ask id="predict-shape" />
+
+A file exported as above takes exactly 1 photo at a time. With `dynamic_axes` you say that the first size may change:
+
+<Code name="many-photos" title="One photo or five" />
+
+<Ask id="predict-batch" />
+
+<Ask id="order-steps" />
+
+<Ask id="swapped" />
+
+=== write | Your own file
+
+<Code name="write-it" title="One weight line in an ONNX file" edit />
+
+<Try>
+
+- The model is `2*a + 0.5*b + 1`. Predict the output for `[[10.0, 0.0]]`, then run it.
+- Change `dtype=np.float32` to `np.float64`. Read the last line of the error.
+- Send `{"input": x}` instead of `{"x": x}`. What does the error say about names?
+- After the export, change a weight of `net` and run the file again. Does the answer change?
+
+</Try>
+
+=== solve | Work with a model file
+
+In these exercises, the file `lamp.py` writes the lamp model to `lamp.onnx` for you, with the `onnx` library instead of PyTorch. So your programs start quickly, and they use only the file.
+
+<Exercise id="read-the-file" />
+
+<Exercise id="run-the-check" />
+
+<Exercise id="by-your-own-hand" />
+
+=== judge | Use it well
+
+### When to export
+
+| The situation | What to do |
+|---|---|
+| The model is used by the same program that trains it | Keep it in PyTorch |
+| Another computer, language or phone must run it | Export to ONNX |
+| The model must be trained further later | Keep the PyTorch weights **as well** |
+
+An ONNX file is made for using a model, not for training it.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Exporting and not comparing">
+
+The export can go wrong quietly, for example when your network has an `if` that depends on the values: the file then keeps only the path that the example input took. Always run a few inputs through both and compare.
+
+</Trap>
+
+<Trap title="Sending the file without a note">
+
+The file says `[1, 4]`. It does not say which number is which, that brightness runs from 0 to 1, or that the first score means "shines". Send that note with the file.
+
+</Trap>
+
+<Trap title="Forgetting that the file is a copy">
+
+Training after the export changes nothing in the file. Name your files with a version, such as `lamp-v2.onnx`.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Phones and browsers** run exported models for cameras and keyboards, without sending your pictures away.
+- **Model libraries** on the internet offer many ready-made models as ONNX files.
+- **Cameras and machines** with small computers run a model that was trained on large ones.
+
+### Interview questions
+
+<Interview q="What is the difference between training and inference?">
+Training changes the weights, using data, a loss and many repeated steps. Inference runs the finished network once on a new input, with fixed weights. It needs far less memory and time.
+</Interview>
+
+<Interview q="Why export a model to ONNX?">
+To separate the model from the framework and language it was made in. The file holds the graph and the weights, so a small runtime can run it on a server, a phone or in C++.
+</Interview>
+
+<Interview q="What must a team agree on besides the model file?">
+The meaning, order, scale and type of each input, the meaning of each output, the version of the file, and test inputs with their expected outputs.
+</Interview>
+
+### What this connects to
+
+The layers and relu come from the first module of this level, and the chances from softmax. Saving a model as numbers is what you did in "Saving and loading a model", now in a format that other programs know.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | But it was not made by you
+
+The lamp check runs next to the ramp, from one file.
+
+Then another file arrives. Priyanka has trained a larger network that looks at whole photos of bike frames. This time you have no idea what the weights are, and nobody sits next to you.
+
+<Say who="Noor" role="data work">The note says 80 out of 100 right. Right on whose photos?</Say>
+
+**Next time:** you use a model that somebody else trained, find out what it expects, and test it on your own photos.
+
+<Finish />

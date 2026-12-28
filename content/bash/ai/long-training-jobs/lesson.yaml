@@ -1,0 +1,297 @@
+id: long-training-jobs
+title: "Starting a long training job, and leaving it to run"
+tagline: "Start the job, write its text into a file, and come back when it is done."
+minutes: 30
+concepts: [background-job, wait-status, hang-up, job-log]
+requires: [splitting-the-data]
+goals:
+  - Start a job in the background with `&` and keep using the terminal
+  - Send everything a job prints into a log file with `> file 2>&1`
+  - Wait for a job with `wait`, and read its status to know if it worked
+  - Explain why a plain job can die when the terminal closes, and what `nohup` changes
+example:
+  output: "job started, log lines so far: 0\njob finished, log lines: 5\nepoch 4 loss 3.590\nepoch 5 loss 1.599\n"
+  lines:
+    "1": "The first line says: this file is a Bash script."
+    "2": "A comment for people: what this script shows."
+    "3": "Writes everything up to the line END into a new file, smalltrain.sh. This file is our stand-in for a real training program."
+    "4": "The first line of the stand-in: it is a Bash script too."
+    "5": "A real job takes hours. The stand-in waits only a fifth of a second."
+    "6": "awk does the arithmetic. For every epoch it measures the loss: how wrong the line w times x plus b is for four points on the line 2x + 1."
+    "7": "For each of the four points: the miss, the squared miss added to the loss, and the numbers that tell the step."
+    "8": "Prints the epoch and the mean loss, then moves the weight w and the bias b a little. The first epoch starts at w = 0 and b = 0."
+    "9": "END closes the file. Everything above it went into smalltrain.sh."
+    "10": "Runs the stand-in for 5 epochs. > train.log sends its text into a file, 2>&1 sends its error messages there too, and the & at the end starts it in the background: the script goes on at once."
+    "11": "Counts the lines in the log. The job is still in its first fifth of a second, so the log is empty."
+    "12": "Waits until every background job of this script is finished."
+    "13": "Counts the lines again. Now the log holds the epochs."
+    "14": "Shows the last two lines of the log: the loss after epoch 4 and epoch 5."
+demos:
+  foreground: { output: "before the job\nepoch 1 loss 41.000\nepoch 2 loss 18.193\nepoch 3 loss 8.077\nafter the job: only now can I type again\n" }
+  background: { output: "the job runs, and I am free: I can already count the books\n5\nthe job is done; here is its log:\nepoch 1 loss 41.000\nepoch 2 loss 18.193\nepoch 3 loss 8.077\n" }
+  status: { output: "the job ended with status 2\nsmalltrain: the number of epochs must be a whole number\nthe second job ended with status 0\n" }
+  hangup: { output: "plain job after the hang-up: status 129\nnohup job after the hang-up: status 0\n" }
+  polling: { output: "the job is not running any more\nstatus 0, log: epoch 1 loss 41.000\n" }
+  write-it: {}
+asks:
+  - id: open-guess
+    type: choice
+    concept: background-job
+    prompt: "The training takes six hours. Ines wants to start it at five and go home. What is the best plan?"
+    options:
+      - { text: "Start it and keep the terminal window open all night", why: "Then Ines cannot use the terminal for anything else, and a closed laptop ends the job.", mistake: stay-and-watch }
+      - { text: "Start it in the background, and let it write what it says into a file", correct: true }
+      - { text: "Start it twice, so that one copy surely finishes", why: "Two copies do the same slow work and may write into the same files.", mistake: start-twice }
+    explain: "A job in the background lets the terminal go on. A log file keeps what the job said, so Ines can read it when she comes back."
+  - id: later-count
+    type: output
+    concept: background-job
+    prompt: "What does this print?"
+    code: |
+      (sleep 0.2; echo "epoch 1") > out.txt &
+      echo "now: $(wc -l < out.txt)"
+      wait
+      echo "later: $(wc -l < out.txt)"
+    answer: "now: 0\nlater: 1"
+    hint: "The & lets the script go on at once. When is the echo inside the brackets done?"
+    explain: "The first count comes while the job still sleeps, so the file is empty. After wait, the job has written its line."
+  - id: wait-all
+    type: output
+    concept: background-job
+    prompt: "Two jobs write one line each, one after 0.1 seconds and one after 0.3 seconds. What does this print?"
+    code: |
+      (sleep 0.1; echo a >> out.txt) &
+      (sleep 0.3; echo b >> out.txt) &
+      wait
+      wc -l < out.txt
+    answer: "2"
+    hint: "wait without a name waits for every background job."
+    explain: "wait returns only when both jobs are done, so the file has two lines."
+  - id: wait-no-name
+    type: output
+    concept: wait-status
+    prompt: "A job ends with status 4. What does this print?"
+    code: |
+      sh -c 'exit 4' &
+      wait
+      echo "status $?"
+    answer: "status 0"
+    hint: "Look at what wait was asked to wait for."
+    explain: "wait without a job name always reports 0. To read the status of one job, give wait its number: wait \"$!\"."
+  - id: status-blank
+    type: blank
+    concept: wait-status
+    prompt: "Fill the gap so that the script prints the status of the job that was just started."
+    code: |
+      sh -c 'exit 4' &
+      wait ____
+      echo "status $?"
+    accept: ["$!", "\"$!\""]
+    hint: "A special variable holds the number of the last background job."
+    explain: "$! is the process number of the last job started with &. wait with that number reports the status of that job: 4."
+  - id: poll-kill0
+    type: choice
+    concept: background-job
+    prompt: "A script checks `kill -0 \"$pid\"` in a loop. What does `kill -0` do?"
+    options:
+      - { text: "It stops the job at once without a message", why: "A stop needs a real signal. Signal 0 is not one.", mistake: kill0-stops }
+      - { text: "It only tests: the status is 0 while the job runs, and not 0 when it is gone", correct: true }
+      - { text: "It starts the job again if it is gone", why: "kill never starts anything.", mistake: kill-starts }
+    explain: "Signal 0 is never delivered. Bash only checks whether the job exists, and says so in the status."
+  - id: forgot-amp
+    type: bug
+    concept: background-job
+    prompt: "Ines wants to type again while the job runs, but the terminal is blocked until the job ends. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      echo "start"
+      bash smalltrain.sh 5 > train.log 2>&1
+      echo "I am free"
+      wait
+    line: 3
+    hint: "Which line is the one that blocks?"
+    explain: "Without & at the end, the script waits for the job to finish before it goes to the next line. Write `2>&1 &`."
+  - id: order-job
+    type: order
+    concept: background-job
+    prompt: "Start a job in the background, show that the log is still empty, wait, and show the last line. Put the lines in order."
+    lines:
+      - "job() { sleep 0.2; echo \"epoch 1 loss 41.000\"; echo \"epoch 2 loss 18.193\"; }"
+      - "job > train.log &"
+      - "echo \"lines now: $(wc -l < train.log)\""
+      - "wait"
+      - "tail -n 1 train.log"
+    hint: "The function must exist before it is used. Count the lines before you wait."
+    explain: "It prints lines now: 0 and then the last line, epoch 2 loss 18.193."
+  - id: both-streams
+    type: blank
+    concept: job-log
+    prompt: "Fill the gap so that the error message goes into the log too."
+    code: |
+      { echo "epoch 1 loss 41.000"; echo "warning: slow disk" >&2; } > train.log ____
+      wc -l < train.log
+    accept: ["2>&1"]
+    hint: "Send stream 2 to the place where stream 1 goes."
+    explain: "2>&1 means: the error stream goes where the normal output goes. The log then has both lines, so wc prints 2."
+  - id: log-last
+    type: output
+    concept: job-log
+    prompt: "The log was written by a job. What does this print?"
+    code: |
+      printf 'epoch %d loss %s\n' 1 41.000 2 18.193 3 8.077 > train.log
+      tail -n 1 train.log
+      grep -c epoch train.log
+    answer: "epoch 3 loss 8.077\n3"
+    hint: "tail -n 1 shows the last line. grep -c counts lines that match."
+    explain: "printf repeats its format for every pair of values, so the log has three lines. The last one is epoch 3."
+  - id: nohup-choice
+    type: choice
+    concept: hang-up
+    prompt: "Ines starts a job with `&`, then closes the terminal window. What usually happens to the job?"
+    options:
+      - { text: "It goes on, because every job in the background ignores the terminal", why: "Only a job that was asked to ignore the hang-up does so.", mistake: bg-is-safe }
+      - { text: "It is paused, and goes on when she opens a new window", why: "A job is not paused. It gets a signal and must decide.", mistake: bg-pauses }
+      - { text: "It gets a hang-up signal and ends, unless it was started with nohup", correct: true }
+    explain: "Closing a terminal sends the hang-up signal (HUP) to its jobs. nohup starts a job so that it ignores this signal."
+  - id: why-log
+    type: choice
+    concept: job-log
+    prompt: "Why must the text of a long job go into a file?"
+    options:
+      - { text: "A job in the background cannot print on the screen at all", why: "It can print. Try a job with no redirect.", mistake: bg-cannot-print }
+      - { text: "Nobody watches the screen. The file is the only place where the story can be read later", correct: true }
+      - { text: "Files make the job run faster than the screen does", why: "Speed is not the reason.", mistake: file-faster }
+    explain: "When the job ends at night, the screen is gone or has scrolled away. The log stays."
+exercises:
+  - id: start-in-background
+    title: Free while it runs
+    level: warm-up
+    concept: background-job
+    story: "Ines starts the job, but the script waits until it is over, and her next line comes too late."
+    task: "The job is started with its text in `train.log`, but the script waits for it. Change this line so that the job runs in the background. The script must print `started: the log has 0 lines` at once and `finished: the log has 4 lines` after `wait`."
+    hints:
+      - "Which sign at the end of a line starts a job in the background?"
+      - "The & goes after the redirects, at the very end of the line."
+      - "`bash smalltrain.sh 4 > train.log 2>&1 &`"
+    mustUse: [{ pattern: "\\s&\\s*(\\n|$)", say: "Start the job with & at the end of the line." }]
+    tests:
+      - { expect: "started: the log has 0 lines\nfinished: the log has 4 lines\nepoch 4 loss 3.590", about: "a job with 4 epochs" }
+    solutionNotes: "The log file is created at the moment of the redirect, and the job needs a little time before it writes. So the script sees an empty log at once, and the full log after wait."
+  - id: wait-for-status
+    title: Did it work?
+    level: core
+    concept: wait-status
+    story: "Tariq started a job with a wrong number of epochs, and nobody knew until the morning."
+    task: "The number of epochs arrives on standard input. Run the job in the background with its text in `train.log`, and wait for that job by its number (`$!`). On status 0 print `job ok: N epochs` and the last line of the log. Otherwise print `job failed with status S` and the whole log."
+    hints:
+      - "Which variable holds the number of the last background job, and what must wait get?"
+      - "Keep the status in a variable right after wait, because the next command changes `$?`."
+      - "`pid=$!`, then `wait \"$pid\"`, then `status=$?`, and an if on `$status`."
+    mustUse: [{ pattern: "wait\\s+\"?\\$", say: "Give wait the number of the job, so that it reports the status of that job." }]
+    tests:
+      - { stdin: "3\n", expect: "job ok: 3 epochs\nepoch 3 loss 8.077", about: "a good number" }
+      - { stdin: "abc\n", expect: "job failed with status 2\nsmalltrain: the number of epochs must be a whole number", about: "text instead of a number" }
+      - { stdin: "0\n", expect: "job ok: 0 epochs", hidden: true, about: "a job that writes nothing" }
+    solutionNotes: "The status of the job is the only honest answer to the question did it work. A log that looks fine proves nothing, and wait without a number always says 0."
+  - id: two-jobs
+    title: Two jobs at once
+    level: stretch
+    required: false
+    concept: background-job
+    story: "Bo wants to try three settings overnight, not one after the other."
+    task: "Each line of the input is the number of epochs of one job. Start every job in the background with its own log (`train-1.log`, `train-2.log`, ...), wait once for all of them, and print `job N: ` and the last line of its log, in the order of the input."
+    hints:
+      - "A job in the loop must not block the loop. Where does the wait go?"
+      - "One `wait` after the loop is enough, and a second loop prints the results."
+      - "`bash smalltrain.sh \"$epochs\" > \"train-$n.log\" 2>&1 &` inside the loop, then `wait`."
+    mustUse: [{ pattern: "\\s&\\s*(\\n|$)", say: "Start each job in the background." }]
+    tests:
+      - { stdin: "2\n4\n", expect: "job 1: epoch 2 loss 18.193\njob 2: epoch 4 loss 3.590", about: "two jobs" }
+      - { stdin: "3\n", expect: "job 1: epoch 3 loss 8.077", about: "one job" }
+      - { stdin: "1\n3\n2\n", expect: "job 1: epoch 1 loss 41.000\njob 2: epoch 3 loss 8.077\njob 3: epoch 2 loss 18.193", hidden: true, about: "three jobs of different length" }
+    solutionNotes: "The jobs finish in any order, so the results are printed after wait, from the logs, in the order of the input. That keeps the output the same on every run."
+ownWords:
+  prompt: "Explain to Ines how to start a long training job so that she can go home, and how she finds out in the morning that it worked."
+  model: "I start the job in the background with & and send everything it prints into a log file with > train.log 2>&1. With nohup it ignores the hang-up when the terminal closes. The script goes on at once, and a later wait with the number of the job gives its status, 0 for success. In the morning the status tells me if it worked, and the log tells me what happened."
+check:
+  - id: c-bg
+    type: output
+    concept: background-job
+    prompt: "A job writes a flag file after a short sleep. What does this print?"
+    code: |
+      (sleep 0.2; echo ready > flag.txt) &
+      ls flag.txt 2>&1 | wc -l
+      wait
+      cat flag.txt
+    answer: "1\nready"
+    hint: "ls prints one line, a name or an error message. Is the flag there already?"
+    explain: "The job has not written yet, so ls prints one error line. After wait the file exists."
+  - id: c-status
+    type: output
+    concept: wait-status
+    prompt: "A job ends with status 7, and its number is kept in a variable. What does this print?"
+    code: |
+      sh -c 'exit 7' &
+      pid=$!
+      wait "$pid"
+      echo "status $?"
+    answer: "status 7"
+    hint: "wait reports the status of the job it was given."
+    explain: "wait \"$pid\" returns the status of that job, which is 7."
+  - id: c-redirect
+    type: choice
+    concept: job-log
+    prompt: "Which line sends both the normal output and the errors of the job into train.log, and starts it in the background?"
+    options:
+      - { text: "`bash smalltrain.sh 5 2>&1 > train.log &`", why: "Here the errors go where the screen is, and only then the output goes to the file. The order of the redirects matters.", mistake: redirect-order }
+      - { text: "`bash smalltrain.sh 5 > train.log 2>&1 &`", correct: true }
+      - { text: "`bash smalltrain.sh 5 & > train.log 2>&1`", why: "The & ends the command. What follows is a new line with only redirects.", mistake: amp-too-early }
+    explain: "First the file for stream 1, then stream 2 to the same place, and the & at the end."
+  - id: c-nohup
+    type: choice
+    concept: hang-up
+    prompt: "What is `nohup` for?"
+    options:
+      - { text: "It makes a job run faster in the background", why: "It changes no speed.", mistake: nohup-speed }
+      - { text: "It makes a job ignore the hang-up signal that arrives when its terminal closes", correct: true }
+      - { text: "It keeps a job from writing into files", why: "It does not stop any writing.", mistake: nohup-no-files }
+    explain: "A job under nohup does not stop when the window closes. In our test, a plain job ended with status 129 and the nohup job with 0."
+  - id: c-bug
+    type: bug
+    concept: wait-status
+    prompt: "The script says `job ok` although the job failed. Which line is wrong?"
+    code: |
+      #!/bin/bash
+      bash smalltrain.sh three > train.log 2>&1 &
+      wait
+      if (( $? == 0 )); then echo "job ok"; else echo "job failed"; fi
+    line: 3
+    hint: "Which line decides what $? will say?"
+    explain: "wait without a job reports 0 even when the job failed. Use `wait \"$!\"`."
+  - id: c-blank
+    type: blank
+    concept: background-job
+    prompt: "Fill the gap so that the script waits until every job is done before it counts the lines."
+    code: |
+      (echo one > a.log) &
+      (sleep 0.2; echo two > b.log) &
+      ____
+      cat a.log b.log | wc -l
+    accept: ["wait"]
+    hint: "One word."
+    explain: "Without the wait the count could come before b.log is written. With it the count is 2."
+  - id: c-order
+    type: order
+    concept: job-log
+    prompt: "Start a job with its log, wait, and show the whole log. Put the lines in order."
+    lines:
+      - "job() { sleep 0.1; echo \"epoch 1 loss 41.000\"; }"
+      - "job > train.log 2>&1 &"
+      - "wait \"$!\""
+      - "cat train.log"
+    hint: "The function first. Wait before you read."
+    explain: "The log holds the one epoch line when cat reads it."
+references:
+  - { title: "Bash manual: Job control basics", url: "https://www.gnu.org/software/bash/manual/html_node/Job-Control-Basics.html" }
+  - { title: "GNU coreutils: nohup", url: "https://www.gnu.org/software/coreutils/manual/html_node/nohup-invocation.html" }
+  - { title: "Wikipedia: nohup", url: "https://en.wikipedia.org/wiki/Nohup" }

@@ -1,0 +1,236 @@
+=== open | Twelve knobs, one choice
+
+The tree for the members has two settings that Noor must choose: how many questions in a row it may ask (`max_depth`), and how many members every final box must hold at least (`min_samples_leaf`). Noor wants to try four depths and three box sizes. That makes twelve settings of the model.
+
+<Say who="Sam" role="hire desk">Twelve? Just try them all, and take the one with the best score.</Say>
+
+<Say who="Noor" role="data work">Yes. But which score? And on which members?</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Settings you choose, numbers it learns
+
+### Two kinds of numbers in a model
+
+A model has two kinds of numbers, and the difference is important.
+
+- **Learned numbers**, called **parameters**: the model finds them itself, from the training data. The weights and the bias of the earlier lessons are parameters. In a tree, the questions and the cut-off values are learned.
+- **Settings**, called **hyperparameters**: **you** choose them **before** the training, and the training does not change them. The learning rate and the number of epochs are settings. For a tree, `max_depth` and `min_samples_leaf` are settings.
+
+The word "hyper" only says: it is above the learning. The model cannot learn its own `max_depth` from the training part, because a deeper tree always fits the training part better. You saw this in the lesson on overfitting. So the settings must be chosen with **data the model has not trained on**: the validation part. That is its job.
+
+<Ask id="which-setting" />
+
+### A small tuning, by hand
+
+First a case small enough to do by hand. The "model" is a one-line rule: a member who rides `limit` times a month or less will leave. The `limit` is the setting. There is nothing to learn, but there is something to choose. Ten validation members have their rides and their label (1 means left). Try four limits and keep the best:
+
+<Code name="example" title="Choosing a limit with ten validation members" edit />
+
+<Trace name="example" />
+
+Do two of the rows yourself. The validation members, as pairs of rides and label, are (25, 0), (10, 1), (11, 0), (12, 0), (8, 0), (14, 1), (14, 0), (0, 1), (5, 1), (18, 0).
+
+<Ask id="limit-fifteen" />
+
+<Ask id="limit-tie" />
+
+Two limits are tied at 8 of 10. The loop keeps the first one, because it only replaces the best when a new one is **strictly** better. Whatever rule you use for a tie, it is a choice, and you should know that you made it.
+
+### Trying all the combinations: a grid
+
+With more than one setting, you try **every combination**. This is a **grid**: four depths and three box sizes make a table of 4 × 3 cells. The loop below trains a tree for each cell, on a **training part** of 120 members, and scores it on a **validation part** of 30 members. Both parts are cut from the 150 training members. The 50 test members stay closed.
+
+<Code name="grid-loop" title="A grid search with a loop" edit />
+
+Here is the table that the program prints. The numbers are the right answers out of the 30 validation members:
+
+| Depth | Leaf size 1 | Leaf size 5 | Leaf size 10 |
+|---|---|---|---|
+| 1 | 22 | 22 | 22 |
+| 2 | 22 | 23 | 22 |
+| 3 | 23 | **24** | 23 |
+| 5 | **24** | 23 | 23 |
+
+<Ask id="grid-size" />
+
+Read the table with care. The scores run from 22 to 24. A difference of one or two members out of 30 is small, and a different cut of the validation part might give another winner. The loop picks depth 3 with leaf size 5, because it comes first among the best, and the test part says 40 of 50. The lazy answer gets 38 of 50.
+
+<Ask id="read-table" />
+
+After the choice, the program trains **a new model with the chosen setting on all 150 training members**, and only then looks at the test part, **once**. The 120 members of the training part were only for the comparison. The final model may use all the members that are not in the test.
+
+<Ask id="final-train" />
+
+### The tool: GridSearchCV
+
+A single validation part of 30 is a throw of the dice, as the lesson on cross-validation showed. `GridSearchCV` does the same grid, but scores **every cell with cross-validation**. For each cell it trains five models, and takes the mean of the five scores. Then it trains a final model with the winning setting on all the data you gave it.
+
+<Code name="grid-search" title="The same grid, with five folds for every cell" edit />
+
+The grid has 12 cells and five folds, so the program trains 60 models. It chooses depth 2 with leaf size 1, with a mean of 0.787, and the test part says 42 of 50. The best three are close: 0.787, then 0.76 and 0.76.
+
+<Ask id="trainings-count" />
+
+<Ask id="two-answers" />
+
+A word about the test part. In this lesson we looked at it after each of the two methods, to show you both results. In real work you choose **one** method first and open the test part **once**. If you open it twice and keep the better, you have used the test part to choose, and it is no longer a surprise.
+
+<Ask id="test-twice" />
+
+### Tuning has a price
+
+- **The cost grows by multiplication.** Three settings with five values each and five folds make 5 × 5 × 5 × 5 = 625 trainings. For a model that trains for hours, nobody does this. People try fewer values, or sample the grid at random (`RandomizedSearchCV`), or use one validation part.
+- **The winner is a little lucky.** Out of many settings, the best score on the validation data is partly skill and partly luck. The more cells you try, the more of it is luck. The honest number is the test score, which comes later.
+- **Settings are not the model.** A better setting cannot repair bad data, a leak or a wrong question.
+
+<Ask id="big-grid" />
+
+<Note>
+
+**The idea in three lines**
+
+A model has learned numbers (parameters) and settings that you choose before training (hyperparameters), such as the depth of a tree or the learning rate.\
+You choose the settings by trying them in a grid and scoring each cell on data the model has not trained on, ideally with cross-validation, as `GridSearchCV` does.\
+Then you train once with the winning setting and open the test part once. The more cells you try, the more the winner is partly luck.
+
+</Note>
+
+=== inside | What a grid search does, in four lines
+
+`GridSearchCV` is not magic. In words: for each cell of the grid, run cross-validation and write down the mean. Pick the cell with the highest mean. Train a new model on all the data with that cell. Give it back as `search.best_estimator_`.
+
+The loop in the lesson has the same shape, with one validation part instead of five folds. Once you see this, you also see what **cannot** be tuned this way: anything that is not a number you can put in a list. And you see what costs time: the number of cells times the number of folds.
+
+<Deeper title="For the curious: why tuning on the test part is a quiet cheat">
+
+Say you try 100 settings that are all equally good, and each one gets a score on 50 test members with a bit of luck. The best of the 100 will look better than the typical one, only because it was the lucky one. You then report that score as the future quality of the model. The model will do worse in real use. This is called **selection bias**, and it is why the choice must be done on the validation data, and the final score on a part that took no part in the choosing.
+
+</Deeper>
+
+=== read | Choosing a limit
+
+The program is the choice from above. Read it from the inside out: `right_answers` counts for one limit, the loop tries four limits, and the chosen one is the first with the highest count.
+
+<Read />
+
+<Code name="example" title="Same program, with a closer look" edit />
+
+Change the list of limits to `[0, 5, 10, 15, 20]`. Does the chosen limit change? Then change `>` to `>=` in the `if`. Which limit is chosen now, and why? Last, give the first validation member the label 1 instead of 0: `(25, 1)`. What happens to each score?
+
+=== predict | Read the loop
+
+<Ask id="predict-count" />
+
+<Ask id="bug-best" />
+
+<Ask id="order-best" />
+
+=== write | Tuning one setting with folds
+
+This program tries four box sizes (`min_samples_leaf`) for a tree with no depth limit. For each one it prints the score on the training part and the mean over five folds:
+
+<Code name="write-it" title="The box size, tried with folds" edit />
+
+<Ask id="read-write" />
+
+<Try>
+
+- Run it. Why does the training score fall as the box size grows?
+- Add the sizes 30 and 40 to the list. What happens to the mean at the end of the list?
+- Change `cv=5` to `cv=3`. Does the best size change?
+- Add `max_depth=3` to the model. How do the training scores change?
+- Collect the means in a dictionary and print the size with the highest mean using `max(means, key=means.get)`.
+
+</Try>
+
+=== solve | Grids at work
+
+<Exercise id="setting-list" />
+
+<Exercise id="pick-setting" />
+
+<Exercise id="honest-report" />
+
+=== judge | Use it well
+
+### The order of a tuning
+
+| Step | Which part of the data |
+|---|---|
+| 1. Cut the test part away, and do not look | Test |
+| 2. Choose the grid: a few settings, a few values each | None |
+| 3. Score every cell, with a validation part or folds | Training members only |
+| 4. Choose the best cell, and note the ties | Training members only |
+| 5. Train a new model on all training members with that setting | Training members |
+| 6. Open the test part, once, and report the number | Test |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Tuning on the test part">
+
+If you choose the setting with the test score, the test part is part of the training in the broad sense. The final number is too good, and nothing warns you.
+
+</Trap>
+
+<Trap title="Believing a difference of one member">
+
+22, 23 and 24 right out of 30 are almost the same. If the validation part had other members, another cell could win. Look for clear differences, and prefer the simpler setting among near ties.
+
+</Trap>
+
+<Trap title="A grid with hundreds of cells">
+
+The more you try, the more the winner is luck. Start with a small grid, look at the table, and refine around the good area only when the differences are clear.
+
+</Trap>
+
+<Trap title="Tuning before the data is right">
+
+A better depth does not repair a leaking column or a wrong label. Clean the data and cut the parts first, and tune last.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Cooking:** a recipe has a method and settings, such as the oven temperature. You try a few and taste, and you do not change the recipe for one lucky cake.
+- **Neural networks:** the number of layers, the learning rate and the number of epochs are all settings, and teams spend most of their time on them.
+- **Search engines and spam filters:** the thresholds are settings, chosen on data that the model has not seen.
+
+### Interview questions
+
+<Interview q="What is a hyperparameter, and how is it different from a parameter?">
+A parameter is a number the model learns from the training data, such as a weight. A hyperparameter is a setting that I choose before the training, such as the depth of a tree or the learning rate. The training cannot choose it, because it would always pick the freedom that fits the training data best. I choose it with data that the model has not trained on.
+</Interview>
+
+<Interview q="How do you tune the hyperparameters of a model?">
+I cut the test part away first. On the training data, I try a grid of values and score each cell with cross-validation or a validation part. I choose the best cell, with a bias to the simpler model when the scores are close. Then I train once on all the training data with that setting, and I open the test part once for the final number.
+</Interview>
+
+<Interview q="Why is tuning on the test set a problem?">
+Every choice made with the test score lets the test data influence the model. Out of many settings, the best test score is partly luck, so the reported number is too good, and the model does worse in real use. The test set must be used once, after all the choices.
+</Interview>
+
+### What this connects to
+
+**Cross-validation** gave every cell of the grid a steadier score. **Overfitting** told you what the settings are for: how much freedom the model gets. The next lesson puts the chosen model to use, by saving it to a file and loading it again.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can tell a parameter from a hyperparameter, build a grid, score every cell on data the model has not trained on, choose the best cell and keep the test part closed until the end. For the members, the grid search picks a tree with two questions, and it gets 42 of 50 right on the test part, against 38 for the lazy answer.
+
+<Say who="Sam" role="hire desk">42 of 50, against 38 for doing nothing. It is better, but not by miles.</Say>
+
+<Say who="Noor" role="data work">That is the honest size of what these three columns can tell us. Now we save the model, so that the desk can use it without training it again.</Say>
+
+**Next time:** saving and loading a model.
+
+<Finish />

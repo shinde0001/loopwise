@@ -1,0 +1,300 @@
+id: using-a-trained-model
+title: "Using a model that someone else trained"
+tagline: Find out what a model expects, test it on your own photos, and let it say when it is not sure.
+minutes: 35
+concepts: [preprocessing, own-test-set, domain-shift, unsure-threshold, model-note]
+requires: [trained-models-and-onnx, images-as-numbers, reading-the-mistakes]
+goals:
+  - Read the inputs and outputs of a model file, and the note that comes with it
+  - Prepare your data in exactly the way that the model expects
+  - Test a ready-made model on your own labelled examples before you trust it
+  - Send the photos that the model is not sure about to a person
+example:
+  output: |
+    [40, 40, 40, 40, 40, 40, 40, 40]
+    [210, 210, 210, 210, 40, 210, 210, 210]
+    [210, 210, 210, 210, 40, 210, 210, 210]
+    fine  0.00
+    crack 0.89
+    dirty 0.11
+  lines:
+    "1": "Marks the start of the program file."
+    "2": "`base64` turns bytes into plain letters and back. The model file was sent this way."
+    "4": "NumPy, for the photo and the scores."
+    "5": "ONNX Runtime runs the model. PyTorch is not needed."
+    "7": "From Priyanka's note: the order of the three scores."
+    "8": "Opens the model file that came with the program."
+    "9": "Turns the letters back into the bytes of the ONNX file."
+    "10": "A session can read a file or, as here, the bytes themselves."
+    "12": "A new photo of 8 rows and 8 columns. Every pixel starts dark: the workshop floor."
+    "13": "Rows 2 to 5 are the frame tube, a bright band."
+    "14": "Column 4 of the tube is dark again: a crack."
+    "15": "Three rows of the photo, so that you can see it as numbers."
+    "16": "One row as a list."
+    "18": "The note says: 64 numbers in one row, each pixel divided by 255, as `float32`."
+    "19": "Runs the model. `[0][0]` takes the first output, and in it the first photo."
+    "20": "Softmax: the three scores become three chances."
+    "21": "One line for each answer."
+    "22": "The name in 5 places, then the chance with 2 decimals."
+    "23": "Marks the start of the second file."
+    "24": "The model file that Priyanka sent, written as one very long line of letters. This is the whole model: the steps and 819 learned numbers."
+demos:
+  card: { output: "input:  photo ['count', 64] tensor(float)\noutput: scores ['count', 3] tensor(float)\n" }
+  their-test: { output: "right on photos like theirs: 48 of 60\n" }
+  our-photos: { output: "right on our photos: 16 of 30\ntruly fine  -> said fine, crack, dirty: [0, 0, 10]\ntruly crack -> said fine, crack, dirty: [0, 10, 0]\ntruly dirty -> said fine, crack, dirty: [0, 4, 6]\n" }
+  look: { output: "brightest pixel, their photos: 239\nbrightest pixel, our photos:   143\na tube row of theirs: [215, 210, 227, 215, 208, 231, 192, 206]\na tube row of ours:   [116, 118, 125, 134, 118, 134, 131, 116]\n" }
+  fixed: { output: "theirs / 255      : 48 of 60 right\ntheirs / brightest: 47 of 60 right\nours   / 255      : 16 of 30 right\nours   / brightest: 27 of 30 right\n" }
+  strange: { output: "black [0.0, 0.995, 0.005]\nrandom [0.0, 1.0, 0.0]\n" }
+  threshold: { output: "limit 0.0: sorts 30, right 27, asks a person 0\nlimit 0.8: sorts 20, right 20, asks a person 10\nlimit 0.9: sorts 13, right 13, asks a person 17\n" }
+  colleague: { output: "learned numbers: 819\nright on new photos: 48 of 60\n" }
+  inside: { output: "[20, 40, 200, 160]\n[0.1, 0.2, 1.0, 0.8]\n" }
+  write-it: { output: "[125, 112, 28, 118, 122, 125, 119, 138]\n[128, 142, 32, 133, 109, 115, 134, 127]\n[142, 133, 17, 110, 118, 132, 130, 121]\n[113, 129, 13, 132, 137, 132, 110, 127]\ntruly: crack\nfine  0.00\ncrack 0.96\ndirty 0.04\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: model-note
+    prompt: "A file `model.onnx` arrives with a note: \"48 of 60 right on our test photos.\" What should you do **first**?"
+    options:
+      - { text: "Find out what it expects, and test it on photos from your own place", correct: true }
+      - { text: "Use it at once, because it was tested", why: "Tested on whose photos, taken with which camera and light?", mistake: trusts-reported-score }
+      - { text: "Train it again from the start", why: "You do not have the training data, and maybe you do not need to. What can you learn before that?", mistake: retrain-first }
+    explain: "A score from somebody else tells you how the model did on **their** data. Your first job is to see what it expects, and how it does on yours."
+  - id: card-shape
+    type: choice
+    concept: preprocessing
+    prompt: "The file says its input is `['count', 64]`. You have one photo with shape `(8, 8)`. What must you send?"
+    options:
+      - { text: "An array of shape `(1, 64)`: one row with all pixels", correct: true }
+      - { text: "An array of shape `(8, 8)`, as the photo is", why: "That would be read as 8 photos of 8 numbers each. How many numbers does one photo need?", mistake: shape-as-photo }
+      - { text: "An array of shape `(64, 1)`: one column", why: "Then `count` would be 64. What does each row stand for?", mistake: rows-columns-swapped }
+    explain: "Each row is one example. A photo becomes one row of 64 numbers, `photo.reshape(1, 64)`."
+  - id: flatten
+    type: output
+    concept: preprocessing
+    prompt: "In which order do the pixels go into the row? What does this print?"
+    code: |
+      import numpy as np
+      photo = np.array([[10, 20], [30, 40]])
+      print(photo.reshape(1, 4).tolist())
+    answer: "[[10, 20, 30, 40]]"
+    hint: "NumPy reads a table row by row."
+    explain: "Row by row, from left to right. The model learned which place in the row is which pixel, so the order must be the same as in training."
+  - id: scale
+    type: output
+    concept: preprocessing
+    prompt: "The note says: divide every pixel by 255. What does this print?"
+    code: |
+      pixel = 204
+      print(pixel / 255)
+    answer: "0.8"
+    hint: "255 is white, which becomes 1.0. 204 is four fifths of 255."
+    explain: "204 / 255 = 0.8. The model has only seen numbers from 0 to 1. Without the division it would get numbers about 200 times too large."
+  - id: label-order
+    type: choice
+    concept: model-note
+    prompt: "The note lists the answers as fine, crack, dirty. The model gives the scores `[0.2, 3.1, 1.4]`. What is its answer?"
+    options:
+      - { text: "crack", correct: true }
+      - { text: "fine", why: "Find the biggest score, then count its position from the start.", mistake: first-score-wins }
+      - { text: "It cannot be told: scores are not chances", why: "They are not chances. But which one is biggest, and does softmax change that?", mistake: needs-softmax-to-pick }
+    explain: "The biggest score is at position 1, and position 1 is crack. Softmax keeps the order, so you need it only when you want chances."
+  - id: why-worse
+    type: choice
+    concept: domain-shift
+    prompt: "The model was right on 48 of 60 photos like Priyanka's, but on only 16 of 30 of yours. Your photos show the same things. What is the most likely reason?"
+    options:
+      - { text: "Your photos are darker, so the numbers differ from all that it learned from", correct: true }
+      - { text: "The file was damaged when it was sent", why: "A damaged file usually does not load, and this one gave 48 of 60 on the other photos.", mistake: blames-file }
+      - { text: "ONNX Runtime is less exact than PyTorch", why: "The two agree to several decimals. Could that move half of the answers?", mistake: blames-runtime }
+    explain: "A model knows only the kind of numbers it was trained on. A different camera or light moves all of them. This is called a **domain shift**."
+  - id: brightest
+    type: output
+    concept: preprocessing
+    prompt: "A repair: divide each photo by its own brightest pixel. What does this print?"
+    code: |
+      pixels = [30, 120, 60]
+      brightest = max(pixels)
+      print([p / brightest for p in pixels])
+    answer: "[0.25, 1.0, 0.5]"
+    hint: "The brightest pixel is 120. Divide every pixel by it."
+    explain: "The brightest pixel becomes 1.0 in every photo, whether the workshop was bright or dim. The pattern stays, and the light drops out."
+  - id: hidden-class
+    type: choice
+    concept: own-test-set
+    prompt: "On your photos, 0 of 10 fine frames were called fine: all 10 were called dirty. The total was 16 of 30. What does this show?"
+    options:
+      - { text: "A total can hide that one whole kind goes completely wrong", correct: true }
+      - { text: "The model is a little worse than 2 of 3 on every kind", why: "Read the rows: how many crack photos were right?", mistake: errors-spread-evenly }
+      - { text: "There are too few fine frames in the world", why: "There were 10 of each kind in this test.", mistake: class-imbalance }
+    explain: "Cracks were all found, fine frames all failed. Always count for each kind, as in \"Reading the mistakes of a network\"."
+  - id: black-photo
+    type: choice
+    concept: unsure-threshold
+    prompt: "The camera fails and sends a completely black photo. The model says crack with 0.995. What does this tell you?"
+    options:
+      - { text: "The chance is not proof: the model must pick one of its three answers", correct: true }
+      - { text: "There really is a crack that only the model can see", why: "Every pixel is 0. Is there anything in the photo?", mistake: model-sees-more }
+      - { text: "The model is broken and cannot be used", why: "It does this by design: it has no answer \"this is not a frame\". What can the program around it do?", mistake: blames-file }
+    explain: "A model has no way to say \"I have never seen such a thing\". Check for impossible inputs, such as a black photo, before you ask the model."
+  - id: count-sure
+    type: output
+    concept: unsure-threshold
+    prompt: "The model sorts a photo only when its biggest chance is at least 0.9. What does this print?"
+    code: |
+      chances = [0.99, 0.62, 0.93, 0.89, 0.90]
+      sorted_by_model = [c for c in chances if c >= 0.9]
+      print(len(sorted_by_model), len(chances) - len(sorted_by_model))
+    answer: "3 2"
+    hint: "\"At least 0.9\" includes 0.9 itself."
+    explain: "0.99, 0.93 and 0.90 reach the limit. The two others go to a person."
+  - id: forgot-scale
+    type: bug
+    concept: preprocessing
+    prompt: "The model says fine with full certainty for every photo. Choose the line that breaks the note's rule \"64 numbers from 0 to 1\"."
+    code: |
+      import numpy as np
+      photo = np.full((8, 8), 200)
+      row = photo.reshape(1, 64)
+      inputs = row.astype(np.float32)
+      print(inputs.shape, float(inputs.max()))
+    line: 4
+    hint: "What is the largest number that the last line prints, and what should it be?"
+    explain: "The division by 255 is missing: `inputs = (row / 255).astype(np.float32)`. No error appears, because the shape is right. Only the answers are wrong."
+  - id: order-check
+    type: order
+    concept: own-test-set
+    prompt: "Build a program that counts how many of the model's answers match the checked answers. It prints `2`."
+    lines: ["guesses = [\"fine\", \"dirty\", \"crack\"]", "truth = [\"fine\", \"fine\", \"crack\"]", "right = 0", "for guess, real in zip(guesses, truth):", "    right += guess == real", "print(right)"]
+    hint: "Start the counter before the loop, and add inside it."
+    explain: "`guess == real` is `True` or `False`, which count as 1 or 0. The first and third answers match."
+exercises:
+  - id: one-photo
+    title: One photo, one answer
+    level: warm-up
+    concept: preprocessing
+    story: "Sam wants to look up one photo from today's returns by its number."
+    task: "The starter has 30 of your own photos in `photos`, and a function `chances(inputs)` that takes rows of 64 numbers and returns three chances for each row. Read a photo number. Prepare that photo (64 numbers in one row, divided by its own brightest pixel) and print `photo 1: crack 0.86`: the number, the name with the biggest chance, and that chance with 2 decimals."
+    hints:
+      - "What shape must the input of the model have for one photo?"
+      - "`photo.reshape(1, 64) / photo.max()`. `chances(...)` returns a table, so take row 0."
+      - "`found = chances(...)[0]`, `best = int(found.argmax())`, then print `NAMES[best]` and `found[best]`."
+    mustUse:
+      - { pattern: "chances\\s*\\(\\s*photo", say: "Call `chances` with the prepared photo: `chances(photo.reshape(1, 64) / ...)`." }
+    tests:
+      - { stdin: "1", expect: "photo 1: crack 0.86", about: "a cracked frame" }
+      - { stdin: "5", expect: "photo 5: dirty 0.81", about: "a dirty frame" }
+      - { stdin: "0", expect: "photo 0: fine 1.00", hidden: true, about: "a fine frame" }
+      - { stdin: "12", expect: "photo 12: fine 0.88", hidden: true, about: "another fine frame" }
+    solutionNotes: "The preparation is part of the model. Write it once, in one place, and use the same lines for every photo."
+  - id: own-test
+    title: Test it on your own photos
+    level: core
+    concept: own-test-set
+    story: "Noor wants proof before the model sorts a single bike: the workshop's own photos, with answers checked by a mechanic."
+    task: "`photos` and `answers` hold 30 checked photos, 10 of each kind. Read a line that says how to scale: a number such as `255` (divide every pixel by it) or `max` (divide each photo by its own brightest pixel). Print `right: 16 of 30`, then one line for each kind in the order of `NAMES`, such as `fine: 0 of 10`."
+    hints:
+      - "Which array tells you the true kind of each photo, and which one the guess?"
+      - "For `max`: `flat.max(axis=1, keepdims=True)` gives the brightest pixel of each row. `chances(inputs).argmax(axis=1)` gives all 30 guesses."
+      - "For each `kind, name in enumerate(NAMES)`, count `((answers == kind) & (guesses == kind)).sum()`."
+    mustUse:
+      - { pattern: "chances\\s*\\(\\s*\\w", say: "Ask the model for all 30 photos with `chances(inputs)`." }
+    tests:
+      - { stdin: "255", expect: "right: 16 of 30\nfine: 0 of 10\ncrack: 10 of 10\ndirty: 6 of 10", about: "as the note says" }
+      - { stdin: "max", expect: "right: 27 of 30\nfine: 10 of 10\ncrack: 8 of 10\ndirty: 9 of 10", about: "by the brightest pixel" }
+      - { stdin: "200", expect: "right: 20 of 30\nfine: 3 of 10\ncrack: 9 of 10\ndirty: 8 of 10", hidden: true, about: "another number" }
+    solutionNotes: "Dividing by the brightest pixel repairs the light. Note that cracks went from 10 to 8: a repair is a change, so test it again. And test it on photos that you did not use to choose the repair."
+  - id: ask-a-person
+    title: Ask a person
+    level: stretch
+    required: false
+    concept: unsure-threshold
+    story: "Priyanka suggests: the model sorts what it is sure about, and a mechanic looks at the rest."
+    task: "The photos are prepared by the brightest pixel. Read a limit in percent, such as `90`. A photo is sorted by the model when its biggest chance is at least the limit. Print `sorted: 13, right: 13`, then `asked: 17`, then `first to ask: 1 2 4 5 7` (the numbers of the first 5 photos that go to a person, or `none`)."
+    hints:
+      - "Which single number of each row of chances do you compare with the limit?"
+      - "`sure = found.max(axis=1) >= limit` is a row of True and False. `~sure` is the opposite."
+      - "Right and sorted: `(found.argmax(axis=1) == answers) & sure`. The numbers to ask: `[str(i) for i in range(30) if not sure[i]]`."
+    mustUse:
+      - { pattern: "max\\s*\\(", say: "Compare the biggest chance of each photo with the limit." }
+    tests:
+      - { stdin: "90", expect: "sorted: 13, right: 13\nasked: 17\nfirst to ask: 1 2 4 5 7", about: "a careful limit" }
+      - { stdin: "80", expect: "sorted: 20, right: 20\nasked: 10\nfirst to ask: 2 4 7 11 16", about: "a lower limit" }
+      - { stdin: "0", expect: "sorted: 30, right: 27\nasked: 0\nfirst to ask: none", hidden: true, about: "never ask" }
+      - { stdin: "99", expect: "sorted: 10, right: 10\nasked: 20\nfirst to ask: 1 2 4 5 7", hidden: true, about: "very careful" }
+    solutionNotes: "A higher limit gives fewer mistakes and more work for people. There is no right number: it depends on what a missed crack costs compared with a minute of a mechanic."
+ownWords:
+  prompt: "Sam asks: \"Priyanka says the model is right 48 times out of 60. So can we just let it sort our bikes?\" Answer in a few sentences."
+  model: "Not yet. That number is from photos like Priyanka's. We must prepare our photos in the same way, then test on our own photos that a person has checked, and count the right answers for each kind. Our photos are darker, so at first it was much worse. After fixing the light it did well, but we still send unsure photos to a person and watch for new kinds of photos."
+check:
+  - id: c-note
+    type: choice
+    concept: model-note
+    prompt: "Which of these is **not** told by the model file itself, so it must be in a note?"
+    options:
+      - { text: "That the pixels must be divided by 255", correct: true }
+      - { text: "That each example has 64 numbers", why: "Look at what `get_inputs` printed.", mistake: note-has-shape }
+      - { text: "That there are three scores", why: "The shape of the output is in the file.", mistake: note-has-shape }
+    explain: "The file has names, shapes and types. It does not know what the numbers mean: scaling, pixel order and the names of the answers must be written down."
+  - id: c-prepare
+    type: output
+    concept: preprocessing
+    prompt: "What does this print?"
+    code: |
+      photo = [[0, 255], [51, 102]]
+      row = [value / 255 for line in photo for value in line]
+      print(row)
+    answer: "[0.0, 1.0, 0.2, 0.4]"
+    hint: "Row by row, each value divided by 255."
+    explain: "The four pixels go into one row in reading order, each divided by 255."
+  - id: c-total
+    type: output
+    concept: own-test-set
+    prompt: "Right answers out of 10 for each of three kinds. What does this print?"
+    code: |
+      right = [10, 9, 2]
+      print(sum(right), min(right))
+    answer: "21 2"
+    hint: "The sum of all three, then the smallest."
+    explain: "21 of 30 looks fair, but one kind is right only 2 times in 10. Report the worst kind, not only the total."
+  - id: c-shift
+    type: choice
+    concept: domain-shift
+    prompt: "A model for reading forms was trained on forms scanned by one machine. Your office uses phone photos. What do you expect?"
+    options:
+      - { text: "It may do much worse, and only a test on your photos can tell", correct: true }
+      - { text: "The same result, because the words on the forms are the same", why: "The model gets numbers, not words. Are the numbers the same?", mistake: same-content-same-score }
+      - { text: "A better result, because phones have better cameras", why: "Did it learn from sharp phone photos?", mistake: better-camera-better }
+    explain: "Shadows, angles and colours are new to the model. Measure on your own data."
+  - id: c-sure
+    type: choice
+    concept: unsure-threshold
+    prompt: "You raise the limit for \"sure enough\" from 0.8 to 0.9. What happens?"
+    options:
+      - { text: "The model sorts fewer photos, and people look at more of them", correct: true }
+      - { text: "The model learns to be more careful", why: "No weight changes. What does the limit change?", mistake: threshold-trains }
+      - { text: "Every remaining answer is certain to be right", why: "On your photos with the old scaling, some wrong answers had a chance above 0.9.", mistake: confidence-is-correct }
+    explain: "The limit moves work between the model and people. It does not change the model, and a high chance can still be wrong."
+  - id: c-bug
+    type: bug
+    concept: model-note
+    prompt: "The note says the order of the answers is fine, crack, dirty. Choose the wrong line."
+    code: |
+      scores = [0.1, 2.5, 0.3]
+      names = ["crack", "fine", "dirty"]
+      best = scores.index(max(scores))
+      print(names[best])
+    line: 2
+    hint: "Compare the list with the order in the note."
+    explain: "The list must be `[\"fine\", \"crack\", \"dirty\"]`. With the wrong order, a cracked frame is reported as fine, and no error appears."
+  - id: c-order
+    type: order
+    concept: preprocessing
+    prompt: "Build a program that prepares one photo and prints `[0.5, 1.0]`."
+    lines: ["photo = [[50, 100]]", "row = photo[0]", "brightest = max(row)", "print([p / brightest for p in row])"]
+    extra: ["brightest = 255"]
+    hint: "The brightest pixel of this photo, not the largest possible value."
+    explain: "The photo is divided by its own brightest pixel, 100. Dividing by 255 would give much smaller numbers."
+references:
+  - { title: "ONNX Runtime: Python API", url: "https://onnxruntime.ai/docs/api/python/api_summary.html" }
+  - { title: "Wikipedia: Domain adaptation", url: "https://en.wikipedia.org/wiki/Domain_adaptation" }
+  - { title: "Model Cards for Model Reporting (paper)", url: "https://arxiv.org/abs/1810.03993" }

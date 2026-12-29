@@ -1,0 +1,312 @@
+=== open | A model file with two million numbers
+
+The weather office next to North Pier has sent a file. It holds a trained model with two million numbers, and it predicts the wind for the next hour. Halla wants the wind on the screen of the ticket window.
+
+<Say who="Pim" role="ticket window">Our own network has 177 numbers, and you wrote every line of it. Can you write this one too?</Say>
+
+<Say who="Halla" role="harbour master">I could, in a few months. Or I could read the file with a library, in an afternoon.</Say>
+
+<Ask id="open-guess" />
+
+This is the last lesson of the level. One thing first: **the libraries of this lesson cannot run on this site.** They have to be downloaded from the internet, and the programs here have no network. So their code is shown as **text**, marked "not run here: needs the crate and an internet download", and explained line by line. Everything else in the lesson runs.
+
+=== understand | Three libraries, three jobs
+
+### What a library takes over
+
+Building a boat engine yourself teaches you how an engine works. Nobody does it for a ferry that carries 300 people. They buy an engine that thousands of boats have tested, and they learn where the fuel goes. You have built the small engine in this level: that is why you can now judge the big one.
+
+A library takes over the **number work**. Here is what each part of our own code becomes:
+
+| In our own code | In a library |
+|---|---|
+| A `Vec<f32>` with the weights | A **tensor**: numbers with a **shape**, such as (2, 3) for 2 rows and 3 columns, kept on the processor or on a graphics card |
+| The loops of `neuron` | One call, `matmul`, for all neurons at once, and much faster |
+| Back-propagation by hand | Automatic: the library records the calculation and finds all slopes itself |
+| The model file `queue-model 1` | A standard file format that other tools can write too |
+| `fit` with gradient descent | One call to `fit` |
+
+### Three libraries
+
+**candle** is a library from the company Hugging Face. It has tensors and the parts of neural networks, in Rust. You can build and train a network with it, and you can load many ready-made models, also models of the kind that you met in the last lesson. It runs on the processor, and on graphics cards when you ask for it.
+
+**ort** is a Rust wrapper around **ONNX Runtime**, a fast engine for models in the **ONNX** file format. Many tools can write this format, for example PyTorch and scikit-learn. The **structure** of the model is inside the file, so Rust needs no network code at all: it gives numbers in and gets numbers out. The engine itself is a native library that ort downloads or finds on your computer.
+
+**linfa** is the Rust library for the classic algorithms: linear regression, logistic regression, k-means, decision trees and more. It works on tables of numbers (it is built on the `ndarray` crate). The way is always the same: make a **dataset**, call `fit`, call `predict`.
+
+<Ask id="which-onnx" />
+
+<Ask id="which-table" />
+
+### What no library does for you
+
+A library has never heard of the Lake Line. It does not know that the hall holds a queue of 12, that "3OO" is not a number, or that a model file may be missing on Monday. Everything that you wrote in *Putting a model into a small app* stays: `prepare`, `decide`, the fallback, the log. The same is true for the counts for each group (fairness) and the watch on the inputs (drift).
+
+<Ask id="what-stays" />
+
+<Note>
+
+**The idea in three lines**
+
+- A library takes over the number work: tensors, fast calculation, file formats, and `fit`.
+- candle builds and runs neural networks, ort runs models from ONNX files, linfa fits classic models on tables.
+- The rules of your own company, the checks and the log stay in your own code.
+
+</Note>
+
+=== inside | A tensor is a flat list with a shape
+
+A tensor sounds large, but you have used one already. In the reader of ticket digits, the weights of the hidden layer were one flat list, and the weight of neuron `i` for input `j` stood at the place `i * INPUTS + j`. A tensor is exactly this: one flat list, and a shape that says how to cut it into rows. Here is a tiny one that you can run:
+
+<Code name="tiny-tensor" title="A tensor in thirty lines" edit />
+
+The shape (1, 1) is one request with one number. The shape (3, 1) is three requests at once, and the same `matmul` handles it. That is the reason for tensors: **one call, many numbers.**
+
+<Ask id="tensor-count" />
+
+<Ask id="matmul-shape" />
+
+### When the shapes do not fit
+
+The error that you will meet most often with candle and ort is a **shape error**. A (1, 2) table can be multiplied by a table with 2 rows, and by no other. A careful program checks this before it multiplies:
+
+<Code name="shape-error" title="Do the shapes fit?" edit />
+
+A library does this check for you and returns an `Err`. In candle, `?` passes it on. In your own app, an `Err` from the model is one more reason for the fallback: a person decides.
+
+### A model file is numbers in bytes
+
+What is in a file that holds a model? In the end: the numbers of the model, written as bytes. An `f32` has 4 bytes. This program writes two numbers as bytes and reads them back:
+
+<Code name="raw-numbers" title="2.0 and 6.0 as 8 bytes" edit />
+
+A real format adds a little more. The format **safetensors**, which candle reads, starts with a short header that lists the names and the shapes of the tensors, and then comes the raw numbers. An **ONNX** file holds the numbers too, and in addition the **order of the calculations**: which operation comes first, and what goes into which. That is why ort needs no network code from you.
+
+<Deeper title="For the curious: devices and number types">
+
+A tensor lives on a **device**. The processor is one. A graphics card is another: it has thousands of small units that multiply numbers at the same time, so it is much faster for large tables. Moving a tensor from one device to the other costs time, so libraries keep it where the work happens.
+
+A tensor also has a **number type**. We used `f32`. Many large models use smaller types such as `f16` with 2 bytes for each number, so the file is half as large and the calculation is faster, at the price of a little precision. This is the idea of "smaller models" that you may meet later.
+
+</Deeper>
+
+<Ask id="bug-index" />
+
+=== read | The same job, three ways
+
+First our own version. It does one job: from the number of passengers to a queue. The important part is the **trait**: the app asks "something that can predict" and does not care what is inside. Today it is our `QueueModel`. Tomorrow it can be a small struct that holds a candle or an ort session, and the app does not change.
+
+<Read />
+
+<Code name="example" title="One app, any predictor" edit />
+
+Now the same job with the three libraries. **None of this code runs here.** The names are written from the documentation of the libraries. They change between versions, so read the documentation of the version that you install. What matters is the **shape** of the code.
+
+### candle
+
+```toml
+# Cargo.toml. The version numbers are examples: take the current ones from crates.io.
+[dependencies]
+candle-core = "0.9"
+candle-nn = "0.9"
+```
+
+```rust
+// not run here: needs the crate and an internet download
+use candle_core::{Device, Tensor};
+use candle_nn::{Linear, Module};
+
+fn main() -> candle_core::Result<()> {
+    let device = Device::Cpu;
+    let weight = Tensor::new(&[[2f32]], &device)?;
+    let bias = Tensor::new(&[6f32], &device)?;
+    let model = Linear::new(weight, Some(bias));
+    let x = Tensor::new(&[[0.5f32]], &device)?;
+    let p = model.forward(&x)?;
+    println!("{}", p.to_vec2::<f32>()?[0][0]);
+    Ok(())
+}
+```
+
+- Lines 2 and 3 bring in the tensor, the device, a `Linear` layer (weights times input, plus bias) and the trait `Module`, which gives layers their `forward` method.
+- Line 5: `main` returns a `Result`. Nearly every candle call can fail, for example with a shape error, and `?` ends `main` with that error.
+- Line 6: the device. `Device::Cpu` is the processor. A graphics card would be another value here, and nothing else changes.
+- Lines 7 and 8: the weight 2 as a tensor of shape (1, 1) (one output, one input), and the bias 6 as a tensor of shape (1). These are the two numbers of our model file.
+- Line 9: the layer. It calculates the same as our `predict`: weight times x, plus bias.
+- Line 10: `x` is 0.5, which is (300 - 250) / 100 for 300 passengers. The scaling is **still your job**: the library does not know the mean and the spread.
+- Line 11: `forward` is `predict`.
+- Line 12: turns the result tensor into a list of lists and prints its first number. It would print 7, the same as our program.
+
+**What candle would replace in our code:** the `Vec<f32>` tables, the loops of `neuron`, the whole of `train_step` (candle can find the slopes by itself), and our model file (safetensors). It does not replace `prepare` or `decide`.
+
+### ort
+
+```rust
+// not run here: needs the crate, the ONNX Runtime library and an internet download
+use ort::{inputs, session::Session, value::Tensor};
+
+fn main() -> ort::Result<()> {
+    let mut session = Session::builder()?.commit_from_file("queue.onnx")?;
+    let x = Tensor::from_array(([1usize, 1], vec![0.5f32]))?;
+    let outputs = session.run(inputs!["x" => x])?;
+    let p = outputs[0].try_extract_array::<f32>()?;
+    println!("{}", p[[0, 0]]);
+    Ok(())
+}
+```
+
+- Line 5: builds a **session** and loads the file `queue.onnx`. The structure and the numbers of the model are inside. There is no `Linear` and no weight in this program.
+- Line 6: the input tensor, made from a shape `[1, 1]` and a flat list with one number. This is the same idea as our tiny tensor above.
+- Line 7: runs the model. `"x"` is the **name of the input** as it is written in the file. A wrong name is an error. You can ask the session for its input names.
+- Line 8: takes the first output and reads it as an array of `f32`.
+- Line 9: prints the number at row 0, column 0.
+
+**What ort would replace in our code:** `load` and `predict`, and also the whole model: the file says how to calculate. It does not replace `prepare` (you still make the right tensor from the text), `decide`, or the log.
+
+### linfa
+
+```rust
+// not run here: needs the crates and an internet download
+use linfa::prelude::*;
+use linfa_linear::LinearRegression;
+use ndarray::array;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let x = array![[1.0], [2.0], [3.0], [4.0]];
+    let y = array![3.0, 5.0, 7.0, 9.0];
+    let dataset = Dataset::new(x, y);
+    let model = LinearRegression::new().fit(&dataset)?;
+    println!("weight {:?}, bias {:.2}", model.params(), model.intercept());
+    let p = model.predict(&array![[5.0]]);
+    println!("{}", p);
+    Ok(())
+}
+```
+
+- Lines 2 to 4: the dataset tools, the linear regression, and `array!`, a short way to write tables.
+- Line 6: `main` may return any error, as in the lesson on error handling.
+- Lines 7 and 8: **our line**: the inputs 1, 2, 3, 4 as a table with one column, and the right answers 3, 5, 7, 9.
+- Line 9: a `Dataset` keeps the inputs and the answers together.
+- Line 10: **`fit`**. It replaces our whole training loop. It does not walk down the hill step by step: it solves the line directly, as you will do in one exercise.
+- Line 11: the learned numbers. For our data they are a weight of 2 and a bias of 1, the shared line `p = 2x + 1`.
+- Lines 12 and 13: `predict` for x = 5 gives 11.
+
+**What linfa would replace in our code:** `fit`, the loss helper, the split into train and test, and the metrics. It does not replace the choice of the data, the check of the input, or the decision.
+
+<Ask id="not-run" />
+
+=== predict | What will it print?
+
+<Ask id="predict-index" />
+
+<Ask id="predict-bytes" />
+
+<Ask id="predict-guard" />
+
+<Ask id="order-ort" />
+
+=== write | One app, two predictors
+
+This program has two predictors behind the same trait: our model, and the old rule of the office. The app picks one by the first word of each line:
+
+<Talk name="write-it" title="model 300 or rule 300" />
+
+<Try>
+
+- Type `model 300`, `rule 300`, `model 180`, `rule 180`. Where do the two predictors agree, and where not?
+- Type `model 4000`. The model gives a number, and nobody stops it here. Which part of the app would have to stop it? (The exercise at the end does exactly this.)
+- Add a third predictor that always says 5, and a third word that picks it. What did you have to change in `main`, and what in the trait?
+- Type `other 5` and `model x`. Which messages appear?
+
+</Try>
+
+=== solve | Do by hand what the libraries do
+
+<Exercise id="matrix-times-vector" />
+
+<Exercise id="fit-by-formula" />
+
+<Exercise id="range-guard" />
+
+=== judge | Use it well
+
+### When a library, and when not
+
+- **A model that others have trained, or a large one:** a library, because nobody can write it by hand. ort for ONNX files, candle for many Hugging Face models.
+- **Classic models on tables:** linfa, or your own code if the model is as small as ours.
+- **A tiny model such as the queue line:** your own thirty lines may be the better choice. You read them in one minute, and nothing has to be downloaded or kept up to date.
+- **A model that must be explained to an auditor:** the one that you understand.
+
+<Ask id="tiny-file" />
+
+### Mistakes nearly everyone makes
+
+<Trap title="Code from a blog for another version">
+
+These libraries change fast. A listing that was right last year may not compile today, because a function has a new name or takes another argument. Read the documentation of **your** version, and pin the version in `Cargo.toml`.
+
+<Ask id="version-change" />
+
+</Trap>
+
+<Trap title="A model file from outside is input, not a friend">
+
+A file that you download is as untrusted as the text a user types. Check its size and its shape, run your self-test, and prefer formats that hold only numbers. Some old formats of other languages can run code when you load them.
+
+</Trap>
+
+<Trap title="Using the library before the idea">
+
+If you do not know what a shape or a loss is, a library only hides your mistakes behind longer error messages. This is why this level built the small versions first.
+
+</Trap>
+
+<Trap title="Forgetting the preparation">
+
+The model learned from scaled numbers: (passengers - 250) / 100. The library does not know this. If you give it 300, it gives a wrong answer without any error. Scaling, checking the range and the fallback stay in your code.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Hugging Face** builds candle and also the `tokenizers` library, which cuts text into tokens (the first station of the last lesson) and is written in Rust.
+- **Polars**, a fast library for tables, is written in Rust and used from Python and from Rust.
+- **ONNX Runtime** runs models inside phones, browsers and servers. A model trained in Python is often exported to ONNX and run by another language.
+
+### Interview questions
+
+<Interview q="When would you use ort, and when candle?">
+I use ort when the model already exists as an ONNX file: it runs the file, and my Rust code only prepares the input and reads the output. I use candle when I want to build or train a network in Rust, or load a model for which candle has the architecture. In both cases the checks, the rules and the logging stay my own code.
+</Interview>
+
+<Interview q="What are the risks of adding an AI crate to a service?">
+Build time and size grow, the API changes between versions, native libraries must be installed or downloaded, and every crate is code that I must trust and keep up to date. A model file from outside is also input and has to be checked. So I pin versions, review the dependencies and test with known answers.
+</Interview>
+
+<Interview q="What does a tensor have that a plain list does not?">
+A shape, a number type and a device. The shape says how the flat list is cut into rows and columns, so operations like matrix multiplication can check that the shapes fit. The type and the device decide the size and the speed.
+</Interview>
+
+### What this connects to
+
+**Putting a model into a small app** gave you the functions that stay yours. **Neurons and layers in Rust** and **Gradient descent** are what candle and linfa do for you, and now you know what is inside. **Saving and loading a model** is the small version of safetensors. The traits of Rust Intermediate and Advanced are the way to keep a library behind a small door.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can say what the three libraries do, you can read their code line by line, and you know which lines of your own code they would replace and which they never will.
+
+<Say who="Pim" role="ticket window">So the wind model can come, and the queue app does not change?</Say>
+
+<Say who="Halla" role="harbour master">The part that asks the predictor does not change. The part that checks what goes in and decides what comes out is the part that is ours.</Say>
+
+This is the end of **Rust AI & Real Work**. You went from a file of bookings to a model that is trained, tested, saved, watched, and honest about its limits, and you know how the large models and the large libraries are built from the same parts.
+
+<Finish />

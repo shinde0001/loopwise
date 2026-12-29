@@ -1,0 +1,256 @@
+=== open | A file that does not fit
+
+Ten years of bookings sit in one file at the Lake Line. Every booking is one line: the day, the port, and the number of tickets. In this lesson the file is small enough to make inside the program. The real one, over the years, is many gigabytes, and it will keep growing.
+
+<Say who="Pim" role="ticket window">I opened the file in the editor to look for a mistake. The computer froze for a minute and then the editor closed.</Say>
+
+<Say who="Halla" role="harbour master">The editor tried to put the whole file into memory. We will not do that. Our program will read the file as a **stream**: one line, then the next, and never the whole file at once.</Say>
+
+<Ask id="open-guess" />
+
+The idea is old and simple. You do not need to hold a book in your head to count the words on its pages. You turn one page at a time, count, and forget the page.
+
+=== understand | One line at a time
+
+### What the whole file costs
+
+If a program reads a whole file with `read_to_string`, the text must fit into memory, **all at once**. A file of 20 gigabytes needs 20 gigabytes of free memory, and more while you work on it. A small box at a port has far less.
+
+If it reads one line at a time, it holds only that line. The memory use depends on the **longest line**, not on the length of the file.
+
+<Ask id="memory-count" />
+
+### The reader
+
+In Rust, many things can deliver text: a file, the keyboard, a network connection, a piece of text in memory. They all work with the same two traits. `Read` gives bytes. `BufRead` gives bytes with a buffer, so that it can also give **lines**. In this lesson you read from two sources:
+
+- `Cursor::new(text)` is a pretend file: it reads from a text that lives in the program. It is how we make tests without a real file.
+- `stdin().lock()` is the keyboard, or whatever is piped into the program.
+
+Both are `BufRead`. The method `lines()` goes through them line by line:
+
+<Code name="cursor-lines" title="Three lines from a pretend file" edit />
+
+Each item that `lines()` gives is not a `String`, but an `io::Result<String>`. Reading can fail: a disk can break, a connection can drop. That is why the loop writes `line.unwrap()`. In a function that returns `io::Result`, write `line?`.
+
+<Ask id="lines-item" />
+
+Let us look at the memory. The same four bookings, read in two ways:
+
+<Code name="whole-or-piece" title="The whole text, or one line" edit />
+
+<Ask id="held-at-once" />
+
+### read_line: one String for all lines
+
+`lines()` makes a new `String` for every line. For many millions of lines that is a lot of small memory requests. The method `read_line` is another way: you give it **one** `String`, and it adds the next line to it. It returns the number of bytes that it read. When there is nothing more to read, it returns `Ok(0)`.
+
+<Code name="read-line-loop" title="Reading until zero" edit />
+
+Three things to see. The line break is part of what is read (`"Ash Bay\n"`). An empty line has one byte, not zero, so it does not end the loop. And the last line has no line break, but it is still read.
+
+<Ask id="read-line-end" />
+
+`read_line` **adds** to the String. If you do not empty it, the old line stays and the new one comes after it:
+
+<Code name="forgot-clear" title="The String that only grows" edit />
+
+<Ask id="bug-clear" />
+
+### One function for every reader
+
+A function that counts bookings should not care where they come from. Make it generic: it takes any type that is a `BufRead`.
+
+<Code name="any-reader" title="A Cursor and plain bytes" edit />
+
+Even a `&[u8]`, a view of bytes, is a `BufRead`. So the same function reads a test text, the keyboard, and, on a real computer, a file.
+
+<Ask id="generic-blank" />
+
+### Lines that are wrong
+
+In a file with many millions of lines, some will be wrong: a missing part, a letter where a number should be. A program that stops at the first wrong line is useless on such a file. A program that ignores wrong lines without a word is dangerous, because nobody sees how many there were. The safe way: **skip the line and count it**.
+
+<Code name="bad-line" title="Skip it, and say how many" edit />
+
+### The buffer
+
+A disk, or a network, is slow when it is asked for a few bytes at a time. `BufReader` puts a **buffer** between the program and the source: it asks for a large block at once, and then hands out lines from that block, in memory. Its size is not a secret:
+
+<Code name="buffer-size" title="How big is the buffer?" edit />
+
+<Ask id="why-buffer" />
+
+### On your own computer
+
+Here the files cannot exist, so the lesson makes its lines inside the program. On your computer, only one line changes: how the reader is made. This is **not run here: it needs a real file**.
+
+```rust
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
+
+fn main() -> io::Result<()> {
+    let file = File::open("bookings.csv")?;
+    let reader = BufReader::new(file);
+    for line in reader.lines() {
+        let line = line?;
+        println!("{}", line);
+    }
+    Ok(())
+}
+```
+
+The loop is the same as before. If `bookings.csv` has 20 gigabytes, the program still holds one line and a buffer of 8 KiB, because it never asks for more.
+
+<Ask id="real-file" />
+
+<Note>
+
+**The idea in three lines**
+
+- Read a large file as a stream: `BufRead` with `lines()`, or `read_line` with one `String` that you `clear` every time.
+- Memory depends on the longest line and the buffer, not on the size of the file.
+- A function that takes `R: BufRead` works on a pretend file, the keyboard and a real file. Wrong lines are skipped and counted, never ignored.
+
+</Note>
+
+=== inside | A reader on top of a reader
+
+### The program, the buffer and the source
+
+`BufReader` wraps another reader. When you ask for a line, it first looks in its buffer for a line break. If it finds one, it hands out the text up to it and moves on. If the buffer is empty, it asks the reader below it for the next block. The reader below can be a file, a network socket, or something you wrote yourself.
+
+You can write one. The example in the next step is a made-up booking file: a struct that makes its lines when someone asks for bytes, and implements `Read`. The `BufReader` on top of it does not know the difference from a real file.
+
+| Layer | What it does | What it holds |
+|---|---|---|
+| Your loop | counts tickets | one `String` with one line |
+| `BufReader` | cuts the bytes into lines | a buffer of 8192 bytes |
+| The source | gives bytes (a file, a socket, a generator) | usually nothing, or a block |
+
+<Deeper title="For the curious: why read_line returns the number of bytes">
+
+`Ok(0)` is the only way for `read_line` to say "the end". An empty line is not zero bytes (it has the line break), so there is no confusion. Text that ends without a line break gives a last line without `\n`, and your code must not rely on the break being there. This is why the exercises use `trim_end_matches('\n')`, or `trim`, before they look at the text.
+
+</Deeper>
+
+=== read | A booking file of ten years
+
+<Read />
+
+<Code name="example" title="Ten years of bookings, one line at a time" edit />
+
+The log makes 109,500 lines, thirty bookings for each of 3,650 days. Look at the last two numbers of the output: all the bytes together, and the most bytes that were ever held for one line. Then change 109_500 to 1_095_000 and run again. What changes, and what does not?
+
+=== predict | What do these read?
+
+<Ask id="cursor-count" />
+
+<Ask id="split-output" />
+
+<Ask id="order-pipeline" />
+
+=== write | Tickets for each port
+
+<Say who="Halla" role="harbour master">Read the lines, and add up the tickets for each port. Print the ports in alphabetical order.</Say>
+
+<Code name="write-it" title="Tickets for each port" edit />
+
+<Try>
+
+- Add a bad line (`4,Ash Bay,x`) to the text. What does the program do? Make it skip the line and count it.
+- Add the number of bookings for each port, next to its tickets.
+- Replace `lines()` by a loop with `read_line` and one `String`.
+- Print the port that has the most tickets.
+- Change the order of the output so that the port with the most tickets comes first (sort a `Vec` of pairs).
+
+</Try>
+
+=== solve | Count, total, find
+
+<Exercise id="count-lines" />
+
+<Exercise id="bookings-total" />
+
+<Exercise id="longest-line" />
+
+=== judge | Use it well
+
+### Whole file or stream?
+
+| Situation | Choice |
+|---|---|
+| A small file that you need in several passes | `read_to_string`, then work on the text |
+| A file of unknown size, or one that can be large | stream with `BufRead` |
+| You need only a count, a sum or a maximum | stream |
+| You need to sort all the lines | stream in pieces, or keep only what you need: a later lesson shows how |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Reading everything, because it works on the small test file">
+
+`read_to_string` works on a test file of ten lines, and on the real file the box runs out of memory. Write the loop as a stream from the beginning. The cost is nearly nothing.
+
+</Trap>
+
+<Trap title="Forgetting to clear the String">
+
+With `read_line`, the new line is added after the old one. Without `line.clear()` the String grows with every round, and your numbers are wrong. The memory grows too, which defeats the purpose.
+
+</Trap>
+
+<Trap title="Ending the loop at an empty line">
+
+An empty text line still has its line break, so `read_line` gives `Ok(1)` for it. Only `Ok(0)` is the end. If you test `line.trim().is_empty()` to stop, the first empty line in the middle of the file ends your program early.
+
+</Trap>
+
+<Trap title="Stopping at the first wrong line, or ignoring all of them">
+
+Stopping loses the rest of the file. Ignoring without a count hides the problem. Count the wrong lines, and report how many there were, and maybe the first few.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Log files**: a server writes one line for each event, and a tool reads them one by one.
+- **Data exports**: banks, shops and sensors give files of many millions of lines.
+- **Pipes in a shell**: `cat file | tool` sends the file to `stdin` of your program. Your program reads from `stdin().lock()` and does not know whether it is a file or a keyboard.
+
+### Interview questions
+
+<Interview q="How do you read a very large file in Rust without running out of memory?">
+Wrap the file in a `BufReader` and go through it with `lines()`, or with `read_line` and one reused `String`. Only the current line and a small buffer are in memory, so the use of memory does not grow with the size of the file.
+</Interview>
+
+<Interview q="What is the difference between lines() and read_line?">
+`lines()` makes a new `String` for every line and removes the line break. `read_line` fills a `String` that you give it, keeps the line break, appends to what is already there, and returns the number of bytes, with `0` at the end. `read_line` can be faster for huge files because it reuses one String.
+</Interview>
+
+<Interview q="Why is it useful to write a function with R: BufRead?">
+The function does not care about the source. It works on a real file, on `stdin`, and on a `Cursor` or a byte slice in a test. That also makes it easy to test without any file on disk.
+</Interview>
+
+### What this connects to
+
+**Result** and **the question mark** carry the errors of reading. **Traits and generics** let one function serve many readers. **Iterators** make the loop short. The next lesson uses the same loop to get a summary of the whole file in one pass: a count, a sum, a maximum.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">So the file can be as large as it wants. The program sees one line at a time, and it tells me how many lines it did not understand.</Say>
+
+But counting lines and tickets is only the beginning. Halla wants the **average** for each port, the **busiest day**, and the **top three**, all from one pass over the file, with only a few numbers in memory.
+
+<Say who="Halla" role="harbour master">Reading is the easy part. The skill is to keep just enough in memory to answer the question, and to throw away the rest.</Say>
+
+**Next time:** summarising a large file in one pass.
+
+<Finish />

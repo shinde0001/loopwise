@@ -1,0 +1,592 @@
+id: saving-a-model
+title: Saving and loading a model
+tagline: Put the learned numbers into a file, get exactly the same model back, and refuse every file that does not fit.
+minutes: 32
+concepts:
+- model-file
+- exact-digits
+- saved-scaling
+- format-version
+- refuse-file
+requires:
+- what-a-model-is
+- scaling
+- tuning-settings
+goals:
+- List what belongs into a model file besides the weights
+- Write `f32` numbers as text so that the same number comes back
+- Load a model completely or not at all, and refuse a wrong version or size
+- Prove with a comparison before and after that the loaded model is the trained one
+example:
+  output: |
+    trained:   0: 0.046419  1: 0.040201  7: 0.940440
+    forgotten: 0: 0.500000  1: 0.500000  7: 0.500000
+    loaded:    0: 0.046419  1: 0.040201  7: 0.940440
+    177 numbers came back
+  lines:
+    '1': '`std::fs` is the module for files: reading and writing them.'
+    '3': The digit is a picture of 5 by 5 pixels, so 25 inputs.
+    '4': Six hidden neurons.
+    '5': 'Three outputs: one for each digit.'
+    '6': 'All the learned numbers: the weights and the biases of both layers. This is 25 times 6 plus 6 plus 3 times 6 plus 3, so 177.'
+    '7': 'The meaning of the outputs: place 0 is the digit 0, place 1 is 1 and place 2 is 7.'
+    '9': 'Six training pictures, each written as 25 characters: `#` is ink and `.` is paper. The number is the digit that it shows.'
+    '18': Our own random number generator, so that every run gives the same start weights.
+    '19': Its state.
+    '22': The generator has one method.
+    '23': Gives the next number between -0.5 and 0.5.
+    '24': '`wrapping_mul` and `wrapping_add` let the number wrap around on purpose. An ordinary `*` would panic on overflow.'
+    '25': Turns the upper bits of the state into a decimal number.
+    '29': 'One neuron: the weighted sum of its inputs, passed through the sigmoid.'
+    '30': Starts with the bias.
+    '31': Goes through all inputs.
+    '32': Adds the input times its weight.
+    '34': The sigmoid squeezes the sum into a number between 0 and 1.
+    '37': 'Turns the text of a picture into numbers: 1 for ink, 0 for paper.'
+    '38': One character becomes one number.
+    '41': The whole model, as four lists of numbers. A table is stored row by row in one list.
+    '42': 'The weights of the hidden layer: 6 rows of 25.'
+    '43': The 6 biases of the hidden layer.
+    '44': 'The weights of the output layer: 3 rows of 6.'
+    '45': The 3 biases of the output layer.
+    '48': The methods of a network.
+    '49': 'A network in which every number is 0: the same as having forgotten everything.'
+    '50': A new network is made from four lists.
+    '51': '`vec![0.0; n]` is a list of n zeros.'
+    '52': Six biases.
+    '53': Three rows of six weights.
+    '54': Three biases.
+    '58': Calculates the hidden layer and the outputs for one picture.
+    '59': The values of the hidden neurons.
+    '60': For each hidden neuron ...
+    '61': '... take its row of 25 weights (a slice of the long list) and calculate its value.'
+    '63': The outputs.
+    '64': For each output ...
+    '65': '... take its row of 6 weights, and calculate its value from the hidden layer.'
+    '67': Gives back both lists.
+    '70': 'One training step on one picture: look, find who is to blame, move the numbers.'
+    '71': First the forward calculation.
+    '72': The blame of each output.
+    '73': For each output ...
+    '74': 'The right answer for this output: 1 if its digit is the label, 0 if not.'
+    '75': The miss times the slope of the sigmoid, as in the training lessons.
+    '77': The blame of each hidden neuron.
+    '78': For each hidden neuron ...
+    '79': '... add up the blame that comes back from the outputs.'
+    '80': Each output passes on a part of its blame.
+    '81': The part depends on the weight between the two.
+    '83': Times the slope of the hidden sigmoid.
+    '85': Move the output layer first.
+    '86': Each weight of the output ...
+    '87': '... goes against its slope.'
+    '89': The bias too.
+    '91': Then the hidden layer.
+    '92': Each weight of the hidden neuron ...
+    '93': '... goes against its slope, and the input is the picture.'
+    '95': The bias too.
+    '99': Makes a network and trains it. It gives the network back.
+    '100': The generator, with its fixed start.
+    '101': A network of zeros.
+    '102': Every hidden weight gets a small random start value.
+    '103': '`*weight` is the number itself, not its place.'
+    '105': The same for the output weights.
+    '106': The same.
+    '108': One epoch is a walk through all training pictures.
+    '109': Each picture with its label.
+    '110': A step on this picture.
+    '113': The trained network is the result.
+    '116': The four lists, in a fixed order. Saving and loading both use this order.
+    '117': Hidden weights, hidden biases, output weights, output biases.
+    '120': 'Saves the network into a file. The answer is a `Result`: it says if writing worked.'
+    '121': 'The head of the file: a name and a version, the sizes, and the meaning of the outputs. `\n` starts a new line.'
+    '122': Each of the four lists ...
+    '123': '... and each number in it ...'
+    '124': '... goes on its own line. `{}` writes the shortest text that reads back as the same `f32`.'
+    '127': One call writes the whole text into the file. Its `Result` is the result of the function.
+    '130': Loads a network from a file, or says what is wrong with it.
+    '131': Reads the whole file as text. If that fails, we say so in our own words. The `?` ends the function with that error.
+    '132': The text as a list of lines.
+    '133': The first line, split into words. An empty file gives an empty line.
+    '134': 'A network file starts with its name and a version: two words.'
+    '135': If not, refuse.
+    '137': The version must be the one this program knows.
+    '138': Otherwise it refuses, because the numbers could mean something else.
+    '140': The second line must be exactly the sizes of this program.
+    '141': A network of another size cannot be used.
+    '143': The third line says what the outputs mean.
+    '144': Other meanings are refused.
+    '146': A list for the numbers that follow.
+    '147': Each remaining line is one number.
+    '148': Try to read it as an `f32`.
+    '149': A real number is kept. `nan` and `inf` are refused here too.
+    '150': Anything else ends the function with an error.
+    '153': Exactly 177 numbers must have come.
+    '154': Fewer or more are refused.
+    '156': The first 150 numbers are the hidden weights. `split_at` cuts the list in two.
+    '157': The next 6 are the hidden biases.
+    '158': The next 18 are the output weights, and the last 3 the output biases.
+    '159': Only now the new network is made, and given back.
+    '160': A copy of this part of the list.
+    '161': The same.
+    '162': The same.
+    '163': The same.
+    '167': Asks the network about one picture and shows the three outputs.
+    '168': The picture is a 7 that was never in the training.
+    '169': Three numbers with 6 digits after the point.
+    '173': Train, save, forget, load, compare.
+    '174': Trains the network for 200 epochs with the rate 1.
+    '175': Asks it, and writes down the answer.
+    '176': Saves it. If writing fails ...
+    '177': '... say so ...'
+    '178': '... and stop.'
+    '180': 'A network of zeros answers 0.5 for everything: this is the forgotten state.'
+    '181': Loads the file again.
+    '182': It worked.
+    '183': Asks the loaded network the same question.
+    '184': Says how many numbers came back.
+    '186': 'It did not work: say why.'
+    '10': A 0.
+    '11': A 1.
+    '12': A 7.
+    '13': Another 0, written in another way.
+    '14': Another 1.
+    '15': Another 7.
+    '16': The end of the list.
+    '164': The new network is the result of the function.
+demos:
+  digits-count:
+    output: |
+      {:.2}  1.99       another f32
+      {:.4}  1.9877     another f32
+      {:.6}  1.987654   another f32
+      {}     1.9876543  the same f32
+  no-scaling:
+    output: |
+      with the scaling:    queue 9
+      without the scaling: queue 806
+  refuse:
+    output: |
+      file 1: good
+      file 2: wrong version
+      file 3: wrong size
+      file 4: numbers are missing
+      file 5: this is not a model file
+  round-trip:
+    output: |
+      2 numbers: 1.9876543 6.012346
+      the same bits: true
+  write-it:
+    output: |
+      | queue-model 1
+      | scaling 250 100
+      | line 1.9876543 6.012346
+      before 7.204938
+      after  7.204938
+  wrong-order:
+    output: |
+      saved:  8 queue
+      loaded: 6.5 queue
+asks:
+- id: open-guess
+  type: choice
+  concept: model-file
+  prompt: The training is over and the program is about to end. What must go into a file, so that another program can predict tomorrow?
+  options:
+  - text: All the training examples, because the model is made of them
+    why: Which numbers does the function `predict` use? Does it look at the old examples?
+    mistake: model-is-data
+  - text: The learned numbers, and everything else that a prediction needs
+    correct: true
+  - text: The compiled program, because the weights are inside it
+    why: The program was compiled before the training. Which weights did it have then?
+    mistake: weights-in-program
+  explain: A trained model is a small set of numbers. The examples are not needed for a prediction. But the weights alone are not enough, as you will see.
+- id: hand-scaled
+  type: blank
+  concept: saved-scaling
+  prompt: 'By hand: mean 250, spread 100, weight 2, bias 6. Tomorrow, 300 passengers are expected. How long is the queue that the model predicts (in tens of people)?'
+  accept:
+  - '7'
+  - '7.0'
+  - '7.00'
+  hint: 'First the scaling: 300 minus 250, divided by 100. Then times 2, plus 6.'
+  explain: x = (300 - 250) / 100 = 0.5. Then 2 * 0.5 + 6 = 7.
+- id: hand-forgotten
+  type: blank
+  concept: saved-scaling
+  prompt: The same model, but the program forgets the scaling and puts 300 directly in as x. What does it predict now?
+  accept:
+  - '606'
+  - '606.0'
+  hint: 2 times 300, plus 6.
+  explain: 606 instead of 7. The weights are perfect, and no error message appears. Weights only make sense together with their scaling.
+- id: digits-choice
+  type: choice
+  concept: exact-digits
+  prompt: The demo wrote one weight with `{:.2}`, `{:.4}`, `{:.6}` and `{}`. Why did only `{}` bring back the same `f32`?
+  options:
+  - text: Because a longer text makes the `f32` in memory more precise
+    why: The `f32` has 32 bits in all four lines. What can the text do to them?
+    mistake: text-adds-precision
+  - text: Because it writes as many digits as it needs to point at exactly this `f32`
+    correct: true
+  - text: Because `parse` needs at least nine digits, or it fails
+    why: It read "1.99" without any problem. Which `f32` did it give back?
+    mistake: parse-fails
+  explain: Between 1.987654 and 1.987655 lie many `f32` numbers. `{}` keeps writing digits until one `f32` is meant, and no other.
+- id: version-why
+  type: choice
+  concept: format-version
+  prompt: In version 2 of the format, the bias stands before the weight. An old program reads such a file and does not look at the version. What happens?
+  options:
+  - text: '`parse` notices that the order is wrong and returns an error'
+    why: '`parse` sees a number and expects a number. What could it notice?'
+    mistake: scanf-understands
+  - text: The program predicts nonsense and says nothing
+    correct: true
+  - text: The program crashes when it uses the swapped numbers
+    why: Both are ordinary floats. Which of the operations * and + could crash?
+    mistake: wrong-means-crash
+  explain: Swapped numbers are still numbers. Only a version number, written by the program that saves and checked by the program that loads, stops this.
+- id: half-model
+  type: choice
+  concept: refuse-file
+  prompt: The app has a good model in memory and loads a new file. The file is cut off in the middle. Why does a careful `load` build a new value and give it back, and not write into the old model one number at a time?
+  options:
+  - text: Because making a new value is faster
+    why: The disk is slow in both cases. Think about the good model that the app has now.
+    mistake: fresh-for-speed
+  - text: Because Rust does not allow a function to change a model field by field
+    why: With `&mut` it does. Think about what happens when the file ends in the middle.
+    mistake: fresh-for-scanf
+  - text: So that the good model is not half overwritten
+    correct: true
+  explain: 'With a new value, the caller gets the whole new model, or an `Err` and keeps the whole old one. A mixture of both would be the worst case: it predicts, and it is wrong.'
+- id: blank-nine
+  type: blank
+  concept: exact-digits
+  prompt: Fill the gap so that every `f32` comes back exactly. Write only the format, without quotes.
+  code: |
+    fn main() {
+        let bias = 6.01234567_f32;
+        let text = format!("____", bias);
+        let back: f32 = text.parse().unwrap();
+        println!("{}", back == bias);
+    }
+  accept:
+  - '{}'
+  - '{:?}'
+  - '{:e}'
+  hint: Which format writes as many digits as the number needs, and no fixed count?
+  explain: '`{}` writes the shortest text that reads back as the same `f32`. (`{:?}` and `{:e}` do the same, in another look.) `{:.2}` would fail.'
+- id: predict-two-digits
+  type: output
+  concept: exact-digits
+  prompt: A weight is saved with two digits after the point and read again. What does this print?
+  code: |
+    fn main() {
+        let weight = 0.004_f32;
+        let text = format!("{:.2}", weight);
+        let back: f32 = text.parse().unwrap();
+        println!("{} {}", text, back * 1000.0);
+    }
+  answer: 0.00 0
+  hint: What does `{:.2}` make of 0.004? Then only this text is left.
+  explain: The text is "0.00", so the weight is gone completely. Small weights suffer most from `{:.2}`, and a network is full of small weights.
+- id: predict-missing
+  type: output
+  concept: refuse-file
+  prompt: The text of the model ends too early. What does this print?
+  code: |
+    fn main() {
+        let text = "250 100";
+        let numbers: Vec<f32> = text.split_whitespace().map(|w| w.parse().unwrap()).collect();
+        println!("{} {:?}", numbers.len(), numbers.get(2));
+    }
+  answer: 2 None
+  hint: '`get` gives an `Option`. What does it give when the place does not exist?'
+  explain: Two numbers were read, so `len` is 2, and `get(2)` is `None`. There is no third number, and Rust does not invent one. Writing `numbers[2]` would stop the program instead, with an out-of-bounds panic.
+- id: predict-order
+  type: output
+  concept: format-version
+  prompt: The file holds the weight 2 and the bias 6. The program reads them in the other order. What does it print for x = 1.5?
+  code: |
+    fn main() {
+        let x = 1.5_f32;
+        let numbers: Vec<f32> = "2 6".split_whitespace().map(|w| w.parse().unwrap()).collect();
+        let (bias, weight) = (numbers[0], numbers[1]);
+        println!("{}", weight * x + bias);
+    }
+  answer: '11'
+  hint: Which name gets the 2, and which one gets the 6?
+  explain: The bias is 2 and the weight is 6, so 6 * 1.5 + 2 = 11. Right would be 2 * 1.5 + 6 = 9. Nothing crashes, and nothing warns.
+- id: bug-direct
+  type: bug
+  concept: refuse-file
+  prompt: This loader sometimes leaves the app with a mixture of two models. Choose the line that causes it.
+  code: |
+    fn load(m: &mut Model, text: &str) -> Option<()> {
+        let mut words = text.split_whitespace();
+        let weight: f32 = words.next()?.parse().ok()?;
+        m.bias = words.next()?.parse().ok()?;
+        let mean: f32 = words.next()?.parse().ok()?;
+        let spread: f32 = words.next()?.parse().ok()?;
+        m.weight = weight;
+        m.mean = mean;
+        m.spread = spread;
+        Some(())
+    }
+  line: 4
+  hint: Which line writes into the model of the caller, although the rest of the text has not been checked?
+  explain: Line 4 writes directly into `m`. If a later number is missing, the function gives `None`, but the old model already has a new bias.
+- id: order-save
+  type: order
+  concept: model-file
+  prompt: Put the steps in order, from the end of the training to the first use of the file.
+  lines:
+  - Note the predictions of the trained model for a few inputs
+  - Write version, sizes, scaling and weights to a file
+  - Load the file in a new program, and check version and size
+  - Compare its predictions with the ones that you noted
+  - Give the file to the ticket machines
+  extra:
+  - Train the loaded model again, to be sure
+  hint: To compare before and after, you need the "before" first.
+  explain: Note, save, load, compare, use. Only the comparison shows that nothing was lost on the way.
+exercises:
+- id: enough-digits
+  title: Enough digits
+  level: warm-up
+  concept: exact-digits
+  story: The first version of the save function writes every weight with two digits after the point. The reader became worse after each loading, and nobody understood why.
+  task: The program reads a weight, writes it as text, reads the text back, and compares. Change the format so that every `f32` comes back as the same `f32`. Print the text as the program does.
+  hints:
+  - Count the digits that matter in 0.00123. Does `{:.2}` count them from the first digit that is not 0, or from the point?
+  - A format with a fixed number of digits cannot work for every number. Which format writes only as many digits as the number needs?
+  - Use `{}`.
+  tests:
+  - stdin: '1.98765432'
+    expect: saved as 1.9876543, the same
+    about: a weight with many digits
+  - stdin: '0.5'
+    expect: saved as 0.5, the same
+    about: a weight that is easy to write
+  - stdin: '0.00012345678'
+    expect: saved as 0.00012345678, the same
+    hidden: true
+    about: a very small weight
+  - stdin: '-0.1'
+    expect: saved as -0.1, the same
+    hidden: true
+    about: a negative weight that no f32 can hold exactly
+  solutionNotes: '`{}` writes the shortest text that reads back as the same `f32`. Other languages need nine significant digits for this (`%.9g` in C), and the text looks odd there (0.1 becomes 0.100000001). Rust shows the short text, and it is still exact.'
+- id: careful-load
+  title: A loader that does not believe everything
+  level: core
+  concept: refuse-file
+  story: The machines get their model file over the network. Sometimes it arrives cut off, and once it was the file for another program. The loader has to say no.
+  task: 'Complete `load`. The input is the text of a model file: the words `queue-model VERSION inputs N scaling MEAN SPREAD line WEIGHT BIAS`, on several lines. Give back `Ok` for a good model, or the first problem as an `Err`: `not a model` (the word `queue-model` or its number is missing), `wrong version` (not 1), `wrong size` (`inputs` is missing or not 1), `not complete` (`scaling` or `line` is missing or has too few numbers). The program then prints the queue for 300 passengers, or the reason.'
+  hints:
+  - Do not read everything at once. Read one part, check it, and return at the first problem.
+  - '`words.next()` gives an `Option`, and `parse()` gives a `Result`. A missing word and a bad number are both a problem.'
+  - '`if words.next() != Some("queue-model") { return Err(String::from("not a model")); }`, then the version, and so on, in the order of the file.'
+  tests:
+  - stdin: |-
+      queue-model 1
+      inputs 1
+      scaling 250 100
+      line 2 6
+    expect: '300 passengers: 7.0 queue'
+    about: a good file
+  - stdin: |-
+      queue-model 2
+      inputs 1
+      scaling 250 100
+      line 6 2
+    expect: 'refused: wrong version'
+    about: a file from a newer program
+  - stdin: |-
+      queue-model 1
+      inputs 25
+      scaling 0 1
+      line 2 6
+    expect: 'refused: wrong size'
+    hidden: true
+    about: a model with other inputs
+  - stdin: |-
+      queue-model 1
+      inputs 1
+      scaling 250 100
+      line 2
+    expect: 'refused: not complete'
+    hidden: true
+    about: the file is cut off
+  - stdin: Dear team, here is the model.
+    expect: 'refused: not a model'
+    hidden: true
+    about: a letter
+  - stdin: |-
+      queue-model 1
+      inputs 1
+      line 2 6
+    expect: 'refused: not complete'
+    hidden: true
+    about: the scaling is missing
+  solutionNotes: One check after each read, in the order of the file. The version comes before everything else, because all later lines may mean something different in another version.
+- id: load-a-table
+  title: Load a table of weights
+  level: stretch
+  required: false
+  concept: model-file
+  story: The digit reader has a whole table of weights, one row for each output. Halla wants the same careful loading for it.
+  task: 'The input starts with the number of outputs and inputs. This program accepts only 3 and 2. Then come the weights, row by row. Complete `load`: fill the table, and give `None` if a weight is missing or is not a number. The program then prints the weighted sums for x = 1, 2.'
+  hints:
+  - The first weights in the file belong to output 0. Which loop is the outer one?
+  - Two nested loops, outputs outside and inputs inside, with one `next()` and one `parse()` in the middle. Check every single one.
+  - '`weights[k][i] = words.next()?.parse().ok()?;` inside both loops.'
+  tests:
+  - stdin: |-
+      3 2
+      1 0
+      0 1
+      1 1
+    expect: |-
+      output 0: 1.0
+      output 1: 2.0
+      output 2: 3.0
+    about: simple weights
+  - stdin: |-
+      2 3
+      1 0
+      0 1
+      1 1
+    expect: refused
+    about: the sizes are swapped
+  - stdin: |-
+      3 2
+      0.5 -1
+      2 2.5
+    expect: refused
+    hidden: true
+    about: the last row is missing
+  - stdin: |-
+      3 2
+      0.5 -1
+      2 2.5
+      -1 0
+    expect: |-
+      output 0: -1.5
+      output 1: 7.0
+      output 2: -1.0
+    hidden: true
+    about: negative weights
+  solutionNotes: 'The order of the loops is part of the file format: row by row, as the table lies in memory. A file with swapped sizes has the same number of weights, so only the check of both sizes catches it. The `?` operator makes each check one short line.'
+ownWords:
+  prompt: 'Explain to Pim: what is in the model file, and why is it not enough to save only the weights?'
+  model: The file holds the few numbers that the training has found. But they only work together with the preparation of the training. Our model never saw "310 passengers", it saw 0.6, because we subtracted 250 and divided by 100. If these two numbers are not in the file, the next program puts 310 in, and the answer is a queue of hundreds. We also write the version and the size into the file, so that a program can say "this is not for me" and does not calculate nonsense.
+check:
+- id: c-what
+  type: choice
+  concept: model-file
+  prompt: Which of these does a model file not need for predictions?
+  options:
+  - text: The scaling numbers
+    why: What would the model get as x without them?
+    mistake: weights-are-enough
+  - text: The number of inputs
+    why: How would a program for 25 inputs notice that a file has only 10?
+    mistake: weights-are-enough
+  - text: The training examples
+    correct: true
+  - text: The bias
+    why: The bias is one of the learned numbers. Look at the sum in the network.
+    mistake: weights-are-enough
+  explain: The examples were used to find the numbers. After that, a prediction does not need them. (Keep them anyway, in another place, for the next training.)
+- id: c-scaling
+  type: output
+  concept: saved-scaling
+  prompt: The scaling was saved and loaded with the model. What does this print?
+  code: |
+    fn main() {
+        let (mean, spread, weight, bias) = (250.0_f32, 100.0_f32, 2.0_f32, 6.0_f32);
+        let passengers = 150.0_f32;
+        let x = (passengers - mean) / spread;
+        println!("{} {}", x, weight * x + bias);
+    }
+  answer: -1 4
+  hint: 150 is 100 less than the mean. What is that in spreads?
+  explain: x = -100 / 100 = -1, and 2 * -1 + 6 = 4.
+- id: c-digits
+  type: choice
+  concept: exact-digits
+  prompt: Which format writes an `f32` so that exactly the same `f32` can be read again?
+  options:
+  - text: '`{:.2}`, because the loss hardly changes'
+    why: '"Hardly" is not "exactly". And what happens to a weight of 0.004?'
+    mistake: percent-f-exact
+  - text: '`{}`, which writes as many digits as the number needs'
+    correct: true
+  - text: '`{:.6}`, because six digits are plenty'
+    why: It writes six digits after the point. What is left of 0.00000012?
+    mistake: percent-f-exact
+  explain: '`{}` writes the shortest text that reads back as the same `f32`, so small weights keep their digits too.'
+- id: c-version
+  type: choice
+  concept: format-version
+  prompt: The program for version 1 opens a file of version 2. What should it do?
+  options:
+  - text: Read it, and hope that only small things have changed
+    why: How would you find out if a large thing has changed?
+    mistake: read-anyway
+  - text: Change the 2 in the file to a 1, so that it fits
+    why: Would the other numbers in the file move to their old places?
+    mistake: read-anyway
+  - text: Refuse it, and say which version it found
+    correct: true
+  explain: It cannot know what the numbers mean in version 2. A clear message helps a person to repair the problem in a minute.
+- id: c-bug-close
+  type: bug
+  concept: model-file
+  prompt: The disk was full, but this function still said that the model was saved. Choose the line with the mistake.
+  code: |
+    fn save(weight: f32) -> std::io::Result<()> {
+        let text = format!("queue-model 1\nweight {}\n", weight);
+        let _ = std::fs::write("queue.model", text);
+        Ok(())
+    }
+  line: 3
+  hint: Which line gets a `Result` that says whether writing worked, and what does it do with it?
+  explain: '`let _ = ...` throws the answer away, so a failed write looks like a success. The function should give back the `Result` of `fs::write` itself.'
+- id: c-sizes
+  type: output
+  concept: refuse-file
+  prompt: A file for 3 outputs and 25 inputs meets a program with 25 outputs and 3 inputs. What does this print?
+  code: |
+    fn main() {
+        let (outputs, inputs) = (3, 25);
+        let same_count = outputs * inputs == 25 * 3;
+        let good = outputs == 25 && inputs == 3;
+        println!("{} {}", same_count, good);
+    }
+  answer: true false
+  hint: Is the number of weights different? Are the two sizes in the right places?
+  explain: The number of weights is the same, 75, so counting them is not enough. Check each size separately.
+- id: c-proof
+  type: blank
+  concept: model-file
+  prompt: Complete the sentence with one word. To prove that a loaded model is the trained one, compare its ____ for some inputs with those from before the saving.
+  accept:
+  - predictions
+  - prediction
+  - outputs
+  - answers
+  - results
+  hint: What does the example of this lesson print twice, once before and once after?
+  explain: 'Equal predictions show that everything was saved: weights, bias and scaling. A comparison of the weights alone would miss a forgotten scaling.'
+references:
+- title: 'The Rust standard library: std::fs'
+  url: https://doc.rust-lang.org/std/fs/index.html
+- title: 'The Rust standard library: f32 (formatting and parsing)'
+  url: https://doc.rust-lang.org/std/primitive.f32.html
+- title: 'Wikipedia: Single-precision floating-point format'
+  url: https://en.wikipedia.org/wiki/Single-precision_floating-point_format

@@ -1,0 +1,358 @@
+id: neurons-and-layers
+title: "Neurons and layers in Rust"
+tagline: "Add a bias to a weighted sum, squeeze it between 0 and 1, and put such neurons into layers: the small parts of every neural network."
+minutes: 40
+concepts: [neuron, bias, sigmoid, layer, hidden-layer, forward-pass, parameter-count]
+requires: [epochs-and-batches]
+goals:
+  - Calculate the output of a neuron by hand, first with a hard step and then with sigmoid
+  - Explain what the bias does, and why a smooth output makes learning possible
+  - Write a neuron and a layer as Rust structs, and follow a forward pass layer by layer
+  - Count the numbers of a network, and say why a hidden layer can do more than one neuron
+example:
+  output: "2 hundred, holiday 0: z = -1.5, p = 0.18, wait\n2 hundred, holiday 1: z =  0.5, p = 0.62, second boat\n4 hundred, holiday 0: z =  0.5, p = 0.62, second boat\n3 hundred, holiday 1: z =  1.5, p = 0.82, second boat\na b  any both  light\n0 0  0.01 0.00  0.01\n0 1  0.99 0.01  0.99\n1 0  0.99 0.01  0.99\n1 1  1.00 0.99  0.00\n"
+  lines:
+    "1": "A neuron is a struct."
+    "2": "It owns its weights in a `Vec`..."
+    "3": "...and one bias."
+    "6": "The methods of a neuron."
+    "7": "A function that builds a neuron from a borrowed slice of weights and a bias."
+    "8": "`to_vec` makes the `Vec` that the neuron will own."
+    "11": "`z`, the weighted sum plus the bias. `&self` only looks at the neuron."
+    "12": "The sum starts with the bias."
+    "13": "`zip` pairs each weight with its input."
+    "14": "Each input adds its weight times its value."
+    "16": "The neuron gives `z` back."
+    "19": "The output of the neuron: sigmoid of `z`."
+    "20": "Sigmoid is `1 / (1 + e^-z)`. `exp` is `e` to the power of the number."
+    "24": "A layer is a row of neurons that look at the same inputs."
+    "25": "The neurons of the layer."
+    "28": "The methods of a layer."
+    "29": "The forward step of a layer: every neuron looks at `x`..."
+    "30": "...and the answers are collected in a new `Vec`."
+    "35": "One neuron for the decision: a second boat tomorrow, or not? Weights 1 and 2, bias -3.5."
+    "36": "Four evenings: passengers in hundreds, and a 1 if tomorrow is a holiday."
+    "37": "`p` is the answer of the neuron, between 0 and 1."
+    "38": "Above 0.5 means yes."
+    "39": "Print the inputs, `z`, `p` and the decision."
+    "42": "The hidden layer has two neurons. The first says yes if any switch is up, the second only if both are."
+    "43": "The weights and the biases of the two neurons."
+    "44": "The end of the hidden layer."
+    "45": "The output layer has one neuron. It listens to the two answers of the hidden layer."
+    "46": "Weights 10 and -20: for \"any\" and against \"both\"."
+    "47": "The end of the output layer."
+    "48": "The header of the table."
+    "49": "The four possible positions of two switches."
+    "50": "The inputs go through the hidden layer first..."
+    "51": "...and its answers go through the output layer."
+    "52": "Print the two hidden answers and the light."
+demos:
+  always-yes: { output: "p = 0.018\np > 0:    yes\np > 0.5:  no\n" }
+  brackets: { output: "wrong: 1.135\nright: 0.881\n" }
+  count-numbers: { output: "hidden layer: 52 numbers\noutput layer: 9 numbers\ntogether:     61 numbers\n" }
+  curve: { output: "z = -6  p = 0.002  \nz = -4  p = 0.018  \nz = -2  p = 0.119  ####\nz =  0  p = 0.500  ####################\nz =  2  p = 0.881  ###################################\nz =  4  p = 0.982  #######################################\nz =  6  p = 0.998  #######################################\n" }
+  digits: { output: "hidden 0.98 0.27 | p 0.97 0.04 0.01 | it is a 0\nhidden 0.12 0.99 | p 0.02 0.94 0.02 | it is a 1\nhidden 0.00 0.00 | p 0.05 0.02 0.95 | it is a 7\n" }
+  gates: { output: "a b  AND OR\n0 0   0   0\n0 1   0   1\n1 0   0   1\n1 1   1   1\n" }
+  no-bias: { output: "weights   -5.0: p = 0.50\nweights    1.0: p = 0.50\nweights  100.0: p = 0.50\n" }
+  no-squeeze: { output: "two layers: 29\none layer:  29\n" }
+  small-change: { output: "weight 1.0: step 0, sigmoid 0.182\nweight 1.1: step 0, sigmoid 0.214\nweight 1.2: step 0, sigmoid 0.250\nweight 1.3: step 0, sigmoid 0.289\n" }
+  write-it: { output: "0: 0.05 #\n1: 0.02 \n7: 0.93 ###########################\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: neuron
+    prompt: "A weighted sum of passengers and holiday gives a number such as 2.5. The office needs a decision: second boat, or not. What is still missing?"
+    options:
+      - { text: "A border between yes and no, and a last step that turns the number into an answer", correct: true }
+      - { text: "More inputs, because two are never enough", why: "Two inputs are enough for a decision. The problem is what happens to the number after the sum.", mistake: neuron-needs-more-inputs }
+      - { text: "A faster computer, because sums with weights are slow", why: "A weighted sum is quick. Speed is not the missing part.", mistake: neuron-needs-more-inputs }
+    explain: "A weighted sum is only a number. A neuron adds a border (the bias) and squeezes the result into an answer."
+  - id: z-by-hand
+    type: blank
+    concept: neuron
+    prompt: "The weights are 1 and 2, the bias is -3.5. The evening has 4 hundred passengers and a holiday tomorrow (1). What is `z`?"
+    accept: ["2.5"]
+    hint: "1 times 4, plus 2 times 1, plus the bias."
+    explain: "4 + 2 - 3.5 = 2.5. The sum is above 0, so the answer is yes."
+  - id: bias-role
+    type: choice
+    concept: bias
+    prompt: "The hard step says yes when `z` is above 0. What does the bias do?"
+    options:
+      - { text: "It moves the border: with the bias -3.5 the neuron needs a sum above 3.5 before it says yes", correct: true }
+      - { text: "It makes the weights larger", why: "The weights stay as they are. The bias is added once, after the weights.", mistake: bias-is-weight }
+      - { text: "It makes the answer smooth", why: "That is the job of sigmoid. The bias only decides where the border lies.", mistake: bias-is-weight }
+    explain: "A weighted sum is 0 when all inputs are 0. The bias is the way to say that \"nothing\" should still mean yes or no."
+  - id: sigmoid-half
+    type: blank
+    concept: sigmoid
+    prompt: "What is the output of sigmoid when `z` is exactly 0?"
+    accept: ["0.5", ".5", "0.50"]
+    hint: "Look at the middle of the table."
+    explain: "Sigmoid of 0 is exactly 0.5: the neuron is undecided. Above 0 the output is above 0.5, below 0 it is below."
+  - id: why-smooth
+    type: choice
+    concept: sigmoid
+    prompt: "A neuron answers wrongly. You change one weight a tiny bit. Why does a smooth output help to learn?"
+    options:
+      - { text: "The output moves a little, so you can see if the change went in the right direction", correct: true }
+      - { text: "The output becomes exactly 0 or 1, so the answer is clear", why: "That is the hard step, and it hides small changes.", mistake: smooth-is-sure }
+      - { text: "A smooth output needs no bias", why: "The bias is still needed. It sets where the border lies.", mistake: smooth-is-sure }
+    explain: "With a hard step the output stays 0 for a small change of a weight, and you cannot see whether it helped. Learning is built on small movements that can be seen."
+  - id: third-neuron
+    type: choice
+    concept: layer
+    prompt: "In the stair light, what are the two inputs of the third neuron?"
+    options:
+      - { text: "The answers of the first two neurons, \"any\" and \"both\"", correct: true }
+      - { text: "The two switches, like the first two neurons", why: "Then the third neuron would see exactly what the first two see, and a single neuron cannot do the job.", mistake: layer-inputs }
+      - { text: "The numbers 0 and 1, fixed in the program", why: "The inputs change with every position of the switches.", mistake: layer-inputs }
+    explain: "A layer works on the answers of the layer before it. That is how three simple neurons can do what none of them can do alone."
+  - id: hidden-word
+    type: choice
+    concept: hidden-layer
+    prompt: "Why is the middle layer called \"hidden\"?"
+    options:
+      - { text: "Nobody gave it labels: you see its inputs and the final outputs, not what it should mean", correct: true }
+      - { text: "It is kept secret from the user, for safety", why: "Nothing is secret. You can print every number of it, as the example does.", mistake: hidden-is-secret }
+      - { text: "It is not used for the answer", why: "The answer is calculated from it.", mistake: hidden-is-secret }
+    explain: "Hidden only means that it lies between input and output. Training finds what its neurons are useful for."
+  - id: count-numbers
+    type: blank
+    concept: parameter-count
+    prompt: "A network has 25 inputs, 3 hidden neurons and 3 outputs. How many numbers does it have in all, weights and biases together?"
+    accept: ["90"]
+    hint: "Each hidden neuron has 25 weights and a bias. Each output neuron has 3 weights and a bias."
+    explain: "Hidden: 3 times 25 + 3 = 78. Output: 3 times 3 + 3 = 12. Together 90."
+  - id: silent-seven
+    type: choice
+    concept: hidden-layer
+    prompt: "For a 0 the first hidden neuron is awake (0.98). For a 1 the second one is awake (0.99). Both are silent for a 7. How does the output for 7 know the picture is a 7?"
+    options:
+      - { text: "It has a high bias and negative weights from both: it says yes when both hidden neurons are silent", correct: true }
+      - { text: "It sees the pixels of the 7 directly", why: "The output layer sees only the two hidden numbers, not the pixels.", mistake: layer-inputs }
+      - { text: "It cannot, so the network must have a third hidden neuron", why: "The numbers in the demo show that two are enough here: -6, -6 and bias 3 give 0.95.", mistake: layer-inputs }
+    explain: "Silence is also information. With the weights -6 and -6 and the bias 3, the output for 7 is high only when both hidden numbers are near 0."
+  - id: fill-bias
+    type: blank
+    concept: bias
+    prompt: "Fill the gap, so that the sum starts with the bias."
+    code: |
+      fn main() {
+          let weights = [1.0, 2.0];
+          let x = [4.0, 1.0];
+          let bias = -3.5;
+          let mut z = ____;
+          for i in 0..2 {
+              z += weights[i] * x[i];
+          }
+          println!("{}", z);
+      }
+    accept: ["bias"]
+    hint: "The sum begins with the number that belongs to the neuron and not to an input."
+    explain: "Starting with `bias` and then adding all the weighted inputs gives 2.5. Starting with 0.0 would lose the bias."
+  - id: predict-step
+    type: output
+    concept: neuron
+    prompt: "A neuron with a hard step. What does this program print?"
+    code: |
+      fn main() {
+          let weights = [2.0, -1.0];
+          let bias = -3.0;
+          let x = [3.0, 4.0];
+          let mut z = bias;
+          for i in 0..2 {
+              z += weights[i] * x[i];
+          }
+          println!("{}", if z > 0.0 { 1 } else { 0 });
+      }
+    answer: "0"
+    hint: "Work out z: the bias, plus 2 times 3, plus -1 times 4."
+    explain: "z = -3 + 6 - 4 = -1. It is not above 0, so the step gives 0."
+  - id: predict-sigmoid
+    type: output
+    concept: sigmoid
+    prompt: "Sigmoid of a negative number. What is printed? Look at the table of the lesson."
+    code: |
+      fn main() {
+          let z: f64 = -1.0;
+          let p = 1.0 / (1.0 + (-z).exp());
+          println!("{:.2}", p);
+      }
+    answer: "0.27"
+    hint: "The table has the value for z = -1."
+    explain: "Sigmoid of -1 is 0.269, which prints as 0.27. A negative z gives an answer below 0.5."
+  - id: predict-large
+    type: output
+    concept: sigmoid
+    prompt: "What happens for a very large z, and for a very negative one?"
+    code: |
+      fn main() {
+          for z in [100.0f64, -100.0] {
+              let p = 1.0 / (1.0 + (-z).exp());
+              print!("{:.2} ", p);
+          }
+      }
+    answer: "1.00 0.00"
+    hint: "Sigmoid never leaves the range between 0 and 1. Where is 100 in that range?"
+    explain: "The answer gets as close to 1 or 0 as the digits show. A very large z is a very sure yes, a very negative one a very sure no."
+  - id: bug-sign
+    type: bug
+    concept: neuron
+    prompt: "This neuron says no when it should say yes, and yes when it should say no. Choose the line with the mistake."
+    code: |
+      let mut z = bias;
+      for i in 0..2 {
+          z -= weights[i] * x[i];
+      }
+      let p = 1.0 / (1.0 + (-z).exp());
+    line: 3
+    hint: "Each input should push `z` up in proportion to its weight. Which sign does that need?"
+    explain: "`z -= ...` turns every weight around. The sum must add the weighted inputs: `z += weights[i] * x[i];`."
+  - id: order-neuron
+    type: order
+    concept: neuron
+    prompt: "Build a program that calculates `z` for one evening. One line does not belong."
+    lines: ["let weights = [1.0, 2.0];", "let x = [3.0, 1.0];", "let mut z = -3.5;", "for i in 0..2 {", "    z += weights[i] * x[i];", "}", "println!(\"{:.1}\", z);"]
+    extra: ["    z = weights[i] * x[i];"]
+    hint: "Each input must add to the sum and not replace it."
+    explain: "`+=` adds each part to the bias. A plain `=` would throw the old sum away. The program prints 1.5."
+  - id: one-enough
+    type: choice
+    concept: hidden-layer
+    prompt: "The stair light is on when exactly one switch is up. Could a single neuron do it, with the right weights and bias?"
+    options:
+      - { text: "No: the light must be on for (0,1) and (1,0) and off for (0,0) and (1,1), and no weights give this", correct: true }
+      - { text: "Yes: with the weights 1 and -1 and a bias of 0", why: "Try the position (1,1). Then z = 0, and for (0,0) it is also 0. Both must be off, but (0,1) and (1,0) give -1 and 1.", mistake: one-is-enough }
+      - { text: "Yes, if the bias is large enough", why: "A bias moves all four cases up or down together. The two middle cases would still lie between the others.", mistake: one-is-enough }
+    explain: "A weighted sum grows in one direction when an input grows. The light is on in the middle and off at both ends, so one neuron cannot follow it. Two layers can."
+exercises:
+  - id: boat-neuron
+    title: A neuron for the second boat
+    level: warm-up
+    concept: neuron
+    story: "Pim wants the answer of the boat neuron for any evening. The program is nearly ready, but it gives answers that are too high."
+    task: "Read two numbers on one line: the passengers of today in hundreds, and 1 if tomorrow is a holiday (otherwise 0). The neuron has the weights 1 and 2 and the bias -3.5. Print `z = <z with one digit>, p = <p with two digits>, <second boat or wait>`. The answer is `second boat` when p is above 0.5."
+    hints:
+      - "Test the evening `2 0`. By hand, `z` should be -1.5. What does the program print?"
+      - "The sum has to start with the bias."
+      - "`let mut z = bias;`, and no underscore in the name `bias`."
+    tests:
+      - { stdin: "2 0", expect: "z = -1.5, p = 0.18, wait", about: "a quiet evening" }
+      - { stdin: "2 1", expect: "z = 0.5, p = 0.62, second boat", about: "a holiday tomorrow" }
+      - { stdin: "3 1", expect: "z = 1.5, p = 0.82, second boat", about: "many passengers and a holiday" }
+      - { stdin: "0 0", expect: "z = -3.5, p = 0.03, wait", hidden: true, about: "all inputs are zero: only the bias is left" }
+      - { stdin: "10 1", expect: "z = 8.5, p = 1.00, second boat", hidden: true, about: "a very sure yes" }
+      - { stdin: "1.5 0", expect: "z = -2.0, p = 0.12, wait", hidden: true, about: "an input that is not a whole number" }
+    solutionNotes: "With the input 0 0, the sum of weighted inputs is 0, and only the bias decides: p is 0.03. Without the bias the neuron would be undecided at 0.5 for every neuron, whatever its weights."
+  - id: stair-light
+    title: The stair light
+    level: core
+    concept: hidden-layer
+    story: "The stair in the harbour office has a switch at the bottom and one at the top. The light must be on when exactly one is up. Halla gave you the three neurons, but the light comes on at the wrong times."
+    task: "Read the positions of the two switches (0 or 1) on one line. Print `light on` or `light off`, by the output of the network: on if it is above 0.5. The network has a hidden layer with the neurons \"any\" (weights 10 and 10, bias -5) and \"both\" (weights 10 and 10, bias -15), and an output neuron (weights 10 and -20, bias -5). One number in the program is wrong."
+    hints:
+      - "Test all four positions. Which one is wrong?"
+      - "\"Both\" must be harder to wake than \"any\". Which bias makes it need two switches?"
+      - "The bias of the second hidden neuron must be -15, as in the lesson, and not -5."
+    tests:
+      - { stdin: "0 0", expect: "light off", about: "both down" }
+      - { stdin: "0 1", expect: "light on", about: "one up" }
+      - { stdin: "1 1", expect: "light off", about: "both up" }
+      - { stdin: "1 0", expect: "light on", hidden: true, about: "the other switch up" }
+    solutionNotes: "The hidden neurons \"any\" and \"both\" differ only in their bias. The output neuron then says: any, but not both. Three neurons in two layers give the exclusive or, which no single neuron can."
+  - id: count-parameters
+    title: Count the numbers of a network
+    level: stretch
+    required: false
+    concept: parameter-count
+    story: "Halla wants to know how many numbers a network has before they let it train, because every number is a knob that must be turned."
+    task: "Read the sizes of the layers on one line: the number of inputs, then the neurons of each following layer. For each layer print `layer <n>: <numbers>`, with the weights and the biases together. Then print `total <numbers>`. The program forgets the biases."
+    hints:
+      - "A layer with 25 inputs and 2 neurons: how many weights? How many biases?"
+      - "Each neuron has a weight for each input and one bias."
+      - "`pair[0] * pair[1] + pair[1]`: inputs times neurons, plus one bias for each neuron."
+    tests:
+      - { stdin: "25 2 3", expect: "layer 1: 52\nlayer 2: 9\ntotal 61", about: "the digit network of the lesson" }
+      - { stdin: "2 2 1", expect: "layer 1: 6\nlayer 2: 3\ntotal 9", about: "the stair light" }
+      - { stdin: "4 3", expect: "layer 1: 15\ntotal 15", about: "only one layer" }
+      - { stdin: "25 6 3", expect: "layer 1: 156\nlayer 2: 21\ntotal 177", hidden: true, about: "six hidden neurons" }
+      - { stdin: "3 4 4 2", expect: "layer 1: 16\nlayer 2: 20\nlayer 3: 10\ntotal 46", hidden: true, about: "two hidden layers" }
+    solutionNotes: "`windows(2)` gives every pair of neighbours in the list of sizes: the inputs of a layer and its neurons. Biases are easy to forget, and in small layers they are a fifth of all numbers or more."
+ownWords:
+  prompt: "Pim asks: \"What is a neuron, and why do we put them into layers?\" Explain it with numbers."
+  model: "A neuron multiplies each input by its weight, adds the results and its own bias, and squeezes the sum z into a number between 0 and 1 with sigmoid. For the boat neuron with the weights 1 and 2 and the bias -3.5, an evening with 3 hundred passengers and a holiday gives z = 3 + 2 - 3.5 = 1.5 and p = 0.82, so the answer is a second boat. Because p changes a little when a weight changes a little, the neuron can learn. A single neuron can only follow a sum that grows in one direction, so it cannot do the stair light. A hidden layer with the neurons any and both, and an output neuron that says any but not both, can. A layer works on the answers of the layer before it."
+check:
+  - id: c-z
+    type: blank
+    concept: neuron
+    prompt: "The weights are 3 and -1, the bias is 2, and the inputs are 1 and 4. What is `z`?"
+    accept: ["1", "1.0"]
+    hint: "3 times 1, plus -1 times 4, plus the bias."
+    explain: "3 - 4 + 2 = 1."
+  - id: c-range
+    type: choice
+    concept: sigmoid
+    prompt: "Which numbers can the output of a neuron with sigmoid take?"
+    options:
+      - { text: "Numbers between 0 and 1, and never exactly outside", correct: true }
+      - { text: "Only 0 and 1", why: "That is the hard step. Sigmoid gives all numbers in between.", mistake: smooth-is-sure }
+      - { text: "Any number, as large as the sum", why: "Sigmoid squeezes even a very large sum into the range below 1.", mistake: smooth-is-sure }
+    explain: "That is the reason to use it: the answer can be read as a degree of yes."
+  - id: c-out
+    type: output
+    concept: layer
+    prompt: "A layer with three neurons looks at the inputs 2 and 1. What is printed?"
+    code: |
+      fn main() {
+          let weights = vec![vec![1.0, 1.0], vec![1.0, -1.0], vec![0.5, 0.5]];
+          let x = [2.0, 1.0];
+          let mut sums = Vec::new();
+          for row in &weights {
+              sums.push(row[0] * x[0] + row[1] * x[1]);
+          }
+          println!("{:?}", sums);
+      }
+    answer: "[3.0, 1.0, 1.5]"
+    hint: "One sum for each row of weights."
+    explain: "2 + 1 = 3, 2 - 1 = 1 and 1 + 0.5 = 1.5. A layer has one number for each neuron."
+  - id: c-count
+    type: blank
+    concept: parameter-count
+    prompt: "A network has 4 inputs, 3 hidden neurons and 2 outputs. How many weights and biases does it have in all?"
+    accept: ["23"]
+    hint: "Hidden: 3 neurons with 4 weights and a bias. Output: 2 neurons with 3 weights and a bias."
+    explain: "Hidden: 3 times 4 + 3 = 15. Output: 2 times 3 + 2 = 8. Together 23."
+  - id: c-bug
+    type: bug
+    concept: layer
+    prompt: "The output layer should use the answers of the hidden layer. Choose the line with the mistake."
+    code: |
+      let middle = hidden.forward(&x);
+      let p = output.forward(&x);
+      println!("{:?}", p);
+    line: 2
+    hint: "Which numbers does the second layer listen to?"
+    explain: "The output layer must listen to `middle`, the answers of the hidden layer. With `&x` the hidden layer is calculated and then never used."
+  - id: c-bias
+    type: choice
+    concept: bias
+    prompt: "All inputs of a neuron are 0, and its output is 0.5, whatever the weights are. What does that tell you?"
+    options:
+      - { text: "The neuron has no bias, or the bias is 0", correct: true }
+      - { text: "The weights are all 0", why: "With all inputs 0, the weights do not matter. Any weights give the same result.", mistake: bias-is-weight }
+      - { text: "The sigmoid is broken", why: "Sigmoid of 0 is exactly 0.5, as it should be.", mistake: bias-is-weight }
+    explain: "With inputs of 0 the weighted sum is 0. Only the bias can move z away from 0 then."
+  - id: c-hidden
+    type: choice
+    concept: hidden-layer
+    prompt: "What would two layers do if their neurons had no sigmoid, only weighted sums?"
+    options:
+      - { text: "Nothing more than one layer: two weighted sums in a row can be written as one", correct: true }
+      - { text: "They would learn twice as fast", why: "The demo shows two layers and one layer that give the same number.", mistake: one-is-enough }
+      - { text: "They would not run, because layers need sigmoid to compile", why: "Rust does not know or care. The program runs, but it is no more powerful.", mistake: one-is-enough }
+    explain: "The squeeze between the layers is what lets a network do more than a line. Without it, the layers fold into one."
+references:
+  - { title: "Wikipedia: Artificial neuron", url: "https://en.wikipedia.org/wiki/Artificial_neuron" }
+  - { title: "Wikipedia: Sigmoid function", url: "https://en.wikipedia.org/wiki/Sigmoid_function" }
+  - { title: "Rust std: f64::exp", url: "https://doc.rust-lang.org/std/primitive.f64.html#method.exp" }

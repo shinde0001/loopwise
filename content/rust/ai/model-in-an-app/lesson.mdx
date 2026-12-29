@@ -1,0 +1,246 @@
+=== open | An experiment is not a program
+
+The model for the queue at the ticket window is good, and it lies in a file. One port may try it for a week. Somebody there types how many passengers they expect tomorrow, and the program says what queue to plan for (in tens of people).
+
+<Say who="Pim" role="ticket window">I have already tried your test program. I typed 300, with the letter O in place of the zeros. It is an old habit. It told me to plan for a queue of 1.</Say>
+
+<Say who="Halla" role="harbour master">And did it say that something was strange?</Say>
+
+<Say who="Pim" role="ticket window">No. It was very polite about it.</Say>
+
+<Ask id="open-guess" />
+
+The model is right, the weights are right, and still the port would have planned a queue of 1 for 300 passengers. Today you build what is missing around the model.
+
+=== understand | Four steps around a model
+
+### The model is one part of a kitchen
+
+A restaurant has a wonderful cook. The cook can cook, and that is all they do. Somebody has to open the kitchen in the morning, look at the vegetables before they are used, decide which plates may leave the kitchen, and write down what was served. Without these people, a wonderful cook makes a bad restaurant.
+
+A model is the cook. The app around it has four jobs, and each one becomes a function:
+
+| Step | Question | If the answer is no |
+|---|---|---|
+| **load** | Is the right model there, and complete? | no model today: a person works as before |
+| **prepare** | Is the input a number that the model can know? | a person decides |
+| **predict** | (no question, only the calculation) | |
+| **decide** | May we act on this prediction? | a person decides |
+
+And a fifth thing accompanies all four: a **log**, a file in which the app writes down what it decided and why.
+
+### One request, by hand
+
+The model file says: mean 250, spread 100, weight 2, bias 6. The training has seen days from 100 to 400 passengers. The waiting hall has room for a queue of 12. Somebody types **300**.
+
+1. **prepare**: "300" is a number, and it lies between 100 and 400. x = (300 - 250) / 100 = **0.5**.
+2. **predict**: p = 2 * 0.5 + 6 = **7**.
+3. **decide**: 7 is between 0 and 12. **Plan.**
+4. **log**: model 1, input "300", p 7.00, plan.
+
+<Ask id="hand-request" />
+
+### Predicting is not deciding
+
+`predict` and `decide` look like one step, but they belong to different people. The prediction comes from the data. The decision comes from the Lake Line: never plan for more than 12, because the hall has no room for more. If the Lake Line builds a bigger hall, the model stays the same.
+
+<Ask id="which-function" />
+
+This border also protects you. If a file is damaged and the weight is 200 in place of 2, the prediction for 300 passengers is 106. `decide` stops it. The model can be wrong, and the plan is still not absurd.
+
+### What if the model is not there?
+
+A file can be missing. A disk can be full. For such days, the program needs a plan that works **without** the model. This plan is called the **fallback**. A good fallback is nearly always the way in which people worked before.
+
+<Code name="no-model" title="A day without a model" edit />
+
+<Ask id="missing-model" />
+
+### The memory of the app
+
+One day, somebody will ask: "Why did we plan for a queue of nine on that Tuesday?" A program that only prints an answer has forgotten it by then. A **log** line for each request answers the question:
+
+```text
+model 1, input "400", p 9.00, plan
+```
+
+It holds the **version** of the model, the **input** as it was typed, the **prediction** and the **decision**. With these four, you can calculate everything again, months later.
+
+<Ask id="log-content" />
+
+A log is also dangerous, because many people can read it and copies of it live long. So it does not hold names, addresses or account numbers.
+
+<Ask id="log-private" />
+
+
+<Note>
+
+**The idea in three lines**
+
+- A model needs a program around it: load, prepare, predict, decide, and a log.
+- The model predicts, the rules of the Lake Line decide, and a person takes over when something is strange.
+- The log keeps the version, the input, the prediction and the decision, but no private data.
+
+</Note>
+
+=== inside | How "3OO" became a queue of 1
+
+This is roughly what Pim had on their screen. The line `text.parse().unwrap_or(0.0)` looks harmless:
+
+<Code name="one-big-main" title="Everything in one line" edit />
+
+`parse` gives a `Result`: `Ok` with the number, or `Err` when the text is not a number. `unwrap_or(0.0)` says: "if it is an `Err`, take 0". So the letters O became 0 passengers, which is scaled to -2.5. The line gave 1, and the screen said a queue of 1. The same happens for an empty text. The `Err` knew that something was wrong, and the program threw the message away.
+
+The careful way is to listen to the answer. `.ok()?` turns the `Err` into `None` and leaves the function at once:
+
+```rust
+let passengers: f32 = text.parse().ok()?;
+```
+
+`parse` reads the **whole** text. "300" is a number. "3OO", "30 people" and " 300" (with a space in front) are not. One more warning: the words "nan" and "inf", and a text such as "1e3", are numbers for `parse` too. So the range check that comes after it is still needed.
+
+<Ask id="blank-end" />
+
+<Ask id="predict-atof" />
+
+### A test before the doors open
+
+One mistake is still possible: the file is complete, the version is right, and the numbers are wrong, because somebody mixed up two lines. Each number alone looks fine. So the app can ask the model one or two questions with **known answers** before it starts:
+
+<Code name="self-test" title="Two questions with known answers" edit />
+
+This is a **self-test**. It takes no noticeable time, and it finds a wrong file, a forgotten scaling and a changed `predict`. The known answers were written down right after the training.
+
+<Deeper title="For the curious: one program, or a service?">
+
+Our app has the model inside. Many companies put the model into a program of its own, a **service**: other programs send it a request over the network and get the prediction back. A new model is then installed in one place only. The price is that the network can fail, so the fallback becomes even more important.
+
+A careful way to start is a **shadow run**: the app gets every real request and writes its decision into the log, but nobody acts on it. The people work as before. After some weeks, you compare. The branch in our story does the same: the person plans, and the app only watches.
+
+</Deeper>
+
+=== read | The whole app
+
+It is the longest program of this module, and each function is short. A word about this site first: every run starts with an empty folder, so the program writes its own model file at the start. On a real machine, the file would be there already, written by the training. The log file is opened for **append**: here it starts empty and ends with the run, on a real machine it would grow day by day, and old lines stay. Read `handle` first: it is the way of one request. Then look at the functions that it calls.
+
+<Read />
+
+<Code name="example" title="Load, prepare, predict, decide, log" edit />
+
+Three requests, one plan, two refusals. The user sees the same sentence twice. The log shows the input of each request, so you can see the letters in one and the extra zero in the other. Now change the weight in the model file from `2` to `200`. Which function saves the branch, and how does the log line change?
+
+=== predict | What will the app do?
+
+<Ask id="predict-decide" />
+
+<Ask id="predict-log" />
+
+<Ask id="bug-load-each" />
+
+<Ask id="order-steps" />
+
+=== write | An app that you can talk to
+
+This version reads what you type, one request in each line, until the input ends:
+
+<Talk name="write-it" title="Expected passengers" />
+
+<Try>
+
+- Type the numbers 100 and 400, then 99 and 401. Where exactly is the border?
+- Type a number with a space behind it. Is it refused? Is that what you want? `parse` accepts no space at all, in front or behind. Where would `.trim()` go?
+- Add a second limit in `decide`: plan only for a queue of 10 or less. With this model and this range, can it ever say no? Why is it still useful?
+- Print the version of the model in each answer.
+- Refuse a day twice in a row, and print a special line then: perhaps the user needs help.
+
+</Try>
+
+=== solve | Build the parts of the app
+
+<Exercise id="decide-queue" />
+
+<Exercise id="prepare-text" />
+
+<Exercise id="whole-day" />
+
+=== judge | Use it well
+
+### How much app does a model need?
+
+- **For your own experiment**: a `main` and a `println!` are enough. Throw it away afterwards.
+- **For other people**: checked inputs, clear messages, a fallback and a log. Always.
+- **When it acts alone**, without a person who looks at each answer: also hard limits in `decide`, a self-test, and a switch with which a person can turn it off.
+
+### Mistakes nearly everyone makes
+
+<Trap title="The rule hides inside the model">
+
+Somebody trains the model with queues that were already cut at 12. Now the limit of the old hall is mixed into the weights, and nobody can change it. Train with what was needed, and put the limit into `decide`.
+
+</Trap>
+
+<Trap title="A default value that nobody sees">
+
+"If the file is missing, use weight 0 and bias 6." The app plans for a queue of 6 every day, quietly, for weeks. A fallback must be visible: on the screen, in the log, and best in both.
+
+</Trap>
+
+<Trap title="Only the good answers are logged">
+
+If refused requests leave no line, the log looks perfect. But the refusals are the most useful part. Many of them on one day can mean that the input has changed, and this is the topic of the next lesson.
+
+</Trap>
+
+<Trap title="The log believes the user">
+
+A user types a text, and it goes into the log. If this text could contain a line break, somebody could write a false log line. `lines()` gives one line at a time, without its line break, so it is safe here. If the text comes from the network, check it before you write it down.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Online shops**: a model suggests, and rules decide. A product that is sold out is not shown, whatever the model says.
+- **Cars that help with driving**: the model sees a line on the road, and simpler code limits how strongly the car may steer.
+- **Banks**: a model marks a strange payment. A person or a fixed rule decides whether it is stopped, and the reason is stored.
+
+### Interview questions
+
+<Interview q="How would you structure a program that uses a trained model?">
+I load the model once at the start, check version and size, and run a small self-test. For each request there are separate steps: validate and prepare the input, predict, and apply the business rules. Every step can say no, and then a defined fallback is used. Each decision is logged with the model version, the input and the result.
+</Interview>
+
+<Interview q="What do you log for each prediction, and what do you leave out?">
+The model version, the inputs or a reference to them, the raw prediction, the final decision and whether a fallback was used. I leave out everything that identifies a person and is not needed to explain the decision. How long logs may be kept is a rule that the company must set.
+</Interview>
+
+<Interview q="The model service is down. What should the application do?">
+It should notice this quickly, use a fallback that does not depend on the model, such as a simple rule or a person, and make the situation visible. It should not wait forever, and it should not invent a prediction.
+</Interview>
+
+### What this connects to
+
+**`Option`, `Result` and the `?` operator** gave you functions that report problems. `load` comes from **saving a model**, `prepare` and "a person decides" from **predicting on new data**. The log that you write today becomes the raw material of the next lesson.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The branch has used the app for a week. Two days had letters in place of zeros, and both times a person decided. The log has one line for every request.
+
+<Say who="Pim" role="ticket window">It works. Then we install it everywhere and never think about it again?</Say>
+
+<Say who="Halla" role="harbour master">Normal software does the same on every day until somebody changes it. A model is different. Nobody touches it, and it can still become wrong.</Say>
+
+<Say who="Pim" role="ticket window">How can it become wrong if nobody touches it?</Say>
+
+<Say who="Halla" role="harbour master">Because everything around it moves.</Say>
+
+**Next time:** drift, and how to notice that the world has changed.
+
+<Finish />

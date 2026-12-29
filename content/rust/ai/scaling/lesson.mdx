@@ -1,0 +1,220 @@
+=== open | Minutes and passengers
+
+Halla has a table of sailings with two columns that the model will use. One is the crossing time in minutes: 28, 32, 28, always near 30. The other is the passengers of the day: 1000, 3000, 2500.
+
+<Say who="Pim" role="ticket window">Two columns, both numbers. I think the model can take them as they are.</Say>
+
+<Say who="Halla" role="harbour master">Look at what a difference means in each one. Four minutes more on the crossing is a boat in trouble. One hundred passengers more is nothing.</Say>
+
+<Ask id="open-guess" />
+
+A model has no feeling for units. It sees a 4 and a 100, and 100 is bigger. The cure is simple, and every serious AI project does it before training.
+
+=== understand | Numbers of the same size
+
+### The problem in one picture
+
+Compare three sailings: A with 28 minutes and 1000 passengers, B with 32 minutes and 1000 passengers, and C with 28 minutes and 1100 passengers. B needs four minutes more than A, which is a lot for this crossing. C has 100 passengers more, which is nothing. Now measure the distance from A, the way a model does it, with the two differences together:
+
+<Code name="distance" title="Who is farther from A?" edit />
+
+Raw, C looks 25 times farther from A than B. After scaling, B is farther, and by a large step. The scaling is the same for all sailings: a column is divided by its **spread**, the typical distance of its values from their mean.
+
+<Ask id="why-scale" />
+
+### The mean and the spread
+
+Two numbers describe a column.
+
+- The **mean** is the sum divided by the count. It says where the column is.
+- The **spread** says how wide it is. Take the distance of each value from the mean, square it, take the mean of the squares, and then the square root. This gives a typical distance, in the unit of the column. It is also called the **standard deviation**.
+
+For the four crossing times 28, 32, 28, 32, the mean is 30 and every value is exactly 2 away, so the spread is 2.
+
+<Ask id="mean-blank" />
+
+<Ask id="spread-meaning" />
+
+### Scaling with them
+
+Take the value, subtract the mean, and divide by the spread:
+
+```text
+scaled = (value - mean) / spread
+```
+
+The mean of the column becomes 0, and a value one spread away becomes 1 or -1. The crossing time 36 has a distance of 6 from the mean, and 6 divided by 2 is 3.
+
+<Ask id="scaled-blank" />
+
+There is a second way, **min-max**: `(value - smallest) / (largest - smallest)`. It puts the training values between 0 and 1.
+
+<Code name="min-max" title="Min-max on three crossing times" edit />
+
+<Ask id="minmax-vs-std" />
+
+### The numbers belong to the training data
+
+Here is the rule that makes the difference between a good and a bad scaler: the mean and the spread are calculated **on the training data only**. After that, the same two numbers are used for every value that comes later: the validation data, the test data and the sailings of tomorrow. They are a part of the model, as the weights are.
+
+<Code name="fit-on-all" title="Two different means" edit />
+
+If the mean were calculated on the training and the test data together, it would be 34 and not 30. The test values would already have moved the numbers of the model. The test would then no longer be a fair test of what the model does with data it has never seen.
+
+<Ask id="fit-train-only" />
+
+A new value that lies far outside of what the model saw is easy to spot after scaling. A crossing of 36 minutes gives 3.0, while all training values were -1 or 1.
+
+<Ask id="fresh-outside" />
+
+<Note>
+
+**The idea in three lines**
+
+- A model compares numbers. A column with big numbers drowns a column with small numbers, so we bring every column to the same size.
+- Subtract the mean and divide by the spread, or use min-max. The numbers for this are found on the training data only.
+- The same numbers are used for everything new. A scaled value far from 0 shows a case that the model has never seen.
+
+</Note>
+
+=== inside | Fit, then scale
+
+Two steps with two different jobs. **Fit** looks at the training column, and finds the mean and the spread. **Scale** uses these two numbers on any value. In Rust, the two numbers belong together, so they live in one `struct`, and the two jobs are two functions. The example of the next step does both. Here, a small program does min-max, with the smallest and the largest value as its two numbers:
+
+<Code name="running-min" title="Finding the smallest, one step at a time" edit />
+
+`fold` does the same in one line: it walks through the numbers with one running value. The smallest starts at infinity, and each step keeps the smaller of the running value and the next number. Starting at infinity is safe, because every real number is smaller. The two numbers `low` and `high` are found once, before the loop that scales, and that loop never changes them.
+
+<Ask id="fill-formula" />
+
+<Ask id="predict-minmax" />
+
+<Deeper title="For the curious: why the squares">
+
+The distances of the values from their mean add up to 0, because the values below the mean cancel the values above. Squares are never negative, so they cannot cancel. The square root at the end brings the number back into the unit of the column: minutes, not square minutes. Many libraries offer two kinds of spread: one divides by the count, the other by the count minus one. Both are called the standard deviation, and they give slightly different numbers. Our lessons divide by the count.
+
+</Deeper>
+
+=== read | A scaler in code
+
+<Read />
+
+<Code name="example" title="Fit on the training data, scale everything" edit />
+
+The last line is the new sailing. Its crossing time is 36, and the scaled value is 3.0. Why is the scaled passengers value only 0.5, while 2500 is a large number?
+
+=== predict | Where is the mistake?
+
+<Ask id="bug-sign" />
+
+<Ask id="constant-col" />
+
+<Ask id="int-division" />
+
+=== write | Another way to scale
+
+The program of this step scales the passengers between 0 and 1. Look at the output, and then change it:
+
+<Code name="write-it" title="Min-max on the passengers" edit />
+
+<Try>
+
+- Run it. Which numbers get 0, and which get 1?
+- Add a fifth value, 2000.0, to the array. What does it become?
+- Add 5000.0 to the array. What happens to all the other numbers? Why is this a weakness of min-max?
+- Change the program so that it finds the mean and the spread, as the example does.
+- Let it scale a new value 4000.0 with the numbers of the old data. Is it in the range 0 to 1?
+
+</Try>
+
+=== solve | Mean, scale, range
+
+<Exercise id="mean-spread" />
+
+<Exercise id="scale-one" />
+
+<Exercise id="min-max" />
+
+=== judge | Use it well
+
+### Which scaling to choose
+
+| | Mean and spread | Min-max |
+|---|---|---|
+| Result | Centred on 0, most values between -2 and 2 | The training values lie in 0 to 1 |
+| One very large value | Moves the mean and spread a little | Squeezes all other values together |
+| A new value beyond the old ones | Gives a larger number, no limit | Gives a number outside 0 to 1 |
+| Good when | The values are spread around a middle | The range is known and fixed, like pixel brightness from 0 to 255 |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Fit the scaler on all the data">
+
+You saw it in the demo: the mean of 30 became 34 when the test data was added. It looks like a harmless shortcut, and it is a **leak**: the test data has shaped a number of the model. Always split first, then fit on the training part.
+
+</Trap>
+
+<Trap title="New numbers for every new batch">
+
+If tomorrow's sailings are scaled with tomorrow's mean, the same sailing gets different numbers on different days, and the weights that the model learned no longer fit. The numbers must be saved with the model and used again.
+
+</Trap>
+
+<Trap title="A column that never changes">
+
+<Code name="constant" title="A spread of 0" edit />
+
+When all values of a column are equal, the spread is 0, and the scaling divides by 0. A float does not panic here. It gives `NaN` ("not a number") or `inf` (infinity), and the program goes on with numbers that mean nothing. The column tells the model nothing anyway, so test for a spread of 0, leave the column out and say so in your report.
+
+</Trap>
+
+<Trap title="Scaling hides the unit in the report">
+
+A scaled value of 3.0 is clear to the model, and not to Halla. When you show a result to a person, turn it back: 3 spreads above 30 is 36 minutes.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Images:** the brightness 0 to 255 is divided by 255, a min-max scaling with a known range.
+- **Phones and cars:** a model that reads sensors always has a saved file with the numbers of its scalers.
+- **Credit scores:** income in the thousands and age in the tens must not fight for the model's attention.
+- **Statistics:** the scaled value is called a z-score, and it is used to find unusual measurements.
+
+### Interview questions
+
+<Interview q="Why do we scale the inputs of a model?">
+Because the model compares and adds numbers, and does not know the units. A column with large numbers would count much more than a column with small numbers. Scaling puts the columns in a similar range, so that each one gets a fair share. It also makes the training steps of later lessons smoother.
+</Interview>
+
+<Interview q="On which data do you fit the scaler, and why?">
+On the training data only. The mean and the spread are part of the model, like the weights. If I used the validation or test data too, information from the test would flow into the model, and the test result would look better than the real result. The same numbers are then applied to the validation data, the test data and all new data.
+</Interview>
+
+<Interview q="What is the difference between standardising and min-max scaling?">
+Standardising subtracts the mean and divides by the spread, so the training column has mean 0 and spread 1. Min-max subtracts the smallest value and divides by the range, so the training column lies between 0 and 1. Min-max is sensitive to a single very large value. In both cases, new values can lie outside of the usual range.
+</Interview>
+
+### What this connects to
+
+A **struct** keeps the two numbers of a column together. **Iterators** with `sum` and `map` find the mean and the squares. **`sqrt`** on an `f64` gives the spread. The next lesson uses these numbers to answer a bigger question: how to split the data into training, validation and test parts.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can scale a column with its mean and spread, scale between 0 and 1, and keep the numbers from the training data for everything that is new.
+
+<Say who="Pim" role="ticket window">So the model will see crossing time and passengers on the same footing, and a sailing with a scaled time of 3 will show up as unusual. I like that the number tells me something.</Say>
+
+<Say who="Halla" role="harbour master">One more thing before we train. Which sailings do we keep for training, and which do we hide to test the model? That is the most important choice of all.</Say>
+
+**Next time:** the three parts of the data, training, validation and test.
+
+<Finish />

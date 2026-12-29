@@ -1,0 +1,250 @@
+=== open | It always says a digit
+
+The model file is on the first ticket machine. Pim has put a pile of real ticket slips next to it, and among them is one with a coffee stain.
+
+<Say who="Pim" role="ticket window">Look at this one. There is no digit in the square at all, only the stain. Your reader says 0. It did not even hesitate.</Say>
+
+<Say who="Halla" role="harbour master">It cannot hesitate. We never gave it a way to do so. In all our tests, every picture was a clean digit from our own collection. The world does not send clean digits.</Say>
+
+<Ask id="open-guess" />
+
+The training is behind us, and the weights will not change anymore. From now on, the model meets pictures that nobody has prepared for it. Three habits make this safe.
+
+=== understand | Three habits for new data
+
+### Habit 1: prepare it as in the training
+
+Imagine a translator who learned a language from printed books. Now you hand them a letter in mirror writing. Every word is there, and still they read nonsense. You have to turn the letter the right way round first, the way they learned.
+
+A model is the same. In our training, a pixel with ink was a **1** and paper was a **0**. A new scanner may do the opposite. To the model, both are 25 numbers. Look what happens:
+
+<Code name="inverted" title="The same pictures, with ink as 1 and with ink as 0" edit />
+
+With ink as 0, the 0 becomes a 7, and the 1 becomes a 0, with an output of 0.81. No error appears.
+
+So the rule is strict: **everything that was done to the training data must be done to the new data, in the same way, with the same numbers.** The same scaling numbers, the same order of the pixels, the same meaning of 0 and 1. The best way to be sure is to have only **one function** for it.
+
+<Ask id="same-function" />
+
+### Habit 2: check it first
+
+A model has no opinion about its input. It multiplies whatever it gets. So the program has to ask the simple questions first:
+
+- Is it complete? 25 pixels, not 19.
+- Is each value possible? Only ink or paper. For a number of passengers: not negative, not a million.
+- Is it a number at all, and not a word or a NaN?
+
+If the answer is no, the model is not asked. The slip goes to a person.
+
+### Habit 3: let it say "not sure"
+
+The reader has three outputs, one for each digit, each between 0 and 1. The answer is the place of the biggest one. But look at these two slips. Slip A is a 7 with a missing corner. Slip B is an old friend from the training lessons: a clean **1** that stands one column too far to the left.
+
+| | 0 | 1 | 7 | Biggest |
+|---|---|---|---|---|
+| Slip A | 0.05 | 0.04 | **0.94** | 7 |
+| Slip B | **0.56** | 0.23 | 0.05 | 0 |
+
+Slip A is right, and slip B is wrong. But the numbers also tell you something else. In slip A, one neuron clearly says "mine". In slip B, the best one says only 0.56. A person in this situation would say: "a 0, I think. Let me look again."
+
+So we add a border, the **threshold**, for example 0.80:
+
+- biggest output 0.80 or more: the machine reads the digit,
+- below 0.80: **not sure**, and a person looks at the slip.
+
+<Ask id="hand-threshold" />
+
+"Not sure" is not a failure. It is the difference between a machine that helps and a machine that must be watched all the time. The people get only the hard slips, and the easy ones are done.
+
+### Where should the threshold be?
+
+Nobody can calculate it. But we can count. This program takes 300 slips that it makes from the six training pictures, with about one pixel in five turned around. The right answers are known, so it can count the mistakes at four thresholds:
+
+<Code name="thresholds" title="300 slips, four thresholds" edit />
+
+Without a threshold, the machine does all 300 slips alone and gets 22 of them wrong. At 0.70, 7 mistakes are left, and people read 60 slips. At 0.90 there is no mistake, but people do more than half of the work.
+
+<Ask id="threshold-up" />
+
+There is no perfect number. A higher threshold means fewer mistakes and more work for people. **How much is one wrong booking worth, in minutes of work?** That is a question for the ferry office, not for the model.
+
+### A large output is not a proof
+
+Now the honest part. Here are pictures that are **not** 0, 1 or 7:
+
+<Code name="strangers" title="Pictures that the reader has never learned" edit />
+
+The 4, the ink blot and the empty paper have a small biggest output. A threshold of 0.80 stops them. But the single line at the top gets **0.95** for a 7. The machine would book it.
+
+<Ask id="line-sure" />
+
+The output does not mean "95 percent true". It means: of the things that I know, this looks strongly like a 7. For real use, people add more protection: a check for too little ink, and training pictures of "no digit", with an output of its own.
+
+<Note>
+
+**The idea in three lines**
+
+- Prepare new data with the same function and the same numbers as in the training.
+- Check the input before the model sees it, because the model never complains.
+- If the biggest output is below the threshold, a person decides, and the threshold is chosen by counting.
+
+</Note>
+
+=== inside | One picture on its way
+
+The network is the one that you trained in "Epochs and batches": 25 inputs, 6 hidden neurons, 3 outputs. Here, the program trains it again at the start, which takes a few milliseconds. In real life, `load` from the last lesson would stand in its place.
+
+What happens to a picture?
+
+1. `prepare` turns 25 characters into 25 numbers (`f32`). It gives `None` if it cannot.
+2. `forward` calculates the hidden values and then the three outputs.
+3. A loop finds the place of the biggest output.
+4. One `if` compares it with the threshold.
+5. `LABELS` turns the place into the digit. The outputs have the places 0, 1 and 2, but the third digit is a 7.
+
+<Ask id="blank-threshold" />
+
+### Ask the question on the safe side
+
+There are two ways to write step 4:
+
+```rust
+if p[best] >= threshold { read_it() } else { ask_a_person() }
+if p[best] < threshold { ask_a_person() } else { read_it() }
+```
+
+For normal numbers they do the same. For **NaN**, every comparison is false. The first line then asks a person, and the second one books a digit. Write such questions so that the surprising case lands on the safe side.
+
+<Ask id="predict-nan" />
+
+<Deeper title="For the curious: outputs, probabilities and softmax">
+
+Each of our three output neurons has its own sigmoid, so the outputs do not add up to 1. For the empty paper, all three are 0.30 or less: nobody says "mine".
+
+Many networks end with another function, **softmax**, which turns the outputs into positive numbers that add up to 1. They look like probabilities. But a network with softmax must always share out the 1, even if the picture is a cat. So it can look very sure about something unknown.
+
+Do the numbers fit reality? You can test it: collect all slips with an output around 0.90 and count how many were right. If it is about 90 of 100, the model is called **well calibrated**. Many are not. That is why the threshold is found by counting, and not by reading 0.90 as "90 percent".
+
+</Deeper>
+
+=== read | Three slips, three outcomes
+
+A slip that is read, a slip that is not sure, and one that is not a complete picture. The first two thirds of the program are the network that you know. New are `prepare` with its checks, and `read_slip`.
+
+<Read />
+
+<Code name="example" title="Check, prepare, predict, decide" edit />
+
+The first 7 has a missing corner. The reader has never seen this exact picture and still reads it with 0.94. The second slip was read wrongly in the training lessons. It is not repaired, but now it lands on the desk of a person, and nobody books a wrong amount. That is the whole point of learning. Now take more ink away from the first picture, one `#` at a time. When does the machine give up?
+
+=== predict | Read, or a person?
+
+<Ask id="predict-prepare" />
+
+<Ask id="predict-place" />
+
+<Ask id="bug-inverted" />
+
+<Ask id="order-new-slip" />
+
+=== write | Your own threshold table
+
+Here is the counting program again. This time, change it:
+
+<Code name="thresholds" title="Count the work and the mistakes" edit />
+
+<Try>
+
+- Add the threshold 0.80 to the array. Is it a better choice than 0.70?
+- Change `-0.3` to `-0.4`: now about one pixel in ten is wrong. How many slips need a person at 0.70?
+- Suppose one mistake costs as much as 50 slips read by a person. Print a column `wrong * 50 + person`. Which threshold is the cheapest?
+- Train with 20 epochs, and not 200. What happens to the slips above 0.90?
+- Count how many slips below the threshold would have been right. Is the machine too careful?
+
+</Try>
+
+=== solve | From picture to decision
+
+<Exercise id="check-picture" />
+
+<Exercise id="read-or-ask" />
+
+<Exercise id="count-the-work" />
+
+=== judge | Use it well
+
+### When a "not sure" is worth it
+
+- **A mistake costs much more than a look.** Amounts of money, medicine, access to an account: always with a threshold, and with a person behind it.
+- **A mistake costs nearly nothing.** The keyboard of your phone suggests a wrong word: you type on. A threshold would only be in the way.
+- **Nobody is there to ask.** Then "not sure" needs another plan: ask the passenger to type the amount, or refuse the slip.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Two programs prepare the data in two ways">
+
+The training was written by one person in one language, the app by another person in another language. Both functions are called `prepare`, and one of them rounds. Test both with the same ten inputs and compare the prepared numbers, not only the predictions.
+
+</Trap>
+
+<Trap title="New scaling numbers for new data">
+
+Somebody calculates the mean of today's passengers and scales with it. Then x = 0 means something else today than in the training. The scaling numbers are frozen together with the weights.
+
+</Trap>
+
+<Trap title="The output is read as the truth">
+
+"The computer says 0.97, so it is right." The number comes from the same model that may be wrong. It is useful for sorting slips into easy and hard ones. It is no proof.
+
+</Trap>
+
+<Trap title="The person only presses OK">
+
+If a person gets the slip together with the suggestion "7", and 200 more slips are waiting, they will soon press OK without looking. Show the picture first and the suggestion later, and check from time to time with slips whose answer you know.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Post offices** have read addresses by machine for decades, and people get the envelopes that the machine cannot read.
+- **Speech assistants** say "Sorry, I did not understand that" when no answer is clear enough.
+- **Spam filters** have a threshold: above it, the mail goes to the spam folder.
+
+### Interview questions
+
+<Interview q="What is training/serving skew?">
+A difference between the way data is prepared in the training and in the running product, for example another scaling, another order of columns or another meaning of a missing value. The model gets inputs that it never learned from, and the results become worse without any error. The best protection is one shared piece of code, and a test that compares the prepared values of both sides.
+</Interview>
+
+<Interview q="How would you choose the threshold for sending cases to a person?">
+On validation data with known answers, I count for several thresholds how many cases go to a person and how many automatic answers are wrong. Then I ask what each costs, and choose the threshold with the lowest total cost that the team can handle. Later I measure again, because the inputs change.
+</Interview>
+
+<Interview q="Your model gives 0.99 for an input that makes no sense. How can that be?">
+It learned only to separate the classes that it was shown. Far away from the training data, it still has to give numbers, and they can be large. I would check the inputs before the model, add examples of "none of these" to the training, and watch for inputs that differ from the training data.
+</Interview>
+
+### What this connects to
+
+**Scaling** and **features** made the numbers in the training: the same steps come back here. The **threshold** moves the balance that you know from **precision and recall**. **Saving a model** delivered the weights and the scaling numbers together. Next, all of these functions become one program.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+The slip with the coffee stain goes to a person, and so does the 1 on the left side. The clean ones are read in no time.
+
+<Say who="Pim" role="ticket window">I like that it admits it. Some of my colleagues could learn from that. Can I have it on my desk tomorrow?</Say>
+
+<Say who="Halla" role="harbour master">You can have an experiment on your desk tomorrow. It trains, it prints, and it stops. For something that runs every day, we need a program that survives a missing file and a tired user, and that remembers what it has decided.</Say>
+
+**Next time:** the small app around the model.
+
+<Finish />

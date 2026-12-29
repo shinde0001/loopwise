@@ -1,0 +1,1127 @@
+id: small-prediction-service
+kind: project
+title: Small prediction service
+tagline: A program that loads a model file, answers one request for each input line, refuses what it should not answer, and counts every answer.
+minutes: 100
+after: model-in-an-app
+context:
+- 'The queue model works, and Halla wants it at all five ports. Each port starts the same small program in the morning. It loads the model file, and then it answers requests: one line of input is one request, the number of passengers that somebody expects, and one line of output is the answer.'
+- A real service would read its requests from the network, or from a file that grows during the day. Here the requests come from the standard input, and the tests are small. The program works with one line at a time, and keeps only a few numbers. So the same code could answer requests for a whole year.
+- 'The program grows in four steps: loading the model file and refusing a damaged one, answering and refusing requests, counting the answers, and an alarm for too many bad requests in a row. The numbers are those of *Putting a model into a small app*: a queue of 7 for 300 passengers, and a model that is trusted only for 100 to 400 passengers.'
+rules:
+- The input is a stream of lines that ends at the end of the input. A line has at most 200 characters, all of them plain ASCII.
+- 'The **first four lines** are the text of the model file, in the format of *Saving and loading a model*: `queue-model 1`, then `mean spread`, then `weight bias`, then `lowest highest`. If the input has fewer than four lines, the model file is what there is. All lines after the fourth are requests, one for each line.'
+- A good request is a number that Rust's `parse::<f32>()` accepts, with no spaces around it, and inside the range of the model. All numbers are `f32`. The queue is `weight * ((passengers - mean) / spread) + bias`. The Lake Line plans only for a queue from 0 to 12, both included.
+- Answers are printed in the order of the requests, one line for each request. The tests never put a result near a rounding edge.
+starter: |
+  use std::io::{self, BufRead};
+
+  fn main() {
+      let stdin = io::stdin();
+      let mut lines = stdin.lock().lines().map(|l| l.unwrap());
+      let text: Vec<String> = lines.by_ref().take(4).collect();
+      let mut requests = 0;
+      for _request in lines {
+          requests += 1;
+      }
+      println!("model lines: {}, requests: {}", text.len(), requests);
+  }
+stages:
+- id: load
+  title: Load the model file
+  level: warm-up
+  concept: result-and-question-mark
+  story: Monday morning. The model file of the queue model is on every machine, and sometimes it is damaged. Before any request is answered, the service must know whether it can trust its model.
+  task: 'The input has two parts. The **first four lines** are the text of the model file: `queue-model 1`, then `mean spread`, then `weight bias`, then `lowest highest`. Everything after them is requests, and for now you only read them and ignore them. Print one line. If the file is good, print `model loaded: mean A, spread B, weight C, bias D, range L to H`, with the numbers written as Rust prints an `f32`. Otherwise print `no model today: REASON`, with the **first** reason that applies: `wrong format` (the first word is not `queue-model`), `wrong version` (the second word is not `1`), `bad numbers` (there are not exactly six more words, or one of them is not a finite number), `bad spread` (the spread is 0 or less), `bad range` (the lowest is not below the highest). The words may be separated by any spaces or line ends.'
+  hints:
+  - 'Write one function that takes the four lines and returns a `Result`. What do you want in the `Err`: a text, or something with a name? A text with the reason is enough here.'
+  - '`text.join(" ")` makes one text out of the four lines, and `split_whitespace()` cuts it into words. `words.first()` and `words.get(1)` give an `Option`, so a missing word is no problem.'
+  - 'Check in the order of the reasons. For the numbers: `word.parse::<f32>().map_err(|_| "bad numbers")?`, and `is_finite()` for `nan` and `inf`. Then the spread and the range.'
+  mustUse:
+  - pattern: Result|enum\s+\w+
+    say: The output may be right. Please let the loading function report a problem with a `Result`, so that the reason cannot get lost.
+  tests:
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      300
+      3OO
+    expect: 'model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400'
+    about: a good file, and two requests that are ignored for now
+  - stdin: |
+      queue-modell 1
+      250 100
+      2 6
+      100 400
+      300
+    expect: 'no model today: wrong format'
+    about: a file with another name
+  - stdin: |
+      queue-model 2
+      250 100
+      2 6
+      100 400
+      300
+    expect: 'no model today: wrong version'
+    about: a version that this program does not know
+  - stdin: |
+      queue-model 1
+      250 1OO
+      2 6
+      100 400
+      300
+    expect: 'no model today: bad numbers'
+    about: letters instead of a zero
+  - stdin: |
+      queue-model 1
+      250 0
+      2 6
+      100 400
+    expect: 'no model today: bad spread'
+    about: a spread of 0
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      400 100
+    expect: 'no model today: bad range'
+    about: a range the wrong way round
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 100
+    expect: 'no model today: bad range'
+    about: a range of one single value
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 -5
+      2 6
+      100 400
+    expect: 'no model today: bad spread'
+    about: a negative spread
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400 500
+    expect: 'no model today: bad numbers'
+    about: one number too many
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      300
+    expect: 'no model today: bad numbers'
+    about: 'a short file: the first request is taken as its last line'
+    hidden: true
+  - stdin: |
+      queue-model 1
+      nan 100
+      2 6
+      100 400
+    expect: 'no model today: bad numbers'
+    about: '`nan` is a number for `parse`, but not a usable one'
+    hidden: true
+  - stdin: ''
+    expect: 'no model today: wrong format'
+    about: no input at all
+    hidden: true
+  - stdin: |
+      queue-model   1 250.5
+        100
+      2 6   100.5
+      400
+      300
+    expect: 'model loaded: mean 250.5, spread 100, weight 2, bias 6, range 100.5 to 400'
+    about: other spaces, other line ends and decimal points
+    hidden: true
+  solution: |
+    use std::io::{self, BufRead};
+
+    struct Model {
+        mean: f32,
+        spread: f32,
+        weight: f32,
+        bias: f32,
+        lowest: f32,
+        highest: f32,
+    }
+
+    fn load(text: &[String]) -> Result<Model, &'static str> {
+        let joined = text.join(" ");
+        let words: Vec<&str> = joined.split_whitespace().collect();
+        if words.first() != Some(&"queue-model") {
+            return Err("wrong format");
+        }
+        if words.get(1) != Some(&"1") {
+            return Err("wrong version");
+        }
+        if words.len() != 8 {
+            return Err("bad numbers");
+        }
+        let mut n = [0.0_f32; 6];
+        for (slot, word) in n.iter_mut().zip(&words[2..]) {
+            *slot = word.parse().map_err(|_| "bad numbers")?;
+            if !slot.is_finite() {
+                return Err("bad numbers");
+            }
+        }
+        let m = Model { mean: n[0], spread: n[1], weight: n[2], bias: n[3], lowest: n[4], highest: n[5] };
+        if m.spread <= 0.0 {
+            return Err("bad spread");
+        }
+        if m.lowest >= m.highest {
+            return Err("bad range");
+        }
+        Ok(m)
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut lines = stdin.lock().lines().map(|l| l.unwrap());
+        let text: Vec<String> = lines.by_ref().take(4).collect();
+        let _model = match load(&text) {
+            Ok(m) => {
+                println!("model loaded: mean {}, spread {}, weight {}, bias {}, range {} to {}", m.mean, m.spread, m.weight, m.bias, m.lowest, m.highest);
+                Some(m)
+            }
+            Err(reason) => {
+                println!("no model today: {}", reason);
+                None
+            }
+        };
+        for _request in lines {}
+    }
+  wrong:
+  - find: if words.get(1) != Some(&"1") {
+    put: if words.get(1).is_none() {
+    why: any version number is accepted
+  - find: if words.len() != 8 {
+    put: if words.len() < 8 {
+    why: a file with too many numbers is accepted
+  - find: if m.spread <= 0.0 {
+    put: if m.spread < 0.0 {
+    why: a spread of 0 is accepted, and later the program divides by it
+  - find: if m.lowest >= m.highest {
+    put: if m.lowest > m.highest {
+    why: a range of one single value is accepted
+  - find: if !slot.is_finite() {
+    put: if false {
+    why: '`nan` is accepted as a number'
+  - find: if words.first() != Some(&"queue-model") {
+    put: if words.first().is_none() {
+    why: any first word is accepted as the name of the format
+  solutionNotes: The file is loaded completely or not at all, and the reason is the first check that fails. `parse` accepts `nan` and `inf` as numbers, so `is_finite` is needed. The program never goes on with half a model.
+- id: answer
+  title: Answer one request in each line
+  level: core
+  concept: option-and-decide
+  story: The model is loaded, and the first requests come in. Somebody types the passengers that they expect. Some people type letters, one presses Enter too early, and the model file of one port has a weight that is a hundred times too large.
+  task: Keep the first line of stage 1. Then answer every request line, one answer in one line. A request is **refused** (print `refused`) if its text is not a number from start to end (no spaces around it; blank lines are refused too), or if the number is not from `lowest` to `highest`, both included. A good request gives the queue `weight * ((passengers - mean) / spread) + bias`. If the queue is from 0 to 12, both included, print `plan Q` with one place after the point. Otherwise print `person`. If there is no model, every request prints `person`.
+  hints:
+  - 'Split the work into small functions: one that checks and scales the text, one that predicts, one that decides. A function that returns an `enum` with three cases (plan, person, refused) makes the `match` in `main` easy.'
+  - '`text.parse::<f32>()` is `Ok` only for a text that is a whole number. Ask the range as "is it inside?", so that `nan` is not inside. For no model, return the answer `person` before you look at the text.'
+  - '`if !(passengers >= m.lowest && passengers <= m.highest) { return Answer::Refused; }` and `if queue >= 0.0 && queue <= 12.0 { Answer::Plan(queue) } else { Answer::Person }`'
+  tests:
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      300
+      180
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 7.0
+      plan 4.6
+    about: two normal days
+  - stdin: |+
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      3OO
+      about 300
+
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      refused
+    about: letters, words and an empty line
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      4000
+      99
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+    about: far outside, and just below the range
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      100
+      400
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 3.0
+      plan 9.0
+    about: the two borders are inside
+  - stdin: "queue-model 1\n250 100\n2 6\n100 400\n 300\n300 \n"
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+    about: a space in front or behind is not a number
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      nan
+      inf
+      -5
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      refused
+    about: numbers that no day can have
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      3e2
+      +300
+      .5e3
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 7.0
+      plan 7.0
+      refused
+    about: forms that `parse` accepts
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      200 6
+      100 400
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 200, bias 6, range 100 to 400
+      person
+    about: 'a damaged file: a weight of 200 gives a queue of 106'
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      0 12
+      100 400
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 0, bias 12, range 100 to 400
+      plan 12.0
+    about: a queue of exactly 12 is allowed
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      0 12.5
+      100 400
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 0, bias 12.5, range 100 to 400
+      person
+    about: a queue of 12.5 is not
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      6 6
+      100 400
+      150
+      250
+    expect: |-
+      model loaded: mean 250, spread 100, weight 6, bias 6, range 100 to 400
+      plan 0.0
+      plan 6.0
+    about: a queue of exactly 0 is allowed
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      10 0
+      100 400
+      150
+    expect: |-
+      model loaded: mean 250, spread 100, weight 10, bias 0, range 100 to 400
+      person
+    about: a negative queue goes to a person
+    hidden: true
+  - stdin: |
+      queue-model 3
+      250 100
+      2 6
+      100 400
+      300
+      3OO
+    expect: |-
+      no model today: wrong version
+      person
+      person
+    about: 'no model: every request goes to a person'
+  - stdin: ''
+    expect: 'no model today: wrong format'
+    about: no model and no requests
+    hidden: true
+  solution: |
+    use std::io::{self, BufRead};
+
+    struct Model {
+        mean: f32,
+        spread: f32,
+        weight: f32,
+        bias: f32,
+        lowest: f32,
+        highest: f32,
+    }
+
+    enum Answer {
+        Plan(f32),
+        Person,
+        Refused,
+    }
+
+    fn load(text: &[String]) -> Result<Model, &'static str> {
+        let joined = text.join(" ");
+        let words: Vec<&str> = joined.split_whitespace().collect();
+        if words.first() != Some(&"queue-model") {
+            return Err("wrong format");
+        }
+        if words.get(1) != Some(&"1") {
+            return Err("wrong version");
+        }
+        if words.len() != 8 {
+            return Err("bad numbers");
+        }
+        let mut n = [0.0_f32; 6];
+        for (slot, word) in n.iter_mut().zip(&words[2..]) {
+            *slot = word.parse().map_err(|_| "bad numbers")?;
+            if !slot.is_finite() {
+                return Err("bad numbers");
+            }
+        }
+        let m = Model { mean: n[0], spread: n[1], weight: n[2], bias: n[3], lowest: n[4], highest: n[5] };
+        if m.spread <= 0.0 {
+            return Err("bad spread");
+        }
+        if m.lowest >= m.highest {
+            return Err("bad range");
+        }
+        Ok(m)
+    }
+
+    fn answer(model: &Option<Model>, text: &str) -> Answer {
+        let m = match model {
+            Some(m) => m,
+            None => return Answer::Person,
+        };
+        let passengers: f32 = match text.parse() {
+            Ok(p) => p,
+            Err(_) => return Answer::Refused,
+        };
+        if !(passengers >= m.lowest && passengers <= m.highest) {
+            return Answer::Refused;
+        }
+        let queue = m.weight * ((passengers - m.mean) / m.spread) + m.bias;
+        if queue >= 0.0 && queue <= 12.0 {
+            Answer::Plan(queue)
+        } else {
+            Answer::Person
+        }
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut lines = stdin.lock().lines().map(|l| l.unwrap());
+        let text: Vec<String> = lines.by_ref().take(4).collect();
+        let model = match load(&text) {
+            Ok(m) => {
+                println!("model loaded: mean {}, spread {}, weight {}, bias {}, range {} to {}", m.mean, m.spread, m.weight, m.bias, m.lowest, m.highest);
+                Some(m)
+            }
+            Err(reason) => {
+                println!("no model today: {}", reason);
+                None
+            }
+        };
+        for line in lines {
+            match answer(&model, &line) {
+                Answer::Plan(queue) => println!("plan {:.1}", queue),
+                Answer::Person => println!("person"),
+                Answer::Refused => println!("refused"),
+            }
+        }
+    }
+  wrong:
+  - find: if !(passengers >= m.lowest && passengers <= m.highest) {
+    put: if !(passengers > m.lowest && passengers < m.highest) {
+    why: the borders of the range are refused
+  - find: if queue >= 0.0 && queue <= 12.0 {
+    put: if queue > 0.0 && queue < 12.0 {
+    why: a queue of exactly 0 or 12 goes to a person
+  - find: if !(passengers >= m.lowest && passengers <= m.highest) {
+    put: if passengers < m.lowest || passengers > m.highest {
+    why: '`nan` is not refused, because no comparison with it is true'
+  - find: None => return Answer::Person,
+    put: None => return Answer::Refused,
+    why: without a model, requests are refused and not given to a person
+  - find: Err(_) => return Answer::Refused,
+    put: Err(_) => return Answer::Person,
+    why: a text that is not a number goes to a person and not to the refusals
+  - find: match text.parse() {
+    put: match text.trim().parse() {
+    why: a space around the number is accepted
+  - find: (passengers - m.mean) / m.spread
+    put: passengers / m.spread
+    why: the passengers are not scaled with the mean
+  solutionNotes: 'Three small steps, as in the lesson: prepare (parse and range), predict, decide. The rule of the Lake Line (0 to 12) is separate from the range of the model (100 to 400). Asking "is it inside?" sends `nan` to the refusals.'
+- id: count
+  title: Count the answers
+  level: core
+  concept: counters
+  story: 'After one week, Halla asks: how many requests did the service get, and how many of them could it answer? Without a count, nobody knows whether the service works or only runs.'
+  task: Keep stages 1 and 2. After the last answer, print `requests N, plan P, person Q, refused R`, and then `mean queue M` (one place), the mean of the queues of the plans, or `mean queue none` if there was no plan. The summary is printed also when there are no requests.
+  hints:
+  - 'A request is exactly one of three kinds, so four counters are enough: all requests and one for each kind.'
+  - Add the queue of every plan to a total, and divide by the number of **plans**, not by the number of requests. What is the number of plans when there is none?
+  - 'Inside the `match`: `Answer::Plan(queue) => { plans += 1; total += queue; }`, and after the loop `if plans > 0 { ... } else { println!("mean queue none"); }`'
+  tests:
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      300
+      3OO
+      4000
+      180
+
+      400
+      100
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 7.0
+      refused
+      refused
+      plan 4.6
+      refused
+      plan 9.0
+      plan 3.0
+      requests 7, plan 4, person 0, refused 3
+      mean queue 5.9
+    about: plans and refusals
+  - stdin: |
+      queue-model 1
+      250 100
+      200 6
+      100 400
+      300
+      150
+      3OO
+    expect: |-
+      model loaded: mean 250, spread 100, weight 200, bias 6, range 100 to 400
+      person
+      person
+      refused
+      requests 3, plan 0, person 2, refused 1
+      mean queue none
+    about: persons and a refusal
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      requests 0, plan 0, person 0, refused 0
+      mean queue none
+    about: no request
+  - stdin: |
+      queue-model 1
+      250 0
+      2 6
+      100 400
+      300
+      150
+    expect: |-
+      no model today: bad spread
+      person
+      person
+      requests 2, plan 0, person 2, refused 0
+      mean queue none
+    about: 'no model: all go to a person'
+  - stdin: |
+      queue-model 1
+      250 100
+      0 12
+      100 400
+      300
+      300
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 0, bias 12, range 100 to 400
+      plan 12.0
+      plan 12.0
+      plan 12.0
+      requests 3, plan 3, person 0, refused 0
+      mean queue 12.0
+    about: three plans of 12
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      a
+      b
+      c
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      refused
+      requests 3, plan 0, person 0, refused 3
+      mean queue none
+    about: 'only refusals: no plan, no mean'
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      200 6
+      100 400
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 200, bias 6, range 100 to 400
+      person
+      requests 1, plan 0, person 1, refused 0
+      mean queue none
+    about: a person only
+    hidden: true
+  - stdin: |+
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      300
+
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 7.0
+      refused
+      requests 2, plan 1, person 0, refused 1
+      mean queue 7.0
+    about: one plan, one refusal
+    hidden: true
+  solution: |
+    use std::io::{self, BufRead};
+
+    struct Model {
+        mean: f32,
+        spread: f32,
+        weight: f32,
+        bias: f32,
+        lowest: f32,
+        highest: f32,
+    }
+
+    enum Answer {
+        Plan(f32),
+        Person,
+        Refused,
+    }
+
+    fn load(text: &[String]) -> Result<Model, &'static str> {
+        let joined = text.join(" ");
+        let words: Vec<&str> = joined.split_whitespace().collect();
+        if words.first() != Some(&"queue-model") {
+            return Err("wrong format");
+        }
+        if words.get(1) != Some(&"1") {
+            return Err("wrong version");
+        }
+        if words.len() != 8 {
+            return Err("bad numbers");
+        }
+        let mut n = [0.0_f32; 6];
+        for (slot, word) in n.iter_mut().zip(&words[2..]) {
+            *slot = word.parse().map_err(|_| "bad numbers")?;
+            if !slot.is_finite() {
+                return Err("bad numbers");
+            }
+        }
+        let m = Model { mean: n[0], spread: n[1], weight: n[2], bias: n[3], lowest: n[4], highest: n[5] };
+        if m.spread <= 0.0 {
+            return Err("bad spread");
+        }
+        if m.lowest >= m.highest {
+            return Err("bad range");
+        }
+        Ok(m)
+    }
+
+    fn answer(model: &Option<Model>, text: &str) -> Answer {
+        let m = match model {
+            Some(m) => m,
+            None => return Answer::Person,
+        };
+        let passengers: f32 = match text.parse() {
+            Ok(p) => p,
+            Err(_) => return Answer::Refused,
+        };
+        if !(passengers >= m.lowest && passengers <= m.highest) {
+            return Answer::Refused;
+        }
+        let queue = m.weight * ((passengers - m.mean) / m.spread) + m.bias;
+        if queue >= 0.0 && queue <= 12.0 {
+            Answer::Plan(queue)
+        } else {
+            Answer::Person
+        }
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut lines = stdin.lock().lines().map(|l| l.unwrap());
+        let text: Vec<String> = lines.by_ref().take(4).collect();
+        let model = match load(&text) {
+            Ok(m) => {
+                println!("model loaded: mean {}, spread {}, weight {}, bias {}, range {} to {}", m.mean, m.spread, m.weight, m.bias, m.lowest, m.highest);
+                Some(m)
+            }
+            Err(reason) => {
+                println!("no model today: {}", reason);
+                None
+            }
+        };
+        let mut requests = 0;
+        let mut plans = 0;
+        let mut persons = 0;
+        let mut refused = 0;
+        let mut total = 0.0_f32;
+        for line in lines {
+            requests += 1;
+            match answer(&model, &line) {
+                Answer::Plan(queue) => {
+                    println!("plan {:.1}", queue);
+                    plans += 1;
+                    total += queue;
+                }
+                Answer::Person => {
+                    println!("person");
+                    persons += 1;
+                }
+                Answer::Refused => {
+                    println!("refused");
+                    refused += 1;
+                }
+            }
+        }
+        println!("requests {}, plan {}, person {}, refused {}", requests, plans, persons, refused);
+        if plans > 0 {
+            println!("mean queue {:.1}", total / plans as f32);
+        } else {
+            println!("mean queue none");
+        }
+    }
+  wrong:
+  - find: refused += 1;
+    put: persons += 1;
+    why: refusals are counted as persons
+  - find: total / plans as f32
+    put: total / requests as f32
+    why: the mean queue is divided by all requests
+  - find: if plans > 0 {
+    put: if true {
+    why: with no plan, the mean is 0 divided by 0, which is `NaN`
+  - find: plans += 1;
+    put: plans += 2;
+    why: a plan is counted twice
+  solutionNotes: Everything is a counter or a sum, so the memory does not grow with the number of requests. The mean uses the number of plans, and a service that has had no plan must not divide by zero.
+- id: alarm
+  title: Ring a bell after three in a row
+  level: stretch
+  required: false
+  concept: streak-alarm
+  story: The inputs of a model can change without any message. One bad request is a typing mistake. Three in a row can mean that a branch has sent the wrong unit, or that the model file is wrong. Halla wants the service to notice it by itself.
+  task: 'Keep stages 1 to 3. Count the requests in a row that were not answered with a plan (`person` or `refused`). The **first** time that this count reaches 3, print `alarm: 3 in a row at request N` directly after the answer of that request. N counts from 1. A plan sets the count back to 0. The alarm is printed only once, however many bad requests follow.'
+  hints:
+  - What do you need to remember from one request to the next? One counter, and one more thing so that the alarm does not ring twice.
+  - A plan sets the counter to 0, and `person` and `refused` add 1. Check the counter after the `match`, once for each request.
+  - '`if in_a_row == 3 && !alarmed { println!("alarm: 3 in a row at request {}", requests); alarmed = true; }`'
+  tests:
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      3OO
+      4000
+      abc
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      refused
+      alarm: 3 in a row at request 3
+      plan 7.0
+      requests 4, plan 1, person 0, refused 3
+      mean queue 7.0
+    about: three refusals in a row
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      300
+      3OO
+      300
+      3OO
+      300
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 7.0
+      refused
+      plan 7.0
+      refused
+      plan 7.0
+      requests 5, plan 3, person 0, refused 2
+      mean queue 7.0
+    about: bad requests that never come three in a row
+  - stdin: |
+      queue-model 1
+      250 100
+      200 6
+      100 400
+      300
+      150
+      300
+      400
+    expect: |-
+      model loaded: mean 250, spread 100, weight 200, bias 6, range 100 to 400
+      person
+      person
+      person
+      alarm: 3 in a row at request 3
+      person
+      requests 4, plan 0, person 4, refused 0
+      mean queue none
+    about: persons count too, and the alarm comes once
+  - stdin: |
+      queue-model 1
+      250 0
+      2 6
+      100 400
+      300
+      300
+      300
+      300
+    expect: |-
+      no model today: bad spread
+      person
+      person
+      person
+      alarm: 3 in a row at request 3
+      person
+      requests 4, plan 0, person 4, refused 0
+      mean queue none
+    about: 'no model: every request is a person'
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      x
+      x
+      x
+      x
+      x
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      refused
+      alarm: 3 in a row at request 3
+      refused
+      refused
+      requests 5, plan 0, person 0, refused 5
+      mean queue none
+    about: 'five in a row: still one alarm'
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      x
+      x
+      300
+      x
+      x
+      300
+      x
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      plan 7.0
+      refused
+      refused
+      plan 7.0
+      refused
+      requests 7, plan 2, person 0, refused 5
+      mean queue 7.0
+    about: 'two and two: no alarm'
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      x
+      x
+      x
+      300
+      x
+      x
+      x
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      refused
+      refused
+      refused
+      alarm: 3 in a row at request 3
+      plan 7.0
+      refused
+      refused
+      refused
+      requests 7, plan 1, person 0, refused 6
+      mean queue 7.0
+    about: a second run of three does not ring again
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      200 6
+      100 400
+      3OO
+      300
+      4000
+    expect: |-
+      model loaded: mean 250, spread 100, weight 200, bias 6, range 100 to 400
+      refused
+      person
+      refused
+      alarm: 3 in a row at request 3
+      requests 3, plan 0, person 1, refused 2
+      mean queue none
+    about: a person and two refusals
+    hidden: true
+  - stdin: |
+      queue-model 1
+      250 100
+      2 6
+      100 400
+      300
+      x
+      x
+    expect: |-
+      model loaded: mean 250, spread 100, weight 2, bias 6, range 100 to 400
+      plan 7.0
+      refused
+      refused
+      requests 3, plan 1, person 0, refused 2
+      mean queue 7.0
+    about: alarm at the last request
+    hidden: true
+  solution: |
+    use std::io::{self, BufRead};
+
+    struct Model {
+        mean: f32,
+        spread: f32,
+        weight: f32,
+        bias: f32,
+        lowest: f32,
+        highest: f32,
+    }
+
+    enum Answer {
+        Plan(f32),
+        Person,
+        Refused,
+    }
+
+    fn load(text: &[String]) -> Result<Model, &'static str> {
+        let joined = text.join(" ");
+        let words: Vec<&str> = joined.split_whitespace().collect();
+        if words.first() != Some(&"queue-model") {
+            return Err("wrong format");
+        }
+        if words.get(1) != Some(&"1") {
+            return Err("wrong version");
+        }
+        if words.len() != 8 {
+            return Err("bad numbers");
+        }
+        let mut n = [0.0_f32; 6];
+        for (slot, word) in n.iter_mut().zip(&words[2..]) {
+            *slot = word.parse().map_err(|_| "bad numbers")?;
+            if !slot.is_finite() {
+                return Err("bad numbers");
+            }
+        }
+        let m = Model { mean: n[0], spread: n[1], weight: n[2], bias: n[3], lowest: n[4], highest: n[5] };
+        if m.spread <= 0.0 {
+            return Err("bad spread");
+        }
+        if m.lowest >= m.highest {
+            return Err("bad range");
+        }
+        Ok(m)
+    }
+
+    fn answer(model: &Option<Model>, text: &str) -> Answer {
+        let m = match model {
+            Some(m) => m,
+            None => return Answer::Person,
+        };
+        let passengers: f32 = match text.parse() {
+            Ok(p) => p,
+            Err(_) => return Answer::Refused,
+        };
+        if !(passengers >= m.lowest && passengers <= m.highest) {
+            return Answer::Refused;
+        }
+        let queue = m.weight * ((passengers - m.mean) / m.spread) + m.bias;
+        if queue >= 0.0 && queue <= 12.0 {
+            Answer::Plan(queue)
+        } else {
+            Answer::Person
+        }
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut lines = stdin.lock().lines().map(|l| l.unwrap());
+        let text: Vec<String> = lines.by_ref().take(4).collect();
+        let model = match load(&text) {
+            Ok(m) => {
+                println!("model loaded: mean {}, spread {}, weight {}, bias {}, range {} to {}", m.mean, m.spread, m.weight, m.bias, m.lowest, m.highest);
+                Some(m)
+            }
+            Err(reason) => {
+                println!("no model today: {}", reason);
+                None
+            }
+        };
+        let mut requests = 0;
+        let mut plans = 0;
+        let mut persons = 0;
+        let mut refused = 0;
+        let mut total = 0.0_f32;
+        let mut in_a_row = 0;
+        let mut alarmed = false;
+        for line in lines {
+            requests += 1;
+            match answer(&model, &line) {
+                Answer::Plan(queue) => {
+                    println!("plan {:.1}", queue);
+                    plans += 1;
+                    total += queue;
+                    in_a_row = 0;
+                }
+                Answer::Person => {
+                    println!("person");
+                    persons += 1;
+                    in_a_row += 1;
+                }
+                Answer::Refused => {
+                    println!("refused");
+                    refused += 1;
+                    in_a_row += 1;
+                }
+            }
+            if in_a_row == 3 && !alarmed {
+                println!("alarm: 3 in a row at request {}", requests);
+                alarmed = true;
+            }
+        }
+        println!("requests {}, plan {}, person {}, refused {}", requests, plans, persons, refused);
+        if plans > 0 {
+            println!("mean queue {:.1}", total / plans as f32);
+        } else {
+            println!("mean queue none");
+        }
+    }
+  wrong:
+  - find: if in_a_row == 3 && !alarmed {
+    put: if in_a_row >= 3 {
+    why: the alarm rings again for every bad request after the third
+  - find: |2
+                      total += queue;
+                      in_a_row = 0;
+    put: |2
+                      total += queue;
+    why: a plan does not set the count back, so bad requests far apart ring the alarm
+  - find: if in_a_row == 3 && !alarmed {
+    put: if in_a_row == 3 {
+    why: a second run of three rings the alarm again
+  - find: |2
+                      println!("person");
+                      persons += 1;
+                      in_a_row += 1;
+    put: |2
+                      println!("person");
+                      persons += 1;
+    why: requests that go to a person are not counted as bad ones
+  - find: |-
+      refused += 1;
+                      in_a_row += 1;
+    put: refused += 1;
+    why: refusals are not counted as bad ones
+  solutionNotes: 'A single counter with a reset is the smallest memory that can see "three in a row". The flag keeps the alarm from ringing again and again: a real service would also tell somebody, and would ring again only after it had been quiet for a while.'
+debrief:
+  idea: 'The service is **a small loop around a model**, and the model is the shortest part. First the file is loaded completely or not at all, and a damaged file turns into a clear fallback: every request goes to a person. Then each request passes the same four steps as in the lesson: prepare (is it a number, is it inside the range?), predict, decide (does the Lake Line plan for this queue?), and count. Nothing in the loop depends on how many requests come, so the memory stays small.'
+  cost: 'Each request costs a parse, a few multiplications and a print, so thousands of requests take no time at all. The cost is in the checks: every one of them is a place where a wrong test lets a bad answer through. A real service would also write a log line for each request, with the model version and the input, and would read the requests from the network, so that a slow client cannot block the others.'
+  other:
+  - title: Put the model and the rules into one function
+    text: It is shorter, and it works. But then a new hall with room for 16 means changing the same code that calculates the queue, and nobody can test the rule alone. Three small functions cost a few more lines, and each one has one reason to change.
+  - title: Read all requests first, then answer
+    text: It is easier to count when all requests are in a `Vec`. But a service that never ends has no "all requests", and a large file would fill the memory. One line at a time works for both.
+  - title: Use a library for the model
+    text: For a model with two numbers, a library is more work than the model. For a large model, ort or candle would replace `predict`, but `prepare`, `decide`, the counts and the alarm would stay exactly as they are here.
+  mistakes:
+  - Treating `nan` as a normal number. `parse` accepts it, and every comparison with it is false, so a test that asks "is it outside?" lets it through.
+  - Using `unwrap` on a request. One bad line then stops the service for everybody.
+  - Dividing by the number of plans without asking whether there is one. The report then shows `NaN` as if it were a number.
+  - Letting the model decide the limit of the hall. When the hall changes, the model must not have to be trained again.
+  - An alarm that rings for every bad request. After a day, nobody reads it.
+  spot: 'Every program that answers questions with a model looks like this: a loader that says no to a damaged file, a checker for the input, the model, a rule that is not part of the model, and counters that tell you what happened. Online shops, banks, map programs and speech tools all have this loop, and most of their code is not the model.'

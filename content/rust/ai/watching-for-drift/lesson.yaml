@@ -1,0 +1,478 @@
+id: watching-for-drift
+title: 'Watching for drift: when the world changes'
+tagline: Nobody touches the model, and still it becomes worse. Measure it early, find the cause, and know when to train again.
+minutes: 33
+concepts:
+- input-drift
+- relation-drift
+- alarm-limit
+- find-cause
+- train-again
+requires:
+- model-in-an-app
+- scaling
+- mae-and-rmse
+goals:
+- Explain why a model can become worse although nobody has changed it
+- Compare recent inputs and the share of "not sure" with the training
+- Choose a limit and a number of weeks, so that an alarm is early but not constant
+- Look for the cause first, and use a new model only if it wins on new data
+example:
+  output: |
+    training: mean 250, spread 20, not sure 4 of 100
+    week 1: mean 251, moved 0.05, not sure  3
+    week 2: mean 250, moved 0.00, not sure  5
+    week 3: mean 268, moved 0.90, not sure  6
+    week 4: mean 290, moved 2.00, not sure 14  strange
+    week 5: mean 308, moved 2.90, not sure 19  ALARM
+  lines:
+    '1': Five working days in a week.
+    '2': Five weeks to look at.
+    '3': How far the mean of a week may move, counted in spreads of the training. A person chose this setting.
+    '5': The passengers on five days of the training part.
+    '6': The passengers of each week since then, taken from the log. A list of five lists of five numbers.
+    '7': 'Week 1: five normal days.'
+    '8': 'Week 2: some days higher, some lower.'
+    '9': 'Week 3: a little higher.'
+    '10': 'Week 4: clearly higher.'
+    '11': 'Week 5: higher still.'
+    '12': The end of the list of weeks.
+    '13': For each week, how many of 100 scanned tickets the reader sent to a person.
+    '15': The mean of a list of numbers. The parameter is a slice, a look at part of a list.
+    '16': All values added up, divided by how many there are. `as f32` turns the count into a decimal number.
+    '19': 'The spread: the typical distance from the mean.'
+    '20': The mean first.
+    '21': For each value, the square of its distance from the mean, all added up.
+    '22': The mean of these squares, and then the square root.
+    '26': The usual mean of the training days.
+    '27': The usual spread of the training days.
+    '28': In the training, 4 of 100 tickets went to a person.
+    '29': How many strange weeks came one directly after the other.
+    '30': Prints the usual numbers first. `{:.0}` means no places after the point.
+    '31': Goes through the weeks. `enumerate` gives the number of the week and the week.
+    '32': How far the mean of this week is from the usual mean, counted in spreads. `.abs()` removes the minus sign.
+    '33': A week is strange if it moved too far, or if too many tickets went to a person.
+    '34': A strange week adds one. A normal week sets the count back to 0.
+    '35': The text at the end of the line.
+    '36': 'Two strange weeks in a row: alarm.'
+    '37': 'One strange week: only a warning.'
+    '38': The text for a strange week.
+    '39': A normal week.
+    '40': Nothing to add.
+    '41': The end of the choice of the note.
+    '42': Prints one line for each week. `{:2}` uses at least two places, so the numbers stand in a column.
+demos:
+  same-inputs:
+    output: |
+      spring: mean input 2.5, mean mistake 0.0
+      autumn: mean input 2.5, mean mistake 2.5
+  mean-is-blind:
+    output: |
+      training: mean 250, spread 10
+      now:      mean 250, spread 150
+  write-it:
+    output: |
+      day  4: mean of the last 4 is 283.75, moved 1.69  strange
+      day  5: mean of the last 4 is 286.25, moved 1.81  strange
+      day  6: mean of the last 4 is 288.75, moved 1.94  strange
+      day  7: mean of the last 4 is 260.00, moved 0.50
+      day  8: mean of the last 4 is 271.25, moved 1.06  strange
+      day  9: mean of the last 4 is 280.00, moved 1.50  strange
+      day 10: mean of the last 4 is 287.50, moved 1.88  strange
+  train-again:
+    output: |
+      old model: p = 2.00 * x + 1.00, loss on new days 7.06
+      new model: p = 0.93 * x + 1.20, loss on new days 0.03
+      use the new one, keep the old file
+asks:
+- id: open-guess
+  type: choice
+  concept: input-drift
+  prompt: The model file has not changed by a single bit. Why could its predictions be worse than in spring?
+  options:
+  - text: The weights in the file become less exact with time
+    why: Compare the file with an old copy. Which bit would be different?
+    mistake: weights-age
+  - text: The days that it gets now are different from the days that it learned from
+    correct: true
+  - text: It has learned from its own wrong answers since then
+    why: Which line of `predict` changes a weight?
+    mistake: model-learns-alone
+  explain: The model is a picture of the past. When the world moves on, the picture stays, and the two no longer fit.
+- id: hand-moved
+  type: blank
+  concept: input-drift
+  prompt: 'By hand: the training had a mean of 250 and a spread of 20. This week, the mean is 290. How many spreads has it moved?'
+  accept:
+  - '2'
+  - '2.0'
+  - '2.00'
+  hint: First the distance between the two means. Then divide it by the spread.
+  explain: 290 - 250 = 40, and 40 / 20 = 2. The usual week is as busy now as only a few days were in the training.
+- id: which-kind
+  type: choice
+  concept: relation-drift
+  prompt: As many passengers come as before. But many of them now buy their ticket on the phone, so the queue is shorter. What does a watch on the inputs show?
+  options:
+  - text: Nothing, because the inputs are the same as before
+    correct: true
+  - text: A large move, because the queue has changed
+    why: 'Which number goes into the model: the passengers or the queue?'
+    mistake: inputs-show-all
+  - text: Many inputs outside the range of the training
+    why: How many passengers come each day, compared with before?
+    mistake: inputs-show-all
+  explain: The question looks the same, but the right answer has changed. You notice it only if you compare predictions with the queue that really came.
+- id: need-answers
+  type: choice
+  concept: relation-drift
+  prompt: What do you need to measure the real mistakes of the model in use?
+  options:
+  - text: Only its outputs, because a small output means a mistake
+    why: An output is only a prediction. Can you read the truth from it?
+    mistake: output-is-truth
+  - text: The right answers, at least for a small sample of the cases
+    correct: true
+  - text: The loss of the training, because it stays the same
+    why: It stays the same, yes. So what can it tell you about this week?
+    mistake: old-test-counts
+  explain: 'A mistake is the difference between a prediction and the truth. So somebody has to find the truth for some cases: count the real queue, or check 50 tickets by hand.'
+- id: one-week
+  type: choice
+  concept: alarm-limit
+  prompt: In one week the mean moved 3 spreads, because of a street festival. The week after it was normal again. Which rule does not wake anybody up?
+  options:
+  - text: Alarm for every week above a limit of 1
+    why: 3 is above 1. What happens in the week of the festival?
+    mistake: alarm-each-time
+  - text: Alarm when two weeks in a row are above the limit
+    correct: true
+  - text: Alarm when the mean is not exactly the mean of the training
+    why: How often do two weeks have exactly the same mean?
+    mistake: alarm-each-time
+  explain: A single strange week is often a festival, a holiday or a mistake. A real change stays.
+- id: dirty-glass
+  type: choice
+  concept: find-cause
+  prompt: On Monday, the share of "not sure" jumps from 4 to 30 of 100, but only at one single port. What do you do first?
+  options:
+  - text: Train the model again with the tickets of this port
+    why: If the pictures themselves are bad, what would the model learn from them?
+    mistake: retrain-first
+  - text: Lower the threshold there, so that fewer tickets go to people
+    why: Would the pictures become any clearer? What happens to the tickets that are read wrongly?
+    mistake: hide-the-signal
+  - text: Look at the pictures, and at the scanner of this port
+    correct: true
+  explain: 'One port, from one day to the next: that looks like a dirty glass or a new scanner, and not like new handwriting. Clean the glass, and the model is fine.'
+- id: blank-reset
+  type: blank
+  concept: alarm-limit
+  prompt: Fill the gap with a number, so that only strange weeks in a row are counted.
+  code: |
+    fn main() {
+        let strange = [true, false, true, true];
+        let mut in_a_row = 0;
+        for s in strange {
+            in_a_row = if s { in_a_row + 1 } else { ____ };
+            print!("{} ", in_a_row);
+        }
+    }
+  accept:
+  - '0'
+  hint: What should the count be after a normal week?
+  explain: A normal week sets the count back to 0. The program prints 1 0 1 2.
+- id: predict-abs
+  type: output
+  concept: input-drift
+  prompt: A quiet week in a small town. What does this print?
+  code: |
+    fn main() {
+        let usual = 250.0_f32;
+        let spread = 20.0_f32;
+        let now = 190.0_f32;
+        let moved = (now - usual).abs() / spread;
+        println!("{:.1} {}", moved, moved > 1.0);
+    }
+  answer: 3.0 true
+  hint: 190 is 60 below the usual mean. What does `.abs()` do with the minus?
+  explain: The distance is 60, that is 3 spreads. Without `.abs()`, it would be -3, and -3 is not above 1, so nobody would notice.
+- id: predict-share
+  type: output
+  concept: alarm-limit
+  prompt: 'The share of "not sure" over four weeks. The rule is: more than twice the usual number, two weeks in a row. What does this print?'
+  code: |
+    fn main() {
+        let not_sure = [9, 7, 10, 12];
+        let usual = 4;
+        let mut in_a_row = 0;
+        for (w, n) in not_sure.iter().enumerate() {
+            in_a_row = if *n > 2 * usual { in_a_row + 1 } else { 0 };
+            if in_a_row >= 2 {
+                println!("alarm {}", w + 1);
+            }
+        }
+    }
+  answer: alarm 4
+  hint: The limit is 8. Which weeks are above it, and which two of them are neighbours?
+  explain: Weeks 1, 3 and 4 are strange. Week 2 sets the count back, so the first pair is weeks 3 and 4.
+- id: predict-window
+  type: output
+  concept: input-drift
+  prompt: A window with the last two values. What does this print?
+  code: |
+    fn main() {
+        let days = [10, 20, 40, 40];
+        let mut last = [0; 2];
+        let mut sum = 0;
+        for (i, day) in days.iter().enumerate() {
+            sum = sum - last[i % 2] + day;
+            last[i % 2] = *day;
+            if i >= 1 {
+                print!("{} ", sum / 2);
+            }
+        }
+    }
+  answer: 15 30 40
+  hint: In each round, the oldest value leaves the sum and the new one comes in. Which two values are inside in round 2?
+  explain: The means of (10, 20), (20, 40) and (40, 40). The window needs only two places in memory, however many days come.
+- id: bug-new-ruler
+  type: bug
+  concept: input-drift
+  prompt: This watch never gives an alarm, whatever happens. Choose the line with the mistake.
+  code: |-
+    for (w, week) in WEEKLY.iter().enumerate() {
+        let now = mean(week);
+        let usual = mean(week);
+        let moved = (now - usual).abs() / TRAINING_SPREAD;
+        if moved > LIMIT {
+            println!("week {} is strange", w + 1);
+        }
+    }
+  line: 3
+  hint: With which week is this week compared?
+  explain: The week is compared with itself, so the distance is 0 forever. `usual` must be the mean of the training, calculated once.
+- id: order-alarm
+  type: order
+  concept: train-again
+  prompt: The alarm rings. Put the steps in order.
+  lines:
+  - Look at some inputs of the last weeks with your own eyes
+  - Decide whether something is broken or the world has changed
+  - If the world has changed, collect new examples with right answers
+  - Train a new model, and compare both on new examples that were kept back
+  - Use the better one, and keep the old file
+  extra:
+  - Raise the limit until the alarm stops
+  hint: Find the cause first. Compare before you replace.
+  explain: Look, find the cause, collect, train and compare, replace. The old file stays, so that you can go back.
+exercises:
+- id: how-far
+  title: How far has it moved?
+  level: warm-up
+  concept: input-drift
+  story: Every evening, the app should compare the last days with the training. The first version prints a number that nobody can read.
+  task: 'Read the usual mean and the usual spread, then the passengers of some days, all as words of the input, until the input ends. Print `moved M, usual` or `moved M, strange`: M is the distance between the two means, counted in spreads, with two places and never negative. Above 1 it is strange. With no days, print `no days`. At the moment, M is only a difference.'
+  hints:
+  - A move down is as interesting as a move up. Which method removes the sign of a number?
+  - The distance in passengers says little. Divide it by the spread.
+  - '`let moved = (mean - usual).abs() / spread;`'
+  tests:
+  - stdin: |-
+      250 20
+      290 284 301 279 296
+    expect: moved 2.00, strange
+    about: a busy week
+  - stdin: |-
+      250 20
+      245 255 260 250 240
+    expect: moved 0.00, usual
+    about: a normal week
+  - stdin: |-
+      250 20
+      200 210 190
+    expect: moved 2.50, strange
+    about: fewer passengers than usual
+    hidden: true
+  - stdin: 250 20
+    expect: no days
+    about: no days in the log
+    hidden: true
+  - stdin: |-
+      250 20
+      270
+    expect: moved 1.00, usual
+    about: exactly at the limit
+    hidden: true
+  solutionNotes: '`.abs()` for both directions, and a division by the spread of the training, so that the same limit works for passengers, degrees or ink.'
+- id: two-in-a-row
+  title: Two in a row
+  level: core
+  concept: alarm-limit
+  story: The first alarm rang after a single bad week, and the team spent a day looking for nothing. Now it should take two strange weeks, one directly after the other.
+  task: Read the number of "not sure" tickets of 100 for each week, as words of the input, until the input ends. A week is strange if the number is more than twice the usual 4. Print `alarm in week W` for the first week that completes two strange weeks in a row, or `no alarm in N weeks`. Weeks are counted from 1.
+  hints:
+  - You need to remember more than the present week. What is the smallest thing that is enough?
+  - 'A counter: a strange week adds one, a normal week sets it back to 0.'
+  - '`in_a_row = if not_sure > 2 * usual { in_a_row + 1 } else { 0 };` and then `if in_a_row == 2 && alarm == 0 { alarm = weeks; }`'
+  tests:
+  - stdin: 3 5 6 14 19
+    expect: alarm in week 5
+    about: the weeks of the example
+  - stdin: 3 20 4 19 5
+    expect: no alarm in 5 weeks
+    about: single bad weeks
+  - stdin: 9 9 9 9
+    expect: alarm in week 2
+    about: strange from the start
+    hidden: true
+  - stdin: 8 8 8
+    expect: no alarm in 3 weeks
+    about: exactly twice the usual number
+    hidden: true
+  - stdin: ''
+    expect: no alarm in 0 weeks
+    about: no weeks at all
+    hidden: true
+  solutionNotes: 'One counter is enough. The forgotten reset is the typical mistake: then two strange weeks far apart also give an alarm.'
+- id: old-or-new
+  title: Old model or new model?
+  level: stretch
+  required: false
+  concept: train-again
+  story: A new model has been trained with the days of the last month. Before it goes to the ports, it has to win against the old one, on days that neither of them has learned from.
+  task: 'Read weight and bias of the old line, then weight and bias of the new line, then pairs of x and the right queue until the input ends, all as words of the input. Print `old A, new B: use the new model` or `old A, new B: keep the old model`, with the mean squared error of both (two places). Use the new model only if its loss is smaller. With no pairs, print `no days, keep the old model`. At the moment, the new model always has the loss 0.'
+  hints:
+  - A comparison is fair only if both models get exactly the same days.
+  - In each round of the loop, add one squared error to each of the two sums.
+  - '`new_loss += error * error / n;` next to the line for the old model'
+  tests:
+  - stdin: |-
+      2 1 1 1
+      1 2
+      2 3
+      3 4
+    expect: 'old 4.67, new 0.00: use the new model'
+    about: the world has changed
+  - stdin: |-
+      2 1 1 1
+      1 3
+      2 5
+    expect: 'old 0.00, new 2.50: keep the old model'
+    about: the old model still fits
+  - stdin: |-
+      2 1 2 1
+      1 4
+    expect: 'old 1.00, new 1.00: keep the old model'
+    about: both are equally good
+    hidden: true
+  - stdin: 2 1 1 1
+    expect: no days, keep the old model
+    about: nothing to compare with
+    hidden: true
+  solutionNotes: The new model has to win. If both are equal, the old one stays, because the ports already work with it. "Newer" is not a reason.
+ownWords:
+  prompt: Explain to somebody from the port why a model needs to be watched, although nobody changes the program.
+  model: 'The model learned from days in the past. It knows only that world. When a shopping street opens next to the pier, more people come than on any day it has learned from, and its answers become worse. No error appears, because it still gives a number. So we compare every week: are the inputs still like those of the training, and does it say "not sure" more often? If this goes on for two weeks, we look for the reason. Sometimes we clean a scanner, and sometimes we train again with new days.'
+check:
+- id: c-what
+  type: choice
+  concept: input-drift
+  prompt: What does "drift" mean?
+  options:
+  - text: The weights change a little on every day of use
+    why: Does a prediction change a weight?
+    mistake: model-learns-alone
+  - text: The data in use moves away from the data of the training
+    correct: true
+  - text: The loss gets smaller more and more slowly during the training
+    why: That happens before the model is used. When does drift happen?
+    mistake: drift-in-training
+  explain: The model stands still and the world moves. The distance between them grows, usually slowly and without any message.
+- id: c-calc
+  type: output
+  concept: input-drift
+  prompt: The training had the mean 30 degrees and the spread 2. What does this print?
+  code: |
+    fn main() {
+        let week = [33.0_f32, 35.0, 34.0, 34.0];
+        let sum: f32 = week.iter().sum();
+        println!("{:.1}", (sum / 4.0 - 30.0).abs() / 2.0);
+    }
+  answer: '2.0'
+  hint: The four values add up to 136. What is their mean, and how far is it from 30?
+  explain: 136 / 4 = 34. That is 4 degrees, or 2 spreads, above the training.
+- id: c-relation
+  type: choice
+  concept: relation-drift
+  prompt: The inputs look exactly as in the training, but the mean mistake has grown from 0.3 to 2.5 tens of people. What has happened?
+  options:
+  - text: Nothing, because the watch on the inputs is quiet
+    why: The mistakes are eight times larger. Which of the two numbers matters to the Lake Line?
+    mistake: inputs-show-all
+  - text: The same inputs now need other answers
+    correct: true
+  - text: The sums inside the model have become less exact
+    why: 'Same weights, same inputs, same machine: what could make the sums different?'
+    mistake: weights-age
+  explain: The relation between input and answer has changed. Only right answers from real life show it.
+- id: c-limit
+  type: choice
+  concept: alarm-limit
+  prompt: You set the limit very low, so that no change can escape. What happens after some weeks?
+  options:
+  - text: The model becomes better, because it is watched more closely
+    why: Does the watch change a weight?
+    mistake: model-learns-alone
+  - text: Every real change is found, and nothing speaks against it
+    why: How many alarms per month will come without any change? Who still reads them?
+    mistake: alarm-each-time
+  - text: Alarms come all the time, and people stop looking at them
+    correct: true
+  explain: An alarm that is usually false is soon ignored, and then the real one is ignored too.
+- id: c-cause
+  type: choice
+  concept: find-cause
+  prompt: All ports slowly send more "not sure" tickets, over three months. The pictures are clear, and many show a new ticket design. What fits?
+  options:
+  - text: Collect such tickets with right answers, and train again
+    correct: true
+  - text: Clean all the scanners
+    why: The pictures are clear. Would a clean glass change the design?
+    mistake: wrong-cause
+  - text: Raise the limit of the alarm
+    why: Would fewer tickets go to people, or would you only stop hearing about them?
+    mistake: hide-the-signal
+  explain: It is slow, it is everywhere, and the pictures are good. The world has changed, so the examples have to change too.
+- id: c-bug-abs
+  type: bug
+  concept: input-drift
+  prompt: This watch finds weeks with too many passengers, but never weeks with too few. Choose the line with the mistake.
+  code: |-
+    let now = mean(week);
+    let moved = (now - usual) / usual_spread;
+    if moved > LIMIT {
+        println!("strange");
+    }
+  line: 2
+  hint: Which sign does the distance have in a quiet week?
+  explain: In a quiet week, `moved` is negative and never above the limit. `(now - usual).abs()` works in both directions.
+- id: c-replace
+  type: choice
+  concept: train-again
+  prompt: The new model is ready. When may it replace the old one?
+  options:
+  - text: At once, because it was trained with newer data
+    why: Newer data can also be less data, or bad data. What would show the difference?
+    mistake: newer-is-better
+  - text: When its training loss is smaller than that of the old model
+    why: It has seen these days, and the old one has not. Is that a fair race?
+    mistake: choose-by-training
+  - text: When it wins on new days that neither model has learned from
+    correct: true
+  explain: Same days for both, unseen by both. And the old file stays on the disk, in case the new one disappoints.
+references:
+- title: 'Wikipedia: Concept drift'
+  url: https://en.wikipedia.org/wiki/Concept_drift
+- title: 'The Rust standard library: f32 (abs, sqrt)'
+  url: https://doc.rust-lang.org/std/primitive.f32.html

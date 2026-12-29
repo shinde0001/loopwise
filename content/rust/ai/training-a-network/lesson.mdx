@@ -1,0 +1,264 @@
+=== open | The neurons in the middle
+
+Everything is ready for the job that the office has waited for. The company scans the tickets that people fill in by hand, and somebody has written the right digit next to each picture. A digit is 25 pixels. The network has 25 inputs, 6 hidden neurons and 3 outputs, for the digits 0, 1 and 7. All its 177 knobs stand on small random numbers.
+
+<Say who="Pim" role="ticket window">I showed it six pictures. It got two right. That is what I would get with a dice.</Say>
+
+<Say who="Halla" role="harbour master">It is not trained yet. You know how to train: loss, slopes, a step against the slopes. For the three outputs that is easy, because we know what they should say.</Say>
+
+<Say who="Pim" role="ticket window">And the six in the middle? Nobody ever wrote down what a hidden neuron should say.</Say>
+
+<Ask id="open-guess" />
+
+=== understand | Who is to blame?
+
+### The outputs know, the hidden neurons do not
+
+Look at one picture, a 1. The network should say 0, 1, 0 on its three outputs. It says something else. So every **output** has a miss: prediction minus right answer. For the weights that lead into the outputs, you could already calculate the slopes.
+
+A **hidden** neuron has no right answer, so it has no miss of its own. But it is not innocent. Its value went into every output. If an output is wrong, a part of this mistake came from the hidden neurons.
+
+So we **share out the blame**. We begin at the outputs and go backwards:
+
+1. Every output gets its own blame, from its miss.
+2. It sends the blame back to the hidden neurons, **through the same weights** through which their values came. A large weight means: "I listened to you a lot, so you get a lot of my blame." A weight of 0 means: "I did not listen to you, so you get nothing."
+3. Every hidden neuron adds up what comes back from all outputs.
+
+The word **blame** has an exact meaning here. The blame of a neuron says how much the loss changes when the weighted sum `z` of this neuron goes up a little. So it is a slope, as in the lessons on the line. Negative blame means: more of this neuron would make the loss smaller.
+
+This way back is called **backpropagation**, which means "sending backwards".
+
+<Ask id="blame-weight" />
+<Ask id="sign-meaning" />
+
+### One more part: the slope of the sigmoid
+
+Between the weighted sum `z` and the value `p` of a neuron stands the sigmoid. How much does `p` change when `z` goes up a little? Nudge it: the sigmoid of 0 is 0.5000, and the sigmoid of 0.01 is 0.5025. The change is 0.0025 for 0.01, so the slope is **0.25**.
+
+There is a direct way, and it needs only `p` itself:
+
+```text
+slope of the sigmoid = p * (1 - p)
+```
+
+| p | 1 - p | slope |
+|---|---|---|
+| 0.5 | 0.5 | 0.25 |
+| 0.9 | 0.1 | 0.09 |
+| 0.99 | 0.01 | 0.0099 |
+
+In the middle, a neuron is undecided and easy to move. Near 0 or 1, it has made up its mind, and a nudge changes nearly nothing.
+
+<Code name="sigmoid-slope" title="The slope, by nudging and by the formula" edit />
+
+<Ask id="sigmoid-slope" />
+
+### One weight, by hand
+
+Take the smallest network that shows everything: one pixel, one hidden neuron, two outputs. The pixel is ink, so x = 1. The right answers are 1 for output 0, and 0 for output 1.
+
+**The way forward**
+
+- The hidden weight is 0, and there is no hidden bias. So z = 0, and the hidden value is **0.5**.
+- Output 0 has the weight 2 and the bias -1: 2 times 0.5, minus 1, is 0. So p = **0.5**.
+- Output 1 has the weight -1 and the bias 0.5: -1 times 0.5, plus 0.5, is 0. So p = **0.5**.
+- The misses are 0.5 - 1 = -0.5 and 0.5 - 0 = +0.5. The loss is the mean of 0.25 and 0.25, that is **0.25**.
+
+**The blame of the outputs**: 2 times the miss, divided by the number of outputs (the loss is a mean), times the slope of the sigmoid.
+
+- Output 0: 2 times (-0.5), divided by 2, times 0.25 = **-0.125**
+- Output 1: 2 times 0.5, divided by 2, times 0.25 = **+0.125**
+
+<Ask id="hand-blame" />
+
+**The blame of the hidden neuron**: every output sends its blame back through its weight.
+
+- From output 0: -0.125 times 2 = -0.25
+- From output 1: +0.125 times (-1) = -0.125
+- Together -0.375, times the slope of its own sigmoid, 0.25: **-0.09375**
+
+<Ask id="hidden-sum" />
+
+Both parts are negative, so both outputs agree: "say more!" Output 0 wants to go up, and it listens with a positive weight. Output 1 wants to go down, and it listens with a negative weight.
+
+**The slope of the hidden weight**: blame times input = -0.09375 times 1 = **-0.09375**.
+
+**The step** with the rate 1: 0 - 1 times (-0.09375) = **0.09375**. The hidden weight has learned something, although nobody ever told the hidden neuron what to say.
+
+<Note>
+
+**The idea in three lines**
+
+- The outputs get blame from their misses, and send it back through the weights to the hidden neurons.
+- A neuron's blame is the received sum times the slope of its own sigmoid, `p * (1 - p)`.
+- Every weight then moves as before: against its slope, which is the blame of its neuron times its input.
+
+</Note>
+
+=== inside | The way back in Rust
+
+Here is the calculation by hand as a program, with the same numbers:
+
+<Code name="one-weight" title="Blame, sent back" edit />
+
+Every line of the output is a number of the hand calculation. There is no new idea in the code: only multiplications and one sum.
+
+Is the number right? There is a way to check a slope without any theory: **nudge** the weight a tiny bit, measure the loss again, and divide the change of the loss by the size of the nudge.
+
+<Code name="nudge-check" title="The nudge agrees" edit />
+
+The nudge gives -0.094, and the blame calculation gives -0.094. Two different ways, the same number. This check is slow, so a real training uses the blame. But people use the nudge to test a new program: if the two numbers disagree, there is a mistake in the way back.
+
+<Ask id="blank-back" />
+
+### The order of the work
+
+One step on one picture does four things, always in this order:
+
+1. **Forward:** the pixels go through the hidden layer and the output layer.
+2. **Blame of the outputs:** from the misses.
+3. **Blame of the hidden neurons:** from the outputs, through the **old** weights.
+4. **Move:** every weight goes against its slope.
+
+<Ask id="order-train" />
+<Ask id="bug-moved" />
+
+### Why not start from equal numbers?
+
+Suppose that all hidden weights start at 0.1. Then all six hidden neurons give the same value for every picture. They receive the same blame, so they move in the same way. They stay the same forever, and six neurons do the work of one.
+
+<Code name="twins" title="Six neurons that stay twins" edit />
+
+So the start weights are small **random** numbers. We need the same numbers at every run, so we use a small generator of our own, and the program gives the same result every time.
+
+<Ask id="twins-why" />
+
+<Deeper title="For the curious: the chain rule, and what real libraries do">
+
+The blame calculation is the **chain rule** of school mathematics: the change of the loss for a small change of a weight is the product of the changes along the way. The factors are the slope of the loss, the slope of the output sigmoid, the weight, the slope of the hidden sigmoid and the pixel. Backpropagation just multiplies them from the end, and re-uses the partial results, so a network with millions of weights is still fast to train.
+
+Libraries for deep learning (Python's PyTorch, or the Rust library candle) work out the blame for you, for any layers you put together. You still need to know what happens inside, so that you can see when a training goes wrong.
+
+</Deeper>
+
+=== read | The whole network learns
+
+<Read />
+
+<Code name="example" title="177 knobs, 6 pictures, 200 epochs" edit />
+
+Read the output. At epoch 0, two of six pictures are right (the start is as good as a dice). At epoch 1 the loss has fallen, but not yet the number of right pictures. At epoch 10 all six are right, but the loss is still 0.140. At epoch 200 the loss is 0.001.
+
+<Ask id="all-right" />
+
+=== predict | Rates, new pictures and doubts
+
+The same network is trained with four rates, for 100 epochs each:
+
+<Code name="rates" title="Four rates for the same network" edit />
+
+<Ask id="rate-network" />
+
+<Ask id="predict-learn" />
+
+=== write | New handwriting
+
+The network is trained. Now four pictures that it has **never seen**: a 0 with a few wrong pixels, a 1 without the base, a slanted 7, and an empty picture.
+
+<Code name="write-it" title="Trained, and then asked" edit />
+
+<Ask id="unseen-answer" />
+
+<Try>
+
+- Draw a 1 with the stroke one pixel to the right. Does the network still say 1?
+- Draw a 7 without the stroke at the top, only the slanted line. What does it say?
+- Fill every pixel with `#`. What is the biggest answer, and how sure is it?
+- Change the training: use the rate 0.1 and 20 epochs. What do the new pictures get now?
+- Think: what must be done before the company trusts the network with real tickets?
+
+</Try>
+
+=== solve | Blame at work
+
+<Exercise id="output-blame" />
+
+<Exercise id="hidden-blame" />
+
+<Exercise id="epochs-to-learn" />
+
+=== judge | Use it well
+
+### What this training does not prove
+
+The network has 177 knobs and learned 6 pictures. It is easy to fit six pictures. The honest question is how it reads **new** ones, and for that you need pictures that were not used for training, many more of them, and a score. The lessons on testing, later in the level, show how.
+
+### Mistakes nearly everyone makes
+
+<Trap title="Calculating the hidden blame after the weights moved">
+
+The blame goes back through the weights that were used for the forward pass. If the output weights have already moved, the hidden blame uses different numbers. Calculate both blames first, then move.
+
+</Trap>
+
+<Trap title="Starting with equal weights">
+
+Equal start weights make neurons that stay the same. Always begin with small different numbers, from a generator with a fixed start so that a run can be repeated.
+
+</Trap>
+
+<Trap title="Trusting 6 of 6">
+
+Six right out of six on the training pictures means that the numbers fit them. It does not mean that the network can read tickets. A network with many knobs can learn a few examples by heart.
+
+</Trap>
+
+<Trap title="A rate copied from another model">
+
+A rate that was too big for the line works for the digit network, and the network that learns well with the rate 10 may blow up with a different shape of data. Try values that are ten times apart, every time.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Every deep learning library** does exactly these steps (forward, blame, move) on millions of weights. Its backward pass is the same idea as yours.
+- **Photo apps, voice assistants and translators** were trained this way, with batches of examples and many epochs.
+- **A school class** with a group project: each member gets a share of the marks for the mistakes of the group, depending on how much their part was used.
+
+### Interview questions
+
+<Interview q="Explain backpropagation in simple words.">
+After a forward pass has given a prediction and a loss, the loss is differentiated with respect to every weight, from the output layer backwards. Each layer gets the gradient from the layer after it, multiplied by the weights and by the slope of its activation function, and passes it on. Then every weight is moved against its gradient.
+</Interview>
+
+<Interview q="Why can't you initialise all weights with the same number?">
+Neurons in the same layer would receive the same gradient in every step, so they would stay identical and the layer would be no more than one neuron. Small random numbers break the symmetry.
+</Interview>
+
+<Interview q="How can you check that your backpropagation code is correct?">
+With a gradient check: nudge one weight a little, measure the change of the loss, and compare the slope with the one that backpropagation gives. If the two agree to several digits, the code is probably right.
+</Interview>
+
+### What this connects to
+
+You trained a network with three sorts of tools: a **loss** to measure, **slopes** to find the direction and a **rate** to choose the length of each step. The next lessons are about the part that cannot be skipped: **testing**. How often is the network right on new pictures, and which mistakes does it make?
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to complete the lesson.
+
+<Check />
+
+=== next | What you can do now
+
+You can follow the blame from the outputs back to a hidden weight, you can read a whole training in Rust, and you know that six right out of six proves very little.
+
+<Say who="Pim" role="ticket window">So the network reads the six pictures. How do I know it will read the tickets in my drawer?</Say>
+
+<Say who="Halla" role="harbour master">You do not, until you test it on pictures that it has never seen. And the first number that people look at is the simplest one, and it can mislead you. Let us look at it.</Say>
+
+**Next time:** accuracy, and when it misleads you.
+
+<Finish />

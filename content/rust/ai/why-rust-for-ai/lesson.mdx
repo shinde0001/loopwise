@@ -1,0 +1,248 @@
+=== open | A prediction box at every port
+
+The Lake Line wants a small helper at each of its five ports. Every morning it should tell the ticket window how long the queue will be, from the number of passengers who have booked. If the queue will be long, a second window opens in time.
+
+A visiting consultant has made a first version. It works, but it needs a large installation, and the ticket windows have small, old computers that are never switched off.
+
+<Say who="Pim" role="ticket window">Our machine here has very little memory, and it must answer while a customer waits. It is not a laptop.</Say>
+
+<Say who="Halla" role="harbour master">So the helper must be small, fast, and unable to fall over. Before you write any of it, let us find out which language is a good choice, and why.</Say>
+
+<Ask id="open-guess" />
+
+This level answers a question that you may have: **what does a program that uses AI really do, and can I write it myself?** You need no knowledge of AI. Every new idea starts with numbers that you can work out on paper, and then you build it in Rust, with the standard library only.
+
+=== understand | What is the job, and who has the time?
+
+### Two kinds of work
+
+An AI program does two very different jobs.
+
+- **Training**: the program looks at many examples and finds numbers that fit them. It is heavy work. It happens rarely, on a strong computer, often with special chips.
+- **Using and preparing**: reading large files, cleaning them, and asking the finished model for an answer. This work happens all the time, at every port, on small computers.
+
+Most research and training is written in Python. Python is easy to write, and its AI libraries do the heavy sums in code that was written in a faster language, such as C++ or, more and more, Rust. The second job is where a compiled language such as Rust is chosen: the code must be small, quick and dependable.
+
+<Ask id="two-jobs" />
+
+### The time budget
+
+A program that answers a person has a **budget**: the time that it may use for one answer. If a box must answer 40 times in one second, one after the other, each answer gets one 40th of a second.
+
+<Code name="time-budget" title="How long may one answer take?" edit />
+
+Look at the numbers. At 10 answers per second there are 100 milliseconds for each. At 1000 answers per second there is one. If the program is ten times slower than the budget, the queue at the window grows instead of shrinking.
+
+<Ask id="time-budget" />
+
+### What Rust gives you
+
+| What you need | What Rust does |
+|---|---|
+| **Speed** | The program is turned into machine code before it runs. Nothing reads it line by line while it works, and no garbage collector stops it to clean up. |
+| **Small and self-contained** | The result is one file. The box needs no extra program installed next to it. |
+| **Safe memory** | A value has one owner. A value that was moved cannot be used. A list never gives you a place outside of itself. |
+| **Safe threads** | The compiler refuses a program in which two threads change the same value. |
+| **Honest errors** | Something that can fail gives a `Result` or an `Option`. You cannot forget it by accident. |
+| **Numbers of your choice** | `u8` takes one byte, `f32` four, `f64` eight. You decide how much memory your data uses. |
+
+Each line of the table is shown in this lesson with a real program. Start with the last one. A model has many numbers, and their size decides how much memory the box needs.
+
+<Code name="sizes" title="Two million weights" edit />
+
+<Ask id="bytes-of-types" />
+
+<Ask id="weights-memory" />
+
+### Safe memory: no place outside of the list
+
+In many languages, a wrong position in a list reads whatever lies next to it in memory. The result is a wrong number, or no error at all. In Rust, `readings[7]` on a list with four items stops the program at once, with a message that names the position and the line.
+
+<Code name="out-of-bounds" title="A position that does not exist" edit />
+
+<Ask id="index-out" />
+
+This is a **panic**: the program stops, and it says why. For a prediction box, a loud stop is better than a quiet wrong answer, because somebody notices it.
+
+### Safe threads
+
+A large file can be cut into pieces, and each piece can be added up by its own thread. Then four processors do the work of one. The danger is that two threads change the same value in the same moment. Rust cannot build such a program:
+
+<Code name="no-race" title="Two threads add to one total" edit />
+
+<Ask id="bug-race" />
+
+The fix is to give every thread a part of its own. The example in the read step does exactly that, and it gets the same sum with four threads as with one.
+
+<Ask id="scope-blank" />
+
+### The honest side
+
+Rust is not the answer to everything.
+
+- **Training big models** is done in Python with libraries that use graphics chips. Rust can do it (the library `candle` is one example), but fewer people do.
+- **It takes longer to write.** The compiler asks for more care, and you pay for it in the beginning.
+- **There are fewer ready-made tools** than in Python. You will often write the small part yourself. That is good for learning, and it is what this level asks you to do.
+- **The programs here run slowly on purpose.** The course builds them without optimisation so that every problem shows up. We never measure a time here. On your own computer you build with `cargo build --release`, and the same program can be many times faster.
+
+<Ask id="honest-limits" />
+
+<Note>
+
+**The idea in three lines**
+
+- An AI program has two jobs: training, which is heavy and rare, and using the model, which happens all the time on small computers.
+- Rust is chosen for the second job because it is fast, small, and refuses unsafe memory and thread mistakes before the program runs.
+- Rust does not replace Python for research. It builds the tools around the model, and you will write them in this level.
+
+</Note>
+
+=== inside | What the processor does, and what Rust adds
+
+### A model is mostly multiplication
+
+A prediction is a list of multiplications and one addition. Four inputs, four weights, four multiplications. A real model has millions of them. This is why the speed of a plain loop matters.
+
+<Code name="count-steps" title="A sum of products, counted" edit />
+
+The loop does four multiplications and four additions. If the weights lie in one `Vec<f32>`, they lie next to each other in memory, and the processor reads them in a straight line. That is the fastest way to read memory. A list of boxes that point to other boxes would be slower, because each step jumps to a new place.
+
+### The cost of safety
+
+Safety is not free. Every `readings[i]` first checks that `i` is inside the list. An iterator (`readings.iter()`) needs no such check for each step, because it can never leave the list. So in Rust the fast way and the safe way are often the same way: use iterators, and the check is done once.
+
+### Small numbers, and what happens at the edge
+
+Brightness values from a scanner fit into one byte, `u8`, from 0 to 255. A million readings take one million bytes instead of eight million. But a `u8` has an edge. In this course, an overflow panics. If you want another behaviour, you ask for it by name:
+
+<Code name="small-numbers" title="Four ways to meet the edge" edit />
+
+`checked_add` gives `None` when the answer does not fit. `saturating_add` stops at the largest value. `wrapping_add` starts again at 0, and you must ask for it: it never happens by accident. The last line shows that a text that is not a number gives an `Err`, never a hidden zero.
+
+<Deeper title="For the curious: why no garbage collector matters">
+
+Some languages free memory by a helper that looks, from time to time, for values that nobody uses any more. While it looks, the program may stop for a moment. For a camera or a ticket window, a moment at the wrong time is a mistake. Rust frees a value at the end of the block where its owner lives. The place is known when the program is built, so there is no search and no pause.
+
+</Deeper>
+
+=== read | Read the sums of the day
+
+<Read />
+
+<Code name="example" title="The example" edit />
+
+Find the line where the original list is cut into four pieces, and the line where each piece gets its own place for its answer. Then change 100_000 to 10 and think about what `chunk` is. Run it and see whether the two sums stay equal.
+
+=== predict | Predict, then run
+
+<Ask id="chunks-output" />
+
+<Ask id="checked-output" />
+
+<Ask id="order-sum" />
+
+=== write | Budgets for the five ports
+
+<Say who="Halla" role="harbour master">Every port has its own rate of answers. Work out the budget in milliseconds for each, and print them.</Say>
+
+<Code name="write-it" title="One budget for each port" edit />
+
+<Try>
+
+- Change a rate to 100 and read the new budget.
+- Print the rate too, so that a line reads `Ash Bay: 12 per second, 83.3 ms`.
+- Use `for (port, rate) in ports.iter().zip(rates.iter())` instead of positions, and say what you gain.
+- Find the port with the smallest budget. It has the hardest job.
+- Make the program print a warning line when a budget is under 30 ms.
+
+</Try>
+
+=== solve | Budgets, memory and pieces
+
+<Exercise id="answer-time" />
+
+<Exercise id="memory-of-readings" />
+
+<Exercise id="split-sum" />
+
+=== judge | Use it well
+
+### Is Rust the right tool?
+
+| Situation | Choice |
+|---|---|
+| A tool that reads huge files and must not use much memory | Rust |
+| A small program on each box that answers quickly and runs for months | Rust |
+| One-time exploration of a table, with charts | Python is quicker to write |
+| Training a large model on special chips | Python with libraries made for it |
+| A part of a Python program that is too slow | Write that part in Rust, and call it from Python |
+
+### Mistakes nearly everyone makes
+
+<Trap title="Measuring speed in a build without optimisation">
+
+A program built without optimisation can be many times slower than the same program built with it. Never judge the speed of Rust from such a build. Here, we never print a time for that reason. On your own computer, use `cargo build --release`.
+
+</Trap>
+
+<Trap title="Thinking that safe means that nothing can go wrong">
+
+Rust stops memory mistakes and data races. It does not stop wrong ideas. A loud panic is better than silence, but a program can still use the wrong data, the wrong formula, or a model that was trained badly.
+
+</Trap>
+
+<Trap title="Using f64 everywhere">
+
+`f64` is a good first choice for learning, because it is exact enough. For millions of weights, `f32` takes half the memory and is fast enough. For brightness values, `u8` is enough. Choose the size on purpose, and write down why.
+
+</Trap>
+
+<Trap title="Cutting a list into zero pieces">
+
+`chunks(0)` panics. If you split a list into four pieces by dividing its length by four, a list with fewer than four items gives a piece size of 0. Round up instead: add 3 before you divide by 4.
+
+</Trap>
+
+### Where you meet it outside this lesson
+
+- **Text tools for language models**: a well-known library that cuts text into tokens (the last module of this level explains tokens) is written in Rust.
+- **Data tables**: a fast table library for large files, called `polars`, is written in Rust.
+- **Python tools**: several popular tools for Python programmers are now written in Rust, because the work is the kind that must be quick.
+
+### Interview questions
+
+<Interview q="Why is Rust used for AI tools when most AI research is in Python?">
+Research needs fast change, and Python is quick to write. Tools that run all the time need speed, small memory and no surprises. Rust gives that, and its compiler also removes whole groups of mistakes, such as use after free and data races. Many Python libraries already run code written in a fast language inside.
+</Interview>
+
+<Interview q="What happens in Rust when you index a Vec outside of its length?">
+The program panics with a message that names the length and the index. It does not read memory next to the list. You can use `get(i)`, which gives an `Option`, if you want to handle the case yourself.
+</Interview>
+
+<Interview q="How does Rust help you to use several threads on a large file?">
+The compiler refuses two threads that change the same value. You split the data with `chunks`, give each thread its own piece and its own place for the answer, and combine the answers at the end. Scoped threads (`thread::scope`) may borrow the data, because they are all finished before the scope ends.
+</Interview>
+
+### What this connects to
+
+The budget, the types and the safety of this lesson come back in every later lesson. **Iterators** and **slices** from the earlier levels carry the data work. **Scoped threads** make the large files fast. The next lesson says what AI is, so that you know what the helper really has to learn.
+
+=== prove | Show that you own it
+
+<OwnWords />
+
+Now the check. You need **80%** to open the next lesson.
+
+<Check />
+
+=== next | What you can do now
+
+<Say who="Pim" role="ticket window">So the helper can be one small file, and it cannot read outside of its own list. That I can explain to my manager.</Say>
+
+Halla agrees. But you have not yet said what the helper will really do. It will not be told a rule for the queue. It will be shown many days, with the number of passengers and the queue that followed.
+
+<Say who="Halla" role="harbour master">A program that finds its own rule from examples sounds like magic. It is not. By the end of the next lesson, you will have made one with eight lines of data.</Say>
+
+**Next time:** what AI is: data in, patterns, predictions out.
+
+<Finish />

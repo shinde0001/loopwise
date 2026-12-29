@@ -1,0 +1,679 @@
+id: fast-data-cleaner
+kind: project
+title: Fast data cleaner
+tagline: Ten years of bookings in one file. Read it line by line, throw out what is wrong, and print counts and statistics, with a memory that stays small.
+minutes: 110
+after: data-leakage
+context:
+- 'Halla has the bookings of ten years in one text file. It has millions of lines, and nobody has ever looked at all of them. Before any model can learn from it, the file must be cleaned, and they want to know what is in it: how many lines are wrong, and why.'
+- The program must never hold the whole file. It reads one line, decides, counts, and forgets the line. Here the lines come from the standard input, and the tests are small. On a real machine the same code can read a file of many gigabytes, because at any moment it holds one line, a few counters, and a set of numbers.
+- 'The program grows in four steps: counting the lines, checking each line and saying why it is wrong, finding bookings that appear twice, and statistics for the clean lines.'
+rules:
+- The input is a stream of lines that ends at the end of the input. There is no line with the number of lines. A line is at most 200 characters, and all characters are plain ASCII.
+- 'A booking line has four fields, separated by commas: `id,port,passengers,fare`. The id, the passengers and the fare are whole numbers made of digits only (no sign, no point, no spaces, at most nine digits) when they are valid. The port is one of `North Pier`, `Ash Bay`, `Old Mill`, `Stonehaven`, `Reed Point`, spelled exactly like this.'
+- A line that is empty, or has only spaces, is **blank**. It is not a booking, and it is never counted as an error.
+- A booking is **out of range** when the passengers are not 1 to 12, or the fare (in cents) is not 1 to 100000.
+- 'A line is rejected for the **first** reason that applies, in this order: the wrong number of fields, a field that is not a number (id, passengers or fare), an unknown port, a value out of range.'
+starter: |
+  use std::io::{self, BufRead};
+
+  fn main() {
+      let stdin = io::stdin();
+      let mut lines = 0;
+      for line in stdin.lock().lines() {
+          let _line = line.unwrap();
+          lines += 1;
+      }
+      println!("lines: {}", lines);
+  }
+stages:
+- id: lines
+  title: Count the lines
+  level: warm-up
+  concept: stream-lines
+  story: Monday morning. Before any rule is written, Halla wants to know how big the file is, and whether it has holes. You only read, and you hold one line at a time.
+  task: 'Read the standard input line by line. Print `lines: <n>` (every line, also the blank ones), `blank: <b>` (empty lines and lines of only spaces) and `longest: <k>`, the number of characters of the longest line, spaces included.'
+  hints:
+  - Which type gives you the lines of the input, one by one, without reading everything first?
+  - '`io::stdin().lock().lines()` gives one `Result<String, _>` for each line. Keep three counters outside of the loop.'
+  - '`line.trim().is_empty()` is true for an empty line and for a line of spaces. `line.len()` is the length of the line, and the line end is not a part of it.'
+  mustUse:
+  - pattern: \.lines\s*\(\)|read_line
+    say: The output may be right. Please read the input one line at a time, and do not keep all lines.
+  tests:
+  - stdin: |
+      1001,Ash Bay,3,450
+      1002,North Pier,2,300
+
+      1003,Reed Point,4,600
+      1001,Ash Bay,3,450
+      abc,Old Mill,1,100
+      1004,Harbour,2,200
+      1005,Stonehaven,13,900
+      1006,Stonehaven,5
+      1007,Old Mill,2,0
+      1008,Old Mill,6,1300
+      1009,Ash Bay,x,5
+    expect: |-
+      lines: 12
+      blank: 1
+      longest: 22
+    about: the first lines of the lesson, with one blank line
+  - stdin: ''
+    expect: |-
+      lines: 0
+      blank: 0
+      longest: 0
+    about: no input at all
+  - stdin: "  \n1,Ash Bay,2,300\n   7,Ash Bay,2,300  \n\n"
+    expect: |-
+      lines: 4
+      blank: 2
+      longest: 20
+    about: a line of spaces is blank; spaces count in the length of a line
+  - stdin: |-
+      1,Ash Bay,2,300
+      2,Old Mill,1,100
+    expect: |-
+      lines: 2
+      blank: 0
+      longest: 16
+    about: the last line has no line end
+    hidden: true
+  solution: |
+    use std::io::{self, BufRead};
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut lines = 0;
+        let mut blank = 0;
+        let mut longest = 0;
+        for line in stdin.lock().lines() {
+            let line = line.unwrap();
+            lines += 1;
+            if line.trim().is_empty() {
+                blank += 1;
+            }
+            if line.len() > longest {
+                longest = line.len();
+            }
+        }
+        println!("lines: {}", lines);
+        println!("blank: {}", blank);
+        println!("longest: {}", longest);
+    }
+  wrong:
+  - find: |2
+          for line in stdin.lock().lines() {
+              let line = line.unwrap();
+              lines += 1;
+    put: |2
+          for line in stdin.lock().lines() {
+              let line = line.unwrap();
+              if !line.is_empty() {
+                  lines += 1;
+              }
+    why: blank lines are not counted as lines
+  - find: if line.trim().is_empty() {
+    put: if line.is_empty() {
+    why: a line of spaces is not seen as blank
+  - find: |-
+      if line.len() > longest {
+                  longest = line.len();
+    put: |-
+      if line.trim().len() > longest {
+                  longest = line.trim().len();
+    why: the longest line is measured without its spaces
+  solutionNotes: Each line is read, looked at, and dropped. Only three counters live on, so the memory does not depend on the size of the file. The blank test uses `trim`, because a line of spaces is as empty as an empty line.
+- id: reasons
+  title: Why is a line wrong?
+  level: core
+  concept: result-and-question-mark
+  story: Now the rules. Halla does not only want to know that lines are wrong. They want to know why, so that they can tell the people who wrote them.
+  task: 'Keep the counts of the first stage, but print them as the first two lines, and check every line that is not blank. Print `valid: <v>`, then `wrong field count: <a>`, `not a number: <b>`, `unknown port: <c>` and `out of range: <d>`. A line is counted under the first reason that applies (see the rules). A valid line is counted only in `valid`.'
+  hints:
+  - 'Write one function that checks one line and returns a `Result`. The error says which reason. What type is a good error here: a text, or a small `enum`?'
+  - '`line.split('','').collect::<Vec<&str>>()` gives the fields. `fields[0].parse::<u32>()` gives a `Result`. `map_err(|_| Reject::Number)?` turns its error into yours.'
+  - 'Check in this order: `fields.len() != 4`, the three numbers, `PORTS.contains(&fields[1])`, then the ranges `(1..=12).contains(&passengers)` and `(1..=100000).contains(&fare)`. In `main`, a `match` on the result updates one counter.'
+  mustUse:
+  - pattern: enum\s+\w+
+    say: The output may be right. Please name the reasons with an `enum`, so that no reason can be mistaken for another.
+  - pattern: \?
+    say: Please use the `?` operator in the function that checks a line.
+  tests:
+  - stdin: |
+      1001,Ash Bay,3,450
+      1002,North Pier,2,300
+
+      1003,Reed Point,4,600
+      1001,Ash Bay,3,450
+      abc,Old Mill,1,100
+      1004,Harbour,2,200
+      1005,Stonehaven,13,900
+      1006,Stonehaven,5
+      1007,Old Mill,2,0
+      1008,Old Mill,6,1300
+      1009,Ash Bay,x,5
+    expect: |-
+      lines: 12
+      blank: 1
+      valid: 5
+      wrong field count: 1
+      not a number: 2
+      unknown port: 1
+      out of range: 2
+    about: one line of each kind
+  - stdin: |
+      1,Ash Bay,1,100
+      2,Old Mill,12,100000
+      3,Reed Point,6,5
+    expect: |-
+      lines: 3
+      blank: 0
+      valid: 3
+      wrong field count: 0
+      not a number: 0
+      unknown port: 0
+      out of range: 0
+    about: only valid lines, on the borders of the ranges
+  - stdin: |
+      1,Harbour,x,5
+      2,Harbour,0,5
+      3,Ash Bay,0
+      4,Ash Bay,0,0
+      5,Ash Bay,1,5,9
+    expect: |-
+      lines: 5
+      blank: 0
+      valid: 0
+      wrong field count: 2
+      not a number: 1
+      unknown port: 1
+      out of range: 1
+    about: 'the first reason wins: fields, number, port, range'
+  - stdin: "1,Ash Bay,13,100\n2,Ash Bay,3,100001\n3,Ash Bay,3,0\n  \n4,Ash Bay,-1,5\n5,Ash Bay,2.5,5\n6,ash bay,2,5\n"
+    expect: |-
+      lines: 7
+      blank: 1
+      valid: 0
+      wrong field count: 0
+      not a number: 2
+      unknown port: 1
+      out of range: 3
+    about: the borders of the ranges, a negative number, a decimal, a name in small letters
+    hidden: true
+  solution: |
+    use std::io::{self, BufRead};
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Reject {
+        Fields,
+        Number,
+        Port,
+        Range,
+    }
+
+    fn check(line: &str) -> Result<(), Reject> {
+        let fields: Vec<&str> = line.split(',').collect();
+        if fields.len() != 4 {
+            return Err(Reject::Fields);
+        }
+        let _id: u32 = fields[0].parse().map_err(|_| Reject::Number)?;
+        let passengers: u32 = fields[2].parse().map_err(|_| Reject::Number)?;
+        let fare: u32 = fields[3].parse().map_err(|_| Reject::Number)?;
+        if !PORTS.contains(&fields[1]) {
+            return Err(Reject::Port);
+        }
+        if !(1..=12).contains(&passengers) || !(1..=100000).contains(&fare) {
+            return Err(Reject::Range);
+        }
+        Ok(())
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut lines = 0;
+        let mut blank = 0;
+        let mut valid = 0;
+        let mut rejected = [0; 4];
+        for line in stdin.lock().lines() {
+            let line = line.unwrap();
+            lines += 1;
+            if line.trim().is_empty() {
+                blank += 1;
+                continue;
+            }
+            match check(&line) {
+                Ok(()) => valid += 1,
+                Err(Reject::Fields) => rejected[0] += 1,
+                Err(Reject::Number) => rejected[1] += 1,
+                Err(Reject::Port) => rejected[2] += 1,
+                Err(Reject::Range) => rejected[3] += 1,
+            }
+        }
+        println!("lines: {}", lines);
+        println!("blank: {}", blank);
+        println!("valid: {}", valid);
+        println!("wrong field count: {}", rejected[0]);
+        println!("not a number: {}", rejected[1]);
+        println!("unknown port: {}", rejected[2]);
+        println!("out of range: {}", rejected[3]);
+    }
+  wrong:
+  - find: if fields.len() != 4 {
+    put: if fields.len() < 4 {
+    why: a line with too many fields is accepted
+  - find: (1..=12).contains(&passengers)
+    put: (1..12).contains(&passengers)
+    why: a booking of 12 passengers is refused
+  - find: (1..=100000).contains(&fare)
+    put: (0..=100000).contains(&fare)
+    why: a fare of 0 is accepted
+  - find: 'let _id: u32 = fields[0].parse().map_err(|_| Reject::Number)?;'
+    put: 'let _id: u32 = fields[0].parse().unwrap_or(0);'
+    why: a booking number that is not a number is accepted
+  - find: if line.trim().is_empty() {
+    put: if line.is_empty() {
+    why: a line of spaces is checked like a booking
+  solutionNotes: 'The checker is a function that returns a `Result`, and the first failing step leaves it with `?`. The order of the checks is the order of the rules, so a line is counted once, under its first reason. The report adds up: the blank lines, the valid lines and the four reasons together are all the lines.'
+- id: duplicates
+  title: The same booking twice
+  level: core
+  concept: hash-set
+  story: The booking system sometimes sends a line twice. A model that learns from two copies counts one passenger twice, and a split can put the copies in two parts. Halla wants the second copy found.
+  task: 'Add the stage of the duplicates. A valid line whose id has been seen before in a valid line is a **duplicate**: count it under `duplicate: <k>` (a last line, after `out of range`), and not under `valid`. The first copy stays valid. A line that is rejected does not use up its id.'
+  hints:
+  - Which collection answers the question "have I seen this number before?" with one look?
+  - A `HashSet<u32>` holds the ids of the valid lines. Make it before the loop. Never print it, and never loop over it, because its order is not fixed.
+  - '`seen.insert(id)` gives `true` when the id is new and `false` when it was already there. Use it as the condition: new means `valid += 1`, otherwise `duplicate += 1`. Let the checker give the id back with `Ok(id)`.'
+  mustUse:
+  - pattern: HashSet|BTreeSet
+    say: The output may be right. Please remember the ids in a set, so that each look is one step and not a walk through all earlier lines.
+  tests:
+  - stdin: |
+      1001,Ash Bay,3,450
+      1002,North Pier,2,300
+
+      1003,Reed Point,4,600
+      1001,Ash Bay,3,450
+      abc,Old Mill,1,100
+      1004,Harbour,2,200
+      1005,Stonehaven,13,900
+      1006,Stonehaven,5
+      1007,Old Mill,2,0
+      1008,Old Mill,6,1300
+      1009,Ash Bay,x,5
+    expect: |-
+      lines: 12
+      blank: 1
+      valid: 4
+      wrong field count: 1
+      not a number: 2
+      unknown port: 1
+      out of range: 2
+      duplicate: 1
+    about: one repeated id
+  - stdin: |
+      5,Ash Bay,1,10
+      5,Ash Bay,1,10
+      5,Old Mill,2,20
+      6,Ash Bay,1,10
+    expect: |-
+      lines: 4
+      blank: 0
+      valid: 2
+      wrong field count: 0
+      not a number: 0
+      unknown port: 0
+      out of range: 0
+      duplicate: 2
+    about: an id three times
+  - stdin: |
+      7,Harbour,1,10
+      7,Ash Bay,1,10
+      8,Ash Bay,0,10
+      8,Ash Bay,1,10
+    expect: |-
+      lines: 4
+      blank: 0
+      valid: 2
+      wrong field count: 0
+      not a number: 0
+      unknown port: 1
+      out of range: 1
+      duplicate: 0
+    about: a line that is rejected does not use up its id
+  - stdin: |
+      1,Ash Bay,1,10
+      2,Ash Bay,1,10
+      1,Old Mill,3,30
+      2,Reed Point,3,30
+      3,Reed Point,3,30
+      3,Reed Point
+    expect: |-
+      lines: 6
+      blank: 0
+      valid: 3
+      wrong field count: 1
+      not a number: 0
+      unknown port: 0
+      out of range: 0
+      duplicate: 2
+    about: two repeated ids, one repeated line with too few fields
+    hidden: true
+  solution: |
+    use std::collections::HashSet;
+    use std::io::{self, BufRead};
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Reject {
+        Fields,
+        Number,
+        Port,
+        Range,
+    }
+
+    fn check(line: &str) -> Result<u32, Reject> {
+        let fields: Vec<&str> = line.split(',').collect();
+        if fields.len() != 4 {
+            return Err(Reject::Fields);
+        }
+        let id: u32 = fields[0].parse().map_err(|_| Reject::Number)?;
+        let passengers: u32 = fields[2].parse().map_err(|_| Reject::Number)?;
+        let fare: u32 = fields[3].parse().map_err(|_| Reject::Number)?;
+        if !PORTS.contains(&fields[1]) {
+            return Err(Reject::Port);
+        }
+        if !(1..=12).contains(&passengers) || !(1..=100000).contains(&fare) {
+            return Err(Reject::Range);
+        }
+        Ok(id)
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut lines = 0;
+        let mut blank = 0;
+        let mut valid = 0;
+        let mut duplicate = 0;
+        let mut rejected = [0; 4];
+        for line in stdin.lock().lines() {
+            let line = line.unwrap();
+            lines += 1;
+            if line.trim().is_empty() {
+                blank += 1;
+                continue;
+            }
+            match check(&line) {
+                Ok(id) => {
+                    if seen.insert(id) {
+                        valid += 1;
+                    } else {
+                        duplicate += 1;
+                    }
+                }
+                Err(Reject::Fields) => rejected[0] += 1,
+                Err(Reject::Number) => rejected[1] += 1,
+                Err(Reject::Port) => rejected[2] += 1,
+                Err(Reject::Range) => rejected[3] += 1,
+            }
+        }
+        println!("lines: {}", lines);
+        println!("blank: {}", blank);
+        println!("valid: {}", valid);
+        println!("wrong field count: {}", rejected[0]);
+        println!("not a number: {}", rejected[1]);
+        println!("unknown port: {}", rejected[2]);
+        println!("out of range: {}", rejected[3]);
+        println!("duplicate: {}", duplicate);
+    }
+  wrong:
+  - find: if seen.insert(id) {
+    put: if !seen.contains(&id) {
+    why: an id is never remembered, so no duplicate is found
+  - find: '                    duplicate += 1;'
+    put: '                    valid += 1;'
+    why: a duplicate is counted as valid
+  solutionNotes: '`insert` does two jobs in one step: it remembers the id and tells you whether it was new. The set holds ids and not lines, so the memory grows with the number of different bookings, and not with the size of the lines. An id of a rejected line is never inserted, because the id is only handed back by a line that passed all checks.'
+- id: statistics
+  title: Counts and statistics
+  level: stretch
+  required: false
+  concept: one-pass-statistics
+  story: The file is clean now. Halla wants the first numbers about it, and they want them from the same pass, because a second pass over ten years of lines would take as long again.
+  task: 'Keep the report of the third stage. After `duplicate`, print one line for each port, in the order `North Pier`, `Ash Bay`, `Old Mill`, `Stonehaven`, `Reed Point`: `<port>: bookings <b>, passengers <p>`, for the valid lines only. Then `passengers: <total>`, then `mean fare: <m>`, the total of the fares of the valid lines divided by their number, with two digits after the point, and last `busiest port: <port>`, the port with the most passengers (the first one in the list when two are equal). If there is no valid line, print `mean fare: none` and `busiest port: none`.'
+  hints:
+  - Which numbers can you keep while you read, so that you never need the lines again? A small array for each count, one number for the total of the fares.
+  - A `Booking` struct with the id, the port as a position in `PORTS`, the passengers and the fare. Then `bookings[booking.port] += 1;` and `passengers[booking.port] += booking.passengers;`. Add up the fares in a `u64`.
+  - The mean is `fares as f64 / valid as f64`, printed with `{:.2}`. For the busiest port, start with port 0 and change it only when another port has **more** passengers, so that a tie keeps the first.
+  tests:
+  - stdin: |
+      1001,Ash Bay,3,450
+      1002,North Pier,2,300
+
+      1003,Reed Point,4,600
+      1001,Ash Bay,3,450
+      abc,Old Mill,1,100
+      1004,Harbour,2,200
+      1005,Stonehaven,13,900
+      1006,Stonehaven,5
+      1007,Old Mill,2,0
+      1008,Old Mill,6,1300
+      1009,Ash Bay,x,5
+    expect: |-
+      lines: 12
+      blank: 1
+      valid: 4
+      wrong field count: 1
+      not a number: 2
+      unknown port: 1
+      out of range: 2
+      duplicate: 1
+      North Pier: bookings 1, passengers 2
+      Ash Bay: bookings 1, passengers 3
+      Old Mill: bookings 1, passengers 6
+      Stonehaven: bookings 0, passengers 0
+      Reed Point: bookings 1, passengers 4
+      passengers: 15
+      mean fare: 662.50
+      busiest port: Old Mill
+    about: the first lines of the lesson
+  - stdin: |
+      1,Harbour,1,10
+      2,Ash Bay,0,10
+      abc
+    expect: |-
+      lines: 3
+      blank: 0
+      valid: 0
+      wrong field count: 1
+      not a number: 0
+      unknown port: 1
+      out of range: 1
+      duplicate: 0
+      North Pier: bookings 0, passengers 0
+      Ash Bay: bookings 0, passengers 0
+      Old Mill: bookings 0, passengers 0
+      Stonehaven: bookings 0, passengers 0
+      Reed Point: bookings 0, passengers 0
+      passengers: 0
+      mean fare: none
+      busiest port: none
+    about: nothing is valid
+  - stdin: |
+      1,North Pier,4,100
+      2,Ash Bay,4,201
+      3,Old Mill,2,50
+      4,Reed Point,4,7
+    expect: |-
+      lines: 4
+      blank: 0
+      valid: 4
+      wrong field count: 0
+      not a number: 0
+      unknown port: 0
+      out of range: 0
+      duplicate: 0
+      North Pier: bookings 1, passengers 4
+      Ash Bay: bookings 1, passengers 4
+      Old Mill: bookings 1, passengers 2
+      Stonehaven: bookings 0, passengers 0
+      Reed Point: bookings 1, passengers 4
+      passengers: 14
+      mean fare: 89.50
+      busiest port: North Pier
+    about: 'a tie for the busiest port: the first one in the list wins'
+  - stdin: |
+      10,Stonehaven,12,99999
+      11,Stonehaven,12,100000
+      12,Ash Bay,3,1
+      11,Reed Point,12,1
+    expect: |-
+      lines: 4
+      blank: 0
+      valid: 3
+      wrong field count: 0
+      not a number: 0
+      unknown port: 0
+      out of range: 0
+      duplicate: 1
+      North Pier: bookings 0, passengers 0
+      Ash Bay: bookings 1, passengers 3
+      Old Mill: bookings 0, passengers 0
+      Stonehaven: bookings 2, passengers 24
+      Reed Point: bookings 0, passengers 0
+      passengers: 27
+      mean fare: 66666.67
+      busiest port: Stonehaven
+    about: large fares, and a repeated id that is not counted again
+    hidden: true
+  solution: |
+    use std::collections::HashSet;
+    use std::io::{self, BufRead};
+
+    const PORTS: [&str; 5] = ["North Pier", "Ash Bay", "Old Mill", "Stonehaven", "Reed Point"];
+
+    enum Reject {
+        Fields,
+        Number,
+        Port,
+        Range,
+    }
+
+    struct Booking {
+        id: u32,
+        port: usize,
+        passengers: u32,
+        fare: u32,
+    }
+
+    fn parse(line: &str) -> Result<Booking, Reject> {
+        let fields: Vec<&str> = line.split(',').collect();
+        if fields.len() != 4 {
+            return Err(Reject::Fields);
+        }
+        let id: u32 = fields[0].parse().map_err(|_| Reject::Number)?;
+        let passengers: u32 = fields[2].parse().map_err(|_| Reject::Number)?;
+        let fare: u32 = fields[3].parse().map_err(|_| Reject::Number)?;
+        let port = PORTS.iter().position(|p| *p == fields[1]).ok_or(Reject::Port)?;
+        if !(1..=12).contains(&passengers) || !(1..=100000).contains(&fare) {
+            return Err(Reject::Range);
+        }
+        Ok(Booking { id, port, passengers, fare })
+    }
+
+    fn main() {
+        let stdin = io::stdin();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut lines = 0;
+        let mut blank = 0;
+        let mut valid = 0;
+        let mut duplicate = 0;
+        let mut rejected = [0; 4];
+        let mut bookings = [0; 5];
+        let mut passengers = [0; 5];
+        let mut fares: u64 = 0;
+        for line in stdin.lock().lines() {
+            let line = line.unwrap();
+            lines += 1;
+            if line.trim().is_empty() {
+                blank += 1;
+                continue;
+            }
+            match parse(&line) {
+                Ok(booking) => {
+                    if seen.insert(booking.id) {
+                        valid += 1;
+                        bookings[booking.port] += 1;
+                        passengers[booking.port] += booking.passengers;
+                        fares += booking.fare as u64;
+                    } else {
+                        duplicate += 1;
+                    }
+                }
+                Err(Reject::Fields) => rejected[0] += 1,
+                Err(Reject::Number) => rejected[1] += 1,
+                Err(Reject::Port) => rejected[2] += 1,
+                Err(Reject::Range) => rejected[3] += 1,
+            }
+        }
+        println!("lines: {}", lines);
+        println!("blank: {}", blank);
+        println!("valid: {}", valid);
+        println!("wrong field count: {}", rejected[0]);
+        println!("not a number: {}", rejected[1]);
+        println!("unknown port: {}", rejected[2]);
+        println!("out of range: {}", rejected[3]);
+        println!("duplicate: {}", duplicate);
+        for (port, name) in PORTS.iter().enumerate() {
+            println!("{}: bookings {}, passengers {}", name, bookings[port], passengers[port]);
+        }
+        println!("passengers: {}", passengers.iter().sum::<u32>());
+        if valid == 0 {
+            println!("mean fare: none");
+            println!("busiest port: none");
+        } else {
+            println!("mean fare: {:.2}", fares as f64 / valid as f64);
+            let mut busiest = 0;
+            for port in 1..PORTS.len() {
+                if passengers[port] > passengers[busiest] {
+                    busiest = port;
+                }
+            }
+            println!("busiest port: {}", PORTS[busiest]);
+        }
+    }
+  wrong:
+  - find: if passengers[port] > passengers[busiest] {
+    put: if passengers[port] >= passengers[busiest] {
+    why: with a tie, the last port wins
+  - find: fares += booking.fare as u64;
+    put: fares += booking.passengers as u64;
+    why: the passengers are added up as if they were fares
+  - find: fares as f64 / valid as f64
+    put: fares as f64 / lines as f64
+    why: the mean fare is divided by all lines
+  - find: passengers[booking.port] += booking.passengers;
+    put: passengers[booking.port] += 1;
+    why: the passengers of a port are counted as bookings
+  solutionNotes: 'Everything is a counter or a sum, so one pass is enough, and the memory stays small. The mean is the total of the fares divided by the number of valid lines. The busiest port uses `>` and not `>=`, so that a tie keeps the first port of the list. A file with no valid line must not divide by zero: it prints `none`.'
+debrief:
+  idea: 'The program is **one pass with a few small memories**. Each line is read, checked by one function that returns a `Result`, counted, and dropped. What stays is only what the report needs: a counter for each reason, a set of ids, and the sums for the statistics. Because nothing depends on the number of lines except the set of ids, the same program works for a file of a thousand lines and for a file of a thousand million lines. The order of the reasons is a rule, and the `?` operator makes that rule easy to read: the first step that fails ends the check.'
+  cost: 'The set of ids is the one part that grows. Ten years of bookings may have fifty million different ids, and a `HashSet<u32>` of that size needs roughly a gigabyte. If the memory is not enough, the ids can be sorted outside the program, or the file can be cut into parts by the first digits of the id and each part cleaned on its own. The time is small: each line costs a fixed number of steps, and the set answers in one step on average. Reading is usually the slow part, because the disk is slower than the processor.'
+  other:
+  - title: Read the whole file into one String
+    text: '`read_to_string` is shorter, and for a small file it is fine. For a big file it needs the memory of the whole file at once, and the program may be stopped by the system. A loop over `lines()` costs three more lines and has no such limit.'
+  - title: Collect the valid lines into a Vec and analyse them later
+    text: Clean code often looks like this, and it is easy to read. It also holds every valid booking in memory at the same time. One pass with counters needs a tiny part of that memory, and gives the same numbers.
+  - title: A sorted file and `dedup`
+    text: If the file is sorted by id, a duplicate is always next to its first copy, and the program needs to remember only the last id. Then the set is not needed at all. The price is the sorting, and the sorting needs its own memory or a tool that does it on disk.
+  mistakes:
+  - Reading everything into a `Vec` or a `String` first. It works on the tests and stops on the real file.
+  - Counting a blank line as an error, or forgetting that a line of spaces is blank. The report then does not add up.
+  - Putting an id into the set before the line has passed all the checks. A rejected line then makes the good line with the same id a duplicate.
+  - Printing from a `HashSet` or a `HashMap` directly. Its order changes from run to run.
+  - Dividing by the number of valid lines when there is none. With `f64` the result is `NaN`, and the report shows it as if it were a number.
+  spot: 'Every company that collects records has such a file: bookings, sensor readings, log lines, orders, payments. A cleaning pass that counts why lines are rejected is usually the first program that anybody writes, and its report is often the first time the owners learn how their data really looks. The same one-pass idea is behind many log tools and database loaders.'

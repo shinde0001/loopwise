@@ -1,0 +1,405 @@
+id: summarising-large-files
+title: "Summarising a large file in one pass"
+tagline: "A count, a mean, the extremes, a table for each port and the best days: keep a few numbers, update them with every line, and the file is not needed after the last line."
+minutes: 30
+concepts: [one-pass, running-state, mean-and-extremes, map-of-keys, top-list]
+requires: [reading-large-files]
+goals:
+  - Say what the state of a summary is, and why its size decides the memory
+  - Keep a count, a sum, the smallest and the largest value, and divide the mean as `f64`
+  - Count and total for each key with a `BTreeMap`, and say when the number of keys makes it too large
+  - Keep only the best three values, and find the busiest day of a sorted file without a table of days
+example:
+  output: |
+    bookings: 109500
+    tickets: 383165
+    mean per booking: 3.50
+    smallest: 1, largest: 6
+    Ash Bay: 21733 bookings, 76272 tickets
+    North Pier: 21973 bookings, 76901 tickets
+    Old Mill: 22088 bookings, 76956 tickets
+    Reed Point: 21873 bookings, 76744 tickets
+    Stonehaven: 21833 bookings, 76292 tickets
+    busiest day: 1252 with 136 tickets
+
+  lines:
+    "1": "Brings in `BTreeMap`, a table whose keys are kept in order."
+    "3": "The five ports."
+    "5": "The made-up booking file, the same as in the last lesson. It makes its lines when they are asked for."
+    "6": "The number of the next booking."
+    "7": "How many bookings the file has."
+    "8": "The state of the number generator."
+    "11": "A struct that implements `Iterator` can be used in a `for` loop."
+    "12": "Each item is a `String`: one line."
+    "14": "`next` gives the next line, or `None` at the end."
+    "15": "All lines have been given."
+    "16": "`None` ends the loop."
+    "18": "Moves the generator on one step."
+    "19": "A port, picked from the high bits of the state."
+    "20": "One to six tickets."
+    "21": "Thirty bookings for each day."
+    "22": "The next call makes the next booking."
+    "23": "The three parts together as one line: day, port and tickets."
+    "27": "Lets a `Day` be copied like a number, so that `busiest = today` copies it."
+    "28": "A day, as the program sees it while it reads."
+    "29": "Its number."
+    "30": "The tickets that were counted for it so far."
+    "33": "The program begins here."
+    "34": "The file: 109,500 bookings, as in the last lesson."
+    "35": "State: the number of bookings so far."
+    "36": "State: the number of tickets so far."
+    "37": "State: the smallest booking. It starts at the largest `u64`, so that every booking is smaller."
+    "38": "State: the largest booking. It starts at 0, so that every booking is larger."
+    "39": "State: a count and a total for each port. The key is the name, the value is a pair."
+    "40": "State: the day that is being read. Day 0 does not exist, so the first line starts a new day."
+    "41": "State: the best day so far. It starts as a copy of `today`."
+    "43": "One line after the other, until the generator is empty."
+    "44": "Cuts the line at the commas."
+    "45": "The first part, the day, as a number."
+    "46": "The third part, the tickets of this booking, as a number."
+    "48": "One more booking."
+    "49": "Adds its tickets to the total."
+    "50": "Keeps the smaller of the two numbers."
+    "51": "Keeps the larger of the two numbers."
+    "52": "Finds the place of this port in the table, and makes it with `(0, 0)` if it is new."
+    "53": "One more booking for this port."
+    "54": "Its tickets for this port."
+    "56": "A new day has begun: the one that was being counted is finished."
+    "57": "If the finished day had more tickets than the best so far..."
+    "58": "...it becomes the best."
+    "60": "Start the new day with 0 tickets."
+    "62": "Add the tickets of this booking to the day that is being read."
+    "64": "The last day has no day after it to finish it, so it is compared here."
+    "65": "It may be the best one."
+    "68": "The count."
+    "69": "The total."
+    "70": "The mean: both numbers become `f64` before they are divided. `{:.2}` prints two decimals."
+    "71": "The extremes."
+    "72": "Goes through the table in the order of the keys. `(port, (count, sum))` takes the pair apart."
+    "73": "One line for each port."
+    "75": "The busiest day."
+demos:
+  count-by-port: { output: "Ash Bay: 3\nOld Mill: 2\nReed Point: 1\n" }
+  how-many-keys: { output: "lines: 109500\ndifferent ports: 5\ndifferent days: 3650\n" }
+  integer-mean: { output: "3\n3.50\n" }
+  min-max: { output: "saw 3: smallest 3, largest 3\nsaw 5: smallest 3, largest 5\nsaw 1: smallest 1, largest 5\nsaw 6: smallest 1, largest 6\nsaw 2: smallest 1, largest 6\n" }
+  running-mean: { output: "after 1: sum 3, mean 3.00\nafter 2: sum 8, mean 4.00\nafter 3: sum 9, mean 3.00\nafter 4: sum 15, mean 3.75\nafter 5: sum 17, mean 3.40\n" }
+  small-total: { fails: overflow }
+  top-three: { output: "after 40: [40]\nafter 12: [40, 12]\nafter 55: [55, 40, 12]\nafter 31: [55, 40, 31]\nafter 55: [55, 55, 40]\nafter 8: [55, 55, 40]\nafter 47: [55, 55, 47]\n" }
+  write-it: { output: "day 1: 9 tickets\nday 2: 7 tickets\nday 3: 12 tickets\n" }
+asks:
+  - id: open-guess
+    type: choice
+    concept: one-pass
+    prompt: "Which of these can be known after one pass over the file, with only a few numbers in memory?"
+    options:
+      - { text: "The total of tickets, the largest booking, and the tickets of each port", correct: true }
+      - { text: "Whether two bookings in the whole file are exactly the same as each other", why: "To compare a line with every earlier line, the program must remember the earlier lines. How many are there?", mistake: needs-all-lines }
+      - { text: "The exact middle value of all bookings when they are sorted", why: "To find the middle, the values must be sorted, and sorting needs all of them. Is that a few numbers?", mistake: needs-all-lines }
+      - { text: "Nothing at all, because every answer needs the whole file first", why: "A total only needs the total so far. Does it need the lines that were already added?", mistake: needs-all-lines }
+    explain: "A total, a largest value and a table of five ports are all small states that change a little with every line. Comparing every line with every other line, or sorting, needs the lines themselves."
+  - id: mean-after
+    type: output
+    concept: running-state
+    prompt: "What appears?"
+    code: |
+      fn main() {
+          let tickets = [2, 7, 4, 3];
+          let mut count = 0;
+          let mut sum = 0;
+          for n in tickets {
+              count += 1;
+              sum += n;
+          }
+          println!("{:.2}", sum as f64 / count as f64);
+      }
+    answer: "4.00"
+    hint: Add the numbers, then divide by how many there are.
+    explain: "2 + 7 + 4 + 3 is 16, and 16 divided by 4 is 4. The `{:.2}` prints two decimals, so the output is `4.00`."
+  - id: start-values
+    type: choice
+    concept: mean-and-extremes
+    prompt: "The smallest booking starts at `u32::MAX` and not at 0. Why?"
+    options:
+      - { text: "Every real booking is smaller than it, so the first booking replaces it", correct: true }
+      - { text: "Because bookings are never zero, and the start must be larger than zero", why: "The start must be larger than every booking, not just zero. What happens with a booking of 200?", mistake: start-at-zero }
+      - { text: "Because `u32::MAX` is the usual value of a smallest number in Rust", why: "A start value is a choice of the program, and has a reason. What would happen with another start?", mistake: start-at-zero }
+      - { text: "Because 0 cannot be used with `min`", why: "`min` works with 0 too. What would then be the result for bookings that are all above 0?", mistake: start-at-zero }
+    explain: "The smallest-so-far must lose against the first real value. If it started at 0, nothing would ever be smaller, and the answer would be 0 for every file."
+  - id: fill-entry
+    type: blank
+    concept: map-of-keys
+    prompt: "Fill the gap, so that a port that has not been seen yet starts with a count of 0."
+    code: |
+      use std::collections::BTreeMap;
+
+      fn main() {
+          let ports = ["Ash Bay", "Old Mill", "Ash Bay"];
+          let mut count: BTreeMap<&str, u32> = BTreeMap::new();
+          for port in ports {
+              *count.entry(port).or_insert(____) += 1;
+          }
+          println!("{}", count["Ash Bay"]);
+      }
+    accept: ["0"]
+    hint: Which number is right for a count before the first one?
+    explain: "`or_insert(0)` makes the place with 0 if the key is new, and then `+= 1` counts this one. The program prints `2`."
+  - id: key-count
+    type: blank
+    concept: map-of-keys
+    prompt: "The booking file has 50 million lines, and each line names one of the five ports. How many places does the table of ports have at the end? Type the number."
+    accept: ["5", "five"]
+    hint: The table has one place for each different port.
+    explain: "The table grows with the number of different keys, and there are five ports. The 50 million lines only change the numbers inside."
+  - id: memory-keys
+    type: choice
+    concept: map-of-keys
+    prompt: "Which table is most likely to grow with the size of the file?"
+    options:
+      - { text: "Tickets for each of the five ports of the company", why: "The Lake Line has five ports. Does the table grow when the file does?", mistake: keys-grow-slowly }
+      - { text: "Tickets for each day of the ten years", why: "Ten years have 3650 days, however many bookings there are. Is that large?", mistake: keys-grow-slowly }
+      - { text: "Tickets for each booking number, when each line has its own number", correct: true }
+      - { text: "Bookings for each number of tickets, from 1 to 6, on a line", why: "There are only six places in such a table.", mistake: keys-grow-slowly }
+    explain: "A key that is different on every line gives a table with one place for every line, which is the whole file again. Ports, days and ticket counts have few different values."
+  - id: sorted-run
+    type: choice
+    concept: top-list
+    prompt: "How can the program find the busiest day while it keeps only the current day in memory?"
+    options:
+      - { text: "The file is in day order, so a day is finished when the number changes", correct: true }
+      - { text: "It reads the whole file twice, and then it compares the two", why: "Two passes would work, but they are not what the example does. What does it use instead?", mistake: sorted-needed }
+      - { text: "It keeps every day in a table, and looks at the table at the end", why: "A table holds every day. The example keeps only one record.", mistake: sorted-needed }
+      - { text: "It guesses from the first thousand lines of the file, and stops there", why: "A guess can miss the busiest day. The example reads every line.", mistake: sorted-needed }
+    explain: "Because all bookings of one day come together, the program knows that a day is complete as soon as a new day number appears. Then it compares the finished day with the best so far and forgets it."
+  - id: mean-trap
+    type: choice
+    concept: mean-and-extremes
+    prompt: "`tickets` is 383165 and `bookings` is 109500, both `u64`. What does `tickets / bookings` give?"
+    options:
+      - { text: "3.499...", why: "A division of two whole numbers has no fraction. Which type does the result have?", mistake: integer-division }
+      - { text: "3, because the fraction is dropped", correct: true }
+      - { text: "4, because it is rounded", why: "Integer division cuts off the fraction. It does not round.", mistake: integer-division }
+      - { text: "An error, because the numbers do not divide evenly", why: "Rust divides whole numbers without any complaint. What does it do with the rest?", mistake: integer-division }
+    explain: "With two whole numbers, Rust gives a whole number and drops the rest. Write `tickets as f64 / bookings as f64` to keep the fraction."
+  - id: total-type
+    type: choice
+    concept: mean-and-extremes
+    prompt: "A program adds the tickets of a hundred thousand bookings into a `u8` total. What happens in this course, where overflow is checked?"
+    options:
+      - { text: "The total is 255 at the end, because that is the largest `u8`", why: "That would be saturating addition, which the program did not ask for.", mistake: type-too-small }
+      - { text: "The total starts again at 0 each time it passes 255, and the program goes on", why: "That would be wrapping addition, which has to be asked for by name.", mistake: type-too-small }
+      - { text: "The program stops with a panic as soon as the total passes 255", correct: true }
+      - { text: "Rust refuses to build the program", why: "The numbers come in at run time, so the compiler cannot see the overflow.", mistake: type-too-small }
+    explain: "A checked addition that does not fit is a panic. A `u64` total has room for any real file, so use it for sums."
+  - id: median
+    type: choice
+    concept: one-pass
+    prompt: "Halla asks for the exact median of ten years of bookings: the middle value when all are sorted. What is the honest answer?"
+    options:
+      - { text: "A few numbers are not enough: it needs all values, a second pass, or an approximation", correct: true }
+      - { text: "Keep the largest and the smallest, and the middle is halfway between the two", why: "Try it with the values 1, 1, 1 and 9. Is the middle of 1 and 9 the middle value?", mistake: median-is-midpoint }
+      - { text: "Keep the mean, because the mean is always the same number as the median", why: "The mean and the median are different numbers. Think of 1, 1, 1 and 9.", mistake: median-is-midpoint }
+      - { text: "It cannot be done at all, however much memory the computer has", why: "It can be done: the program needs more memory, or more passes.", mistake: median-is-midpoint }
+    explain: "The middle value depends on the order of all values. A summary that keeps only a few numbers cannot give it exactly. You can read the file twice, or count values in buckets and accept a small error."
+  - id: top-output
+    type: output
+    concept: top-list
+    prompt: "A list keeps the best two values. What appears?"
+    code: |
+      fn main() {
+          let mut best: Vec<u32> = Vec::new();
+          for t in [5, 9, 2, 9, 7] {
+              best.push(t);
+              best.sort();
+              best.reverse();
+              best.truncate(2);
+          }
+          println!("{:?}", best);
+      }
+    answer: "[9, 9]"
+    hint: Equal values are two separate entries.
+    explain: "After each value the list is sorted from large to small and cut to two. The two nines are the best, and 7 comes third. So the list is `[9, 9]`."
+  - id: order-summary
+    type: order
+    concept: running-state
+    prompt: "Put the lines in the right order, so that the program prints the mean with two decimals. One line does not belong."
+    lines:
+      - "let tickets = [3, 5, 1, 6, 2];"
+      - "let sum: u32 = tickets.iter().sum();"
+      - "let mean = sum as f64 / tickets.len() as f64;"
+      - "println!(\"{:.2}\", mean);"
+    extra:
+      - "let mean = sum / tickets.len() as f64;"
+    hint: Each line uses a name that an earlier line makes.
+    explain: "The numbers come first, then their sum, then the mean, then the print. The extra line divides a whole number by an `f64`, which Rust refuses. Both sides need the same type."
+  - id: bug-min
+    type: bug
+    concept: mean-and-extremes
+    prompt: "The smallest of the bookings 3, 5, 1 and 6 is 1, but the program prints 0. Choose the line with the mistake."
+    code: |
+      fn main() {
+          let tickets = [3, 5, 1, 6];
+          let mut smallest: u32 = 0;
+          for n in tickets {
+              smallest = smallest.min(n);
+          }
+          println!("{}", smallest);
+      }
+    line: 3
+    hint: "Can any booking be smaller than the start value?"
+    explain: "The start 0 is smaller than every booking, so `min` always keeps 0. Start with `u32::MAX`, a value that every booking beats."
+check:
+  - id: c-pass
+    type: choice
+    concept: one-pass
+    prompt: "Which question can be answered in one pass, with a few numbers in memory?"
+    options:
+      - { text: "Whether any two of fifty million bookings are exactly equal", why: "Each line would have to be compared with every earlier line, so they must all be remembered.", mistake: needs-all-lines }
+      - { text: "How large the largest booking is", correct: true }
+      - { text: "Which customer, out of ten million, has the most bookings", why: "That needs a count for each of ten million customers, so the state is as large as the customers.", mistake: keys-grow-slowly }
+      - { text: "The exact middle value of all bookings", why: "The middle depends on the order of all values.", mistake: median-is-midpoint }
+    explain: "The largest value so far is one number, and each line can only keep it or replace it. The other questions need the lines themselves, or a state as large as the data."
+  - id: c-max
+    type: output
+    concept: mean-and-extremes
+    prompt: "What are the largest value and the count?"
+    code: |
+      fn main() {
+          let mut largest: i32 = 0;
+          let mut count = 0;
+          for n in [4, 6, 2, 5, 1] {
+              largest = largest.max(n);
+              count += 1;
+          }
+          println!("{} {}", largest, count);
+      }
+    answer: "6 5"
+    hint: The output has the largest value first, then the count.
+    explain: "The largest value that was seen is 6, and there were five values."
+  - id: c-start
+    type: blank
+    concept: mean-and-extremes
+    prompt: "Fill the gap with a start value that every booking beats, so that the largest booking can be found."
+    code: |
+      fn main() {
+          let mut largest: u32 = ____;
+          for n in [3, 7, 5] {
+              largest = largest.max(n);
+          }
+          println!("{}", largest);
+      }
+    accept: ["0", "u32::MIN"]
+    hint: The start must lose against every real value.
+    explain: "For the largest value, the start is the smallest possible number: 0 for a `u32`. The first real value is at least as large and replaces it. The program prints `7`."
+  - id: c-keys
+    type: choice
+    concept: map-of-keys
+    prompt: "When does a map from customer to tickets become a memory problem?"
+    options:
+      - { text: "When the file has many lines, even if there are only a few customers", why: "A map has one place for each customer. Do the lines count?", mistake: keys-grow-slowly }
+      - { text: "When there are very many different customers", correct: true }
+      - { text: "Always, because maps are slow", why: "A map with a few places is small and fast.", mistake: keys-grow-slowly }
+      - { text: "Never, because Rust frees the memory by itself", why: "Memory that is still in use is not freed. The map is in use.", mistake: keys-grow-slowly }
+    explain: "The memory of a table grows with the number of different keys. Many lines with few keys cost little. Few lines with unique keys cost as much as the lines."
+  - id: c-bug
+    type: bug
+    concept: mean-and-extremes
+    prompt: "Seven tickets in two bookings should give a mean of 3.5, but the program prints 3. Choose the line with the mistake."
+    code: |
+      fn main() {
+          let tickets: u64 = 7;
+          let bookings: u64 = 2;
+          let mean = tickets / bookings;
+          println!("{}", mean);
+      }
+    line: 4
+    hint: What type does a division of two whole numbers have?
+    explain: "A division of two whole numbers is a whole number. Write `tickets as f64 / bookings as f64`, and print it with `{:.2}` for `3.50`."
+  - id: c-words
+    type: output
+    concept: map-of-keys
+    prompt: "Which lines are printed, in which order?"
+    code: |
+      use std::collections::BTreeMap;
+
+      fn main() {
+          let words = ["b", "a", "b"];
+          let mut count = BTreeMap::new();
+          for w in words {
+              *count.entry(w).or_insert(0) += 1;
+          }
+          for (w, n) in &count {
+              println!("{}: {}", w, n);
+          }
+      }
+    answer: "a: 1\nb: 2"
+    hint: A `BTreeMap` goes through its keys in order.
+    explain: "The keys are kept in order, so `a` comes before `b`, although `b` came first in the list. `b` was counted twice."
+  - id: c-median
+    type: choice
+    concept: one-pass
+    prompt: "What can you do if you really need the exact median of a file that does not fit into memory?"
+    options:
+      - { text: "Read the file twice, or count the values in buckets and accept a small error", correct: true }
+      - { text: "Keep only the first thousand values of the file, and use them", why: "A part of the file may be quite different from the rest.", mistake: sample-is-all }
+      - { text: "Use the mean instead of it and call that number the median", why: "They are different numbers, and the report would say something false.", mistake: median-is-midpoint }
+      - { text: "Make the file smaller by deleting the biggest values from it", why: "That changes the answer that was asked for.", mistake: sample-is-all }
+    explain: "An exact answer needs more than one pass or more memory. A close answer from buckets is often good enough, if the report says that it is an approximation."
+exercises:
+  - id: min-max-mean
+    title: Count, extremes and mean
+    level: warm-up
+    concept: mean-and-extremes
+    story: "Pim has the tickets of each booking, one number on each line, and wants four numbers about them."
+    task: "Read whole numbers from the keyboard, one on each line, until the input ends (at least one line). Print four lines: `count: N`, `min: A`, `max: B` and `mean: M` with two decimals. Do not keep the numbers in a list."
+    hints:
+      - "Which numbers must the program remember between two lines?"
+      - "A count, a sum, the smallest (start at `u64::MAX`) and the largest (start at 0). Update them in the loop."
+      - "`println!(\"mean: {:.2}\", sum as f64 / count as f64);`"
+    mustUse:
+      - { pattern: "as\\s+f64", say: "The output is right. Please divide as `f64`, so that the fraction is kept." }
+    tests:
+      - { stdin: "3\n5\n1\n", expect: "count: 3\nmin: 1\nmax: 5\nmean: 3.00", about: "three numbers" }
+      - { stdin: "7\n", expect: "count: 1\nmin: 7\nmax: 7\nmean: 7.00", about: "a single number" }
+      - { stdin: "10\n20\n30\n41\n", expect: "count: 4\nmin: 10\nmax: 41\nmean: 25.25", hidden: true, about: "a mean with a fraction" }
+    solutionNotes: "Four numbers are the whole state. The smallest starts at the largest `u64` and the largest at 0, so that the first value replaces both. The mean is divided as `f64`."
+  - id: per-port
+    title: A report for each port
+    level: core
+    concept: map-of-keys
+    story: "Halla wants the number of bookings and the tickets for each port, with the ports in alphabetical order."
+    task: "Read lines `day,port,tickets` until the input ends. All lines are good. Print one line for each port that appears, in alphabetical order: `Ash Bay: 2 bookings, 7 tickets`."
+    hints:
+      - "One place for each port, with two numbers in it. Which collection has keys in order?"
+      - "`BTreeMap<String, (u32, u32)>`, and `entry(port).or_insert((0, 0))` gives the place of a port."
+      - "`let entry = per_port.entry(parts[1].to_string()).or_insert((0, 0)); entry.0 += 1; entry.1 += tickets;`"
+    mustUse:
+      - { pattern: "BTreeMap", say: "The output is right. Please keep the ports in a `BTreeMap`, so that they come out in order." }
+    tests:
+      - { stdin: "1,Ash Bay,3\n1,Old Mill,2\n2,Ash Bay,4\n", expect: "Ash Bay: 2 bookings, 7 tickets\nOld Mill: 1 bookings, 2 tickets", about: "two ports" }
+      - { stdin: "5,Reed Point,1\n", expect: "Reed Point: 1 bookings, 1 tickets", about: "one booking" }
+      - { stdin: "1,Stonehaven,2\n1,Ash Bay,6\n2,Stonehaven,3\n2,North Pier,1\n3,Ash Bay,1\n", expect: "Ash Bay: 2 bookings, 7 tickets\nNorth Pier: 1 bookings, 1 tickets\nStonehaven: 2 bookings, 5 tickets", hidden: true, about: "ports come out in alphabetical order, not in the order of the input" }
+    solutionNotes: "A `BTreeMap` gives the ports in alphabetical order, and `entry` makes a place with zeros for a new port. Its size depends on the number of ports, not on the number of lines."
+  - id: top-three
+    title: The three busiest days
+    level: stretch
+    required: false
+    concept: top-list
+    story: "The file is in the order of the days, and holds several bookings for each day. Halla wants the three busiest days, and the program must not keep a table of days."
+    task: "Read lines `day,tickets` in the order of the days until the input ends. Add up the tickets of each day, and keep only the best three days (more tickets first; with equal tickets the earlier day first). Print them as `top 1: day 2, 20 tickets`, and so on. If there are fewer than three days, print as many as there are."
+    hints:
+      - "When is a day finished? And what is the only thing that you keep about the days that are finished?"
+      - "Keep the current day and its total. When the day number changes, push the finished day into a list, sort it, and cut it to three entries."
+      - "`best.sort_by_key(|&(day, tickets)| (std::cmp::Reverse(tickets), day)); best.truncate(3);` Do not forget the last day after the loop."
+    tests:
+      - { stdin: "1,5\n1,4\n2,20\n3,3\n3,4\n3,5\n4,7\n5,12\n", expect: "top 1: day 2, 20 tickets\ntop 2: day 3, 12 tickets\ntop 3: day 5, 12 tickets", about: "a tie between day 3 and day 5" }
+      - { stdin: "1,2\n2,9\n", expect: "top 1: day 2, 9 tickets\ntop 2: day 1, 2 tickets", about: "fewer than three days" }
+      - { stdin: "1,10\n2,10\n3,10\n4,10\n5,3\n", expect: "top 1: day 1, 10 tickets\ntop 2: day 2, 10 tickets\ntop 3: day 3, 10 tickets", hidden: true, about: "four equal days: the earlier ones win" }
+    solutionNotes: "The state is the current day, its total, and a list that never has more than three entries. The last day has no following day to finish it, so it is added after the loop. Sorting by the pair (tickets reversed, day) gives the tie rule."
+ownWords:
+  prompt: "Pim asks: \"How can the program give the report for ten years, when it never holds the file?\" Explain it with the state, the table of ports and the busiest day."
+  model: "A summary in one pass keeps a small state and updates it with every line. For the mean it keeps a count and a sum and divides at the end as f64. For the extremes it keeps two numbers, starting with values that every real number beats. For each port a BTreeMap keeps a count and a total, and it stays small because there are only five ports. The best three days are a short list that is sorted and cut after each day. Because the file is in the order of the days, a day is finished when the number changes, so only the current day is kept. Questions that need all values, like the exact median, cannot be answered this way."
+references:
+  - { title: "std::collections::BTreeMap", url: "https://doc.rust-lang.org/std/collections/struct.BTreeMap.html" }
+  - { title: "std::iter::Iterator", url: "https://doc.rust-lang.org/std/iter/trait.Iterator.html" }
+  - { title: "The Rust Programming Language: Storing Keys with Associated Values in Hash Maps", url: "https://doc.rust-lang.org/book/ch08-03-hash-maps.html" }

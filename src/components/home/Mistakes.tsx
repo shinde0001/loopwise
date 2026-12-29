@@ -20,7 +20,7 @@ export function Mistakes({ items }: { items: Mistake[] }) {
           <p className="what">Line {m.line}: {m.say}.</p>
           <p>{m.why}</p>
           <p><b>Try this:</b> <Inline>{m.fix}</Inline></p>
-          <CodeView code={m.code} active={m.line} label="The program with the mistake" />
+          <CodeView code={m.code} language={m.language ?? "c"} active={m.line} label="The program with the mistake" />
         </div>
       </div>
     </div>

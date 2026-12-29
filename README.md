@@ -8,17 +8,15 @@ Loopwise is a learning platform for C, C++, Python, Bash and Rust. It is made fo
 
 ## Courses
 
-| Language | Beginner | Intermediate | Advanced | AI & Real Work | Projects and challenges |
-|---|---|---|---|---|---|
-| **C** | 41 lessons | 36 lessons | 31 lessons | 35 lessons | 19 |
-| **C++** | 41 lessons | 37 lessons | 36 lessons | 39 lessons | 21 |
-| **Python** | 42 lessons | 38 lessons | 31 lessons | 41 lessons | 25 |
-| **Bash** | 33 lessons | 33 lessons | 23 lessons | 15 lessons | 23 |
-| **Rust** | 40 lessons | 36 lessons | 30 lessons | 33 lessons | 13 |
+| Language | Beginner | Intermediate | Advanced | AI & Real Work | Deep Learning & Modern AI | Projects and challenges |
+|---|---|---|---|---|---|---|
+| **C** | 41 lessons | 36 lessons | 31 lessons | 35 lessons | — | 19 |
+| **C++** | 41 lessons | 37 lessons | 36 lessons | 39 lessons | — | 21 |
+| **Python** | 42 lessons | 38 lessons | 31 lessons | 41 lessons | 33 lessons | 28 |
+| **Bash** | 33 lessons | 33 lessons | 23 lessons | 15 lessons | — | 23 |
+| **Rust** | 40 lessons | 36 lessons | 30 lessons | 33 lessons | — | 13 |
 
-Python has a fifth level, **Deep Learning & Modern AI**, with 33 lessons and 3 more projects (see below).
-
-**724 lessons** in total. Every example, answer and exercise is run and checked automatically.
+**724 lessons** and **104 projects and challenges** in total. Every example, answer and exercise is run and checked automatically.
 
 ### AI & Real Work
 
@@ -84,6 +82,10 @@ Every lesson follows the same ten steps, so learners always know where they are:
 - `libsqlite3-dev`, the SQLite headers
 - `shellcheck` (Bash lessons) and `jq` (one Bash lesson)
 - Rust through rustup (`rustc`), for the Rust course
+- For the C++ AI level: `libeigen3-dev` and `libopencv-dev`
+- For the Python AI levels: the Python packages and the small text model described under [Python: Deep Learning & Modern AI](#python-deep-learning--modern-ai)
+
+Lessons whose libraries are missing still open; their programs then show a plain "not found" error.
 
 ### Install and run
 
@@ -112,7 +114,7 @@ Each learner can add their own free Gemini key in **Settings**. The key stays in
 |---|---|
 | `npm test` | The runner is safe, the visualizer shows true values, and errors are explained correctly |
 | `npm run check:content` | Every example compiles and prints what the lesson says, every answer is right, and every exercise can be solved |
-| `npm run test:e2e` | A learner can complete every lesson in a real browser, and every page fits a phone and passes accessibility rules |
+| `npm run test:e2e` | A learner can complete every lesson in a real browser, and every page fits a phone and passes accessibility rules (127 parts, run side by side) |
 | `npm run typecheck` | The TypeScript code has no type errors |
 
 Tips:

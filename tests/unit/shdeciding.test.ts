@@ -25,7 +25,7 @@ describe("the parts of Decisions behave like real Bash", () => {
     // Each case is a script of its own, because a syntax error stops the whole script.
     for (const answer of ["yes", "no"] as const) {
       const cases = bools(4);
-      const out = await sh(cases.map((s, i) => `printf '%s\\n' 'answer=${answer}' 'if ${testLine(s)}; then echo Deleting; else echo Keeping; fi' > c.sh\nbash c.sh 2>&1\necho "@@"`).join("\n"));
+      const out = await sh(cases.map((s) => `printf '%s\\n' 'answer=${answer}' 'if ${testLine(s)}; then echo Deleting; else echo Keeping; fi' > c.sh\nbash c.sh 2>&1\necho "@@"`).join("\n"));
       out.split("@@\n").slice(0, cases.length).forEach((real, i) => {
         const mine = spaced(cases[i], answer), line = testLine(cases[i]);
         if (mine.kind === "broken") {

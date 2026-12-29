@@ -1,19 +1,10 @@
 import { expect, it } from "vitest";
-import { askedHosts, REVIEW_LINES, ATTACK_INPUTS, ATTACK_OUT, ATTACK_WAYS, dryResult, dryScript, FAKE_SSH, folderCan, octal, symbolic, keepDays, layersScript, LOOP_HOSTS, LOOPS, nightFile, partPrograms, PASS_WAYS, SEES, PROGRAM_VERSIONS, programsFor, REPORT_PARTS, runnerOutput, runnerScript, schedule, SLOT_JOBS, SSH_LINES, startLines, startOutput, timeline } from "@/components/lesson/sharemote";
+import { askedHosts, REVIEW_LINES, ATTACK_INPUTS, ATTACK_OUT, ATTACK_WAYS, dryResult, dryScript, folderCan, octal, symbolic, keepDays, layersScript, LOOP_HOSTS, LOOPS, nightFile, partPrograms, PASS_WAYS, SEES, PROGRAM_VERSIONS, programsFor, REPORT_PARTS, runnerOutput, runnerScript, schedule, SLOT_JOBS, startLines, startOutput, timeline } from "@/components/lesson/sharemote";
 import { runner } from "@/lib/runner";
 
 const run = async (code: string, stdin = "") => (await runner.run({ language: "bash", code, stdin })).stdout;
 /** The pretend ssh of the lesson many-machines: it reads the rest of its input, unless -n is given. */
 const EATING_SSH = `ssh() { if [[ $1 == -n ]]; then shift; ssh "$@" < /dev/null; return; fi; (cd "machines/$1" && BRANCH=$1 bash -c "\${*:2}"; s=$?; cat > /dev/null; exit "$s"); }`;
-
-it("the two shells give the output that the lab shows", async () => {
-  for (const l of SSH_LINES) {
-    const got = await run(`${FAKE_SSH}\nmkdir -p machines/hill\necho "call the printer company" > "machines/hill/my notes.txt"\nBRANCH=central\n${l.line}\necho @@\n${l.line.replace(/^ssh hill/, "printf '%s\\n'")} | paste -sd' '`);
-    const [out, sent] = got.split("@@\n");
-    expect(out.trimEnd()).toBe(l.out);
-    expect(sent.trim()).toBe(l.sent);
-  }
-}, 30_000);
 
 it("a plain ssh in a read loop asks only the first machine", async () => {
   for (let i = 0; i < LOOPS.length; i++) {

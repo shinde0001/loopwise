@@ -111,7 +111,7 @@ import { AwkPickLabSh, GroupLabSh, RunningLabSh, WidthLabSh } from "@/components
 import { BatchLabSh, RouteLabSh, SignalLabSh, WaitLabSh } from "@/components/lesson/shiprocesses";
 import { CronLabSh, TarLabSh, TestLabSh, ToolLabSh } from "@/components/lesson/shilasting";
 import { MissedLabSh, OverlapLabSh, RotateLabSh, AlertLabSh, ContextLabSh, ReportLabSh, ThresholdLabSh, PlanLabSh, SyncLabSh, RestoreLabSh } from "@/components/lesson/shanight";
-import { AttackLabSh, DryRunLabSh, HalvingLabSh, HostLoopLabSh, LayersLabSh, LeakLabSh, ModeBitsLabSh, ProgramCountLabSh, ReviewLabSh, RunOrSourceLabSh, SlotLabSh, TestRunLabSh, TwoShellsLabSh } from "@/components/lesson/sharemote";
+import { AttackLabSh, DryRunLabSh, HalvingLabSh, HostLoopLabSh, LayersLabSh, LeakLabSh, ModeBitsLabSh, ProgramCountLabSh, ReviewLabSh, RunOrSourceLabSh, SlotLabSh, TestRunLabSh } from "@/components/lesson/sharemote";
 import { BoardLabCpp, InputLabCpp, LineLabCpp } from "@/components/lesson/cpptalking";
 import { GridLabCpp, HeadDeskCpp, RangeForLabCpp, ToolLabCpp, VectorLabCpp } from "@/components/lesson/cppcollecting";
 import { BraceLabCpp, MapLabCpp, PointerLabCpp, SortRecordsLabCpp, TextLabCpp } from "@/components/lesson/cpptypes";
@@ -136,7 +136,7 @@ const components = {
   LampLabDeep, SortLabDeep, TokenLabDeep, EmbedLabDeep, AttendLabDeep, NormLabDeep,
   DrawDigitLabCai, FloatLabCai, InkRuleLabCai, MatrixLabCai, NeuronLabCai, WeightGridLabCai,
   ChooseLabAi, CutLabAi, ErrorLabAi, KindLabAi, RouteLabAi, VenvLabAi,
-  AttackLabSh, DryRunLabSh, HalvingLabSh, HostLoopLabSh, LayersLabSh, LeakLabSh, ModeBitsLabSh, ProgramCountLabSh, ReviewLabSh, RunOrSourceLabSh, SlotLabSh, TestRunLabSh, TwoShellsLabSh,
+  AttackLabSh, DryRunLabSh, HalvingLabSh, HostLoopLabSh, LayersLabSh, LeakLabSh, ModeBitsLabSh, ProgramCountLabSh, ReviewLabSh, RunOrSourceLabSh, SlotLabSh, TestRunLabSh,
   CallLabPy, CoresLabPy, HandlerLabPy, HttpLabPy, LimitLabPy, LoopLabPy, RaceLabPy, RestLabPy, TimelineLabPy,
   AllOrNothingLabCpp, CacheWalkLabCpp, FramingLabCpp, NoiseLabCpp, PhoneLineLabCpp, PropertyLabCpp, ReviewLabCpp, SelectLabCpp,
   BucketLabCpp, FoldLabCpp, GrowthLabCpp, InstanceLabCpp, QueueLabCpp, RequireLabCpp, RouteLabCpp, TraitLabCpp, TreeLabCpp,

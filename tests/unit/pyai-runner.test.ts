@@ -75,8 +75,8 @@ id,km
     expect(await ok("import numpy, os\nfrom threadpoolctl import threadpool_info\nprint({i['num_threads'] for i in threadpool_info()}, os.environ['OMP_NUM_THREADS'])")).toBe("{1} 1\n");
   });
 
-  it("hides big packages: torch is a plain ModuleNotFoundError", async () => {
-    const r = await py("import torch");
+  it("binds big packages only for programs that import them: torch stays hidden otherwise", async () => {
+    const r = await py("import importlib\nimportlib.import_module('torch')");
     expect(r.status).toBe("runtime_error");
     expect(r.stderr).toContain("ModuleNotFoundError: No module named 'torch'");
   });

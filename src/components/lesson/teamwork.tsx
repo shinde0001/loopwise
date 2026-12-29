@@ -545,7 +545,6 @@ const EXPLAIN: Record<string, string> = {
   checkout: "git checkout does the same as git switch here. It is the older command.",
   merge: "git merge brought the other branch into the one you stand on.",
 };
-const KNOWN = ["ls", "cat", "help", "clear"];
 
 export function GitLab({ lab }: { lab: Lab }) {
   const [repo, setRepo] = useState(() => labStart(lab));
@@ -599,7 +598,7 @@ export function GitLab({ lab }: { lab: Lab }) {
           </div>
           <div>
             <h4 className="tw-h">Terminal</h4>
-            <pre className="out tw-term" aria-label="Terminal" aria-live="polite" tabIndex={0}>{log.length ? log.map((e, i) => `$ ${e.cmd}\n${e.out}`).join("") : "Type a command below.\n"}</pre>
+            <pre className="out tw-term" aria-label="Terminal" aria-live="polite" tabIndex={0}>{log.length ? log.map((e) => `$ ${e.cmd}\n${e.out}`).join("") : "Type a command below.\n"}</pre>
             <form className="row" onSubmit={(e) => { e.preventDefault(); run(text); }}>
               <label className="tw-cmd">Command <input ref={input} className="mono long" aria-label="Command" value={text} onChange={(e) => setText(e.target.value)} placeholder="git status" autoComplete="off" autoCapitalize="off" spellCheck={false} list={`tw-list-${lab}`} /></label>
               <datalist id={`tw-list-${lab}`}>{["git init", "git status", "git add .", "git commit -m \"\"", "git log --oneline", "git diff", "git branch", "git switch -c ", "git switch main", "git merge "].map((c) => <option key={c} value={c} />)}</datalist>

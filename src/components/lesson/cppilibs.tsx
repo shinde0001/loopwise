@@ -53,7 +53,7 @@ export function libOutcome(way: Way): Outcome {
     case "path": return { stage: "compiler", message: "sqlite3/sqlite3.h: No such file or directory", out: "" };
     case "hand": return { stage: "linker", message: "undefined reference to", out: "" };
     case "eigen3": return { stage: "done", message: "", out: "total 355, heaviest 120\n" };
-    case "plain": return { stage: "compiler", message: "Eigen/Dense: No such file or directory", out: "" };
+    case "plain": return { stage: "done", message: "", out: "total 355, heaviest 120\n" };
   }
 }
 
@@ -61,9 +61,9 @@ const LIB_GOALS = [["compiler", "Be stopped by the compiler."], ["linker", "Be s
 const LIB_LABEL: Record<Library, string> = { sqlite: "SQLite (compiled library)", eigen: "Eigen (headers only)" };
 
 function says(o: Outcome, way: Way) {
-  if (o.stage === "compiler") return `The compiler stops first: it reads the include line and cannot find a file with that name. ${way === "plain" ? "The package keeps the headers in a folder called eigen3, and nobody told the compiler about it with -I." : "The path in the line is not where the package put the header."}`;
+  if (o.stage === "compiler") return `The compiler stops first: it reads the include line and cannot find a file with that name. The path in the line is not where the package put the header.`;
   if (o.stage === "linker") return "The compiler is satisfied: you declared the function yourself, so it knows its shape. The linker then looks for the body in the object files and in the libraries named with -l. Nobody named SQLite, so the name stays open: undefined reference.";
-  return way === "eigen3" ? "Eigen is header only: all of its code is in the header, so the compiler has everything and there is nothing to link." : "The header tells the compiler what exists. On this platform, the text `#include <sqlite3.h>` also adds -lsqlite3 to the link line, so the linker finds the body.";
+  return way === "eigen3" ? "Eigen is header only: all of its code is in the header, so the compiler has everything and there is nothing to link." : way === "plain" ? "The package keeps the headers in a folder called eigen3. On your own computer you add -I/usr/include/eigen3 so that the compiler looks there. This platform adds that folder for you when a program includes <Eigen/...>, as a build file would." : "The header tells the compiler what exists. On this platform, the text `#include <sqlite3.h>` also adds -lsqlite3 to the link line, so the linker finds the body.";
 }
 
 export function IncludeLabCpp() {

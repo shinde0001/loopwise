@@ -5,48 +5,6 @@ import { count, Goals } from "./start";
 /* Interactive parts for the modules "Other machines", "Testing scripts", "Speed" and "Security" (Bash Advanced).
    The rules are exported, so they can be tested against real Bash. */
 
-/* ---------- ssh: two shells read the line ---------- */
-/** The one-line pretend ssh of the lessons. Each machine is a folder, and knows its name in BRANCH. */
-export const FAKE_SSH = `ssh() { (cd "machines/$1" && BRANCH=$1 bash -c "\${*:2}"); }`;
-export const SSH_LINES = [
-  { line: `ssh hill "echo $BRANCH"`, sent: "echo central", out: "central" },
-  { line: `ssh hill 'echo $BRANCH'`, sent: "echo $BRANCH", out: "hill" },
-  { line: `ssh hill "echo \\$BRANCH"`, sent: "echo $BRANCH", out: "hill" },
-  { line: `ssh hill echo $BRANCH`, sent: "echo central", out: "central" },
-  { line: `ssh hill cat "my notes.txt"`, sent: "cat my notes.txt", out: "cat: my: No such file or directory\ncat: notes.txt: No such file or directory" },
-  { line: `ssh hill 'cat "my notes.txt"'`, sent: `cat "my notes.txt"`, out: "call the printer company" },
-] as const;
-const SSH_GOALS = [["here", "Let Central fill in the name."], ["there", "Let Hill fill in the name."], ["twice", "Get hill printed in two different ways."], ["lost", "Lose the quotes of a file name on the way."], ["kept", "Make the quotes of the file name arrive at Hill."]] as const;
-export function TwoShellsLabSh() {
-  const [pick, setPick] = useState<number | null>(null);
-  const [won, setWon] = useState(new Set<string>());
-  const [hill, setHill] = useState(new Set<number>());
-  const choose = (i: number) => {
-    setPick(i);
-    const seen = new Set(hill); if (SSH_LINES[i].out === "hill") seen.add(i); setHill(seen);
-    const goal = [i === 0 || i === 3 ? "here" : "", i === 1 || i === 2 ? "there" : "", seen.size >= 2 ? "twice" : "", i === 4 ? "lost" : "", i === 5 ? "kept" : ""].filter(Boolean);
-    setWon((w) => new Set([...w, ...goal]));
-  };
-  const l = pick === null ? null : SSH_LINES[pick];
-  return (
-    <section className="box turn lab" aria-label="Two shells">
-      <div className="head"><span>Two shells</span>{count(won, SSH_GOALS)}</div>
-      <div className="pad">
-        <p className="lead-in">Here at Central, <code>BRANCH</code> is <code>central</code>. On Hill it is <code>hill</code>. Choose a line and follow it.</p>
-        <div className="tabs" role="group" aria-label="The line you type">{SSH_LINES.map((x, i) => <button key={x.line} type="button" className="mono" aria-pressed={i === pick} onClick={() => choose(i)}>{x.line}</button>)}</div>
-        {l && <>
-          <p className="small">1. Your shell reads the line. ssh sends this text to Hill:</p>
-          <pre tabIndex={0} className="out" aria-label="Text that travels to Hill">{l.sent}</pre>
-          <p className="small">2. Hill's shell reads it again and runs it. On your screen:</p>
-          <pre tabIndex={0} className="out" aria-label="Output">{l.out}</pre>
-        </>}
-        <p className="lab-says" aria-live="polite">{l === null ? "Which shell will fill in $BRANCH?" : l.sent.includes("$") ? "The dollar sign travelled, so Hill filled it in." : l.sent.includes("central") ? "Your own shell filled it in before anything left." : l.out.startsWith("cat:") ? "Your shell removed the quotes, so Hill saw three words." : "The inner quotes travelled inside the outer ones."}</p>
-        <Goals items={SSH_GOALS} won={won} />
-      </div>
-    </section>
-  );
-}
-
 /* ---------- Many machines: who reads the list? ---------- */
 export const LOOP_HOSTS = ["harbour", "hill", "park", "central"] as const;
 export const LOOPS = [

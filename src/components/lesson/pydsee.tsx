@@ -238,8 +238,6 @@ export const windowSum = (g: Grid, k: readonly (readonly number[])[], r: number,
   k.reduce((sum, row, i) => sum + row.reduce((s, w, j) => s + w * g[r + i][c + j], 0), 0);
 export const convolve = (g: Grid, k: readonly (readonly number[])[]): Grid =>
   Array.from({ length: g.length - k.length + 1 }, (_, r) => Array.from({ length: g[0].length - k[0].length + 1 }, (_, c) => windowSum(g, k, r, c)));
-/** The side of the output of a square picture n, kernel k, padding pad and step stride. */
-export const outSide = (n: number, k: number, pad: number, stride: number) => Math.floor((n + 2 * pad - k) / stride) + 1;
 const SLIDE_GOALS = [["positive", "Find a window where the upright filter gives +3."], ["negative", "Find a window where it gives -3."], ["blind", "Find a filter that gives 0 in the window at row 0, column 1."], ["walk", "Visit 8 different windows."]] as const;
 export function SlideLabDeep() {
   const [name, setName] = useState<FilterName>("upright");

@@ -58,7 +58,7 @@ export function EndMarkLab() {
           <div className="char-group">
             <span className="mono small">char name[6]</span>
             <div className="chars" role="group" aria-label="The six places of name">
-              {NAME_LETTERS.map((c, i) => <button key={i} type="button" className="char" aria-pressed={marks.has(i)} aria-label={`Place ${i}, ${spoken(cells[i])}. ${marks.has(i) ? "Take the end mark away" : "Put an end mark here"}`} onClick={() => flip(i)}><Flap text={face(cells[i])} className={marks.has(i) ? "end" : i < text.length ? "read" : ""} /><small>{i}</small></button>)}
+              {NAME_LETTERS.map((_c, i) => <button key={i} type="button" className="char" aria-pressed={marks.has(i)} aria-label={`Place ${i}, ${spoken(cells[i])}. ${marks.has(i) ? "Take the end mark away" : "Put an end mark here"}`} onClick={() => flip(i)}><Flap text={face(cells[i])} className={marks.has(i) ? "end" : i < text.length ? "read" : ""} /><small>{i}</small></button>)}
             </div>
           </div>
           <Row title="char pin[5]" cells={PIN_CELLS} mark={(i) => (i + 6 < text.length ? "bad" : "")} />

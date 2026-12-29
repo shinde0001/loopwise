@@ -218,7 +218,7 @@ export function TraceTable() {
         <p>One row for every time the test is asked. In the last row you need, the test is false, so there is no round and the third cell stays empty. Leave the rows empty that you do not need.</p>
         <div className="table"><table className="sheet">
           <thead><tr><th scope="col"><span className="sr">Row</span></th><th scope="col">{title.at}</th><th scope="col"><code>{title.test}</code></th><th scope="col">{title.after}</th></tr></thead>
-          <tbody>{rows.map((r, i) => <tr key={i}><th scope="row">{i + 1}</th>
+          <tbody>{rows.map((_r, i) => <tr key={i}><th scope="row">{i + 1}</th>
             <td><input type="text" inputMode="numeric" maxLength={6} autoComplete="off" {...cell(i, "at")} onChange={(e) => put(i, "at", e.target.value)} /></td>
             <td><select {...cell(i, "test")} onChange={(e) => put(i, "test", e.target.value)}><option value=""></option><option>true</option><option>false</option></select></td>
             <td><input type="text" inputMode="numeric" maxLength={6} autoComplete="off" {...cell(i, "after")} onChange={(e) => put(i, "after", e.target.value)} /></td></tr>)}</tbody>

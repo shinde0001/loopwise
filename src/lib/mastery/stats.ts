@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getCourse, getTasks, readLesson } from "@/lib/content/load";
 
@@ -89,5 +89,3 @@ export function streak(days: Set<number>, now = new Date()) {
   return count;
 }
 
-export const doneLessons = (userId: string) => new Set(db().select().from(schema.lessonProgress)
-  .where(and(eq(schema.lessonProgress.userId, userId))).all().filter((p) => p.completedAt).map((p) => p.lessonId.split("/")[2]));

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Sign } from "@/components/Tiles";
 import { requireUser } from "@/lib/auth";
-import { getCourse, getTasks, lessonKey } from "@/lib/content/load";
+import { getCourse, getTasks } from "@/lib/content/load";
 import { courseStates, taskState } from "@/lib/mastery/progress";
 import { reviews } from "@/lib/mastery/review";
 import { progress, words } from "@/lib/mastery/stats";

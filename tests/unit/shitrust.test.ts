@@ -11,7 +11,7 @@ describe("Scripts you can trust: the labs do what Bash does", () => {
       const flags = { e: !!(bits & 1), u: !!(bits & 2), p: !!(bits & 4) };
       const real = await run(`${setLine(flags)}\n${STRICT_CASES[c].code}`);
       const mine = strictRun(c, flags);
-      expect([c, bits, lines(real.stdout).filter((l, i, a) => l || a.length > 1), real.exitCode]).toEqual([c, bits, mine.out, mine.status]);
+      expect([c, bits, lines(real.stdout).filter((l, _i, a) => l || a.length > 1), real.exitCode]).toEqual([c, bits, mine.out, mine.status]);
     }
   }, 120_000);
   it("every way out, with and without signal traps", async () => {

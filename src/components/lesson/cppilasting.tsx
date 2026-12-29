@@ -133,7 +133,6 @@ export const conceptAnswer = (c: ConceptName, t: ConceptType) => CONCEPT_TABLE[c
 export const CONCEPT_HEADER = ["#include <concepts>", "#include <iostream>", "#include <string>", "", "struct Car {", "    int number = 0;", "};", "", "class Cabin {", "public:", "    int number() const { return number_; }",
   "    bool operator==(const Cabin& other) const { return number_ == other.number_; }", "", "private:", "    int number_ = 4;", "};", "",
   "template <typename T>", "concept Number = std::integral<T> || std::floating_point<T>;", "", "template <typename T>", "concept Numbered = requires(const T& x) {", "    x.number();", "};", ""].join("\n");
-export const conceptProgram = (c: ConceptName, t: ConceptType) => `${CONCEPT_HEADER}\nint main() {\n    std::cout << ${c}<${t}> << "\\n";\n    return 0;\n}`;
 const CONCEPT_SAY: Record<ConceptName, string> = {
   "std::integral": "Whole number types only.", "std::floating_point": "Types for numbers with a decimal point.", Number: "Your own rule: integral or floating point.",
   "std::equality_comparable": "Types whose values can be compared with == and !=.", "std::totally_ordered": "Types whose values can be compared with <, >, <= and >=.", Numbered: "Your list of wishes: x.number() must compile.",
